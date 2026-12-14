@@ -11,10 +11,10 @@ const transpile = source => ts.transpileModule(source.replaceAll('import.meta.en
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText
 const forbidden = name => () => assert.fail(`Unexpected side effect: ${name}`)
-function evaluate(source, imports = {}) {
+function evaluate(source, imports = {}, globals = {}) {
   const module = { exports: {} }
   vm.runInNewContext(transpile(source), {
-    module, exports: module.exports, AbortController,
+    module, exports: module.exports, AbortController, ...globals,
     fetch: forbidden('fetch'), setTimeout: forbidden('timer'), setInterval: forbidden('interval'),
     require(name) {
       assert.ok(Object.hasOwn(imports, name), `Unexpected dependency: ${name}`)
@@ -23,12 +23,12 @@ function evaluate(source, imports = {}) {
   })
   return module.exports
 }
-function component(path, imports) {
+function component(path, imports, globals) {
   const { descriptor, errors } = parse(read(path))
   assert.deepEqual(errors, [])
-  return evaluate(compileScript(descriptor, { id: 'block68', inlineTemplate: true }).content, imports).default
+  return evaluate(compileScript(descriptor, { id: 'block68', inlineTemplate: true }).content, imports, globals).default
 }
-const helper = evaluate(read('src/lib/home-activity-wall.ts'))
+const helper = evaluate(read('src/lib/home-activity-wall.ts'), {}, { TextEncoder, TextDecoder, atob, btoa })
 const appearance = evaluate(read('src/lib/home-appearance.ts'))
 const profile = { resolveProfile: key => ({ name: key === 'lixq' ? 'Lixq' : 'Tangwz' }) }
 const storage = new Map()
@@ -147,6 +147,127 @@ test('activity-wall views persist bounded filter combinations per profile and ca
   } finally { h.unmount(); storage.clear() }
 })
 
+const viewsKey = profile => `tangwz:home-activity-views:${profile}`
+const savedView = (id, patch = {}) => ({ id, name: id, kind: 'all', author: 'all', order: 'newest',
+  month: 'all', day: 'all', query: '', ...patch })
+const byLabel = (h, label) => h.nodes().find(n => n.props['aria-label'] === label)
+const shareHash = view => new URL(helper.activityViewPath('tangwz', view), 'https://example.test').hash
+
+test('Block73 defaults are exclusive, profile-specific, removable and never auto-written on restore', async () => {
+  const key = viewsKey('tangwz')
+  const other = JSON.stringify([savedView('other', { kind: 'posts', isDefault: true })])
+  storage.set(key, JSON.stringify([savedView('first'), savedView('second', { kind: 'moments' })]))
+  storage.set(viewsKey('lixq'), other)
+  const defaults = () => JSON.parse(storage.get(key)).filter(row => row.isDefault).map(row => row.name)
+  const h = mount(Wall, { ...wallProps(), profileKey: 'tangwz' })
+  try {
+    await click(byLabel(h, '设为默认视图：first'))
+    assert.deepEqual(defaults(), ['first'])
+    await click(byLabel(h, '设为默认视图：second'))
+    assert.deepEqual(defaults(), ['second'])
+    assert.equal(links(h).length, 3, 'changing the default does not change the current filters')
+    h.props.profileKey = 'lixq'; await vue.nextTick()
+    assert.deepEqual(links(h), ['/blog/feb', '/blog/jan'])
+    assert.equal(button(h, 'second'), undefined)
+    h.props.profileKey = 'tangwz'; await vue.nextTick()
+    assert.deepEqual(links(h), ['/love'])
+    assert.match(text(h.root), /已恢复本机默认视图「second」/)
+    await click(byLabel(h, '取消默认视图：second'))
+    assert.deepEqual(defaults(), [])
+    await click(byLabel(h, '设为默认视图：first'))
+    await click(byLabel(h, '删除视图：first'))
+    assert.deepEqual(defaults(), [])
+    assert.equal(storage.get(viewsKey('lixq')), other)
+  } finally { h.unmount(); storage.clear() }
+})
+
+test('Block73 shared filters win over defaults, survive staggered responses and never broaden empty results', async () => {
+  const key = viewsKey('tangwz')
+  const local = JSON.stringify([savedView('posts', { kind: 'posts', isDefault: true })])
+  storage.set(key, local)
+  const shared = savedView('hidden', { kind: 'moments', author: 'lixq', order: 'oldest', month: '2026-01', day: '2026-01-15', query: 'walking' })
+  const h = mount(Wall, { profileKey: 'tangwz', posts: [], moments: [], postsStatus: 'loading', viewHash: shareHash(shared) })
+  try {
+    assert.match(text(h.root), /已从分享链接恢复筛选/)
+    assert.equal(select(h, 1).props.value, 'lixq')
+    assert.ok(select(h, 1).options.some(option => option.props.value === 'lixq'))
+    h.props.posts = [post('feb', 2)]; h.props.postsStatus = 'ready'; await vue.nextTick()
+    assert.deepEqual(links(h), [])
+    assert.equal(select(h, 2).props.value, 'oldest')
+    assert.equal(h.nodes().find(n => n.props.type === 'month').props.value, '2026-01')
+    assert.match(text(h.root), /移除发布日：2026-01-15/)
+    h.props.moments = [moment(1, 1), moment(2, 2)]; await vue.nextTick()
+    assert.deepEqual(links(h), ['/love'])
+    await click(button(h, '清除搜索、筛选与排序'))
+    h.props.moments = [moment(3, 2)]; await vue.nextTick()
+    assert.deepEqual(links(h), ['/blog/feb', '/love'])
+    h.props.viewHash = '#wall-v1=invalid'; await vue.nextTick()
+    assert.match(text(h.root), /分享链接无效，已忽略。已恢复本机默认视图/)
+    assert.deepEqual(links(h), ['/blog/feb'])
+    h.props.viewHash = shareHash(savedView('all')); await vue.nextTick()
+    assert.equal(links(h).length, 2)
+    h.props.profileKey = 'lixq'; h.props.viewHash = ''; await vue.nextTick()
+    assert.doesNotMatch(text(h.root), /已从分享链接|已恢复本机默认/)
+    assert.equal(storage.get(key), local)
+    assert.equal(storage.size, 1)
+  } finally { h.unmount(); storage.clear() }
+})
+
+test('Block73 view sharing previews only controls and ignores a stale clipboard completion on another link', async () => {
+  const records = [savedView('first', { query: '中文 %20 + 🐈' }), savedView('second', { kind: 'moments' })]
+  const pending = Promise.withResolvers(), copies = []
+  const ShareWall = component('src/components/HomeActivityWall.vue', {
+    vue, '@/lib/home-activity-wall': helper, '@/composables/useSiteConfig': profile,
+    '@/utils': { safeStorage: { get: () => JSON.stringify(records), set: forbidden('write on share') } },
+  }, { window: { location: { origin: 'https://example.test' } }, navigator: { clipboard: {
+    writeText(url) { copies.push(url); return copies.length === 1 ? pending.promise : Promise.reject(Error('denied')) },
+  } } })
+  const h = mount(ShareWall, { ...wallProps(), profileKey: 'tangwz' })
+  const input = () => h.nodes().find(n => n.tag === 'input' && Object.hasOwn(n.props, 'readonly'))
+  try {
+    await click(byLabel(h, '分享视图：first'))
+    assert.match(text(h.root), /接收方能看到搜索文字「中文 %20 \+ 🐈」/)
+    assert.equal(input().props.value, `https://example.test/tangwz${shareHash(records[0])}`)
+    assert.deepEqual(copies, [])
+    const firstCopy = button(h, '复制链接').props.onClick
+    firstCopy(); firstCopy(); await vue.nextTick()
+    assert.deepEqual(copies, [input().props.value])
+    await click(byLabel(h, '分享视图：second'))
+    assert.equal(input().props.value, `https://example.test/tangwz${shareHash(records[1])}`)
+    await click(button(h, '复制链接')); await flush()
+    assert.equal(copies[1], input().props.value)
+    pending.resolve(); await flush()
+    assert.match(text(h.root), /请从上方地址手动复制/)
+    assert.doesNotMatch(text(h.root), /已复制视图链接/)
+    await click(byLabel(h, '分享视图：second'))
+    assert.equal(input(), undefined)
+  } finally { pending.resolve(); h.unmount() }
+})
+
+test('Block73 default writes re-read competing changes and disclose unavailable storage', async () => {
+  const key = viewsKey('tangwz')
+  storage.set(key, JSON.stringify([savedView('old')]))
+  const h = mount(Wall, { ...wallProps(), profileKey: 'tangwz' })
+  try {
+    const newer = JSON.stringify([savedView('new')])
+    storage.set(key, newer)
+    await click(byLabel(h, '设为默认视图：old'))
+    assert.equal(storage.get(key), newer)
+    assert.match(text(h.root), /其他页面已更新视图/)
+    assert.ok(byLabel(h, '设为默认视图：new'))
+  } finally { h.unmount(); storage.clear() }
+  const TemporaryWall = component('src/components/HomeActivityWall.vue', {
+    vue, '@/lib/home-activity-wall': helper, '@/composables/useSiteConfig': profile,
+    '@/utils': { safeStorage: { get: () => JSON.stringify([savedView('local')]), set: () => false } },
+  })
+  const denied = mount(TemporaryWall, { ...wallProps(), profileKey: 'tangwz' })
+  try {
+    await click(byLabel(denied, '设为默认视图：local'))
+    assert.match(text(denied.root), /仅在当前活动墙打开期间有效/)
+    assert.doesNotMatch(text(denied.root), /下次打开活动墙将使用默认/)
+  } finally { denied.unmount() }
+})
+
 test('real wall type cards, native controls, month index and month-grouped results cross-filter together', async () => {
   const h = mount(Wall, { ...wallProps(), profileKey: 'tangwz' })
   try {
@@ -230,7 +351,7 @@ test('month group order follows publication sorting and separate explorers keep 
 function homeHarness() {
   const requests = [], imports = []
   const minimal = vue.ref(false)
-  const route = vue.reactive({ meta: { profile: 'tangwz' } })
+  const route = vue.reactive({ meta: { profile: 'tangwz' }, hash: '' })
   const passthrough = { inheritAttrs: false, setup: (_, { slots }) => () => slots.default?.() }
   const deps = {
     vue: { ...vue, Transition: passthrough }, 'vue-router': { useRoute: () => route },
@@ -246,7 +367,7 @@ function homeHarness() {
     deps[`@/components/${name}.vue`] = { default: { render: () => vue.h('div', { 'data-stub': name }) } }
   }
   deps['@/components/ProfileScope.vue'] = { default: passthrough }
-  deps['@/components/HomeTimeline.vue'] = { get default() { imports.push('timeline'); return { render: () => vue.h('div', 'timeline') } } }
+  deps['@/components/HomeTimeline.vue'] = { get default() { imports.push('timeline'); return { props: ['viewHash'], render: p => vue.h('div', { 'data-view-hash': p.viewHash ?? '' }, 'timeline') } } }
   deps['@/components/HomeOptionalTools.vue'] = { get default() { imports.push('tools'); return { render: () => vue.h('div', 'optional') } } }
   const h = mount(component('src/views/HomeView.vue', deps))
   return { ...h, requests, imports, minimal, route }
@@ -283,6 +404,32 @@ test('real Home section directory navigates to all four headings without loading
     await vue.nextTick()
     assert.equal(h.nodes().some(n => n.props['aria-label'] === '本页内容导航'), false)
     assert.deepEqual(h.imports, [])
+  } finally { h.unmount() }
+})
+
+test('Block73 shared Home link points to the timeline, preserves its hash, and only reads moments after explicit consent', async () => {
+  const hash = shareHash(savedView('shared', { kind: 'moments', query: '猫 %20 + 🐈' }))
+  const h = homeHarness()
+  try {
+    h.route.hash = hash
+    await flush()
+    assert.deepEqual(h.requests.map(item => item.limit), [3])
+    assert.equal(h.imports.includes('timeline'), false)
+    assert.match(text(h.root), /此链接包含活动墙视图/)
+    assert.match(text(h.root), /点击「加载公开动态」后查看分享的筛选/)
+    const jump = button(h, '前往最近的片段')
+    assert.ok(jump)
+    jump.props.onClick({ button: 0, preventDefault() {} })
+    const heading = h.nodes().find(n => n.tag === 'h2' && text(n) === '最近的片段')
+    assert.equal(heading.focused.preventScroll, true)
+    assert.equal(heading.scrolled.block, 'start')
+    assert.equal(h.requests.length, 1)
+    await click(button(h, '加载公开动态'))
+    await flush()
+    assert.equal(h.requests.length, 1, 'sharing does not add public-moment requests')
+    assert.equal(h.imports.filter(item => item === 'timeline').length, 1)
+    assert.equal(h.nodes().find(n => n.props['data-view-hash'])?.props['data-view-hash'], hash)
+    assert.deepEqual(h.requests.map(item => item.limit), [3])
   } finally { h.unmount() }
 })
 

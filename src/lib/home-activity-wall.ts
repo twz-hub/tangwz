@@ -162,6 +162,80 @@ function validDay(value: unknown): value is string {
   return homeActivityWallDay(date.getTime()) === value
 }
 
+export interface ActivityView extends Required<HomeActivityWallFilter> {
+  order: 'newest' | 'oldest'
+}
+export interface SavedActivityView extends ActivityView {
+  id: string
+  name: string
+  isDefault?: true
+}
+
+// Whitelist the same six controls for both sources. Never spread stored metadata into a link.
+function activityView(input: Partial<ActivityView>): ActivityView | null {
+  const { kind, author, order, month, day, query } = input
+  if (kind !== 'all' && kind !== 'posts' && kind !== 'moments') return null
+  if (author !== 'all' && author !== 'tangwz' && author !== 'lixq') return null
+  if (order !== 'newest' && order !== 'oldest') return null
+  if (typeof month !== 'string' || month.length > 9 || (month !== 'all' && !validDay(`${month}-01`))) return null
+  if (typeof day !== 'string' || day.length > 12 || (day !== 'all' && (!validDay(day)
+    || (month !== 'all' && !day.startsWith(`${month}-`))))) return null
+  if (typeof query !== 'string' || query.length > 120 || /[\u0000-\u001f\u007f\ud800-\udfff]/u.test(query)) return null
+  return { kind, author, order, month, day, query }
+}
+
+export function readActivityViews(raw: string | null): SavedActivityView[] {
+  if (!raw || raw.length > 16_000) return []
+  let list: unknown
+  try { list = JSON.parse(raw) } catch { return [] }
+  if (!Array.isArray(list)) return []
+  const views: SavedActivityView[] = []
+  for (const item of list.slice(0, 8)) {
+    if (!item || typeof item.id !== 'string' || !item.id || item.id.length > 80
+      || typeof item.name !== 'string' || !item.name.trim() || item.name.length > 32
+      || views.some(view => view.id === item.id)) continue
+    const controls = activityView(item)
+    if (!controls) continue
+    const view: SavedActivityView = { ...controls, id: item.id, name: item.name }
+    if (item.isDefault === true && !views.some(row => row.isDefault)) view.isDefault = true
+    views.push(view)
+  }
+  return views
+}
+
+const activityViewPrefix = '#wall-v1='
+function base64UrlEncode(text: string): string {
+  const bytes = new TextEncoder().encode(text)
+  let binary = ''
+  for (const byte of bytes) binary += String.fromCharCode(byte)
+  return btoa(binary).replace(/\+/gu, '-').replace(/\//gu, '_').replace(/=+$/u, '')
+}
+function base64UrlDecode(text: string): string {
+  if (!/^[\w-]*$/u.test(text) || text.length > 1400) throw new Error('invalid view link')
+  const base64 = text.replace(/-/gu, '+').replace(/_/gu, '/') + '='.repeat((4 - text.length % 4) % 4)
+  const binary = atob(base64)
+  const bytes = Uint8Array.from(binary, character => character.charCodeAt(0))
+  return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+}
+/** Base64url avoids Vue Router's reserved-character and percent-decoding of hashes. */
+export function activityViewPath(profile: 'lixq' | 'tangwz', view: ActivityView): string {
+  const controls = activityView(view)
+  if (!controls) return ''
+  const { kind, author, order, month, day, query } = controls
+  const payload = base64UrlEncode(JSON.stringify([profile, kind, author, order, month, day, query]))
+  return payload.length <= 1400 ? `/${profile}${activityViewPrefix}${payload}` : ''
+}
+
+export function readSharedActivityView(profile: 'lixq' | 'tangwz', hash: string): ActivityView | null {
+  if (!hash.startsWith(activityViewPrefix) || hash.length > 1410) return null
+  try {
+    const row = JSON.parse(base64UrlDecode(hash.slice(activityViewPrefix.length)))
+    if (!Array.isArray(row) || row.length !== 7 || row[0] !== profile) return null
+    const [, kind, author, order, month, day, query] = row
+    return activityView({ kind, author, order, month, day, query })
+  } catch { return null }
+}
+
 /** Distinct local publication months represented by the already-loaded items. */
 export function homeActivityWallMonths(items: readonly HomeActivityItem[]): string[] {
   return Array.isArray(items)

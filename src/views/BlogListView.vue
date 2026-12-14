@@ -316,9 +316,10 @@ function selectHistory(text: string): void {
   searchInput.value?.focus()
 }
 
-async function removeHistory(text?: string): Promise<void> {
+async function removeHistory(text?: string | string[]): Promise<void> {
+  const targets = typeof text === 'string' ? [text] : text
   removedSearchHistory.value = [...searchHistory.value]
-  searchHistory.value = text ? searchHistory.value.filter(entry => entry !== text) : []
+  searchHistory.value = targets ? searchHistory.value.filter(entry => !targets.includes(entry)) : []
   historyRemovalCurrent = [...searchHistory.value]
   saveSearchHistory()
   cancelHistoryFocus()
@@ -1063,8 +1064,11 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
           </section>
 
           <details class="archive-disclosure" @toggle="optionsOpen = ($event.currentTarget as HTMLDetailsElement).open">
-            <summary>组合筛选与本机方案{{ refined ? ' · 已启用' : '' }}</summary>
-            <BlogSearchOptions v-if="optionsOpen" :filters="currentFilters" :decode="decodeClauses" :tags="allTags" @apply="applyFilters" />
+            <summary>热门词 · 搜索历史 · 组合筛选与本机方案{{ refined ? ' · 已启用' : '' }}</summary>
+            <BlogSearchOptions v-if="optionsOpen" :filters="currentFilters" :decode="decodeClauses"
+              :tags="savedOnly ? savedTags : allTags" :posts="savedOnly ? savedPosts : posts"
+              :history="searchHistory" :can-undo="!!removedSearchHistory.length" :session-only="historySessionOnly"
+              @apply="applyFilters" @remove="removeHistory" @undo="undoHistoryRemoval" />
           </details>
           <details class="archive-disclosure" @toggle="queueOpen = ($event.currentTarget as HTMLDetailsElement).open">
             <summary>本机阅读清单 · 离线全文搜索 · 订阅提醒</summary>

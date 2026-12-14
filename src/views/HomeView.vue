@@ -116,6 +116,7 @@ const changingProfile = ref(false)
 
 const homeToolsActive = computed(() => !homeDisposed && !minimal.value && !changingProfile.value)
 
+const viewHash = computed(() => route.hash?.startsWith('#wall-') ? route.hash : '')
 const timelineId = useId()
 const timelineTitle = ref<HTMLElement>()
 const timelineButton = ref<HTMLButtonElement>()
@@ -367,6 +368,11 @@ onUnmounted(() => {
       <ProfileScope :key="profileKey" :profile="profileKey">
         <main class="container">
           <div class="col-side">
+            <p v-if="viewHash" class="timeline-scope" role="status">
+              此链接包含活动墙视图。{{ minimal ? '请先退出极简模式。' : '' }}
+              <button v-if="!minimal" type="button" class="timeline-load" @click="navigateSection($event, 'timeline')">前往最近的片段</button>
+              {{ !minimal && timelineStage === 'idle' ? '点击「加载公开动态」后查看分享的筛选。' : '' }}
+            </p>
             <div ref="identity" class="m-hero">
               <HomeGreeting />
               <HeroCard />
@@ -475,6 +481,7 @@ onUnmounted(() => {
               :is="timelineComponent"
               v-if="timelineComponent"
               :profile-key="profileKey"
+              :view-hash="viewHash"
               :active="homeToolsActive"
               :posts="latestPosts"
               :posts-status="latestStatus"

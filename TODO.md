@@ -1,8 +1,19 @@
 # Project TODO
 
-Status checked: 2026-12-14 (Asia/Shanghai)
+Status checked: 2026-12-15 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
+
+## B lane Block73 — 搜索与本机交接深化（2026-12-15，本地验收通过，交付核验见外部 STATUS）
+
+- [x] 搜索深化：热门标题词只分析至多 200 条已加载文章（收藏视图只分析当前收藏），每篇同一词仅投一票；选中词作标题完整词句搜索并保留其他条件。历史增加本机筛选和批量勾选删除、撤销，保留原六条历史上限及搜索状态；最多 5 个方案可预览、改名，替换条件需显式勾选，跨标签页已更新时重读并要求重试。
+- [x] 阅读清单文件交接：可独立勾选、调整 JSON 导出子集的顺序；导入预览新增与重复项、选择追加或将明确选中项优先，展示容量及合并后顺序，确认后才写入。仍兼容 v1、最多 30 项和原文件大小限制；保留本机标题、清单余项及独立阅读进度。跨设备通过用户自己传递的本机文件，不上传、不声称云同步。
+- [x] 活动墙视图：每个主页身份独立至多 8 个命名视图，可各自设／取消默认；分享用 URI 解码安全的 UTF-8 Base64URL fragment，仅携带白名单筛选与排序，不携带视图名、活动数据或存储读写。接收者可看到查询词，按自己的已读摘要筛选。需要用户主动打开时间线并继续使用原显式公开动态读取门；分享不自动加载或补历史。未命中条件保持空结果，不扩大或重写筛选。
+- [x] 离线库治理：列出全库与单篇、勾选项 UTF-16 JSON 大小估算，明确估算不代表磁盘占用或浏览器 quota；支持已过期、过期满 3 天／7 天及选择范围的两阶段手动清理，并在确认时重读快照／版本／过期条件。可批量导出已选、当前显示或全库有效 JSON 副本，并显示过期、缺失和包大小结果。既有 10 份／4 MB UTF-16 估算／30 天与 v1 格式保持不变。
+- 仅使用两个按序实现子代理（离线、阅读清单）；搜索与主页由主会话实现，无额外／嵌套代理。`origin/main` 已 fetch；`git merge origin/main` 为 Already up to date，基线为 `8103a68d94accdc14680fc0044fa44f77e22d2f0`；alt CI 提交 `ffa951f9894077be7371c349ee5a62a17f531461` 为祖先。不向 main 合并。
+- [x] 四项功能的聚焦回归 **259/259 通过**，包含实际 Vue Router 特殊字符往返和主页默认视图、分享及手动加载测试。新一轮完整 `npm run check` 退出 0。Node 共 2,622 项，2,615 通过、0 失败、0 取消、7 项依赖构建跳过、0 todo。Worker、Functions、Vue 类型检查、生产构建、191 项资源引用（106 文件，缺失和孤儿均为 0）及原有预算通过。同一构建上补跑的测试 **24/24 通过**，按名称核实覆盖全部 7 项。
+- [x] BlogList 冷静态闭包 gzip JS／CSS 为 **74,268／7,056 B**，JS 比 74,500 B 上限低 **232 B**。12 个源文件净增 **515 行**（+745／−230），另有 6 个测试文件、2 份项目文档。18 个实现和测试文件的冻结哈希、189 个保护文件指纹及 Pages 规则 100/100 均通过核对。证据见 `output/home-redesign-20261215/{check-block73-final.log,block73-build-gates-final.log,block73-verification.json,block73-postcheck-scope.log}`。
+- 此块不改冷包预算、依赖、路由、Worker／Functions／生产数据或任何受保护实现；`rate_limit` 原始 IP 留存、`/api/status` 缓存 TODO 与错误迁移 `0005_auth_rate_limit.sql` 均不动、不执行。不做部署、生产／D1／Cloudflare 写操作；Ego、浏览器、真机、Axe 和真实文件外部交接未验。
 
 ## B lane Block72 — 搜索索引、阅读清单、主页视图与离线管理（2026-12-14，本地全绿，交付核验见外部 STATUS）
 

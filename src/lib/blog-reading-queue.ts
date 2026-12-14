@@ -3,7 +3,9 @@ import { validCollectionSlug } from './blog-collections-minimal.ts'
 export const queueKey = 'tangwz:blog-reading-queue:v1'
 export const reminderKey = 'tangwz:blog-update-checkpoint:v1'
 export const queueLimit = 30
+const characterLimit = 40_000
 export interface QueueItem { slug: string; title: string }
+export type QueueMergePolicy = 'append' | 'prioritize'
 
 export function queueItem(post: QueueItem): QueueItem {
   const title = post.title.trim().slice(0, 240).replace(/[\ud800-\udbff]$/, '')
@@ -13,18 +15,48 @@ export function encodeQueue(items: readonly QueueItem[]): string {
   return JSON.stringify({ format: 'tangwz-reading-queue', version: 1, items: items.map(queueItem) })
 }
 export function decodeQueue(raw: string): QueueItem[] {
-  if (raw.length > 40_000) throw new Error('size')
+  if (raw.length > characterLimit) throw new Error('size')
   const bundle = JSON.parse(raw)
   if (bundle?.format !== 'tangwz-reading-queue' || bundle.version !== 1
     || !Array.isArray(bundle.items) || bundle.items.length > queueLimit) throw new Error('format')
   const seen = new Set<string>()
   return bundle.items.map((row: QueueItem) => {
-    if (!row || !validCollectionSlug(row.slug) || /[/?#\\]/u.test(row.slug) || seen.has(row.slug)
+    // Named article routes encode interior slashes, ? and # as part of the exact slug.
+    // Continue rejecting absolute paths and dot segments in transferred files.
+    if (!row || !validCollectionSlug(row.slug) || seen.has(row.slug)
+      || /^(?:[\\/]|[a-z][a-z0-9+.-]*:[\\/])|(?:^|[\\/])\.{1,2}(?:[\\/]|$)/iu.test(row.slug)
       || typeof row.title !== 'string' || !row.title.trim() || row.title.length > 240
       || /[\ud800-\udfff]/u.test(row.title)) throw new Error('item')
     seen.add(row.slug)
     return queueItem(row)
   })
+}
+
+/** Preview and commit share the same order. A duplicate can move, never overwrite its local title. */
+export function planQueueImport(
+  current: readonly QueueItem[], incoming: readonly QueueItem[], selected: ReadonlySet<string>, policy: QueueMergePolicy,
+) {
+  const local = new Map(current.map(row => [row.slug, row]))
+  const rows = incoming.map(item => {
+    const duplicate = local.has(item.slug)
+    const selectable = !duplicate || policy === 'prioritize'
+    return { ...item, duplicate, selectable, checked: selectable && selected.has(item.slug) }
+  })
+  const chosen = rows.filter(row => row.checked)
+  const chosenSlugs = new Set(chosen.map(row => row.slug))
+  const ordered = incoming.filter(row => chosenSlugs.has(row.slug)).map(row => local.get(row.slug) ?? row)
+  const items = policy === 'prioritize'
+    ? [...ordered, ...current.filter(row => !chosenSlugs.has(row.slug))]
+    : [...current, ...ordered]
+  const duplicates = rows.filter(row => row.duplicate).length
+  const capacity = queueLimit - current.length
+  const additions = items.length - current.length
+  const changed = items.some((row, i) => row.slug !== current[i]?.slug)
+  const tooLarge = encodeQueue(items).length > characterLimit
+  return {
+    rows, items, duplicates, capacity, additions, selectedCount: chosen.length, changed, tooLarge,
+    canApply: changed && additions <= capacity && !tooLarge,
+  }
 }
 
 /** Keep an unsaved list through article navigation, even if the browser refuses storage. */

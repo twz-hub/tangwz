@@ -326,7 +326,24 @@ test('reading queue adds and reorders articles, then refreshes imported local pr
   }
 })
 
-test('lazy search options add bounded clauses and persist a saved compound preset', async () => {
+test('Block73 loaded-title popularity counts unique articles, folds case, and limits both sample and output', () => {
+  const words = searchFilters.popularTitleWords
+  const sample = [
+    { slug: 'a', title: 'Winter winter WINTER Walk the 2026' },
+    { slug: 'a', title: 'Duplicate vote' },
+    { slug: 'b', title: 'ｗｉｎｔｅｒ walk the 2026 duplicate' },
+    { slug: 'c', title: 'Winter' },
+  ]
+  assert.deepEqual(words(sample), [{ word: 'Winter', count: 3 }, { word: 'Walk', count: 2 }])
+  const posts = Array.from({ length: 200 }, (_, i) => ({ slug: `${i}`, title: `unique${i}` }))
+  posts.push({ slug: 'outside', title: 'unique0' })
+  assert.deepEqual(words(posts), [])
+  const title = 'one two three four five six seven eight nine ten'
+  assert.equal(words([{ slug: '1', title }, { slug: '2', title }]).length, 8)
+  assert.deepEqual(words([{ slug: 'a', title: '旅行 旅行' }, { slug: 'b', title: '旅行' }]), [{ word: '旅行', count: 2 }])
+})
+
+test('lazy search options add bounded clauses and persist a saved compound preset', async t => {
   const originalWindow = globalThis.window
   const values = new Map()
   globalThis.window = { localStorage: {
@@ -360,11 +377,16 @@ test('lazy search options add bounded clauses and persist a saved compound prese
     const { renderer, make } = testRenderer()
     const root = make('root')
     const applied = []
+    const removed = []
+    let undos = 0
     const filters = vue.reactive({ q: 'rain', tag: '', collection: '', saved: false, match: 'phrase', in: 'all', sort: 'loaded', where: [] })
     const app = renderer.createApp({ render: () => vue.h(component, {
       filters, tags: [{ name: '秋叶', count: 3 }],
+      posts: [{ slug: 'a', title: 'Winter Walk Cat' }, { slug: 'b', title: 'winter WALK cat' }, { slug: 'c', title: 'Winter day' }],
+      history: ['Alpha', 'Beta', 'Gamma'], canUndo: true,
       decode: raw => { try { const value = JSON.parse(raw); return Array.isArray(value) && value.length <= 8 ? value : [] } catch { return [] } },
-      'onApply': (next, preset) => { applied.push({ next, preset }); Object.assign(filters, next) },
+      onApply: (next, preset) => { applied.push({ next, preset }); Object.assign(filters, next) },
+      onRemove: rows => removed.push([...rows]), onUndo: () => { undos++ },
     }) })
     app.mount(root)
     try {
@@ -379,11 +401,63 @@ test('lazy search options add bounded clauses and persist a saved compound prese
       save.props.onClick()
       await vue.nextTick()
       assert.equal(JSON.parse(values.get(searchFilters.presetKey))[0].name, 'Autumn set')
-      const preset = nodes().find(node => node.type === 'button' && textOf(node) === 'Autumn set')
-      assert.ok(preset)
-      preset.props.onClick()
+      const button = label => nodes().find(node => node.type === 'button' && textOf(node).trim() === label)
+      const click = async node => { assert.ok(node); node.props.onClick(); await vue.nextTick() }
+      const labelled = label => nodes().find(node => node.props['aria-label'] === label)
+      await t.test('Block73 history selection survives filtering and emits only selected terms', async () => {
+        const input = nodes().find(node => node.props.placeholder === '在最近搜索中查找')
+        const choose = term => labelled(`选择记录：${term}`).props.onChange()
+        choose('Alpha')
+        input.props.onInput({ target: { value: 'ＢＥＴ' } }); await vue.nextTick()
+        assert.equal(labelled('选择记录：Alpha'), undefined)
+        choose('Beta'); await vue.nextTick()
+        assert.match(textOf(root), /将删除 Alpha、Beta/)
+        await click(button('删除所选 2 条'))
+        assert.deepEqual(removed, [['Alpha', 'Beta']])
+        assert.equal(button('删除所选 0 条').props.disabled, true)
+        await click(button('撤销上次删除'))
+        assert.equal(undos, 1)
+      })
+      await click(button('Autumn set'))
       assert.equal(applied.at(-1).preset, true)
       assert.equal(applied.at(-1).next.where[0].value, '秋叶')
+      const stored = () => JSON.parse(values.get(searchFilters.presetKey))[0]
+      await t.test('Block73 a popular title term preserves clauses and history and never overwrites the preset', async () => {
+        await click(button('Winter · 3 篇'))
+        assert.equal(filters.q, 'Winter')
+        assert.equal(filters.in, 'title')
+        assert.equal(filters.match, 'phrase')
+        assert.equal(filters.where[0].value, '秋叶')
+        assert.equal(stored().q, 'rain')
+        assert.equal(removed.length, 1)
+        assert.deepEqual([...values.keys()], [searchFilters.presetKey])
+      })
+      await t.test('Block73 editing only renames unless the replacement preview is explicitly selected', async () => {
+        const original = stored()
+        await click(labelled('编辑方案：Autumn set'))
+        const editor = () => walk(labelled('已保存方案')).filter(n => n.type === 'input')
+        editor()[0].props.onInput({ target: { value: 'Renamed' } })
+        await click(button('确认更新方案'))
+        assert.deepEqual(stored(), { ...original, name: 'Renamed' })
+        await click(labelled('编辑方案：Renamed'))
+        editor()[1].props.onChange({ target: { checked: true } }); await vue.nextTick()
+        assert.match(textOf(root), /即将保存的条件.*关键词「Winter」.*包含标签「秋叶」/)
+        assert.equal(stored().q, 'rain')
+        await click(button('确认更新方案'))
+        assert.equal(stored().q, 'Winter')
+        assert.equal(stored().in, 'title')
+        assert.equal(stored().name, 'Renamed')
+      })
+      await t.test('Block73 a competing storage revision invalidates the preset editor without a write', async () => {
+        await click(labelled('编辑方案：Renamed'))
+        const other = JSON.stringify([{ ...stored(), name: 'Other tab' }])
+        values.set(searchFilters.presetKey, other)
+        await click(button('确认更新方案'))
+        assert.equal(values.get(searchFilters.presetKey), other)
+        assert.ok(button('Other tab'))
+        assert.equal(button('确认更新方案'), undefined)
+        assert.match(textOf(root), /其他页面已更新方案/)
+      })
     } finally { app.unmount() }
   } finally {
     if (originalWindow === undefined) delete globalThis.window

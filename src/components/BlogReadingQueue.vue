@@ -2,7 +2,10 @@
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import type { PostSummary } from '@/lib/api'
 import { readReadingMemory, refreshReadingMemoryExport, READING_MEMORY_KEY } from '@/lib/blog-reading-memory'
-import { decodeQueue, encodeQueue, queueItem, queueKey, queueLimit, queueStore, reminderKey, type QueueItem } from '@/lib/blog-reading-queue'
+import {
+  decodeQueue, encodeQueue, planQueueImport, queueItem, queueKey, queueLimit, queueStore, reminderKey,
+  type QueueItem, type QueueMergePolicy,
+} from '@/lib/blog-reading-queue'
 
 const props = defineProps<{ posts: PostSummary[]; results: PostSummary[]; saved: ReadonlySet<string> }>()
 const ReadingMemoryTools = defineAsyncComponent(() => import('@/components/BlogReadingMemoryTools.vue'))
@@ -13,7 +16,7 @@ const temporary = ref(initial.sessionOnly)
 const status = ref('')
 const savedOnly = ref(false)
 const limit = ref(8)
-const queued = computed(() => new Set(queue.value.map(row => row.slug)))
+const queued = computed(() => new Map(queue.value.map(row => [row.slug, row])))
 const available = computed(() => props.results.filter(row => !queued.value.has(row.slug) && (!savedOnly.value || props.saved.has(row.slug))))
 watch([() => props.results, savedOnly], () => { limit.value = 8 })
 const progressRevision = ref(0)
@@ -23,15 +26,48 @@ const progress = computed(() => {
 })
 function refreshProgress(): void { progressRevision.value++ }
 const target = (slug: string) => ({ name: 'blog-post', params: { slug } })
-const download = computed(() => `data:application/json;charset=utf-8,${encodeURIComponent(encodeQueue(queue.value))}`)
+
+// Export a separate draft. A custom selection never picks up newly added articles implicitly.
+const editingExport = ref(false)
+const exportOrder = shallowRef<string[]>()
+const outgoing = computed(() => exportOrder.value?.flatMap(slug => queued.value.get(slug) ?? []) ?? queue.value)
+const exportSlugs = computed(() => outgoing.value.map(row => row.slug))
+const download = computed(() => `data:application/json;charset=utf-8,${encodeURIComponent(encodeQueue(outgoing.value))}`)
+watch(queue, () => { if (exportOrder.value) exportOrder.value = exportSlugs.value })
+function selectExport(slug: string, checked: boolean): void {
+  if (checked === exportSlugs.value.includes(slug)) return
+  exportOrder.value = checked ? [...exportSlugs.value, slug] : exportSlugs.value.filter(id => id !== slug)
+}
+
 const pending = shallowRef<QueueItem[]>([])
+const incomingSelection = ref(new Set<string>())
+const policy = ref<QueueMergePolicy>('append')
+const preview = computed(() => planQueueImport(queue.value, pending.value, incomingSelection.value, policy.value))
+const confirmImport = computed(() => {
+  const plan = preview.value
+  return () => {
+    if (plan.canApply && plan === preview.value) commit(plan.items)
+  }
+})
 const readingFile = ref(false)
+const importNotice = ref('')
 let fileGeneration = 0
 
+function selectIncoming(slug: string, checked: boolean): void {
+  if (checked) incomingSelection.value.add(slug)
+  else incomingSelection.value.delete(slug)
+}
+function setPolicy(next: QueueMergePolicy): void {
+  policy.value = next
+  if (next === 'append') for (const slug of queued.value.keys()) incomingSelection.value.delete(slug)
+}
 function cancelImport(): void {
   fileGeneration++
   readingFile.value = false
+  importNotice.value = ''
   pending.value = []
+  incomingSelection.value.clear()
+  policy.value = 'append'
 }
 function commit(next: QueueItem[]): void {
   cancelImport()
@@ -39,11 +75,12 @@ function commit(next: QueueItem[]): void {
     const result = queueStore.write(next)
     temporary.value = result.sessionOnly
     queue.value = result.items
-    status.value = result.conflict ? '其他页面已更改清单，已重新读取，请核对后重试。' : `清单已更新，共 ${next.length} 篇。`
+    status.value = result.conflict ? '其他页面已更改清单，已重新读取，请核对后重试。'
+      : `${result.sessionOnly ? '仅本次会话' : '本机'}清单已更新，共 ${result.items.length} 篇。`
   } catch { status.value = '清单条目不符合要求，未保存。' }
 }
 function append(rows: QueueItem[]): void {
-  const seen = new Set(queued.value)
+  const seen = new Set(queued.value.keys())
   const next = queue.value.slice()
   for (const row of rows) {
     if (seen.has(row.slug)) continue
@@ -53,28 +90,34 @@ function append(rows: QueueItem[]): void {
   }
   if (next.length !== queue.value.length) commit(next)
 }
-function move(index: number, to: number): void {
-  if (!queue.value[index] || !queue.value[to] || to === index) return
-  const next = queue.value.slice()
+function reordered<T>(items: T[], index: number, to: number): T[] {
+  if (!items[index] || !items[to] || to === index) return items
+  const next = items.slice()
   next.splice(to, 0, ...next.splice(index, 1))
-  commit(next)
+  return next
+}
+function move(index: number, to: number): void {
+  const next = reordered(queue.value, index, to)
+  if (next !== queue.value) commit(next)
 }
 async function readFile(event: Event): Promise<void> {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
   input.value = ''
-  if (!file) return
   cancelImport()
+  if (!file) return
+  status.value = ''
   const generation = fileGeneration
   readingFile.value = true
   try {
     if (file.size > 120_000) throw new Error('size')
     const raw = await file.text()
     if (generation !== fileGeneration) return
-    pending.value = decodeQueue(raw).filter(item => !queued.value.has(item.slug))
-    status.value = pending.value.length ? '已跳过本机已有文章，请确认追加顺序。' : '没有可追加的条目。'
+    pending.value = decodeQueue(raw)
+    incomingSelection.value = new Set(pending.value.filter(item => !queued.value.has(item.slug)).map(item => item.slug))
+    if (!pending.value.length) importNotice.value = '文件中的清单为空。'
   } catch {
-    if (generation === fileGeneration) status.value = '无法读取清单，请使用本站导出的清单 JSON。'
+    if (generation === fileGeneration) importNotice.value = '无法读取清单，请使用本站导出的清单 JSON（最多 30 篇、120,000 字节）。'
   } finally { if (generation === fileGeneration) readingFile.value = false }
 }
 
@@ -165,6 +208,7 @@ function storageChanged(event: StorageEvent): void {
   }
   if (event.key === null || event.key === reminderKey) readCheckpoint()
   if (event.key === null || event.key === queueKey) {
+    status.value = readingFile.value || pending.value.length ? '清单有变化，已取消导入，请重新选择文件。' : ''
     cancelImport()
     const result = queueStore.read()
     queue.value = result.items
@@ -218,17 +262,80 @@ onBeforeUnmount(() => {
         </li></ul>
         <button v-if="available.length > limit" type="button" @click="limit += 8">查看更多候选</button>
       </details>
-      <details>
+      <details class="transfer" @toggle="!($event.currentTarget as HTMLDetailsElement).open && cancelImport()">
         <summary>迁移清单</summary>
-        <p>JSON 明文包含标题、文章标识和顺序。进度、收藏与正文不随清单导出。请只导入可信文件。</p>
+        <p>JSON 明文只含标题、文章标识和顺序。请自行传到另一台设备后导入。文件不上传，进度、收藏与正文不随清单迁移。</p>
+        <details v-if="queue.length" @toggle="editingExport = ($event.currentTarget as HTMLDetailsElement).open">
+          <summary>选择导出文章与顺序（{{ outgoing.length }} / {{ queue.length }} 篇）</summary>
+          <template v-if="editingExport">
+            <p>只调整文件顺序，不改变本机清单。新勾选的文章排在文件末尾。</p>
+            <div class="actions">
+              <button type="button" @click="exportOrder = undefined">全选并恢复清单顺序</button>
+              <button type="button" :disabled="!outgoing.length" @click="exportOrder = []">清空导出选择</button>
+            </div>
+            <ul aria-label="选择导出文章">
+              <li v-for="item in queue" :key="item.slug">
+                <label class="choice">
+                  <input type="checkbox" :checked="exportSlugs.includes(item.slug)" :aria-label="`导出：${item.title}（${item.slug}）`"
+                    @change="selectExport(item.slug, ($event.target as HTMLInputElement).checked)" />
+                  {{ item.title }}（{{ item.slug }}）
+                </label>
+              </li>
+            </ul>
+            <p role="status">导出顺序 · 已选 {{ outgoing.length }} 篇</p>
+            <ol v-if="outgoing.length" aria-label="导出顺序">
+              <li v-for="(item, i) in outgoing" :key="item.slug">
+                {{ item.title }}（{{ item.slug }}）
+                <div class="actions">
+                  <button type="button" :disabled="!i" :aria-label="`导出上移：${item.title}`" @click="exportOrder = reordered(exportSlugs, i, i - 1)">上移</button>
+                  <button type="button" :disabled="i === outgoing.length - 1" :aria-label="`导出下移：${item.title}`" @click="exportOrder = reordered(exportSlugs, i, i + 1)">下移</button>
+                </div>
+              </li>
+            </ol>
+          </template>
+        </details>
+        <a v-if="outgoing.length" :href="download" download="tangwz-reading-queue.json">导出清单 JSON（{{ outgoing.length }} 篇）</a>
+        <p v-else>{{ queue.length ? '请至少选择一篇导出。' : '本机清单为空，可从文件导入。' }}</p>
+        <p>只导入可信文件。确认合并前不会修改清单。已有文章按标识去重，保留本机标题。</p>
         <div class="actions">
-          <a v-if="queue.length" :href="download" download="tangwz-reading-queue.json">导出清单 JSON</a>
-          <label>导入清单 JSON<input type="file" accept=".json,application/json" @change="readFile" /></label>
-          <button v-if="readingFile || pending.length" type="button" @click="cancelImport(); status = ''">取消导入</button>
+          <label>导入清单 JSON<input type="file" accept=".json,application/json" @change="readFile" @cancel="cancelImport" /></label>
+          <button v-if="readingFile || pending.length" type="button" @click="cancelImport">取消导入</button>
         </div>
-        <ol v-if="pending.length"><li v-for="item in pending" :key="item.slug">{{ item.title }}（{{ item.slug }}）</li></ol>
-        <p v-if="pending.length + queue.length > queueLimit">合并后超过 30 篇，请先整理清单再导入。</p>
-        <button v-else-if="pending.length" type="button" @click="append(pending)">确认追加 {{ pending.length }} 篇</button>
+        <p role="status">{{ readingFile ? '正在读取文件…' : importNotice }}</p>
+        <template v-if="pending.length">
+          <p role="status">文件共 {{ pending.length }} 篇，其中新文章 {{ pending.length - preview.duplicates }} 篇、本机已有 {{ preview.duplicates }} 篇。清单还能加入 {{ preview.capacity }} 篇。</p>
+          <div class="actions" role="group" aria-label="合并方式">
+            <button type="button" :aria-pressed="policy === 'append'" @click="setPolicy('append')">追加新文章</button>
+            <button type="button" :aria-pressed="policy === 'prioritize'" @click="setPolicy('prioritize')">所选优先</button>
+          </div>
+          <p>{{ policy === 'append' ? '按文件顺序追加到末尾，跳过本机已有文章。' : '勾选的文章按文件顺序排在最前，可勾选已有文章前移。其余本机文章保持原顺序。' }}</p>
+          <div class="actions">
+            <button type="button" @click="incomingSelection = new Set(preview.rows.filter(row => row.selectable).map(row => row.slug))">全选可导入文章</button>
+            <button type="button" :disabled="!preview.selectedCount" @click="incomingSelection.clear()">清空导入选择</button>
+          </div>
+          <ol aria-label="文件中的文章">
+            <li v-for="item in preview.rows" :key="item.slug">
+              <label class="choice">
+                <input type="checkbox" :checked="item.checked" :disabled="!item.selectable"
+                  @change="selectIncoming(item.slug, ($event.target as HTMLInputElement).checked)" />
+                {{ item.duplicate ? '本机已有' : '新文章' }} · {{ item.title }}（{{ item.slug }}）
+              </label>
+            </li>
+          </ol>
+          <p role="status" aria-atomic="true">
+            已选 {{ preview.selectedCount }} 篇，新增 {{ preview.additions }} 篇，合并后 {{ preview.items.length }} / {{ queueLimit }} 篇。
+            <template v-if="preview.additions > preview.capacity">请至少取消勾选 {{ preview.additions - preview.capacity }} 篇新文章。</template>
+            <template v-else-if="preview.tooLarge">合并后文件过大，请减少所选文章。</template>
+            <template v-else-if="!preview.changed">清单没有变化。</template>
+          </p>
+          <details v-if="preview.canApply">
+            <summary>预览合并顺序（{{ preview.items.length }} 篇）</summary>
+            <ol aria-label="合并后的阅读顺序"><li v-for="item in preview.items" :key="item.slug">{{ item.title }}（{{ item.slug }}）</li></ol>
+          </details>
+          <button type="button" :disabled="!preview.canApply" v-bind="{ onClick: confirmImport }">
+            {{ policy === 'append' ? '确认追加' : '确认优先合并' }} {{ preview.selectedCount }} 篇
+          </button>
+        </template>
       </details>
     </section>
     <details class="progress-export" @toggle="progressToolsOpen = ($event.currentTarget as HTMLDetailsElement).open">
@@ -276,6 +383,10 @@ ol, ul { padding-inline-start: 22px; }
 li, p:not(:empty) { padding-block: 6px; }
 li span { margin-inline-start: 10px; }
 .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.transfer .choice { display: flex; align-items: center; min-height: 44px; gap: 10px; cursor: pointer; }
+.transfer input[type=checkbox] { flex: none; width: 18px; min-height: 18px; padding: 0; }
+.transfer input[type=file] { display: block; box-sizing: border-box; }
+.transfer > a { display: inline-flex; align-items: center; min-height: 44px; }
 button, input, label, a { max-width: 100%; min-width: 0; font: inherit; color: inherit; }
 button, input { min-height: 44px; padding: 8px 12px; border: 1px solid var(--blog-line); border-radius: 10px; background: #182339; }
 button, summary { cursor: pointer; overflow-wrap: anywhere; }

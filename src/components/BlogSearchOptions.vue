@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import {
-  matchLabels, orderLabels, presetKey, presetLimit, readPresets, scopeLabels, searchKey,
+  describeFilters, matchLabels, orderLabels, popularTitleWords, presetKey, presetLimit, readPresets, scopeLabels, searchKey, titleSampleLimit,
   type BlogFilters, type SearchClause, type SearchPreset, type SearchScope,
 } from '@/lib/blog-search-filters'
 
@@ -9,17 +9,63 @@ const props = defineProps<{
   filters: BlogFilters
   decode: (value: string) => SearchClause[]
   tags: { name: string; count: number }[]
+  posts?: { slug: string; title: string }[]
+  history?: string[]
+  canUndo?: boolean
+  sessionOnly?: boolean
 }>()
-const emit = defineEmits<{ apply: [filters: BlogFilters, preset: boolean] }>()
+const emit = defineEmits<{
+  apply: [filters: BlogFilters, preset: boolean]
+  remove: [entries: string[]]
+  undo: []
+}>()
+const words = computed(() => popularTitleWords(props.posts ?? []))
+const selected = ref<string[]>([])
+const historyFilter = ref('')
+const matchingHistory = computed(() => {
+  const needle = searchKey(historyFilter.value.trim())
+  return props.history?.filter(entry => searchKey(entry).includes(needle)) ?? []
+})
+watch(() => props.history, () => { selected.value = [] })
+function toggleTerm(entry: string): void {
+  selected.value = selected.value.includes(entry)
+    ? selected.value.filter(item => item !== entry) : [...selected.value, entry]
+}
+function useKeyword(q: string, titleOnly = false): void {
+  emit('apply', { ...props.filters, q, ...(titleOnly ? { in: 'title', match: 'phrase' } as const : {}) }, true)
+  message.value = `已选用「${q}」，保留标签、合集、收藏和附加条件。`
+}
+function removeSelected(): void {
+  const entries = props.history?.filter(entry => selected.value.includes(entry))
+  if (entries?.length) emit('remove', entries)
+  selected.value = []
+  historyFilter.value = ''
+}
 const field = ref<SearchScope>('all')
 const term = ref('')
 const exclude = ref(false)
 const name = ref('')
 const message = ref('')
 const presets = ref<SearchPreset[]>([])
+const editing = ref<SearchPreset>()
+const draftName = ref('')
+const replaceFilters = ref(false)
 let lastRead: string | null = null
 
+function editPreset(preset: SearchPreset): void {
+  editing.value = preset
+  draftName.value = preset.name
+  replaceFilters.value = false
+  message.value = ''
+}
+function confirmEdit(): void {
+  const original = editing.value
+  if (!original || !draftName.value.trim() || !presets.value.includes(original)) return
+  const next = { ...(replaceFilters.value ? props.filters : original), name: draftName.value.trim() }
+  if (persist(presets.value.map(row => row === original ? next : row))) editing.value = undefined
+}
 function loadPresets(): void {
+  editing.value = undefined
   try {
     lastRead = window.localStorage.getItem(presetKey)
     presets.value = readPresets(lastRead, props.decode)
@@ -69,6 +115,7 @@ function persist(next: SearchPreset[]): boolean {
     window.localStorage.setItem(presetKey, raw)
     lastRead = raw
     presets.value = rows
+    editing.value = undefined
     message.value = '本机方案已更新。'
     return true
   } catch {
@@ -107,6 +154,38 @@ function applyPreset(preset: SearchPreset): void {
       </label>
     </div>
     <p>在顶部搜索框输入关键词。全部词和任一词按空格拆分，完整词句支持高亮。其他条件须同时满足。</p>
+    <fieldset>
+      <legend>标题热门词</legend>
+      <p>取已加载{{ filters.saved ? '收藏' : '文章' }}的前 {{ Math.min(posts?.length ?? 0, titleSampleLimit) }} 篇，按含词标题篇数排列，最多 8 个。点词改为标题完整词句搜索，保留其他条件，不记入历史。</p>
+      <div v-if="words.length" class="row">
+        <button v-for="item in words" :key="item.word" type="button" @click="useKeyword(item.word, true)">
+          {{ item.word }} · {{ item.count }} 篇
+        </button>
+      </div>
+      <p v-else>还没有在两篇以上标题中出现的候选词。</p>
+    </fieldset>
+    <details class="history-manager">
+      <summary>管理最近搜索（{{ history?.length ?? 0 }} / 6）</summary>
+      <p v-if="sessionOnly" role="status">无法使用本机存储，改动只在本次浏览中保留。</p>
+      <template v-if="history?.length">
+        <label>查找记录 <input v-model="historyFilter" type="search" maxlength="80" placeholder="在最近搜索中查找" /></label>
+        <p>点词沿用当前搜索范围，不改变历史顺序。改动查找词会保留已勾选的项目。</p>
+        <ul aria-label="匹配的搜索记录">
+          <li v-for="entry in matchingHistory" :key="entry" class="row">
+            <label class="pick"><input type="checkbox" :checked="selected.includes(entry)" :aria-label="`选择记录：${entry}`" @change="toggleTerm(entry)" /></label>
+            <button type="button" @click="useKeyword(entry)">{{ entry }}</button>
+          </li>
+        </ul>
+        <p v-if="!matchingHistory.length">没有匹配的记录。</p>
+        <p v-if="selected.length">将删除 {{ selected.join('、') }}</p>
+        <div class="row">
+          <button type="button" :disabled="!selected.length" @click="removeSelected">删除所选 {{ selected.length }} 条</button>
+          <button type="button" :disabled="!selected.length" @click="selected = []">取消选择</button>
+        </div>
+      </template>
+      <p v-else>最近没有搜索记录。</p>
+      <button v-if="canUndo" type="button" @click="emit('undo')">撤销上次删除</button>
+    </details>
     <div v-if="tags.length" class="row" role="group" aria-label="热门标签">
       热门标签 · 已加载篇数
       <button v-for="tag in tags.slice(0, 6)" :key="tag.name" type="button"
@@ -137,9 +216,23 @@ function applyPreset(preset: SearchPreset): void {
       <button type="button" :disabled="!name.trim() || presets.length >= presetLimit" @click="save">保存当前筛选</button>
     </div>
     <ul v-if="presets.length" aria-label="已保存方案">
-      <li v-for="preset in presets" :key="preset.name" class="row">
-        <button type="button" @click="applyPreset(preset)">{{ preset.name }}</button>
-        <button type="button" :aria-label="`删除方案：${preset.name}`" @click="persist(presets.filter(row => row.name !== preset.name))">删除</button>
+      <li v-for="preset in presets" :key="preset.name" class="preset">
+        <div class="row">
+          <button type="button" @click="applyPreset(preset)">{{ preset.name }}</button>
+          <button type="button" :aria-label="`编辑方案：${preset.name}`" @click="editPreset(preset)">编辑</button>
+          <button type="button" :aria-label="`删除方案：${preset.name}`" @click="persist(presets.filter(row => row.name !== preset.name))">删除</button>
+        </div>
+        <p>{{ describeFilters(preset) }}</p>
+        <fieldset v-if="editing === preset">
+          <legend>编辑「{{ preset.name }}」</legend>
+          <label>方案名称 <input v-model="draftName" maxlength="32" /></label>
+          <label class="pick"><input v-model="replaceFilters" type="checkbox" /> 同时用当前筛选替换原条件</label>
+          <p v-if="replaceFilters">即将保存的条件 · {{ describeFilters(filters) }}</p>
+          <div class="row">
+            <button type="button" :disabled="!draftName.trim()" @click="confirmEdit">确认更新方案</button>
+            <button type="button" @click="editing = undefined">取消编辑</button>
+          </div>
+        </fieldset>
       </li>
     </ul>
     <p role="status">{{ message }}</p>
@@ -151,6 +244,11 @@ function applyPreset(preset: SearchPreset): void {
 .options { font-size: 14px; color: var(--blog-ink-strong); background: rgb(10 20 42 / 68%); overflow-wrap: anywhere; }
 .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 10px; }
 .fields label { display: grid; gap: 5px; }
+.history-manager summary { cursor: pointer; line-height: 1.6; padding-block: 12px; }
+.history-manager[open] > * + * { margin-top: 8px; }
+.pick { display: inline-flex; min-width: 44px; min-height: 44px; align-items: center; justify-content: center; gap: 8px; cursor: pointer; }
+.preset { display: grid; gap: 6px; min-width: 0; padding-block: 10px; border-top: 1px solid var(--blog-line); }
+.preset p { font-size: 13px; }
 .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .row + .row { margin-top: 6px; }
 p { line-height: 1.65; }

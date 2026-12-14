@@ -1,0 +1,304 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { test } from 'node:test'
+import vm from 'node:vm'
+import { compileScript, parse } from '@vue/compiler-sfc'
+import ts from 'typescript'
+import * as vue from 'vue'
+import { createMemoryHistory, createRouter } from 'vue-router'
+import * as queue from '../src/lib/blog-reading-queue.ts'
+
+const source = readFileSync(new URL('../src/components/BlogReadingQueue.vue', import.meta.url), 'utf8')
+const { descriptor, errors } = parse(source)
+assert.deepEqual(errors, [])
+const script = compileScript(descriptor, { id: 'block73-queue', inlineTemplate: true }).content
+const compiled = ts.transpileModule(script, { compilerOptions: {
+  module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022,
+} }).outputText
+const article = (slug, title = slug) => ({ slug, title })
+const text = node => node.type === '#comment' ? '' : node.text + node.children.map(text).join('')
+const all = (root, tag) => [...(root.type === tag ? [root] : []), ...root.children.flatMap(child => all(child, tag))]
+const element = (type, text = '') => vue.markRaw({ type, text, children: [], props: {}, parent: null })
+function remove(node) {
+  if (node.parent) node.parent.children.splice(node.parent.children.indexOf(node), 1)
+  node.parent = null
+}
+const renderer = vue.createRenderer({
+  createElement: type => element(type), createText: value => element('#text', value), createComment: () => element('#comment'),
+  setText(node, value) { node.text = value }, setElementText(node, value) { node.text = value; node.children = [] },
+  parentNode: node => node.parent, nextSibling: node => node.parent?.children[node.parent.children.indexOf(node) + 1] ?? null,
+  patchProp(node, key, _previous, value) { node.props[key] = value }, remove,
+  insert(node, parent, anchor = null) {
+    remove(node)
+    parent.children.splice(anchor ? parent.children.indexOf(anchor) : parent.children.length, 0, node)
+    node.parent = parent
+  },
+})
+
+function mount(t, initial = [], { results = [], denied = '' } = {}) {
+  const values = new Map([[queue.queueKey, queue.encodeQueue(initial)]])
+  const writes = []
+  const listeners = new Map()
+  const storage = {
+    getItem(key) {
+      if (denied === 'read') throw Error('denied')
+      return values.get(key) ?? null
+    },
+    setItem(key, value) {
+      writes.push(key)
+      if (denied === 'write') throw Error('quota')
+      values.set(key, value)
+    },
+  }
+  const queueStore = queue.createQueueStore(() => storage)
+  const window = { localStorage: storage, addEventListener: (key, fn) => listeners.set(key, fn), removeEventListener: key => listeners.delete(key) }
+  const imports = {
+    vue, '@/lib/blog-reading-queue': { ...queue, queueStore },
+    '@/lib/blog-reading-memory': { READING_MEMORY_KEY: 'progress', readReadingMemory: () => ({ record: { ratio: .4 }, sessionOnly: false }) },
+  }
+  const module = { exports: {} }
+  vm.runInNewContext(compiled, { window, module, exports: module.exports, Set, clearTimeout, setTimeout,
+    require(id) { assert.ok(Object.hasOwn(imports, id), `Unexpected import ${id}`); return imports[id] },
+  })
+  const root = element('root')
+  const app = renderer.createApp(module.exports.default, { posts: results, results, saved: new Set() })
+  app.component('RouterLink', { props: ['to'], setup(props, { slots }) {
+    return () => vue.h('a', { to: props.to }, slots.default())
+  } })
+  app.mount(root)
+  const unmount = () => { if (listeners.size) app.unmount(); assert.equal(listeners.size, 0) }
+  t.after(unmount)
+  const button = label => all(root, 'button').find(node => (node.props['aria-label'] ?? text(node).trim()) === label)
+  const list = label => [...all(root, 'ul'), ...all(root, 'ol')].find(node => node.props['aria-label'] === label)
+  const rows = label => all(list(label), 'li').map(node => text(node).trim())
+  const check = (label, index) => all(list(label), 'input')[index]
+  const input = all(root, 'input').find(node => node.props.type === 'file')
+  const link = () => all(root, 'a').find(node => node.props.download === 'tangwz-reading-queue.json')
+  const exported = () => JSON.parse(decodeURIComponent(link().props.href.split(',')[1]))
+  const links = () => all(root, 'a').filter(node => node.props.to).map(node => node.props.to)
+  async function click(label) {
+    const node = button(label)
+    assert.ok(node && !node.props.disabled, `Expected enabled ${label}`)
+    node.props.onClick()
+    await vue.nextTick()
+  }
+  async function select(label, index, checked) {
+    const node = check(label, index)
+    assert.ok(!node.props.disabled)
+    node.props.onChange({ target: { checked } })
+    await vue.nextTick()
+  }
+  async function toggle(summary, open) {
+    const details = all(root, 'summary').find(node => text(node).startsWith(summary)).parent
+    details.props.onToggle({ currentTarget: { open } })
+    await vue.nextTick()
+  }
+  async function choose(file) {
+    const target = { value: 'queue.json', files: [file] }
+    await input.props.onChange({ target })
+    assert.equal(target.value, '', 'the same file can be re-selected')
+    await vue.nextTick()
+  }
+  const read = raw => choose({ size: Buffer.byteLength(raw), text: async () => raw })
+  const load = items => read(queue.encodeQueue(items))
+  return { input, writes, listeners, values, links, exported, link, rows, list, check, button, select, click, toggle,
+    choose, read, load, unmount, text: () => text(root), stored: () => queue.decodeQueue(values.get(queue.queueKey)) }
+}
+
+test('queue transfer downloads a separately ordered subset and restores exact named article routes on another device', async t => {
+  const posts = ['next?draft=1', 'older#part', 'keep-local', '目录/chapter%20'].map((slug, i) => ({
+    slug, title: `第 ${i} 篇`, author: 'author', created_at: 1, saved: true, summary: 'private', ratio: .35,
+  }))
+  const items = posts.map(({ slug, title }) => ({ slug, title }))
+  const h = mount(t, [], { results: posts })
+  await h.click('按结果顺序加入前 4 篇')
+  assert.deepEqual(h.exported().items, items)
+  await h.toggle('选择导出文章与顺序', true)
+  await h.select('选择导出文章', 2, false)
+  await h.click('导出上移：第 3 篇')
+  const chosen = [items[0], items[3], items[1]]
+  const file = h.exported()
+  assert.deepEqual(file, { format: 'tangwz-reading-queue', version: 1, items: chosen })
+  assert.equal(h.rows('导出顺序').length, 3)
+  await h.click('清空导出选择')
+  assert.equal(h.link(), undefined)
+  await h.select('选择导出文章', 3, true)
+  await h.select('选择导出文章', 0, true)
+  assert.deepEqual(h.exported().items, [items[3], items[0]])
+  await h.click('全选并恢复清单顺序')
+  assert.deepEqual(h.exported().items, items)
+  assert.deepEqual(h.stored(), items)
+  assert.deepEqual(h.writes, [queue.queueKey])
+
+  const destination = mount(t)
+  await destination.read(JSON.stringify(file))
+  assert.deepEqual(destination.writes, [])
+  await destination.click('确认追加 3 篇')
+  assert.deepEqual(destination.stored(), chosen)
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/blog/:slug', name: 'blog-post', component: {} }] })
+  const resolved = destination.links().map(to => router.resolve(router.resolve(to).fullPath))
+  assert.deepEqual(resolved.map(route => route.params.slug), chosen.map(item => item.slug))
+  assert.ok(resolved.every(route => route.name === 'blog-post' && !route.hash && !Object.keys(route.query).length))
+  assert.deepEqual(destination.writes, [queue.queueKey])
+})
+
+test('queue transfer previews duplicate titles, priority order and selection without applying stale confirmations', async t => {
+  const initial = [article('a'), article('b', '本机标题'), article('c')]
+  const h = mount(t, initial)
+  await h.load([article('d'), article('b', '文件标题'), article('e')])
+  assert.match(h.text(), /新文章 2 篇、本机已有 1 篇。清单还能加入 27 篇/)
+  assert.equal(h.check('文件中的文章', 1).props.disabled, true)
+  assert.deepEqual(h.rows('合并后的阅读顺序'), ['a（a）', '本机标题（b）', 'c（c）', 'd（d）', 'e（e）'])
+  const stale = h.button('确认追加 2 篇').props.onClick
+  await h.click('所选优先')
+  assert.equal(h.check('文件中的文章', 1).props.checked, false)
+  await h.click('全选可导入文章')
+  await h.select('文件中的文章', 0, false)
+  assert.deepEqual(h.rows('合并后的阅读顺序'), ['本机标题（b）', 'e（e）', 'a（a）', 'c（c）'])
+  stale()
+  assert.deepEqual(h.writes, [])
+  assert.deepEqual(h.stored(), initial)
+  const confirm = h.button('确认优先合并 2 篇').props.onClick
+  await h.click('确认优先合并 2 篇')
+  confirm()
+  assert.deepEqual(h.writes, [queue.queueKey])
+  assert.deepEqual(h.stored(), [initial[1], article('e'), initial[0], initial[2]])
+  assert.equal(h.list('文件中的文章'), undefined)
+  assert.match(h.text(), /上次约 40%/)
+})
+
+test('queue transfer never evicts on overflow and allows explicit duplicate reordering even at capacity', async t => {
+  const initial = Array.from({ length: 29 }, (_, i) => article(`p${i}`))
+  const h = mount(t, initial)
+  await h.load([article('one'), initial[0], article('two')])
+  assert.match(h.text(), /合并后 31 \/ 30 篇。.*至少取消勾选 1 篇新文章/)
+  assert.equal(h.button('确认追加 2 篇').props.disabled, true)
+  h.button('确认追加 2 篇').props.onClick()
+  await h.click('清空导入选择')
+  assert.equal(h.button('确认追加 0 篇').props.disabled, true)
+  assert.deepEqual(h.writes, [])
+  await h.select('文件中的文章', 2, true)
+  await h.click('确认追加 1 篇')
+  assert.deepEqual(h.stored(), [...initial, article('two')])
+  await h.load([article('two')])
+  assert.match(h.text(), /清单没有变化/)
+  await h.click('所选优先')
+  await h.select('文件中的文章', 0, true)
+  await h.click('追加新文章')
+  assert.equal(h.check('文件中的文章', 0).props.checked, false)
+  await h.click('所选优先')
+  await h.select('文件中的文章', 0, true)
+  await h.click('确认优先合并 1 篇')
+  assert.deepEqual(h.stored(), [article('two'), ...initial])
+  await h.load([article('two')])
+  await h.click('所选优先')
+  await h.select('文件中的文章', 0, true)
+  assert.equal(h.button('确认优先合并 1 篇').props.disabled, true, 'already first')
+})
+
+test('queue transfer rejects malformed, duplicate, oversized and unsafe files without retaining an old plan', async t => {
+  const h = mount(t, [article('kept')])
+  await h.load([article('valid')])
+  const stale = h.button('确认追加 1 篇').props.onClick
+  let reads = 0
+  await h.choose({ size: 120_001, text() { reads++; return queue.encodeQueue([]) } })
+  assert.equal(reads, 0)
+  assert.match(h.text(), /无法读取清单/)
+  stale()
+  const raw = items => JSON.stringify({ format: 'tangwz-reading-queue', version: 1, items })
+  for (const invalid of [
+    '{', ' '.repeat(40_001) + raw([]), raw([]).replace('"version":1', '"version":2'),
+    raw([article('dup'), article('dup', 'duplicate')]), raw(Array.from({ length: 31 }, (_, i) => article(String(i)))),
+    raw([article('a', '')]), raw([article('a', 'x'.repeat(241))]), raw([article('a', '\ud800')]),
+    ...['', ' ', '..', '../escape', 'book/../other', '//outside', '/post', 'https://example.com', 'a\u0000b', '\udfff', 'a'.repeat(201)]
+      .map(slug => raw([article(slug, 'invalid')])),
+  ]) {
+    await h.read(invalid)
+    assert.match(h.text(), /无法读取清单/)
+    assert.equal(h.list('文件中的文章'), undefined)
+  }
+  await h.load([])
+  assert.match(h.text(), /文件中的清单为空/)
+  assert.deepEqual(h.writes, [])
+  assert.deepEqual(h.stored(), [article('kept')])
+})
+
+test('queue transfer blocks oversized serialized merges even when the article count fits', async t => {
+  const articles = Array.from({ length: 30 }, (_, index) => article(String(index), '\u0001'.repeat(240)))
+  const h = mount(t, articles.slice(0, 15))
+  await h.load(articles.slice(15))
+  assert.match(h.text(), /合并后文件过大/)
+  const confirm = h.button('确认追加 15 篇')
+  assert.equal(confirm.props.disabled, true)
+  confirm.props.onClick()
+  assert.deepEqual(h.writes, [])
+  await h.click('清空导入选择')
+  await h.select('文件中的文章', 0, true)
+  await h.click('确认追加 1 篇')
+  assert.deepEqual(h.stored(), articles.slice(0, 16))
+})
+
+test('queue transfer cancels pending reads on close, replacement, cancellation, edits and navigation', async t => {
+  const h = mount(t, [article('kept')], { results: [article('local')] })
+  const start = async () => {
+    const deferred = Promise.withResolvers()
+    const ready = h.choose({ size: 200, text: () => deferred.promise })
+    await vue.nextTick()
+    assert.match(h.text(), /正在读取文件/)
+    return async () => { deferred.resolve(queue.encodeQueue([article('obsolete')])); await ready }
+  }
+  for (const cancel of [() => h.click('取消导入'), () => h.toggle('迁移清单', false), () => h.input.props.onCancel(), () => h.click('加入 · local')]) {
+    const release = await start()
+    await cancel()
+    await release()
+    assert.equal(h.list('文件中的文章'), undefined)
+  }
+  const release = await start()
+  await h.load([article('active')])
+  await release()
+  assert.deepEqual(h.rows('文件中的文章'), ['新文章 · active（active）'])
+  const stale = h.button('确认追加 1 篇').props.onClick
+  const late = await start()
+  h.unmount()
+  await late()
+  stale()
+  assert.deepEqual(h.writes, [queue.queueKey])
+  assert.deepEqual(h.stored(), [article('kept'), article('local')])
+})
+
+test('queue transfer invalidates stale previews on cross-tab update, unmount or storage conflict', async t => {
+  const h = mount(t, [article('old')])
+  await h.load([article('new')])
+  const confirm = h.button('确认追加 1 篇').props.onClick
+  h.values.set(queue.queueKey, queue.encodeQueue([article('external')]))
+  h.listeners.get('storage')({ key: queue.queueKey })
+  confirm()
+  await vue.nextTick()
+  assert.match(h.text(), /已取消导入/)
+  assert.deepEqual(h.exported().items, [article('external')])
+  await h.load([article('next')])
+  h.values.set(queue.queueKey, queue.encodeQueue([article('external2')]))
+  await h.click('确认追加 1 篇')
+  assert.match(h.text(), /其他页面已更改清单/)
+  assert.equal(h.list('文件中的文章'), undefined)
+  assert.deepEqual(h.exported().items, [article('external2')])
+  await h.load([article('pending')])
+  const afterLeaving = h.button('确认追加 1 篇').props.onClick
+  h.unmount()
+  afterLeaving()
+  assert.deepEqual(h.writes, [])
+  assert.deepEqual(h.stored(), [article('external2')])
+})
+
+test('queue transfer keeps confirmed imports in memory and reports denied reads or writes', async t => {
+  for (const denied of ['read', 'write']) {
+    const h = mount(t, [article('persisted')], { denied })
+    await h.load([article('new')])
+    assert.deepEqual(h.writes, [])
+    await h.click('确认追加 1 篇')
+    assert.match(h.text(), /仅本次会话清单已更新/)
+    assert.deepEqual(h.stored(), [article('persisted')])
+    assert.deepEqual(h.exported().items, denied === 'write' ? [article('persisted'), article('new')] : [article('new')])
+    assert.deepEqual(h.writes, denied === 'write' ? [queue.queueKey] : [])
+  }
+})

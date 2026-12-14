@@ -15,7 +15,12 @@ export interface BlogOfflineEntry {
   slug: string; title: string; author: string; createdAt: number; savedAt: number; expiresAt: number; expired: boolean
   revision?: number
 }
-export interface BlogOfflineInventory { entries: BlogOfflineEntry[]; estimatedBytes: number }
+export interface BlogOfflineInventory {
+  entries: BlogOfflineEntry[]
+  estimatedBytes: number
+  // Keep the catalog metadata-only. Empty libraries need no per-record breakdown.
+  details?: { checkedAt: number; entryBytes: ReadonlyMap<string, number> }
+}
 export type BlogOfflineStorageCode = 'unavailable' | 'quota' | 'corrupt' | 'full' | 'missing' | 'expired' | 'invalid'
 export class BlogOfflineStorageError extends Error {
   readonly code: BlogOfflineStorageCode
@@ -69,9 +74,14 @@ function read(storage: Pick<Storage, 'getItem'>, origin: string, now: number): {
   } catch { return fail('corrupt') }
 }
 function inventory(data: Envelope, bytes: number, now: number): BlogOfflineInventory {
-  return { estimatedBytes: bytes, entries: data.entries.map(e => ({ slug: e.article.slug, title: e.article.title,
-    author: e.article.author, createdAt: e.article.created_at, savedAt: e.savedAt, expiresAt: e.expiresAt,
-    revision: e.revision, expired: e.expiresAt <= now })).sort((a, b) => b.savedAt - a.savedAt) }
+  if (!data.entries.length) return { estimatedBytes: bytes, entries: [] }
+  // Standalone compact entry JSON excludes the enclosing object, array and separators.
+  const entryBytes = new Map(data.entries.map(entry => [entry.article.slug, JSON.stringify(entry).length * 2]))
+  const entries = data.entries.map(({ article, savedAt, expiresAt, revision }) => ({
+    slug: article.slug, title: article.title, author: article.author, createdAt: article.created_at,
+    savedAt, expiresAt, revision, expired: expiresAt <= now,
+  })).sort((a, b) => b.savedAt - a.savedAt)
+  return { estimatedBytes: bytes, details: { checkedAt: now, entryBytes }, entries }
 }
 /** Build an in-memory search projection from one validated read. Leave the envelope and TTL untouched. */
 export function indexBlogOfflineArticles(storage: Pick<Storage, 'getItem'>, origin: string, now = Date.now()) {
@@ -111,29 +121,62 @@ export function inspectBlogOfflineSave(storage: StoragePort, origin: string, art
   const entries = data.entries.filter(entry => entry.expiresAt > now && entry.article.slug !== article.slug)
   entries.unshift({ article: snapshot(article), savedAt: now, expiresAt: now + BLOG_OFFLINE_STORAGE_TTL, revision: 0xffff_ffff })
   const projectedBytes = JSON.stringify({ version: 1, origin, entries }).length * 2
+  const currentInventory = inventory(data, bytes, now)
   return {
-    inventory: inventory(data, bytes, now), projectedBytes, projectedCount: entries.length,
+    inventory: currentInventory, projectedBytes, projectedCount: entries.length,
     fits: entries.length <= BLOG_OFFLINE_STORAGE_COUNT && projectedBytes <= BLOG_OFFLINE_STORAGE_LIMIT,
     comparison: !current ? 'missing' as const : JSON.stringify(snapshot(current.article)) === JSON.stringify(snapshot(article)) ? 'same' as const : 'different' as const,
     expiringSoon: data.entries.filter(entry => entry.expiresAt > now && entry.expiresAt <= now + 3 * 86_400_000).length,
-    expiredBytes: data.entries.filter(entry => entry.expiresAt <= now).reduce((sum, entry) => sum + JSON.stringify(entry).length * 2, 0),
+    expiredBytes: currentInventory.entries.reduce((sum, entry) =>
+      entry.expired ? sum + (currentInventory.details?.entryBytes.get(entry.slug) ?? 0) : sum, 0),
   }
 }
 
-export interface BlogOfflineRemovalPlan {
-  targets: { slug: string; title: string; snapshot: string }[]
-  estimatedFreedBytes: number
+export const BLOG_OFFLINE_EXPIRY_DAYS = [0, 3, 7] as const
+export interface BlogOfflineExpiryPolicy {
+  minExpiredDays: typeof BLOG_OFFLINE_EXPIRY_DAYS[number]
+  slugs: readonly string[] | null // null explicitly covers the whole library
 }
-/** Preview only the selected, freshly read copies; retain exact content for legacy v1
- * snapshots too. Nothing is written and no expiration is renewed. */
-export function planBlogOfflineRemoval(storage: StoragePort, origin: string, slugs: readonly string[], now = Date.now()): BlogOfflineRemovalPlan {
-  if (!Array.isArray(slugs) || slugs.length > BLOG_OFFLINE_STORAGE_COUNT || slugs.some(slug => typeof slug !== 'string')) return fail('invalid')
-  const { data } = read(storage, origin, now)
-  const targets = data.entries.filter(entry => slugs.includes(entry.article.slug)).map(entry => ({
-    slug: entry.article.slug, title: entry.article.title, snapshot: JSON.stringify(entry),
-  }))
-  const remaining = data.entries.filter(entry => !slugs.includes(entry.article.slug))
-  return { targets, estimatedFreedBytes: (JSON.stringify(data).length - JSON.stringify({ ...data, entries: remaining }).length) * 2 }
+export interface BlogOfflineRemovalPlan {
+  inventory: BlogOfflineInventory
+  policy?: BlogOfflineExpiryPolicy
+  targets: { slug: string; title: string; expiresAt: number; snapshot: string }[]
+  estimatedFreedBytes: number
+  projectedBytes: number
+}
+function validSelection(slugs: readonly string[]): boolean {
+  return Array.isArray(slugs) && slugs.length <= BLOG_OFFLINE_STORAGE_COUNT && slugs.every(slug => typeof slug === 'string')
+}
+function eligibleAt(policy: BlogOfflineExpiryPolicy, now: number) {
+  if (!policy || Array.isArray(policy) || !BLOG_OFFLINE_EXPIRY_DAYS.includes(policy.minExpiredDays) ||
+    (policy.slugs !== null && !validSelection(policy.slugs))) return fail('invalid')
+  const cutoff = now - policy.minExpiredDays * 86_400_000
+  return (entry: SavedArticle) => entry.expiresAt <= cutoff && (policy.slugs === null || policy.slugs.includes(entry.article.slug))
+}
+/** Freeze the exact targets (including legacy bodies) and the policy from a single read.
+ * New matches must wait for a new preview, even when the clock advances. */
+export function planBlogOfflineRemoval(storage: StoragePort, origin: string,
+  scope: readonly string[] | BlogOfflineExpiryPolicy, now = Date.now()): BlogOfflineRemovalPlan {
+  if (!scope || typeof scope !== 'object') return fail('invalid')
+  let policy: BlogOfflineExpiryPolicy | undefined
+  let matches: (entry: SavedArticle) => boolean
+  if ('minExpiredDays' in scope) {
+    matches = eligibleAt(scope, now)
+    policy = { minExpiredDays: scope.minExpiredDays, slugs: scope.slugs?.slice() ?? null }
+  } else {
+    if (!validSelection(scope)) return fail('invalid')
+    matches = entry => scope.includes(entry.article.slug)
+  }
+  const { data, bytes } = read(storage, origin, now)
+  const targets: BlogOfflineRemovalPlan['targets'] = []
+  const entries = data.entries.filter(entry => {
+    if (!matches(entry)) return true
+    targets.push({ slug: entry.article.slug, title: entry.article.title, expiresAt: entry.expiresAt, snapshot: JSON.stringify(entry) })
+    return false
+  })
+  // A no-op preserves even non-canonical whitespace and an absent key (0 bytes).
+  const projectedBytes = targets.length ? JSON.stringify({ ...data, entries }).length * 2 : bytes
+  return { inventory: inventory(data, bytes, now), policy, targets, estimatedFreedBytes: bytes - projectedBytes, projectedBytes }
 }
 /** Re-read at confirmation. Updated, newly added and unselected copies survive;
  * exact snapshot comparison also protects same-millisecond and legacy replacements.
@@ -142,12 +185,15 @@ export function applyBlogOfflineRemoval(storage: StoragePort, origin: string, pl
   if (!plan || !Array.isArray(plan.targets) || plan.targets.length > BLOG_OFFLINE_STORAGE_COUNT ||
     plan.targets.some(target => !target || typeof target.snapshot !== 'string' || typeof target.slug !== 'string') ||
     plan.targets.reduce((size, target) => size + target.snapshot.length * 2, 0) > BLOG_OFFLINE_STORAGE_LIMIT) return fail('invalid')
+  const eligible = plan.policy === undefined ? undefined : eligibleAt(plan.policy, now)
   const { data, bytes } = read(storage, origin, now)
-  const entries = data.entries.filter(entry => !plan.targets.some(target => target.slug === entry.article.slug && target.snapshot === JSON.stringify(entry)))
+  const entries = data.entries.filter(entry => (eligible && !eligible(entry)) ||
+    !plan.targets.some(target => target.slug === entry.article.slug && target.snapshot === JSON.stringify(entry)))
   const removedCount = data.entries.length - entries.length
   if (!removedCount) return { ...inventory(data, bytes, now), removedCount, retainedCount: plan.targets.length }
   const next = { ...data, entries }
   const raw = JSON.stringify(next)
+  if (raw.length * 2 > BLOG_OFFLINE_STORAGE_LIMIT) return fail('full')
   try { storage.setItem(BLOG_OFFLINE_STORAGE_KEY, raw) } catch (error) { writeFailure(error) }
   return { ...inventory(next, raw.length * 2, now), removedCount, retainedCount: plan.targets.length - removedCount }
 }
