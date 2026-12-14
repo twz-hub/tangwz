@@ -437,7 +437,7 @@ function priorityLabel(p: TodoPriority): string {
           {{ calendarMode === 'week' ? `${monthModel.monthLabel} · 周视图 (${weekModel.weekLabel})` : monthModel.monthLabel }}
         </strong>
         <span class="cal-pill">
-          {{ calendarMode === 'week' ? '周视图' : '月视图' }}
+          {{ calendarMode === 'week' ? '周视图' : calendarMode === 'agenda' ? '日程视图' : '月视图' }}
         </span>
         <div class="cal-pill-group" role="group" aria-label="周期切换">
           <button type="button" class="cal-pill" @click="shiftPeriod(-1)">
@@ -445,10 +445,10 @@ function priorityLabel(p: TodoPriority): string {
           </button>
           <button type="button" class="cal-pill" @click="jumpToToday">今天</button>
           <button
-            v-if="filterAuthor !== 'all' || filterStatus !== 'all' || onlyOverdue || onlyHighPriority"
+            v-if="filterAuthor !== 'all' || filterStatus !== 'all' || onlyOverdue || onlyHighPriority || searchQuery.trim().length > 0"
             type="button"
             class="cal-pill"
-            @click="filterAuthor = 'all'; filterStatus = 'all'; onlyOverdue = false; onlyHighPriority = false"
+            @click="filterAuthor = 'all'; filterStatus = 'all'; onlyOverdue = false; onlyHighPriority = false; searchQuery = ''"
           >
             重置筛选
           </button>
@@ -566,6 +566,33 @@ function priorityLabel(p: TodoPriority): string {
         />
       </div>
     </header>
+
+    <div class="cal-focus-strip" role="region" aria-label="日历快捷焦点">
+      <button type="button" class="cal-pill" @click="jumpToToday">
+        今日焦点
+      </button>
+      <button
+        type="button"
+        class="cal-pill"
+        :class="{ 'is-active': onlyOverdue }"
+        :aria-pressed="onlyOverdue"
+        @click="onlyOverdue = !onlyOverdue"
+      >
+        仅看逾期
+      </button>
+      <button
+        type="button"
+        class="cal-pill"
+        :class="{ 'is-active': onlyHighPriority }"
+        :aria-pressed="onlyHighPriority"
+        @click="onlyHighPriority = !onlyHighPriority"
+      >
+        仅看高优
+      </button>
+      <span class="cal-focus-meta">
+        本月未完成 {{ monthModel.summary.pendingInMonth }} 项
+      </span>
+    </div>
 
     <!-- 月度统计摘要条 -->
     <div class="cal-summary-bar" aria-label="月度待办统计摘要">

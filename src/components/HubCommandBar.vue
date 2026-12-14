@@ -466,6 +466,24 @@ function onSearchKeydown(event: KeyboardEvent): void {
         @focus="searchFocused = true; ensurePostsLoaded()"
         @keydown="onSearchKeydown"
       />
+      <span v-if="searchQuery.trim() && queryDescription" class="hub-search-kbd">
+        {{ queryDescription }}
+      </span>
+      <span v-if="searchQuery.trim()" class="hub-search-kbd" aria-label="命令栏匹配结果数">
+        {{ filteredEntries.length }} 条
+      </span>
+      <button
+        v-if="searchQuery.trim()"
+        type="button"
+        class="hub-search-kbd"
+        aria-label="清空命令栏"
+        @click="searchQuery = ''; searchInputRef?.focus()"
+      >
+        清空
+      </button>
+      <span v-if="postsLoaded && searchFocused" class="hub-search-kbd" title="已索引文章数">
+        {{ postEntries.length }} 篇已索引
+      </span>
       <button
         type="button"
         class="hub-shortcut-tab"
@@ -508,7 +526,24 @@ function onSearchKeydown(event: KeyboardEvent): void {
     <div class="hub-search-status-strip" aria-label="搜索状态与快捷键提示">
       <span>范围：<strong>{{ activeScope === 'all' ? '全站' : activeScope }}</strong></span>
       <span>已索引文章：<strong>{{ postEntries.length }} 篇</strong></span>
+      <span>已钉选：<strong>{{ pinnedIds.length }} 项</strong></span>
       <span>快捷键：<strong>↑↓ 选择 · Enter 直达</strong></span>
+    </div>
+
+    <div v-if="!searchQuery && searchHistory.length" class="hub-search-history-strip" aria-label="最近搜索">
+      <span class="hub-shortcuts-title">最近搜索：</span>
+      <button
+        v-for="item in searchHistory"
+        :key="item"
+        type="button"
+        class="hub-shortcut-tab"
+        @click="applyQuickQuery(item)"
+      >
+        {{ item }}
+      </button>
+      <button type="button" class="hub-shortcut-tab" @click="clearSearchHistory">
+        清空
+      </button>
     </div>
 
     <div v-if="showSyntaxHelp" class="hub-syntax-sheet glass-chip" aria-label="搜索语法速查指南">
@@ -625,6 +660,24 @@ function onSearchKeydown(event: KeyboardEvent): void {
         <strong class="hub-instant-val">{{ instantAnswer.primaryValue }}</strong>
         <span class="hub-search-sub">{{ instantAnswer.subtitle }}</span>
       </div>
+      <span v-if="searchQuery.trim() && queryDescription" class="hub-search-kbd">
+        {{ queryDescription }}
+      </span>
+      <span v-if="searchQuery.trim()" class="hub-search-kbd" aria-label="命令栏匹配结果数">
+        {{ filteredEntries.length }} 条
+      </span>
+      <button
+        v-if="searchQuery.trim()"
+        type="button"
+        class="hub-search-kbd"
+        aria-label="清空命令栏"
+        @click="searchQuery = ''; searchInputRef?.focus()"
+      >
+        清空
+      </button>
+      <span v-if="postsLoaded && searchFocused" class="hub-search-kbd" title="已索引文章数">
+        {{ postEntries.length }} 篇已索引
+      </span>
       <button
         type="button"
         class="hub-shortcut-tab"

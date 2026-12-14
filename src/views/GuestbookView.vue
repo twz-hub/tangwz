@@ -80,6 +80,22 @@ function insertSticker(token: string): void {
 }
 const REACTIONS_KEY = 'tangwz:guestbook-reactions'
 const PINS_KEY = 'tangwz:guestbook-pins'
+const EXPANDED_THREADS_KEY = 'tangwz:guestbook-expanded-threads'
+
+function loadExpandedThreadIds(): number[] {
+  try {
+    const raw = safeStorage.get(EXPANDED_THREADS_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw) as unknown
+    return Array.isArray(parsed) ? parsed.filter((id): id is number => typeof id === 'number') : []
+  } catch {
+    return []
+  }
+}
+
+function saveExpandedThreadIds(ids: Set<number>): void {
+  safeStorage.set(EXPANDED_THREADS_KEY, JSON.stringify(Array.from(ids)))
+}
 
 function loadReactions(): ReactionMap {
   try {
@@ -105,6 +121,7 @@ function loadPins(): number[] {
 
 const reactions = ref<ReactionMap>(loadReactions())
 const pinnedIds = ref<number[]>(loadPins())
+const expandedThreadIds = ref<Set<number>>(new Set(loadExpandedThreadIds()))
 
 function loadModerationMap(): ModerationStateMap {
   try {
@@ -281,6 +298,37 @@ const filteredMessages = computed(() => {
 
 const pinnedMessages = computed(() => filteredMessages.value.filter((m) => isPinned(m.id)))
 const unpinnedMessages = computed(() => filteredMessages.value.filter((m) => !isPinned(m.id)))
+const threadedRootIds = computed(() =>
+  filteredMessages.value.filter((m) => repliesFor(m.id).length > 0).map((m) => m.id),
+)
+const expandedThreadCount = computed(
+  () => threadedRootIds.value.filter((id) => expandedThreadIds.value.has(id)).length,
+)
+const allThreadsExpanded = computed(
+  () => threadedRootIds.value.length > 0 && expandedThreadCount.value === threadedRootIds.value.length,
+)
+
+function toggleThreadExpanded(threadId: number): void {
+  const next = new Set(expandedThreadIds.value)
+  if (next.has(threadId)) {
+    next.delete(threadId)
+  } else {
+    next.add(threadId)
+  }
+  expandedThreadIds.value = next
+  saveExpandedThreadIds(next)
+}
+
+function toggleAllThreadsExpanded(): void {
+  const next = new Set(expandedThreadIds.value)
+  if (allThreadsExpanded.value) {
+    for (const id of threadedRootIds.value) next.delete(id)
+  } else {
+    for (const id of threadedRootIds.value) next.add(id)
+  }
+  expandedThreadIds.value = next
+  saveExpandedThreadIds(next)
+}
 
 const replyTarget = ref<{ id: number; nickname: string; content: string } | null>(null)
 
@@ -452,6 +500,12 @@ function timeAgo(ts: number): string {
         </p>
         <div class="sticker-picker" role="group" aria-label="插入表情包">
           <span class="sticker-label">表情包</span>
+          <span v-if="content.includes('[')" class="sticker-label" aria-live="polite">
+            已插入 {{ content.match(/\[[^\]]+\]/g)?.length ?? 0 }} 个
+          </span>
+          <span v-if="content.length > 0" class="sticker-label" aria-live="polite">
+            {{ content.length }}/500 字<template v-if="content.length >= 500"> · 已达上限</template><template v-else-if="content.length >= 450"> · 即将上限</template><template v-else> · 还可输入 {{ 500 - content.length }} 字</template>
+          </span>
           <button
             v-for="s in GUESTBOOK_STICKERS"
             :key="s.key"
@@ -599,6 +653,16 @@ function timeAgo(ts: number): string {
               </button>
             </template>
             <button
+              v-if="wallTab === 'all' && threadedRootIds.length > 0"
+              class="sort-btn"
+              type="button"
+              :class="{ active: allThreadsExpanded }"
+              :aria-pressed="allThreadsExpanded"
+              @click="toggleAllThreadsExpanded"
+            >
+              {{ allThreadsExpanded ? '全部收起' : '全部展开' }} ({{ expandedThreadCount }}/{{ threadedRootIds.length }})
+            </button>
+            <button
               v-if="wallTab === 'all' && messages.length > 1"
               class="sort-btn"
               type="button"
@@ -628,7 +692,11 @@ function timeAgo(ts: number): string {
             type="search"
             aria-label="搜索留言"
             placeholder="搜索留言、昵称或回复…"
+            title="支持按留言正文、昵称与回复内容实时搜索"
           />
+          <span v-if="filterQuery.trim()" class="count" role="status" aria-live="polite">
+            {{ filteredMessages.length > 0 ? `匹配 ${filteredMessages.length} / ${messages.length} 条` : '无匹配留言' }}
+          </span>
           <button v-if="filterQuery" class="clear-btn" type="button" @click="filterQuery = ''">清除</button>
         </div>
         <div v-if="loading" class="sk-list" role="status" aria-label="留言加载中">
@@ -740,7 +808,9 @@ function timeAgo(ts: number): string {
                 :replies="repliesFor(message.id)"
                 :time-ago="timeAgo"
                 :active-reply-id="replyTarget?.id ?? null"
+                :expanded="expandedThreadIds.has(message.id)"
                 @reply="replyTo"
+                @toggle-expand="toggleThreadExpanded(message.id)"
               />
             </li>
           </ul>
@@ -815,7 +885,9 @@ function timeAgo(ts: number): string {
               :replies="repliesFor(message.id)"
               :time-ago="timeAgo"
               :active-reply-id="replyTarget?.id ?? null"
+              :expanded="expandedThreadIds.has(message.id)"
               @reply="replyTo"
+              @toggle-expand="toggleThreadExpanded(message.id)"
             />
           </li>
         </ul>

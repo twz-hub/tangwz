@@ -290,7 +290,7 @@ onMounted(() => {
           <DatePicker v-model="activePlan.startDate" class="field is-compact" label="出发日期" />
           <DatePicker v-model="activePlan.endDate" class="field is-compact" label="返程日期" />
           <label class="planner-field-label">
-            <span>预算参考</span>
+            <span>预算参考<template v-if="activePlan.budget.trim()"> · 已填</template><template v-else> · 未填</template></span>
             <input v-model="activePlan.budget" class="field" maxlength="60" placeholder="例如：¥3,000" />
           </label>
         </div>
