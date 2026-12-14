@@ -43,8 +43,10 @@ function harness(posts, snapshot) {
     '@/config': { blogConfig: { since: '2020-01-01' }, coupleConfig: { names: ['Tangwz', 'Lixq'] } },
     '@/lib/blog-collections': blogCollections,
     '@/lib/blog-search-suggestions': { suggestLoadedBlogFilters },
-    '@/lib/blog-archive': blogArchive,
+    '@/lib/blog-archive': { ...blogArchive, matchesBlogArchiveFilter: () => false },
     '@/lib/api': { fetchPosts: async () => ({ posts: [], hasMore: false }) },
+    '@/lib/blog-search-highlight': { highlightSearchText },
+    '@/lib/blog-article-search': { articleSearchQuery: value => typeof value === 'string' ? value : '' },
   }
   const module = { exports: {} }
   vm.runInNewContext(compiled, {
@@ -167,7 +169,7 @@ test('search matches loaded article author names and highlights author text with
     await vue.nextTick()
     assert.deepEqual(Array.from(h.state.filteredPosts.value, post => post.slug), ['first'])
     assert.equal(h.state.posts.value.length, 2)
-    assert.match(descriptor.template.content, /<span class="post-author"><BlogSearchHighlight :text="authorName\(post\.author\)" :query="search" \/><\/span>/)
+    assert.match(descriptor.template.content, /<span class="post-author" data-search-location="作者"><BlogSearchHighlight :text="authorName\(post\.author\)" :query="search" @ready="scheduleSearchLocations" \/><\/span>/)
     const template = compileTemplate({ source: descriptor.template.content, filename: 'BlogListView.vue', id: 'stage16-search', compilerOptions: { bindingMetadata: script.bindings } })
     assert.deepEqual(template.errors, [])
   } finally { h.close() }
@@ -277,22 +279,24 @@ test('queued suggestion focus does not leave the mobile filter toggle or outlive
   }
 })
 
-test('reselecting the current suggestion clears a conflicting archive year', async () => {
+test('selecting a loaded tag suggestion clears the archive filter and retains the keyword', async () => {
   const h = harness([row('trip', 'lixq', 'Road')])
   try {
     const s = h.state
     s.search.value = 'road'
-    s.activeTag.value = 'Road'
+    s.activeTag.value = 'Missing'
     await vue.nextTick()
     await s.openArchive()
     s.archiveFilter.value = { year: 2025, month: null }
-    assert.equal(s.filteredPosts.value.length, 0)
-    const suggestion = s.searchSuggestions.value.find(item => item.kind === 'tag')
+    assert.equal(s.archiveFiltering.value, true)
+    assert.equal(s.search.value, 'road')
+    const suggestion = s.searchSuggestions.value.find(item => item.kind === 'tag' && item.value === 'Road')
     assert.ok(suggestion)
     s.selectSearchSuggestion(suggestion)
     await vue.nextTick()
     assert.equal(s.archiveFiltering.value, false)
-    assert.equal(s.filteredPosts.value[0].slug, 'trip')
+    assert.equal(s.search.value, 'road')
+    assert.equal(s.activeTag.value, 'Road')
   } finally { h.close() }
 })
 

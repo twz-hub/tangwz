@@ -21,7 +21,7 @@ test('homepage provides navigable travel and memories entry cards without fetchi
 })
 
 test('private entry cards stay hidden in minimal mode and links are keyboard focusable', () => {
-  assert.match(template, /<section v-show="!minimal" class="home-journeys\b/)
+  assert.match(template, /<section v-show="!minimal"[^>]*class="home-journeys\b/)
   assert.match(css, /\.journey-link:focus-visible\s*\{[^}]*outline:\s*2px solid/)
   assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)/)
   assert.match(css, /\.journey-link\s*\{[^}]*min-height:\s*76px/)

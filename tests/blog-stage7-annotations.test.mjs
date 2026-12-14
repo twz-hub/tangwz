@@ -304,7 +304,7 @@ function articleHarness({ loadPanel = async () => ({ default: { name: 'Panel' } 
     '@/lib/blog-reading-memory': { readReadingMemory: () => ({ record: null, sessionOnly: false }), writeReadingMemory: () => false },
     '@/lib/site-metadata': { articleMetadata: noop, errorMetadata: noop }, '@/lib/seo': { applyMetadata: noop },
     '@/composables/useBlogBookmarks': { useBlogBookmarks: () => ({ savedSlugs: vue.ref(new Set()), sessionOnly: vue.ref(false), toggleBookmark: noop }) },
-    ...Object.fromEntries(['BlogPostTags', 'BlogBookmarkButton', 'BackTop', 'BlogPostInteractions', 'PageNav', 'Lightbox'].map(name => [`@/components/${name}.vue`, {}])),
+    ...Object.fromEntries(['BlogReadingSettings', 'BlogArticleSearch', 'BlogPostTags', 'BlogBookmarkButton', 'BackTop', 'BlogPostInteractions', 'PageNav', 'Lightbox'].map(name => [`@/components/${name}.vue`, {}])),
   }
   // The emitted Promise/require boundary is replaced with an injectable loader, not the loader function.
   const compiled = compile(articleSource).replace(/Promise\.resolve\(\)\.then\(\(\) => __importStar\(require\('@\/components\/BlogParagraphNotes\.vue'\)\)\)/, '__loadPanel()')

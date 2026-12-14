@@ -60,7 +60,7 @@ function harness({ raw = null, blockedRead = false, blockedWrite = false, fetchP
     '@/lib/blog-paragraph-anchor': { paragraphAnchorId }, '@/lib/blog-reading-memory': helpers,
     '@/lib/site-metadata': { articleMetadata: noop, errorMetadata: noop }, '@/lib/seo': { applyMetadata: noop },
     '@/composables/useBlogBookmarks': { useBlogBookmarks: () => ({ savedSlugs: vue.ref(new Set()), sessionOnly: vue.ref(false), toggleBookmark: noop }) },
-    ...Object.fromEntries(['BlogPostTags', 'BlogBookmarkButton', 'BackTop', 'BlogPostInteractions', 'PageNav', 'Lightbox'].map(name => [`@/components/${name}.vue`, {}])),
+    ...Object.fromEntries(['BlogReadingSettings', 'BlogArticleSearch', 'BlogPostTags', 'BlogBookmarkButton', 'BackTop', 'BlogPostInteractions', 'PageNav', 'Lightbox'].map(name => [`@/components/${name}.vue`, {}])),
   }).default
   const scope = vue.effectScope()
   const state = scope.run(() => component.setup({}, { expose: noop }))

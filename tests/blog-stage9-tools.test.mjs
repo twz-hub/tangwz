@@ -39,7 +39,7 @@ function harness(loader) {
     '@/lib/blog-reading-memory': { readReadingMemory: () => ({ record: null, sessionOnly: false }), writeReadingMemory: () => false },
     '@/lib/site-metadata': { articleMetadata: noop, errorMetadata: noop }, '@/lib/seo': { applyMetadata: noop },
     '@/composables/useBlogBookmarks': { useBlogBookmarks: () => ({ savedSlugs: vue.ref(new Set()), sessionOnly: vue.ref(false), toggleBookmark: noop }) },
-    ...Object.fromEntries(['BlogReadingMode', 'BlogPostTags', 'BlogBookmarkButton', 'BackTop', 'BlogPostInteractions', 'PageNav', 'Lightbox'].map(name => [`@/components/${name}.vue`, {}])),
+    ...Object.fromEntries(['BlogReadingSettings', 'BlogArticleSearch', 'BlogReadingMode', 'BlogPostTags', 'BlogBookmarkButton', 'BackTop', 'BlogPostInteractions', 'PageNav', 'Lightbox'].map(name => [`@/components/${name}.vue`, {}])),
   }
   let code = ts.transpileModule(compileScript(parse(source).descriptor, { id: 'tools9' }).content, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true } }).outputText
   for (const [chunk, path] of [['gallery', '@/components/BlogImageGallery.vue'], ['editing', '@/lib/blog-editing-tools']]) {

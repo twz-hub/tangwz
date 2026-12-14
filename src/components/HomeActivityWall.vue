@@ -26,6 +26,23 @@ const postCount = computed(() => entries.value.filter(entry => entry.kind === 'p
 const authors = computed(() => (['tangwz', 'lixq'] as const)
   .filter(value => entries.value.some(entry => entry.author === value)))
 const months = computed(() => homeActivityWallMonths(entries.value))
+const sourceChoices = [
+  { value: 'all', label: '全部片段', detail: '文章与公开动态合排' },
+  { value: 'posts', label: '只看文章', detail: '前往博客继续阅读' },
+  { value: 'moments', label: '只看动态', detail: '前往情侣空间查看' },
+] as const
+// 月份索引与类型／作者／文字联动，但不使用当前月份，避免选中后其他月份消失。
+const monthMatches = computed(() => {
+  const items = filterHomeActivityWall(entries.value, { kind: kind.value, author: author.value, query: query.value })
+  return months.value.map(value => ({ value, count: filterHomeActivityWall(items, { kind: 'all', author: 'all', month: value }).length }))
+})
+function chooseMonth(value: string): void {
+  if (value === 'all' || months.value.includes(value)) month.value = value
+}
+function entryMonth(timestamp: number): string {
+  const date = new Date(timestamp)
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`
+}
 const visibleEntries = computed(() => filterHomeActivityWall(entries.value, {
   kind: kind.value, author: author.value, query: query.value,
   ...(month.value === 'all' ? {} : { month: month.value }),
@@ -107,14 +124,28 @@ function dateLabel(timestamp: number): string {
       </label>
       <button type="button" :disabled="kind === 'all' && author === 'all' && order === 'newest' && month === 'all' && !query" @click="resetFilters">清除搜索、筛选与排序</button>
     </div>
+    <div class="activity-explorer">
+      <nav class="activity-sources" aria-label="按内容类型浏览本次片段">
+        <button v-for="source in sourceChoices" :key="source.value" type="button" :aria-pressed="kind === source.value" :aria-controls="`${id}-results`" @click="kind = source.value">
+          <strong>{{ source.label }}</strong><small>{{ source.detail }}</small>
+        </button>
+      </nav>
+      <div v-if="months.length" class="activity-months" role="group" aria-label="按发布月份定位本次片段" :aria-describedby="`${id}-month-index-scope`">
+        <button type="button" :aria-pressed="month === 'all'" :aria-controls="`${id}-results`" @click="chooseMonth('all')">全部月份</button>
+        <button v-for="item in monthMatches" :key="item.value" type="button" :aria-pressed="month === item.value" :aria-controls="`${id}-results`" @click="chooseMonth(item.value)">{{ item.value }} · 匹配 {{ item.count }} 条</button>
+      </div>
+      <p :id="`${id}-month-index-scope`" class="activity-scope">月份索引与类型、作者和文字搜索联动；匹配数不受当前月份限制。零匹配月份仍可选，不会扩大筛选或请求历史。</p>
+    </div>
     <p :id="`${id}-month-scope`" class="activity-scope">月份按本机时区计算，仅接受本次已读取片段实际覆盖的月份；不会补载历史。{{ months.length ? `本次可选月份：${months.join('、')}。` : '' }}</p>
     <p :id="`${id}-search-scope`" class="activity-scope">仅匹配本次片段的标题与文字摘录，不搜索全文或更早历史；忽略大小写与全半角差异，不会发起请求。</p>
     <p v-if="postsStatus === 'loading'" class="activity-state" role="status">文章摘要仍在读取，已读取的公开片段可继续浏览。</p>
     <p v-else-if="postsStatus === 'error'" class="activity-state" role="status">文章摘要暂时无法读取，已读取的公开片段仍保留。</p>
     <p v-else-if="postsStatus === 'empty'" class="activity-state" role="status">本次没有公开文章摘要。</p>
     <p v-if="entries.length" class="activity-state" role="status">本次 {{ entries.length }} 条可展示片段中，筛选显示 {{ visibleEntries.length }} 条；{{ month !== 'all' ? `已按本机月份 ${month} 筛选；` : '' }}{{ query ? '已应用文字搜索；' : '' }}{{ order === 'newest' ? '最新发布优先' : '最早发布优先' }}。</p>
+    <div :id="`${id}-results`" class="activity-results">
     <ol v-if="visibleEntries.length" class="activity-list" role="list" :aria-label="`本次公开片段，按发布时间${order === 'newest' ? '从新到旧' : '从旧到新'}排列`">
-      <li v-for="entry in visibleEntries" :key="entry.key">
+      <li v-for="(entry, index) in visibleEntries" :key="entry.key">
+        <h3 v-if="index === 0 || entryMonth(visibleEntries[index - 1]!.createdAt) !== entryMonth(entry.createdAt)" class="activity-month-heading">{{ entryMonth(entry.createdAt) }} <span>发布片段</span></h3>
         <article class="activity-card">
           <div class="activity-meta">
             <span>{{ entry.kind === 'post' ? '博客文章' : '情侣空间 · 公开动态' }}</span>
@@ -130,6 +161,7 @@ function dateLabel(timestamp: number): string {
       </li>
     </ol>
     <p v-else-if="entries.length || postsStatus !== 'loading'" class="activity-state" role="status">{{ entries.length ? '本次已读取的片段中，没有符合当前筛选的内容。可清除筛选查看其他片段。' : '本次尚无可展示的公开片段。' }}</p>
+    </div>
   </section>
 </template>
 
@@ -146,6 +178,16 @@ button,input { white-space: normal; overflow-wrap: anywhere; cursor: pointer; }
 input { min-width: 44px; min-height: 44px; max-width: 100%; width: 100%; padding: var(--home-space-2) var(--home-space-3); border: 1px solid var(--home-ink-line); border-radius: 6px; background: transparent; color: var(--home-ink-strong); font: inherit; }
 input::placeholder { color: var(--home-ink-muted); }
 button:disabled { color: var(--home-ink-muted); cursor: default; }
+.activity-explorer { display: grid; gap: var(--home-space-3); margin-block: var(--home-space-4); }
+.activity-sources { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--home-space-3); }
+.activity-sources button { display: grid; gap: var(--home-space-2); text-align: left; min-width: 0; padding: var(--home-space-4); }
+.activity-sources strong { font-size: var(--home-size-body); font-weight: 500; }
+.activity-sources small { color: var(--home-ink-muted); font-size: var(--home-size-meta); line-height: var(--home-leading-body); }
+.activity-months { display: flex; flex-wrap: wrap; gap: var(--home-space-2); }
+.activity-explorer button[aria-pressed='true'] { border-color: var(--home-accent-focus); box-shadow: inset 3px 0 var(--home-accent-focus); }
+.activity-month-heading { margin: var(--home-space-5) 0 var(--home-space-2); color: var(--home-ink-strong); font-family: var(--home-font-mono); }
+.activity-month-heading span { margin-left: var(--home-space-2); color: var(--home-ink-muted); font-family: var(--home-font-body); font-size: var(--home-size-meta); }
+@media (max-width: 540px) { .activity-sources { grid-template-columns: minmax(0, 1fr); } }
 .activity-list { list-style: none; margin: var(--home-space-4) 0 0; padding: 0; }
 .activity-list li { min-width: 0; }
 .activity-card { padding: var(--home-space-4) 0; border-top: 1px solid var(--home-ink-line); }
@@ -163,6 +205,7 @@ button:not(:disabled):active,.activity-link:active { color: var(--home-accent-so
   .activity-wall { color: #000; text-shadow: none; }
   .activity-wall :is(p,span,time,a,h3) { color: inherit; }
   .activity-filters { display: none; }
+  .activity-explorer { display: none; }
   .activity-card { break-inside: avoid; border-color: #999; }
 }
 </style>

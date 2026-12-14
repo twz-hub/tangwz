@@ -4,6 +4,17 @@ Status checked: 2026-12-14 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
+## B lane Block68 — 主页、搜索与阅读设置（2026-12-14，分支交付）
+
+- [x] 搜索结果支持命中巡游、F3／Shift+F3 与 Enter 打开精确文章；历史删除／清空可撤销，空态可解除冲突筛选并保留关键词与收藏范围。有效关键词通过 `find` 传入文章页，仅在显式定位时滚动正文；文本节点扫描最多 100,000 字符／200 处，不增加摘要请求或后台接口。
+- [x] 阅读设置提供字号、行距、原样／静夜／暖墨主题，本机白名单持久化；存储失败降级本次会话。偏好同步应用后再进行原阅读进度／hash／书签恢复；正文内修改尽量保留阅读比例，后续图片加载仍可能改变位置。
+- [x] 个人主页增加四区内容导航，区分自动摘要、手动公开片段、可选工具与解锁空间；活动墙类型／作者／月份／文本筛选联动，月份计数不被当前月份选择截断。页内定位不触发加载，公开数据请求上限不变。
+- [x] 文章依赖拆分保留同步阅读偏好水合，API、Markdown 图片尺寸／段落锚点与非必需面板按需加载。合并前最终构建冷静态闭包 JS／CSS gzip **67,207／6,380 B**，相对用户指定上一块 JS **70,310 B** 减少 **3,103 B**（大于 3,072 B）；合并后 fresh build **67,190／6,380 B**，仍达到目标。这是 manifest 静态依赖闭包，不是首篇文章所有后续动态下载量或浏览器性能。原预算不放宽。
+- [x] 重启前四个实现子代理分别承担包体、搜索、设置、主页；协调者集成并补正文定位与兼容测试。聚焦搜索／设置／主页 103/103、旧工具／主页 9/9，通过；合并前完整 `npm run check` 退出 0：Node 2,261 项中 2,254 通过、0 失败／取消、7 项显式构建门控跳过，类型／构建／资源／普通预算通过；对应文章构建门独立 4/4。
+- [x] 最终合并树验证：`npm run check` 退出 0，Node 2,273 项／2,266 pass／0 fail／0 cancelled／7 显式构建门禁 skip／0 todo；API／Functions／Vue 类型、生产构建通过，资源引用 166 项／92 文件／缺失孤儿 0，原性能预算所有检查通过。冷文章闭包 JS／CSS gzip 67,190／6,380 B；额外显式构建门禁 21/21 通过（含原先 7 个构建门控项），JS/CSS 预算及 13 路由隔离通过。日志 `output/home-redesign-20261213/check-block68-merged-final.log`、`block68-build-gates-final.log`；普通完整检查中的 7 个 skip 是需独立构建后执行的门禁，不是本地单项未验。
+- [ ] 双推与远端核验：已将最新 `origin/main` 合入 B 分支，并合入 `alt/main` 的主分支限定 CI 策略，冲突保留 main 的逐步超时与手动浏览器门禁。最终 SHA 和远端核对只记外部 STATUS。
+- 边界：仅 B 本地实现；上游合并带入其他 lane 既有功能，不在这些文件中另作实现。未向 main 合并、未部署、未操作生产／Cloudflare／D1／Worker；原始 IP 保留与状态缓存两条 TODO、错误 `0005_auth_rate_limit.sql` 不动。未做 Ego／浏览器／真机／Axe 验收；四区窄屏与真实键盘视觉待验。
+
 ## Nest Cartoon Redesign (2026-12-12, Branch Only)
 
 ### 第六十五块 Nest（2026-12-14，本地验证中，未部署）

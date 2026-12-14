@@ -88,6 +88,24 @@ const homeToolsActive = computed(() => !homeDisposed && !minimal.value && !chang
 const timelineId = useId()
 const timelineTitle = ref<HTMLElement>()
 const timelineButton = ref<HTMLButtonElement>()
+const journeysTitle = ref<HTMLElement>()
+const toolsTitle = ref<HTMLElement>()
+const sectionId = useId()
+const sections = [
+  { key: 'latest', title: '最近写下', detail: '两人博客 · 最多 3 篇摘要', access: '随页面读取' },
+  { key: 'timeline', title: '公开片段', detail: '文章与动态 · 按月筛选', access: '点击区内按钮加载' },
+  { key: 'tools', title: '可选工具', detail: '媒体入口 · 本机足迹', access: '手动打开' },
+  { key: 'journeys', title: '两人空间', detail: '旅行计划 · 年度回忆册', access: '进入后解锁' },
+] as const
+function navigateSection(event: MouseEvent, key: typeof sections[number]['key']): void {
+  // 保留链接的新标签页等原生操作；普通页内导航不改路由、不打开工具或请求数据。
+  if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+  const target = { latest: latestTitle, timeline: timelineTitle, journeys: journeysTitle, tools: toolsTitle }[key].value
+  if (!homeToolsActive.value || !target) return
+  event.preventDefault()
+  target.focus({ preventScroll: true })
+  target.scrollIntoView({ block: 'start', behavior: 'auto' })
+}
 const timelineComponent = shallowRef<Component>()
 const timelineStage = ref<'idle' | 'code' | 'code-error' | 'loading' | 'error' | 'done'>('idle')
 const timelineAttempt = ref(0)
@@ -322,7 +340,20 @@ onUnmounted(() => {
               <SiteList />
             </div>
           </div>
-          <section v-show="!minimal" class="home-latest enter" style="--d: 0.14s" aria-labelledby="home-latest-title">
+          <nav v-if="!minimal" class="home-directory" aria-label="本页内容导航">
+            <div class="directory-heading">
+              <p class="latest-eyebrow">从这里开始</p>
+              <h2>这页有什么</h2>
+              <p>先选一个方向；跳转只定位，不会加载动态或打开工具。</p>
+            </div>
+            <a v-for="(section, index) in sections" :key="section.key" class="directory-link"
+              :href="`#${sectionId}-${section.key}`" @click="navigateSection($event, section.key)">
+              <span class="directory-number" aria-hidden="true">{{ String(index + 1).padStart(2, '0') }}</span>
+              <span><strong>{{ section.title }}</strong><small>{{ section.detail }}</small><small class="directory-access">{{ section.access }}</small></span>
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="m12 20 8-8-1.41-1.41L13 16.17V4h-2v12.17l-5.59-5.58L4 12z" /></svg>
+            </a>
+          </nav>
+          <section v-show="!minimal" :id="`${sectionId}-latest`" class="home-latest enter" style="--d: 0.14s" aria-labelledby="home-latest-title">
             <header class="latest-header">
               <div>
                 <p class="latest-eyebrow">两人博客</p>
@@ -377,7 +408,7 @@ onUnmounted(() => {
               <button v-if="latestStatus === 'error' || latestRetrying" ref="latestRetryButton" type="button" class="timeline-load" :aria-disabled="latestStatus === 'loading'" @click="retryLatestPosts">{{ latestStatus === 'loading' ? '正在重试…' : '重试读取文章' }}</button>
             </div>
           </section>
-          <section v-if="!minimal" class="home-timeline m-timeline" :aria-labelledby="`${timelineId}-title`">
+          <section v-if="!minimal" :id="`${sectionId}-timeline`" class="home-timeline m-timeline" :aria-labelledby="`${timelineId}-title`">
             <header class="latest-header">
               <div>
                 <p class="timeline-eyebrow">公开内容 · 有限时间线</p>
@@ -414,7 +445,8 @@ onUnmounted(() => {
               <template v-else>公开动态尚未读取，由你决定是否加载。</template>
             </p>
           </section>
-          <section v-if="!minimal && !changingProfile" class="home-tools" aria-label="可选主页工具">
+          <section v-if="!minimal && !changingProfile" :id="`${sectionId}-tools`" class="home-tools" aria-label="可选主页工具">
+            <header class="latest-header tools-header"><div><p class="latest-eyebrow">按需使用 · 本机体验</p><h2 ref="toolsTitle" tabindex="-1">可选工具</h2></div></header>
             <button type="button" class="timeline-load" :aria-expanded="optionalOpen" :aria-controls="optionalId" @click="optionalOpen ? closeOptionalTools() : openOptionalTools()">{{ optionalOpen ? '收起可选工具' : '打开可选工具与本机足迹' }}</button>
             <div v-if="optionalOpen" :id="optionalId" :aria-busy="optionalLoading">
               <p v-if="optionalLoading" class="timeline-state" role="status">正在打开工具入口，尚未读取媒体或足迹…</p>
@@ -425,10 +457,10 @@ onUnmounted(() => {
               <component :is="optionalComponent" v-else-if="optionalComponent" :profile-key="profileKey" :active="homeToolsActive" />
             </div>
           </section>
-          <section v-show="!minimal" class="home-journeys enter" style="--d: 0.18s" aria-labelledby="home-journeys-title">
+          <section v-show="!minimal" :id="`${sectionId}-journeys`" class="home-journeys enter" style="--d: 0.18s" aria-labelledby="home-journeys-title">
             <header class="journeys-header">
               <p class="latest-eyebrow">留给两个人的空间</p>
-              <h2 id="home-journeys-title">继续我们的故事</h2>
+              <h2 id="home-journeys-title" ref="journeysTitle" tabindex="-1">继续我们的故事</h2>
             </header>
             <nav class="journey-links" aria-label="旅行与回忆">
               <RouterLink class="journey-link spotlight" to="/trips">
@@ -539,6 +571,22 @@ onUnmounted(() => {
   color: var(--home-ink);
   text-shadow: 0 2px 12px var(--home-ink-shadow);
 }
+
+.home-directory { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--home-space-3) var(--home-space-5); min-width: 0; color: var(--home-ink); text-shadow: 0 2px 12px var(--home-ink-shadow); }
+.directory-heading { grid-column: 1 / -1; }
+.directory-heading h2 { color: var(--home-ink-strong); font-size: var(--home-size-title); font-weight: 500; }
+.directory-heading > p:last-child { margin-top: var(--home-space-2); color: var(--home-ink-muted); font-size: var(--home-size-meta); line-height: var(--home-leading-body); }
+.directory-link { display: grid; grid-template-columns: 24px minmax(0, 1fr) 18px; align-items: start; gap: var(--home-space-3); min-width: 0; min-height: 44px; padding: var(--home-space-4); border-top: 1px solid var(--home-ink-line); border-radius: 6px; color: inherit; overflow-wrap: anywhere; }
+.directory-link > span:nth-child(2) { display: grid; gap: var(--home-space-1); }
+.directory-link strong { color: var(--home-ink-strong); font-weight: 500; }
+.directory-link small,.directory-number { color: var(--home-ink-muted); font-size: var(--home-size-meta); line-height: var(--home-leading-body); }
+.directory-number { font-family: var(--home-font-mono); }
+.directory-access { text-decoration: underline; text-decoration-color: var(--home-ink-line); text-underline-offset: 4px; }
+.directory-link:focus-visible,.home-journeys h2:focus-visible,.home-tools h2:focus-visible { outline: 2px solid var(--home-accent-focus); outline-offset: 4px; }
+.directory-link:active strong { color: var(--home-accent-soft); }
+.home-page h2[tabindex='-1'] { scroll-margin-block-start: 24px; }
+.tools-header { margin-bottom: var(--home-space-3); }
+@media (hover: hover) and (pointer: fine) { .directory-link:hover strong { color: var(--home-accent-soft); } }
 
 .latest-header {
   display: flex;
@@ -963,6 +1011,7 @@ onUnmounted(() => {
     order: 1;
   }
 
+  .home-directory { order: 3; }
   .home-latest { order: 3; }
   .m-timeline { order: 4; }
   .home-tools { order: 5; }
@@ -980,6 +1029,7 @@ onUnmounted(() => {
 }
 
 @media (max-width: 540px) {
+  .home-directory { grid-template-columns: minmax(0, 1fr); }
   .container {
     width: min(100% - 24px, 440px);
     padding-top: 22px;
