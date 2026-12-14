@@ -68,6 +68,11 @@ const completionRate = computed(() => {
   return Math.round((stats.value.completedTrips / stats.value.totalTrips) * 100)
 })
 
+const placesPerTrip = computed(() => {
+  if (stats.value.totalTrips === 0) return 0
+  return Math.round((stats.value.totalPlaces / stats.value.totalTrips) * 10) / 10
+})
+
 const maxYearlyTotal = computed(() => {
   let max = 1
   for (const item of stats.value.yearlyTrend) {
@@ -306,6 +311,13 @@ onBeforeUnmount(() => {
           aria-label="筛选行程完成率"
         >
           已完成 {{ stats.completedTrips }}/{{ stats.totalTrips }} · {{ completionRate }}%
+        </span>
+        <span
+          v-if="hasFilteredData && stats.totalTrips > 0"
+          class="tfs-pill"
+          aria-label="平均每程打卡地点与双人足迹占比"
+        >
+          均 {{ placesPerTrip }} 地点/程 · {{ coupleNames[0] }} {{ authorCompare.tangwz.pct }}% / {{ coupleNames[1] }} {{ authorCompare.lixq.pct }}%
         </span>
 
         <!-- 复制报告按钮 -->

@@ -407,6 +407,10 @@ const filteredMessages = computed(() => {
   if (onlyFeatured.value) {
     base = filterFeaturedMessages(base, featuredIds.value)
   }
+  if (activeReactionFilter.value) {
+    const targetEmoji = activeReactionFilter.value
+    base = base.filter((m) => getReaction(m.id, targetEmoji).count > 0)
+  }
   return sortOrder.value === 'newest' ? base : [...base].reverse()
 })
 
@@ -423,6 +427,11 @@ function loadIdList(key: string): number[] {
 
 const featuredIds = ref<number[]>(loadIdList(FEATURED_KEY))
 const onlyFeatured = ref(false)
+const activeReactionFilter = ref<string | null>(null)
+
+function toggleReactionFilter(emoji: string): void {
+  activeReactionFilter.value = activeReactionFilter.value === emoji ? null : emoji
+}
 const isFeatured = (id: number) => featuredIds.value.includes(id)
 function toggleFeatured(id: number): void {
   featuredIds.value = toggleFeaturedMessage(featuredIds.value, id)
@@ -952,14 +961,29 @@ function timeAgo(ts: number): string {
         <div v-if="filteredMessages.length > 0" class="reaction-summary-bar" aria-label="表情反应统计">
           <div class="reaction-summary-items">
             <span class="reaction-summary-title">表情统计 ({{ reactionSummary.total }})</span>
-            <span
+            <button
               v-for="item in reactionSummary.counts"
               :key="`summary-${item.emoji}`"
+              type="button"
               class="reaction-summary-chip"
-              :class="{ 'is-top': reactionSummary.top?.emoji === item.emoji }"
+              :class="{
+                'is-top': reactionSummary.top?.emoji === item.emoji,
+                'is-active': activeReactionFilter === item.emoji,
+              }"
+              :aria-pressed="activeReactionFilter === item.emoji"
+              :title="`按 ${item.emoji} 筛选留言`"
+              @click="toggleReactionFilter(item.emoji)"
             >
               {{ item.emoji }} {{ item.count }}
-            </span>
+            </button>
+            <button
+              v-if="activeReactionFilter"
+              type="button"
+              class="glass-chip reaction-filter-clear"
+              @click="activeReactionFilter = null"
+            >
+              清除表情筛选
+            </button>
             <span v-if="reactionSummary.top" class="reaction-summary-hot">
               最热 {{ reactionSummary.top.emoji }} ({{ reactionSummary.top.count }})
             </span>

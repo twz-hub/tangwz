@@ -592,6 +592,17 @@ function onSearchKeydown(event: KeyboardEvent): void {
       <button
         type="button"
         class="hub-shortcut-tab"
+        :class="{ 'is-active': searchQuery.startsWith('>') }"
+        :aria-pressed="searchQuery.startsWith('>')"
+        aria-label="切换快捷指令模式"
+        title="输入 > 快捷指令"
+        @click="searchQuery = searchQuery.startsWith('>') ? '' : '>'; searchFocused = true; searchInputRef?.focus()"
+      >
+        &gt; 指令
+      </button>
+      <button
+        type="button"
+        class="hub-shortcut-tab"
         :class="{ 'is-active': showSyntaxHelp }"
         :aria-pressed="showSyntaxHelp"
         aria-label="展开或收起搜索语法指南"
