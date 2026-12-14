@@ -60,14 +60,17 @@ const props = withDefaults(
     replies: GuestbookMessage[]
     timeAgo: (ts: number) => string
     activeReplyId?: number | null
+    expanded?: boolean
   }>(),
   {
     activeReplyId: null,
+    expanded: true,
   },
 )
 
 const emit = defineEmits<{
   reply: [message: GuestbookMessage, isNested: boolean]
+  'toggle-expand': []
 }>()
 
 const BOOKMARK_STORAGE_KEY = 'tangwz:gb-thread-bookmarks'
@@ -565,7 +568,15 @@ const SORT_OPTIONS: ReadonlyArray<{ id: ThreadSortMode; label: string }> = [
           ★ 书签楼层
         </button>
         <button
-          v-if="threadSummary.hasSubThreads"
+          type="button"
+          class="gb-ctrl-chip"
+          :aria-expanded="props.expanded"
+          @click="emit('toggle-expand')"
+        >
+          {{ props.expanded ? '收起楼中楼' : `展开楼中楼 (${replies.length})` }}
+        </button>
+        <button
+          v-if="props.expanded && threadSummary.hasSubThreads"
           type="button"
           class="gb-ctrl-chip"
           :class="{ 'is-active': hasCollapsedBranches }"

@@ -108,8 +108,38 @@ const loading = computed(() => momentsLoading.value || books.some((book) => book
 const directoryLoaded = computed(() => books.some((book) => bookStates.value[book].loaded))
 const anyLoaded = computed(() => directoryLoaded.value || momentsLoaded.value)
 const currentStep = computed(() => previewRecords.value.length ? 3 : anyLoaded.value ? 2 : 1)
+const COMPARE_PREFS_KEY = 'tangwz:yearbook-compare-prefs'
+function readComparePrefs(): { yearA?: number; yearB?: number; diffOnly?: boolean } {
+  try {
+    if (typeof localStorage === 'undefined') return {}
+    const raw = localStorage.getItem(COMPARE_PREFS_KEY)
+    if (!raw) return {}
+    const parsed = JSON.parse(raw) as { yearA?: unknown; yearB?: unknown; diffOnly?: unknown }
+    return {
+      yearA: typeof parsed.yearA === 'number' && Number.isInteger(parsed.yearA) ? parsed.yearA : undefined,
+      yearB: typeof parsed.yearB === 'number' && Number.isInteger(parsed.yearB) ? parsed.yearB : undefined,
+      diffOnly: typeof parsed.diffOnly === 'boolean' ? parsed.diffOnly : false,
+    }
+  } catch {
+    return {}
+  }
+}
+const initialComparePrefs = readComparePrefs()
 const showCompare = ref(false)
-const compareYear = ref(currentYear - 1)
+const compareYear = ref(initialComparePrefs.yearB ?? currentYear - 1)
+const compareDiffOnly = ref(Boolean(initialComparePrefs.diffOnly))
+if (initialComparePrefs.yearA && initialComparePrefs.yearA >= 1900 && initialComparePrefs.yearA <= 2199) {
+  year.value = initialComparePrefs.yearA
+}
+watch([year, compareYear, compareDiffOnly], ([yearA, yearB, diffOnly]) => {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(COMPARE_PREFS_KEY, JSON.stringify({ yearA, yearB, diffOnly }))
+    }
+  } catch {
+    // ignore storage errors
+  }
+})
 
 const allCompareItems = computed(() => [
   ...books.flatMap((book) =>
@@ -741,9 +771,10 @@ onBeforeUnmount(() => {
           </div>
           <YearbookComparePanel
             v-if="showCompare && anyLoaded"
+            v-model:primary-year="year"
             v-model:compare-year="compareYear"
+            v-model:diff-only="compareDiffOnly"
             :items="allCompareItems"
-            :primary-year="year"
             :available-years="discoveredYears"
             :author-name="authorName"
           />

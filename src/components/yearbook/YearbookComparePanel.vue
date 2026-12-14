@@ -22,15 +22,28 @@ const props = defineProps<{
   primaryYear: number
   compareYear: number
   availableYears: number[]
+  diffOnly?: boolean
   authorName?: (author: string) => string
 }>()
 
 const emit = defineEmits<{
+  'update:primaryYear': [year: number]
   'update:compareYear': [year: number]
+  'update:diffOnly': [value: boolean]
 }>()
 
 const swapped = ref(false)
-const onlyChangedSources = ref(false)
+const onlyChangedSources = ref(Boolean(props.diffOnly))
+function toggleDiffOnly() {
+  onlyChangedSources.value = !onlyChangedSources.value
+  emit('update:diffOnly', onlyChangedSources.value)
+}
+function handlePrimaryYearChange(event: Event) {
+  const value = Number((event.target as HTMLSelectElement).value)
+  if (Number.isInteger(value)) {
+    emit('update:primaryYear', value)
+  }
+}
 const activeSubTab = ref<'overview' | 'seasonal' | 'synergy' | 'echoes'>('overview')
 const copyFeedback = ref('')
 
@@ -65,6 +78,39 @@ const visibleSourceKeys = computed(() =>
     ? sourceKeys.filter((key) => report.value.bySource[key].delta !== 0)
     : sourceKeys,
 )
+
+const sideBySideRows = computed(() => {
+  const rows = [
+    ...sourceKeys.map((key) => {
+      const entry = report.value.bySource[key]
+      const delta = entry.a - entry.b
+      return {
+        key,
+        label: entry.label,
+        a: entry.a,
+        b: entry.b,
+        delta,
+        deltaLabel: delta > 0 ? `+${delta}` : delta < 0 ? `${delta}` : '持平',
+        diffClass: delta > 0 ? 'is-diff-up' : delta < 0 ? 'is-diff-down' : '',
+      }
+    }),
+    (() => {
+      const a = report.value.entries.a
+      const b = report.value.entries.b
+      const delta = a - b
+      return {
+        key: 'total' as const,
+        label: '总计',
+        a,
+        b,
+        delta,
+        deltaLabel: delta > 0 ? `+${delta}` : delta < 0 ? `${delta}` : '持平',
+        diffClass: delta > 0 ? 'is-diff-up' : delta < 0 ? 'is-diff-down' : '',
+      }
+    })(),
+  ]
+  return onlyChangedSources.value ? rows.filter((row) => row.delta !== 0) : rows
+})
 
 const shiftSpotlight = computed(() => {
   let biggestGain: { label: string; delta: number } | null = null
@@ -192,7 +238,17 @@ async function copyCompareJson(): Promise<void> {
   <section class="yb-cmp-panel glass" aria-label="年度深度对比视图">
     <header class="yb-cmp-header">
       <div class="yb-cmp-title-group">
-        <span class="yb-cmp-badge">{{ effectiveYearA }} 年</span>
+        <label class="yb-cmp-select-wrap">
+          <span class="sr-only">选择基准年份</span>
+          <select
+            :value="primaryYear"
+            class="yb-cmp-select"
+            aria-label="选择基准年份"
+            @change="handlePrimaryYearChange"
+          >
+            <option v-for="y in yearOptions" :key="y" :value="y">{{ y }} 年</option>
+          </select>
+        </label>
         <span class="yb-cmp-vs" aria-hidden="true">VS</span>
         <label class="yb-cmp-select-wrap">
           <span class="sr-only">选择对比年份</span>
@@ -205,6 +261,15 @@ async function copyCompareJson(): Promise<void> {
             <option v-for="y in yearOptions" :key="y" :value="y">{{ y }} 年</option>
           </select>
         </label>
+        <button
+          type="button"
+          class="yb-cmp-filter-btn"
+          :class="{ 'is-active': onlyChangedSources }"
+          :aria-pressed="onlyChangedSources"
+          @click="toggleDiffOnly"
+        >
+          仅看差异项
+        </button>
         <span v-if="swapped" class="yb-cmp-swap-hint">（已对调视角：基准 {{ effectiveYearA }} vs {{ effectiveYearB }}）</span>
         <span class="yb-cmp-swap-hint">
           {{ report.entries.a }} vs {{ report.entries.b }} 条
@@ -519,7 +584,7 @@ async function copyCompareJson(): Promise<void> {
               class="yb-cmp-filter-btn"
               :class="{ 'is-active': onlyChangedSources }"
               :aria-pressed="onlyChangedSources"
-              @click="onlyChangedSources = !onlyChangedSources"
+              @click="toggleDiffOnly"
             >
               仅看有变化 ({{ shiftSpotlight.changedCount }})
             </button>
@@ -532,6 +597,20 @@ async function copyCompareJson(): Promise<void> {
         <p v-if="visibleSourceKeys.length === 0" class="yb-cmp-empty-filter">
           当前对比年份间各来源记录数均无变化
         </p>
+        <div v-if="sideBySideRows.length" class="yb-cmp-side-by-side" role="table" aria-label="双年并排对比">
+          <div class="yb-cmp-sbs-row yb-cmp-sbs-head" role="row">
+            <span role="columnheader">分类</span>
+            <span role="columnheader">{{ effectiveYearA }} 年</span>
+            <span role="columnheader">{{ effectiveYearB }} 年</span>
+            <span role="columnheader">差异</span>
+          </div>
+          <div v-for="row in sideBySideRows" :key="row.key" class="yb-cmp-sbs-row" :class="row.diffClass" role="row">
+            <span role="cell">{{ row.label }}</span>
+            <strong role="cell">{{ row.a }}</strong>
+            <strong role="cell">{{ row.b }}</strong>
+            <span role="cell" class="yb-cmp-sbs-delta" :class="row.diffClass">{{ row.deltaLabel }}</span>
+          </div>
+        </div>
         <ul v-else class="yb-cmp-source-list">
           <li v-for="key in visibleSourceKeys" :key="key" class="yb-cmp-source-row">
             <div class="yb-cmp-source-meta">
@@ -1495,4 +1574,14 @@ async function copyCompareJson(): Promise<void> {
   font-size: 11px;
   color: rgba(255, 255, 255, 0.68);
 }
+.yb-cmp-sbs-row.is-diff-up,
+.yb-cmp-sbs-delta.is-diff-up {
+  color: var(--accent, #2e7d32);
+}
+
+.yb-cmp-sbs-row.is-diff-down,
+.yb-cmp-sbs-delta.is-diff-down {
+  color: #c62828;
+}
+
 </style>

@@ -80,6 +80,22 @@ function insertSticker(token: string): void {
 }
 const REACTIONS_KEY = 'tangwz:guestbook-reactions'
 const PINS_KEY = 'tangwz:guestbook-pins'
+const EXPANDED_THREADS_KEY = 'tangwz:guestbook-expanded-threads'
+
+function loadExpandedThreadIds(): number[] {
+  try {
+    const raw = safeStorage.get(EXPANDED_THREADS_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw) as unknown
+    return Array.isArray(parsed) ? parsed.filter((id): id is number => typeof id === 'number') : []
+  } catch {
+    return []
+  }
+}
+
+function saveExpandedThreadIds(ids: Set<number>): void {
+  safeStorage.set(EXPANDED_THREADS_KEY, JSON.stringify(Array.from(ids)))
+}
 
 function loadReactions(): ReactionMap {
   try {
@@ -105,6 +121,7 @@ function loadPins(): number[] {
 
 const reactions = ref<ReactionMap>(loadReactions())
 const pinnedIds = ref<number[]>(loadPins())
+const expandedThreadIds = ref<Set<number>>(new Set(loadExpandedThreadIds()))
 
 function loadModerationMap(): ModerationStateMap {
   try {
@@ -281,6 +298,37 @@ const filteredMessages = computed(() => {
 
 const pinnedMessages = computed(() => filteredMessages.value.filter((m) => isPinned(m.id)))
 const unpinnedMessages = computed(() => filteredMessages.value.filter((m) => !isPinned(m.id)))
+const threadedRootIds = computed(() =>
+  filteredMessages.value.filter((m) => repliesFor(m.id).length > 0).map((m) => m.id),
+)
+const expandedThreadCount = computed(
+  () => threadedRootIds.value.filter((id) => expandedThreadIds.value.has(id)).length,
+)
+const allThreadsExpanded = computed(
+  () => threadedRootIds.value.length > 0 && expandedThreadCount.value === threadedRootIds.value.length,
+)
+
+function toggleThreadExpanded(threadId: number): void {
+  const next = new Set(expandedThreadIds.value)
+  if (next.has(threadId)) {
+    next.delete(threadId)
+  } else {
+    next.add(threadId)
+  }
+  expandedThreadIds.value = next
+  saveExpandedThreadIds(next)
+}
+
+function toggleAllThreadsExpanded(): void {
+  const next = new Set(expandedThreadIds.value)
+  if (allThreadsExpanded.value) {
+    for (const id of threadedRootIds.value) next.delete(id)
+  } else {
+    for (const id of threadedRootIds.value) next.add(id)
+  }
+  expandedThreadIds.value = next
+  saveExpandedThreadIds(next)
+}
 
 const replyTarget = ref<{ id: number; nickname: string; content: string } | null>(null)
 
@@ -605,6 +653,16 @@ function timeAgo(ts: number): string {
               </button>
             </template>
             <button
+              v-if="wallTab === 'all' && threadedRootIds.length > 0"
+              class="sort-btn"
+              type="button"
+              :class="{ active: allThreadsExpanded }"
+              :aria-pressed="allThreadsExpanded"
+              @click="toggleAllThreadsExpanded"
+            >
+              {{ allThreadsExpanded ? '全部收起' : '全部展开' }} ({{ expandedThreadCount }}/{{ threadedRootIds.length }})
+            </button>
+            <button
               v-if="wallTab === 'all' && messages.length > 1"
               class="sort-btn"
               type="button"
@@ -750,7 +808,9 @@ function timeAgo(ts: number): string {
                 :replies="repliesFor(message.id)"
                 :time-ago="timeAgo"
                 :active-reply-id="replyTarget?.id ?? null"
+                :expanded="expandedThreadIds.has(message.id)"
                 @reply="replyTo"
+                @toggle-expand="toggleThreadExpanded(message.id)"
               />
             </li>
           </ul>
@@ -825,7 +885,9 @@ function timeAgo(ts: number): string {
               :replies="repliesFor(message.id)"
               :time-ago="timeAgo"
               :active-reply-id="replyTarget?.id ?? null"
+              :expanded="expandedThreadIds.has(message.id)"
               @reply="replyTo"
+              @toggle-expand="toggleThreadExpanded(message.id)"
             />
           </li>
         </ul>

@@ -134,6 +134,43 @@ function handleTogglePin(cardId: string, ev: Event) {
   safeStorage.set(PIN_STORAGE_KEY, JSON.stringify(pinnedIds.value))
 }
 
+const draggedCardId = ref<HubDataMetricCard['id'] | null>(null)
+const dragOverCardId = ref<HubDataMetricCard['id'] | null>(null)
+
+function onCardDragStart(cardId: HubDataMetricCard['id'], event: DragEvent): void {
+  draggedCardId.value = cardId
+  if (event.dataTransfer) {
+    event.dataTransfer.effectAllowed = 'move'
+    event.dataTransfer.setData('text/plain', cardId)
+  }
+}
+
+function onCardDragOver(cardId: HubDataMetricCard['id'], event: DragEvent): void {
+  if (!draggedCardId.value || draggedCardId.value === cardId) return
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
+  dragOverCardId.value = cardId
+}
+
+function onCardDrop(targetId: HubDataMetricCard['id'], event: DragEvent): void {
+  const sourceId = draggedCardId.value || (event.dataTransfer?.getData('text/plain') as HubDataMetricCard['id'] | undefined)
+  draggedCardId.value = null
+  dragOverCardId.value = null
+  if (!sourceId || sourceId === targetId) return
+  const next = [...customOrder.value]
+  const fromIdx = next.indexOf(sourceId)
+  const toIdx = next.indexOf(targetId)
+  if (fromIdx === -1 || toIdx === -1) return
+  next.splice(fromIdx, 1)
+  next.splice(toIdx, 0, sourceId)
+  customOrder.value = next
+  safeStorage.set(ORDER_STORAGE_KEY, JSON.stringify(customOrder.value))
+}
+
+function onCardDragEnd(): void {
+  draggedCardId.value = null
+  dragOverCardId.value = null
+}
+
 function handleMoveCard(cardId: HubDataMetricCard['id'], direction: 'left' | 'right', ev: Event) {
   ev.stopPropagation()
   customOrder.value = moveHubCardInOrder(customOrder.value, cardId, direction)
@@ -161,6 +198,13 @@ async function loadSnapshot() {
   safeStorage.set(PREV_SNAPSHOT_STORAGE_KEY, JSON.stringify(nextReport))
   lastSyncedAtMs.value = Date.now()
   loading.value = false
+}
+
+const hasCustomOrder = computed(() => customOrder.value.length > 0)
+
+function handleResetOrder(): void {
+  customOrder.value = []
+  safeStorage.remove(ORDER_STORAGE_KEY)
 }
 
 onMounted(() => {
@@ -528,9 +572,12 @@ async function copyPulseJson() {
         role="button"
         tabindex="0"
         class="glass hub-metric-card spotlight"
+        draggable="true"
         :class="{
           'is-pinned': pinnedIds.includes(card.id),
           'has-activity': Boolean(cardComparisonDeltas[card.id]),
+          'is-dragging': draggedCardId === card.id,
+          'is-drag-over': dragOverCardId === card.id,
         }"
         :data-tone="card.tone"
         :data-threshold="cardThresholds[card.id].level"
@@ -538,6 +585,10 @@ async function copyPulseJson() {
         @click="router.push(card.to)"
         @keydown.enter.prevent="router.push(card.to)"
         @keydown.space.prevent="router.push(card.to)"
+        @dragstart="onCardDragStart(card.id, $event)"
+        @dragover.prevent="onCardDragOver(card.id, $event)"
+        @drop.prevent="onCardDrop(card.id, $event)"
+        @dragend="onCardDragEnd"
       >
         <div class="metric-top">
           <span class="metric-title">{{ card.label }}</span>
@@ -550,20 +601,20 @@ async function copyPulseJson() {
               <button
                 type="button"
                 class="order-btn"
-                aria-label="向左移动卡片"
-                title="向左移动"
+                aria-label="上移卡片"
+                title="上移"
                 @click="handleMoveCard(card.id, 'left', $event)"
               >
-                ‹
+                上移
               </button>
               <button
                 type="button"
                 class="order-btn"
-                aria-label="向右移动卡片"
-                title="向右移动"
+                aria-label="下移卡片"
+                title="下移"
                 @click="handleMoveCard(card.id, 'right', $event)"
               >
-                ›
+                下移
               </button>
             </template>
             <button
@@ -621,6 +672,14 @@ async function copyPulseJson() {
       <span>当前展示 {{ visibleCards.length }} 张数据卡</span>
       <span v-if="pinnedIds.length > 0">已置顶 {{ pinnedIds.length }} 项</span>
       <span v-if="thresholdSummary.goalMetCount > 0">已达标 {{ thresholdSummary.goalMetCount }} 项</span>
+      <button
+        v-if="hasCustomOrder"
+        type="button"
+        class="glass-chip hub-refresh-btn"
+        @click="handleResetOrder"
+      >
+        恢复默认顺序
+      </button>
       <button
         v-if="quickFilterMode !== 'all'"
         type="button"
