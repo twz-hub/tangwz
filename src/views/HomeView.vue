@@ -1,13 +1,15 @@
 <script setup lang="ts">
-import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onUnmounted, ref, shallowRef, useId, watch, type Component } from 'vue'
 import { useRoute } from 'vue-router'
 
 import DevicePanel from '@/components/DevicePanel.vue'
 import HeroCard from '@/components/HeroCard.vue'
+import HomeGreeting from '@/components/HomeGreeting.vue'
 import PageFooter from '@/components/PageFooter.vue'
 import ProfileScope from '@/components/ProfileScope.vue'
 import SiteList from '@/components/SiteList.vue'
 import TimePanel from '@/components/TimePanel.vue'
+import { fetchPosts, type PostSummary } from '@/lib/api'
 import { resolveProfile } from '@/composables/useSiteConfig'
 import { useMinimal } from '@/composables/useMinimal'
 
@@ -15,6 +17,35 @@ const route = useRoute()
 const profileKey = computed(() => String(route.meta.profile ?? 'tangwz'))
 
 const { minimal, toggle } = useMinimal()
+const optionalId = useId()
+const optionalOpen = ref(false)
+const optionalLoading = ref(false)
+const optionalError = ref(false)
+const optionalComponent = shallowRef<Component>()
+let homeDisposed = false
+let optionalRevision = 0
+async function openOptionalTools(): Promise<void> {
+  if (!homeToolsActive.value || optionalLoading.value) return
+  optionalOpen.value = true
+  if (optionalComponent.value) return
+  const revision = ++optionalRevision
+  optionalLoading.value = true
+  optionalError.value = false
+  try {
+    const { default: component } = await import('@/components/HomeOptionalTools.vue')
+    if (revision === optionalRevision && !homeDisposed) optionalComponent.value = component
+  } catch {
+    if (revision === optionalRevision && !homeDisposed) optionalError.value = true
+  } finally {
+    if (revision === optionalRevision && !homeDisposed) optionalLoading.value = false
+  }
+}
+function closeOptionalTools(): void {
+  optionalRevision += 1
+  optionalOpen.value = false
+  optionalLoading.value = false
+  optionalError.value = false
+}
 const profiles = [
   { key: 'tangwz', name: resolveProfile('tangwz').name },
   { key: 'lixq', name: resolveProfile('lixq').name },
@@ -23,10 +54,85 @@ const identity = ref<HTMLElement>()
 const clock = ref<HTMLElement>()
 const devices = ref<HTMLElement>()
 const sites = ref<HTMLElement>()
+const latestPosts = ref<PostSummary[]>([])
+const recommendationSort = ref<'latest' | 'profile'>('latest')
+const recommendedPosts = computed(() => {
+  if (recommendationSort.value !== 'profile') return latestPosts.value
+  // 只在已读取的三条内稳定分组；不推断兴趣、不补取作者文章。
+  return [
+    ...latestPosts.value.filter(post => post.author === profileKey.value),
+    ...latestPosts.value.filter(post => post.author !== profileKey.value),
+  ]
+})
+const latestStatus = ref<'loading' | 'ready' | 'empty' | 'error'>('loading')
+// Local response receipt time, not a server validation time or the article's publication date.
+const latestReadAt = ref(0)
+const latestRetrying = ref(false)
+const cardsId = useId()
+const latestTitle = ref<HTMLElement>()
+const latestRetryButton = ref<HTMLButtonElement>()
+function retryLatestPosts(): void {
+  if (homeDisposed || minimal.value || latestController || latestStatus.value !== 'error') return
+  latestRetrying.value = true
+  void loadLatestPosts()
+}
+let latestController: AbortController | undefined
+let latestRequestRevision = 0
 let layoutRevision = 0
 let layoutAnimations: Animation[] = []
 const profileDirection = ref('profile-next')
 const changingProfile = ref(false)
+
+const homeToolsActive = computed(() => !homeDisposed && !minimal.value && !changingProfile.value)
+
+const timelineId = useId()
+const timelineTitle = ref<HTMLElement>()
+const timelineButton = ref<HTMLButtonElement>()
+const timelineComponent = shallowRef<Component>()
+const timelineStage = ref<'idle' | 'code' | 'code-error' | 'loading' | 'error' | 'done'>('idle')
+const timelineAttempt = ref(0)
+let timelineRevision = 0
+
+function resetTimeline(): void {
+  timelineRevision += 1
+  timelineStage.value = 'idle'
+  timelineComponent.value = undefined
+  timelineAttempt.value = 0
+}
+
+async function loadTimeline(): Promise<void> {
+  if (homeDisposed || !homeToolsActive.value || !['idle', 'code-error', 'error'].includes(timelineStage.value)) return
+  const revision = ++timelineRevision
+  if (!timelineComponent.value) {
+    timelineStage.value = 'code'
+    try {
+      const { default: component } = await import('@/components/HomeTimeline.vue')
+      if (revision !== timelineRevision) return
+      timelineComponent.value = component
+    } catch {
+      if (revision === timelineRevision) timelineStage.value = 'code-error'
+      return
+    }
+  }
+  timelineStage.value = 'loading'
+  timelineAttempt.value += 1
+}
+
+function settleTimeline(success: boolean): void {
+  if (!homeToolsActive.value || timelineStage.value !== 'loading') return
+  if (success && timelineButton.value?.matches(':focus')) {
+    // 按钮完成后移除；仅当焦点仍在该按钮时移到区块标题。
+    timelineTitle.value?.focus({ preventScroll: true })
+  }
+  timelineStage.value = success ? 'done' : 'error'
+}
+
+// import() 无法中止下载；以代际作废回包，恢复视图后不自动挂载旧工具。
+watch([profileKey, minimal, changingProfile], ([profile, isMinimal, changing], [previousProfile]) => {
+  if (profile === previousProfile && !isMinimal && !changing) return
+  closeOptionalTools()
+  resetTimeline()
+}, { flush: 'sync' })
 
 watch(profileKey, (next) => {
   changingProfile.value = true
@@ -34,6 +140,76 @@ watch(profileKey, (next) => {
   layoutRevision += 1
   clearLayoutAnimations()
 })
+
+// 公开目录不支持作者筛选：明确展示两人的博客，不把另一人的文章归到当前主页。
+// 只读三条摘要，不补页、不取正文，也不增加 Markdown 的首屏依赖。
+watch([profileKey, minimal], () => {
+  if (!minimal.value) {
+    void loadLatestPosts()
+    return
+  }
+  latestRequestRevision += 1
+  latestController?.abort()
+  latestController = undefined
+  latestPosts.value = []
+  latestStatus.value = 'loading'
+  latestReadAt.value = 0
+  latestRetrying.value = false
+}, { immediate: true, flush: 'sync' })
+
+async function loadLatestPosts(): Promise<void> {
+  if (homeDisposed || minimal.value) return
+  const revision = ++latestRequestRevision
+  const requestProfile = profileKey.value
+  latestController?.abort()
+  const controller = new AbortController()
+  latestController = controller
+  latestPosts.value = []
+  latestReadAt.value = 0
+  latestStatus.value = 'loading'
+  const isCurrent = (): boolean => !controller.signal.aborted
+    && revision === latestRequestRevision && requestProfile === profileKey.value
+  try {
+    const page = await fetchPosts(3, 0, controller.signal)
+    if (!isCurrent()) return
+    const seen = new Set<string>()
+    latestPosts.value = page.posts.slice(0, 3).filter(post => {
+      const slug = post?.slug
+      if (typeof slug !== 'string' || !slug || slug.length > 200 || slug !== slug.trim()
+        || slug === '.' || slug === '..' || /[\u0000-\u001f\u007f\ud800-\udfff]/u.test(slug) || seen.has(slug)) return false
+      seen.add(slug)
+      return true
+    })
+    latestReadAt.value = new Date().getTime()
+    if (latestRetryButton.value?.matches(':focus')) latestTitle.value?.focus({ preventScroll: true })
+    latestStatus.value = latestPosts.value.length ? 'ready' : 'empty'
+  } catch {
+    if (isCurrent()) latestStatus.value = 'error'
+  } finally {
+    if (latestController === controller) {
+      latestController = undefined
+      latestRetrying.value = false
+    }
+  }
+}
+
+function articleAuthor(author: string): string {
+  // 未识别的历史作者不套用当前身份。
+  return profiles.find((profile) => profile.key === author)?.name ?? '博客作者'
+}
+
+function publicArticleText(value: unknown, fallback = ''): string {
+  if (typeof value !== 'string') return fallback
+  return value.replace(/[\t-\r\u0085​⁠]+/g, ' ').replace(/[\u0000-\u0008\u000e-\u001f\u007f-\u009f\p{Bidi_Control}­\ud800-\udfff]/gu, '')
+    .replace(/ {2,}/g, ' ').trim() || fallback
+}
+
+function articleDate(timestamp: number): string {
+  if (!Number.isFinite(timestamp) || timestamp <= 0) return ''
+  const date = new Date(timestamp)
+  if (!Number.isFinite(date.getTime())) return ''
+  return `${date.getFullYear()}.${String(date.getMonth() + 1).padStart(2, '0')}.${String(date.getDate()).padStart(2, '0')}`
+}
 
 function clearLayoutAnimations(): void {
   for (const animation of layoutAnimations) animation.cancel()
@@ -74,14 +250,19 @@ async function toggleLayout(): Promise<void> {
 }
 
 onUnmounted(() => {
+  homeDisposed = true
+  resetTimeline()
+  closeOptionalTools()
+  latestRequestRevision += 1
+  latestController?.abort()
   layoutRevision += 1
   clearLayoutAnimations()
 })
 </script>
 
 <template>
-  <div class="page" :class="{ 'is-minimal': minimal }" :data-page-loading="changingProfile">
-    <header class="home-toolbar enter" style="--d: 0s">
+  <div class="page home-page" :class="{ 'is-minimal': minimal }" :data-page-loading="changingProfile">
+    <header class="home-toolbar">
       <RouterLink class="toolbar-button glass-chip" to="/" aria-label="回到共同主页">
         <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true">
           <path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z" />
@@ -126,32 +307,155 @@ onUnmounted(() => {
         <main class="container">
           <div class="col-side">
             <div ref="identity" class="m-hero">
+              <HomeGreeting />
               <HeroCard />
             </div>
             <div v-show="!minimal" ref="devices" class="m-device">
-              <DevicePanel class="enter" style="--d: 0.18s" />
+              <DevicePanel class="enter" style="--d: 0.08s" />
             </div>
           </div>
           <div class="col-main">
             <div ref="clock" class="m-time">
-              <TimePanel class="enter" style="--d: 0.16s" />
+              <TimePanel class="enter" style="--d: 0.06s" />
             </div>
             <div v-show="!minimal" ref="sites" class="m-sites">
               <SiteList />
             </div>
           </div>
+          <section v-show="!minimal" class="home-latest enter" style="--d: 0.14s" aria-labelledby="home-latest-title">
+            <header class="latest-header">
+              <div>
+                <p class="latest-eyebrow">两人博客</p>
+                <h2 id="home-latest-title" ref="latestTitle" tabindex="-1">最近写下</h2>
+              </div>
+              <RouterLink class="latest-more" to="/blog">
+                全部文章
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
+                  <path d="m12 4-1.41 1.41L16.17 11H4v2h12.17l-5.58 5.59L12 20l8-8z" />
+                </svg>
+              </RouterLink>
+            </header>
+            <div class="latest-preferences">
+              <label class="latest-sort">
+                <span>文章排序</span>
+                <select v-model="recommendationSort" aria-describedby="home-latest-scope">
+                  <option value="latest">最新发布</option>
+                  <option value="profile">当前主页作者优先</option>
+                </select>
+              </label>
+              <p id="home-latest-scope" class="latest-scope">仅排列本次读取的最新公开文章（最多 3 篇），不筛选或补取。</p>
+            </div>
+            <div class="latest-content" :aria-busy="latestStatus === 'loading'">
+              <p v-if="latestReadAt" class="latest-scope">摘要接收于 <time :datetime="new Date(latestReadAt).toISOString()">{{ new Date(latestReadAt).toLocaleString() }}</time>（本机时间）；非实时快照，停留期间可能已有更新。</p>
+              <template v-if="latestStatus === 'loading'">
+                <p class="latest-state" role="status">正在读取公开文章…</p>
+                <div class="home-skeleton" aria-hidden="true"><span v-for="n in 3" :key="n"></span></div>
+              </template>
+              <p v-else-if="latestStatus === 'empty'" class="latest-state" role="status">还没有公开文章，写下的新篇章会出现在这里。</p>
+              <p v-else-if="latestStatus === 'error'" class="latest-state" role="status">暂时无法读取文章；可重试这一页，或到博客看看。</p>
+              <ol v-else class="latest-list" role="list">
+                <li v-for="(post, index) in recommendedPosts" :key="post.slug">
+                  <RouterLink class="latest-article" :aria-label="publicArticleText(post.title, post.slug)"
+                    :aria-describedby="(publicArticleText(post.summary) ? `home-summary-${cardsId}-${index} ` : '') + `home-meta-${cardsId}-${index}`"
+                    :to="{ name: 'blog-post', params: { slug: post.slug } }">
+                    <span class="article-number" aria-hidden="true">{{ String(index + 1).padStart(2, '0') }}</span>
+                    <div class="article-copy">
+                      <h3>{{ publicArticleText(post.title, post.slug) }}</h3>
+                      <p v-if="publicArticleText(post.summary)" :id="`home-summary-${cardsId}-${index}`" class="article-summary">{{ publicArticleText(post.summary) }}</p>
+                      <p :id="`home-meta-${cardsId}-${index}`" class="article-meta">
+                        <span>{{ articleAuthor(post.author) }}</span>
+                        <span v-if="post.author === profileKey" class="article-current-profile">当前主页</span>
+                        <time v-if="articleDate(post.created_at)" :datetime="new Date(post.created_at).toISOString()">{{ articleDate(post.created_at) }}</time>
+                      </p>
+                    </div>
+                    <svg class="article-arrow" viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
+                      <path d="m12 4-1.41 1.41L16.17 11H4v2h12.17l-5.58 5.59L12 20l8-8z" />
+                    </svg>
+                  </RouterLink>
+                </li>
+              </ol>
+              <button v-if="latestStatus === 'error' || latestRetrying" ref="latestRetryButton" type="button" class="timeline-load" :aria-disabled="latestStatus === 'loading'" @click="retryLatestPosts">{{ latestStatus === 'loading' ? '正在重试…' : '重试读取文章' }}</button>
+            </div>
+          </section>
+          <section v-if="!minimal" class="home-timeline m-timeline" :aria-labelledby="`${timelineId}-title`">
+            <header class="latest-header">
+              <div>
+                <p class="timeline-eyebrow">公开内容 · 有限时间线</p>
+                <h2 :id="`${timelineId}-title`" ref="timelineTitle" tabindex="-1">最近的片段</h2>
+              </div>
+              <button
+                v-if="timelineStage !== 'done'"
+                ref="timelineButton"
+                type="button"
+                class="timeline-load"
+                :aria-disabled="changingProfile || timelineStage === 'code' || timelineStage === 'loading'"
+                :aria-describedby="`${timelineId}-scope`"
+                @click="loadTimeline"
+              >{{ timelineStage === 'code' ? '正在打开…' : timelineStage === 'loading' ? '正在读取…' : timelineStage === 'code-error' ? '重试打开时间线' : timelineStage === 'error' ? '重试公开动态' : '加载公开动态' }}</button>
+            </header>
+            <p :id="`${timelineId}-scope`" class="timeline-scope">
+              点击后按时间合并最多 3 篇已加载文章和 2 条公开动态，不含私密内容，不是完整历史。
+              不展示动态照片，但接口仍传输图片数据（每条最多约 1.6 MB）；省流时可跳过。
+            </p>
+            <component
+              :is="timelineComponent"
+              v-if="timelineComponent"
+              :profile-key="profileKey"
+              :active="homeToolsActive"
+              :posts="latestPosts"
+              :posts-status="latestStatus"
+              :posts-read-at="latestReadAt"
+              :attempt="timelineAttempt"
+              @settled="settleTimeline"
+            />
+            <p v-else class="timeline-state" role="status">
+              <template v-if="timelineStage === 'code'">正在加载时间线组件，尚未请求公开动态…</template>
+              <template v-else-if="timelineStage === 'code-error'">时间线组件暂时无法打开，尚未请求公开动态，可重试。</template>
+              <template v-else>公开动态尚未读取，由你决定是否加载。</template>
+            </p>
+          </section>
+          <section v-if="!minimal && !changingProfile" class="home-tools" aria-label="可选主页工具">
+            <button type="button" class="timeline-load" :aria-expanded="optionalOpen" :aria-controls="optionalId" @click="optionalOpen ? closeOptionalTools() : openOptionalTools()">{{ optionalOpen ? '收起可选工具' : '打开可选工具与本机足迹' }}</button>
+            <div v-if="optionalOpen" :id="optionalId" :aria-busy="optionalLoading">
+              <p v-if="optionalLoading" class="timeline-state" role="status">正在打开工具入口，尚未读取媒体或足迹…</p>
+              <div v-else-if="optionalError">
+                <p class="timeline-state" role="status">工具入口暂时无法打开，可重试；尚未读取媒体或足迹。</p>
+                <button type="button" class="timeline-load" @click="openOptionalTools">重试打开工具</button>
+              </div>
+              <component :is="optionalComponent" v-else-if="optionalComponent" :profile-key="profileKey" :active="homeToolsActive" />
+            </div>
+          </section>
+          <section v-show="!minimal" class="home-journeys enter" style="--d: 0.18s" aria-labelledby="home-journeys-title">
+            <header class="journeys-header">
+              <p class="latest-eyebrow">留给两个人的空间</p>
+              <h2 id="home-journeys-title">继续我们的故事</h2>
+            </header>
+            <nav class="journey-links" aria-label="旅行与回忆">
+              <RouterLink class="journey-link spotlight" to="/trips">
+                <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true">
+                  <path d="M21 16v-2l-8-5V3.5a1.5 1.5 0 0 0-3 0V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5z" />
+                </svg>
+                <span><strong>一起出发</strong><small>旅行计划与沿途足迹</small></span>
+                <span class="journey-access">进入后解锁</span>
+              </RouterLink>
+              <RouterLink class="journey-link spotlight" to="/memories">
+                <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true">
+                  <path d="M19 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2zm-1 14H6l3.5-4.5 2.5 3.01L15.5 11zM8 10a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3z" />
+                </svg>
+                <span><strong>年度回忆册</strong><small>挑选片段，留住这一年</small></span>
+                <span class="journey-access">进入后解锁</span>
+              </RouterLink>
+            </nav>
+          </section>
         </main>
-        <PageFooter class="enter" style="--d: 0.3s" />
+        <PageFooter class="enter" style="--d: 0.2s" />
       </ProfileScope>
     </Transition>
   </div>
 </template>
 
 <style scoped>
-/*
- * 卡片按内容自然大小分配；两列拉伸到同高（四边对齐），
- * 列内用 space-between，高度差全部落进两卡之间的中缝——"中间可空，四边对齐"。
- */
+/* 身份与内容入口并列成版；信息按自然高度排布，不把文字拉进玻璃大壳。 */
 .page {
   min-height: 100vh;
   min-height: 100dvh;
@@ -160,17 +464,19 @@ onUnmounted(() => {
   /* 抬到背景层之上（Backdrop 是 fixed z-index:0） */
   position: relative;
   z-index: 1;
+  font-family: var(--home-font-body);
 }
 
 .container {
   flex: 1;
-  width: min(1520px, 100% - 64px);
+  width: min(1016px, 100% - 64px);
   margin: 0 auto;
-  padding: clamp(20px, 4vh, 44px) 0 24px;
+  padding: clamp(28px, 4vh, 48px) 0 var(--home-space-6);
   display: grid;
   /* 两列等宽（约 460px）并整体居中：右列不再吃满剩余宽度，自然靠向中间 */
   grid-template-columns: minmax(340px, 460px) minmax(340px, 460px);
-  gap: 96px;
+  column-gap: 96px;
+  row-gap: var(--home-space-7);
   justify-content: center;
   align-content: center;
 }
@@ -209,7 +515,7 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 32px;
+  gap: var(--home-space-6);
   min-width: 0;
 }
 
@@ -219,6 +525,247 @@ onUnmounted(() => {
 .m-sites {
   min-width: 0;
 }
+
+.home-latest,
+.home-timeline,
+.home-tools,
+.home-footprints-host,
+.home-journeys {
+  grid-column: 1 / -1;
+  contain: layout style;
+  min-width: 0;
+  padding-top: var(--home-space-5);
+  border-top: 1px solid var(--home-ink-line);
+  color: var(--home-ink);
+  text-shadow: 0 2px 12px var(--home-ink-shadow);
+}
+
+.latest-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--home-space-3);
+}
+
+.latest-eyebrow {
+  margin-bottom: var(--home-space-2);
+  font-size: var(--home-size-meta);
+  letter-spacing: var(--home-tracking-label);
+  color: var(--home-ink-muted);
+}
+
+.latest-header h2,
+.journeys-header h2 { font-size: var(--home-size-title); font-weight: 500; line-height: var(--home-leading-tight); color: var(--home-ink-strong); }
+
+.timeline-eyebrow { margin-bottom: var(--home-space-2); color: var(--home-ink-muted); font-size: var(--home-size-meta); }
+.timeline-load {
+  min-height: 44px;
+  max-width: 100%;
+  padding: 8px 14px;
+  border: 1px solid var(--home-ink-line);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--home-ink);
+  font: inherit;
+  cursor: pointer;
+}
+.timeline-load[aria-disabled='true'] { cursor: default; }
+.timeline-scope,.timeline-state { color: var(--home-ink-muted); font-size: var(--home-size-meta); line-height: var(--home-leading-body); }
+.timeline-scope { margin-top: var(--home-space-3); }
+.timeline-state { margin-top: var(--home-space-2); }
+.home-timeline :is(p, h2, button) { min-width: 0; overflow-wrap: anywhere; }
+.home-timeline :is(h2, button):focus-visible { outline: 2px solid var(--home-accent-focus); outline-offset: 4px; }
+.timeline-load:not([aria-disabled='true']):active { color: var(--home-accent-soft); }
+@media (hover: hover) and (pointer: fine) {
+  .timeline-load:not([aria-disabled='true']):hover { color: var(--home-accent-soft); }
+}
+
+.latest-more {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--home-space-2);
+  min-height: 44px;
+  font-size: var(--home-size-meta);
+  color: var(--home-ink);
+  border-radius: 4px;
+}
+
+.latest-preferences {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--home-space-2) var(--home-space-4);
+  margin-top: var(--home-space-3);
+  color: var(--home-ink-muted);
+  font-size: var(--home-size-meta);
+  line-height: var(--home-leading-body);
+}
+
+.latest-sort {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--home-space-2);
+  min-width: 0;
+}
+
+.latest-sort select {
+  max-width: 100%;
+  min-height: 44px;
+  padding: 6px 10px;
+  border: 1px solid var(--home-ink-line);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--home-ink);
+  font: inherit;
+  color-scheme: dark;
+  cursor: pointer;
+}
+
+.latest-sort select option { background: #151824; color: #fff; }
+.latest-scope { flex: 1 1 250px; margin: 0; }
+
+.home-skeleton { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--home-space-4); padding: var(--home-space-4) 0; }
+.home-skeleton span { height: 72px; border-radius: 4px; background: linear-gradient(transparent 0 8px, var(--home-ink-line) 8px 22px, transparent 22px 36px, var(--home-ink-line) 36px 44px, transparent 44px 54px, var(--home-ink-line) 54px 62px, transparent 62px); }
+.home-tools :is(button, p),.latest-scope { min-width: 0; overflow-wrap: anywhere; }
+.home-tools button:focus-visible,.home-latest :is(button, h2):focus-visible { outline: 2px solid var(--home-accent-focus); outline-offset: 4px; }
+.latest-content,.journey-links { margin-top: var(--home-space-3); }
+.journey-links { margin-top: var(--home-space-3); }
+.home-tools-row { display: flex; flex-wrap: wrap; gap: var(--home-space-2); }
+.home-tool-button { min-height: 44px; max-width: 100%; padding: 8px 12px; border: 1px solid var(--home-ink-line); border-radius: 6px; background: transparent; color: var(--home-ink); font: inherit; font-size: var(--home-size-meta); overflow-wrap: anywhere; cursor: pointer; }
+.home-tool-button[aria-expanded='true'],.home-tool-button:active { color: var(--home-accent-soft); }
+.home-tool-button:focus-visible { outline: 2px solid var(--home-accent-focus); outline-offset: 4px; }
+.home-tool-content { margin-top: var(--home-space-3); min-width: 0; }
+.home-tool-state { color: var(--home-ink-muted); font-size: var(--home-size-meta); line-height: var(--home-leading-body); }
+.home-tool-state > .home-tool-button { margin-top: var(--home-space-2); }
+@media (hover: hover) and (pointer: fine) { .home-tool-button:hover { color: var(--home-accent-soft); } }
+.footprints-open { min-height: 44px; padding: 8px 14px; border: 1px solid var(--home-ink-line); border-radius: 6px; background: transparent; color: var(--home-ink-muted); font: inherit; font-size: var(--home-size-meta); cursor: pointer; }
+.footprints-open:focus-visible { outline: 2px solid var(--home-accent-focus); outline-offset: 4px; }
+.footprints-open:active { color: var(--home-accent-soft); }
+@media (hover: hover) and (pointer: fine) { .footprints-open:hover { color: var(--home-accent-soft); } }
+.journey-links { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--home-space-5); }
+.journey-link { position: relative; isolation: isolate; overflow: hidden; display: flex; align-items: center; gap: var(--home-space-3); min-width: 0; min-height: 76px; padding: var(--home-space-3) var(--home-space-4); border: 1px solid var(--home-ink-line); border-radius: 12px; color: var(--home-ink); transition: border-color 0.2s, transform 0.25s var(--ease-spring); }
+.journey-link > svg { flex: 0 0 auto; color: var(--home-ink-strong); }
+.journey-link > span:nth-child(2) { display: grid; gap: 4px; min-width: 0; }
+.journey-link strong { color: var(--home-ink-strong); font-size: var(--home-size-body); font-weight: 500; }
+.journey-link small,.journey-access { color: var(--home-ink-muted); font-size: var(--home-size-meta); line-height: var(--home-leading-body); }
+.journey-access { margin-left: auto; text-align: right; white-space: nowrap; }
+
+.latest-list {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--home-space-5);
+  list-style: none;
+}
+
+.latest-article {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) 18px;
+  align-items: start;
+  gap: var(--home-space-3);
+  min-height: 100%;
+  padding: var(--home-space-4);
+  border: 1px solid var(--home-ink-line);
+  border-radius: 8px;
+  color: inherit;
+  transition: border-color 0.2s;
+}
+
+.article-number {
+  padding-top: 3px;
+  font-family: var(--home-font-mono);
+  font-size: var(--home-size-meta);
+  color: var(--home-ink-muted);
+}
+
+.article-copy {
+  min-width: 0;
+}
+
+.article-copy h3 {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-size: var(--home-size-body);
+  line-height: 1.5;
+  font-weight: 500;
+  color: var(--home-ink-strong);
+}
+
+.latest-article:focus-visible h3 {
+  -webkit-line-clamp: unset;
+}
+
+.article-summary {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  margin-top: var(--home-space-2);
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-size: 0.875rem;
+  line-height: var(--home-leading-body);
+  color: var(--home-ink);
+}
+
+.latest-article:focus-visible .article-summary {
+  -webkit-line-clamp: unset;
+}
+
+.article-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px var(--home-space-3);
+  margin-top: var(--home-space-2);
+  font-size: var(--home-size-meta);
+  line-height: var(--home-leading-body);
+  color: var(--home-ink-muted);
+}
+
+.article-meta > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.article-meta .article-current-profile {
+  padding: 0 5px;
+  border: 1px solid var(--home-ink-line);
+  border-radius: 999px;
+  color: var(--home-ink);
+}
+
+.article-meta time {
+  font-family: var(--home-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.article-arrow {
+  margin-top: 3px;
+  color: var(--home-ink-muted);
+}
+
+.latest-state {
+  padding: var(--home-space-4) 0;
+  font-size: 13px;
+  line-height: var(--home-leading-body);
+  color: var(--home-ink-muted);
+}
+
+.latest-sort select:focus-visible,
+.latest-more:focus-visible,
+.latest-article:focus-visible,
+.journey-link:focus-visible {
+  outline: 2px solid var(--home-accent-focus);
+  outline-offset: 5px;
+}
+
+.latest-more:active,
+.latest-article:active h3,
+.journey-link:active strong { color: var(--home-accent-soft); }
+.latest-article:focus-visible { border-color: var(--home-accent-focus); }
 
 .is-minimal .container {
   grid-template-columns: minmax(0, 440px);
@@ -237,7 +784,6 @@ onUnmounted(() => {
   margin: max(20px, env(safe-area-inset-top, 0px)) auto 0;
   position: relative;
   z-index: 10;
-  animation-duration: 0.45s;
 }
 
 .toolbar-button {
@@ -250,12 +796,12 @@ onUnmounted(() => {
   color: var(--text-normal);
   cursor: pointer;
   touch-action: manipulation;
-  transition: color 0.2s, background 0.2s, transform 0.25s var(--ease-spring), box-shadow 0.25s;
+  transition: color 0.2s, background 0.2s, transform 0.25s var(--ease-spring);
 }
 
 .toolbar-button[aria-pressed='true'] {
   color: #fff;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.3), 0 6px 20px rgba(2, 6, 23, 0.25);
+  outline: 1px solid rgba(255, 255, 255, 0.3);
 }
 
 .toolbar-button:active {
@@ -277,7 +823,6 @@ onUnmounted(() => {
   width: calc((100% - 8px) / 2);
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.13);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.17), 0 2px 8px rgba(2, 6, 23, 0.12);
   pointer-events: none;
   transition: transform 0.3s var(--ease-spring);
 }
@@ -334,6 +879,20 @@ onUnmounted(() => {
 }
 
 @media (hover: hover) and (pointer: fine) {
+  .latest-more:hover,
+  .latest-article:hover h3,
+  .journey-link:hover strong {
+    color: var(--home-accent-soft);
+  }
+
+  .latest-article:hover { border-color: color-mix(in srgb, var(--home-accent-soft) 45%, var(--home-ink-line)); }
+  .journey-link:hover { border-color: rgba(255, 255, 255, 0.3); transform: translateY(-2px); }
+
+  .latest-more:hover {
+    text-decoration: underline;
+    text-underline-offset: 4px;
+  }
+
   .toolbar-button:hover {
     color: #fff;
     background: var(--glass-hover);
@@ -381,23 +940,35 @@ onUnmounted(() => {
     row-gap: 28px;
   }
 
-  /* 列容器退场，让四张卡直接参与 container 的排序 */
+  /* 手机先身份、再入口和文章；时间与设备不抢占内容的首屏位置。 */
   .col-side,
   .col-main {
     display: contents;
+  }
+
+  .home-skeleton { grid-template-columns: 1fr; }
+
+  .latest-list {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+
+  .journey-links { grid-template-columns: 1fr; gap: var(--home-space-3); }
+
+  .latest-list li + li {
+    border-top: 1px solid var(--home-ink-line);
   }
 
   .m-hero {
     order: 1;
   }
 
-  .m-time {
-    order: 3;
-  }
-
-  .m-device {
-    order: 4;
-  }
+  .home-latest { order: 3; }
+  .m-timeline { order: 4; }
+  .home-tools { order: 5; }
+  .home-journeys { order: 5; }
+  .m-time { order: 6; }
+  .m-device { order: 7; }
 
   .m-sites {
     order: 2;
@@ -432,12 +1003,18 @@ onUnmounted(() => {
   .toolbar-button:first-child .control-tooltip { left: 0; --tooltip-x: 0%; }
   .toolbar-button:last-child .control-tooltip { right: 0; left: auto; --tooltip-x: 0%; }
 
+  .journey-link { flex-wrap: wrap; }
+  .journey-access { white-space: normal; }
+
   .profile-option {
     padding: 5px 6px;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .profile-next-enter-active,.profile-next-leave-active,.profile-previous-enter-active,.profile-previous-leave-active,.toolbar-button,.profile-option,.switch-indicator,.control-tooltip,.latest-article { transition: none; }
+  .journey-link,.journey-link:hover { transform: none; transition: none; }
+  .journey-link.spotlight::before { transition: none; }
   .profile-next-enter-from,
   .profile-previous-leave-to,
   .profile-next-leave-to,

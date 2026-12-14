@@ -34,7 +34,8 @@ const iconMap: Record<string, string> = {
       :aria-label="social.name"
     >
       <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true">
-        <path :d="iconMap[social.icon] ?? ''" />
+        <path v-if="social.icon === 'mail'" :d="MAIL_PATH" />
+        <use v-else :href="iconMap[social.icon]" />
       </svg>
       <span class="social-tooltip" aria-hidden="true">{{ social.name }}</span>
     </a>
@@ -59,20 +60,11 @@ const iconMap: Record<string, string> = {
   color: rgba(255, 255, 255, 0.88);
   border-color: rgba(255, 255, 255, 0.1);
   border-top-color: rgba(255, 255, 255, 0.2);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.08),
-    0 6px 18px rgba(2, 6, 23, 0.22);
   touch-action: manipulation;
-  transition:
-    background 0.2s,
-    transform 0.25s var(--ease-spring),
-    color 0.2s,
-    border-color 0.2s,
-    box-shadow 0.25s;
+  transition: background 0.2s, transform 0.25s var(--ease-spring), color 0.2s;
 }
 
 .social > svg {
-  filter: drop-shadow(0 1px 3px rgba(2, 6, 23, 0.25));
   transition: transform 0.25s var(--ease-spring);
 }
 

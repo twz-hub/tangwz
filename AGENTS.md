@@ -2,7 +2,7 @@
 
 写给后续会话的项目上下文。
 
-**线上状态（2026-12-06 核实）**：Pages 最新生产为 `d53ee61f-e382-42ae-9f89-385e95903201`（`main`，源 `97d033f`），主页情侣空间入口心形已恢复粉色；回滚点为上一部署 `7354f400-1033-4e0e-a3ae-3d78cd78e7ce`。发布前完整 `npm run check` 362/362、类型、构建、54 项引用和性能预算通过；新部署 `npm run test:pages` 路由/安全头检查通过，Ego 官网首页计算色与 SVG 填充均为 `rgb(244, 114, 182)`，截图 `.tmp/deploy-heart-20261206/live-home-settled.png`。只部署 Pages；Worker、D1 与 Cloudflare 规则未改。此前 Pages `7354f400` 发布后已在本地提交主页修复 `682daa2` 与记录 `bae1884`，SubHub 本地提交为 `c68047f`，均未推送；`/api/status` 的 `max-age=14400` 命中仍待后续授权处理。生产清理证据在 `D:\博客\backups\scan-remediation-20261205-1600`。错误表名的未跟踪 `worker/migrations/0005_auth_rate_limit.sql` 不得执行。详细范围见 `DEPLOYMENT_REVIEW.md`。
+**线上状态（2026-12-12 只读核实）**：Pages 当前生产为 `70e61fc7-8357-45cf-b2ee-75f06a4a5756`（北京时间 12 月 8 日 21:25:28，`main`，源标记 `73d7501`、`commitDirty=true`）；Worker 为 `634ff59e-3c5a-446f-835b-c5215167fbb0`，100% 流量。GitHub 私有仓库 main 已是 `c89c953`，Pages 无 GitHub 自动部署关联，不能把上传当上线。正式域与固定生产部署的 50 个 JS/CSS 哈希一致，不代表与源码或历史封存构建一致。HTTP 193 条断言通过、6 条失败对应 Worker sitemap HEAD 404 与 `/api/status` 部分响应四小时缓存；裸域跳转已正确。Ego 单页验 15 类路由、桌面／窄屏与小窝横屏、阅读／电台／图鉴／动效清理，未见页面异常或 Axe 违规；手机回忆册有 Report-Only CSP 事件。GitHub 浏览器 CI 为 70 通过／26 失败，未修复或重跑。本轮没有部署、迁移、生产内容写入或 Cloudflare 配置修改，证据 `output/production-verification-20261212/`，范围见 [`docs/PRODUCTION_VERIFICATION_2026-12-12.md`](docs/PRODUCTION_VERIFICATION_2026-12-12.md)。错误表名的未跟踪 `worker/migrations/0005_auth_rate_limit.sql` 不得执行；旧发布／备份记录保留在 `DEPLOYMENT_REVIEW.md`。
 
 **本地优化批次（2026-12-07 至 08，未发布）**：行程列表关联待办改为批量查询、Sitemap 代理在响应体中断/超限时可重试（完整读取上限 1 MB）、Nest 猫毛构建减少分配，并为 12 个懒加载路由增加 JS/CSS gzip 依赖闭包预算。新插入的 Markdown 图片保存实际编码尺寸并预留版面；旧图片和远程内容不重写。Ego 测得带尺寸新图加载后标题位移 0px，未带尺寸的旧图仍可能移动（合成案例 322.67px）。Ego 锁定/解锁无障碍与 320px 窄屏结果、完整范围见 `TODO.md` 和 `.tmp/ego-deep-optimization-20261207/round-10-results.json`。最终 `npm run check` 375/375、Worker/Functions/前端类型、构建、55 项资源完整性和性能预算均通过；另有单项慢图浏览器回归通过，完整 Playwright 套件未运行。本批仅改本地源文件：未提交、部署、执行 D1 迁移/写入或修改 Cloudflare 规则；未跟踪的 `worker/migrations/0005_auth_rate_limit.sql` 保持原样且不得执行。
 
@@ -216,7 +216,7 @@ Tangwz 与 Lixq 的共同主页（`/`）、个人主页（`/tangwz` 和 `/lixq`�
 - **构建产物 API 地址**：`.env.production`（gitignore 内）写 `VITE_API_BASE=https://srv.tangwz.cn`，改动后要重建部署 Pages。
 - **线上机密**：ADMIN_TOKEN、TANGWZ_TOKEN、LIXQ_TOKEN（情侣口令为用户自定固定值，本地真实值见 `worker/.dev.vars`，**不写入本文件**）、DEVICE_TOKENS（四个随机设备令牌，格式 `tangwz-pc:xxx,...`，已告知用户）——都在 Cloudflare secrets 里，本地看不到。
 - **部署命令**：改 Worker → `npm run deploy:api`；改前端 → `npm run deploy`（内部 build + pages deploy，需 `.env.production` 存在）。
-- **未完成**：裸域 tangwz.cn → www 的 301 跳转需在 Cloudflare Rules → Redirect Rules 配置并线上验证，保留路径和查询串；本地代码状态不能代表线上已生效。
+- **裸域跳转（2026-12-12 再次核实）**：根路径与带查询参数的 `/blog` 均为 301 到 www，保留路径和查询串。本轮只读验证，未改 Cloudflare 规则；历史配置证据见 TODO 的 2026-11-16 条目。
 
 ## 命令
 

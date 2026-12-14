@@ -1,0 +1,253 @@
+import { paragraphAnchorId } from '../src/lib/blog-paragraph-anchor.ts'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { test } from 'node:test'
+import vm from 'node:vm'
+import { compileScript, parse } from '@vue/compiler-sfc'
+import MarkdownIt from 'markdown-it/browser'
+import ts from 'typescript'
+import * as vue from 'vue'
+import { applyMarkdownImageDimensions } from '../src/lib/markdown-image-size.ts'
+
+const source = path => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')
+const article = source('src/views/BlogPostView.vue')
+const helper = source('src/lib/blog-reading-memory.ts')
+const transpile = text => ts.transpileModule(text, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true } }).outputText
+const compiled = transpile(compileScript(parse(article).descriptor, { id: 'stage6' }).content)
+const key = 'tangwz:blog-reading-progress'
+const noop = () => {}
+const deferred = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no }); return { promise, resolve, reject } }
+const summary = (slug, tags = '系列:手记') => ({ slug, title: slug, tags, summary: '', created_at: 1000 })
+const result = (slug, tags = '系列:手记,Vue') => ({ post: { ...summary(slug, tags), content_md: '## 标题\n\n正文', updated_at: 1000 }, previous: summary('exact-newer'), next: summary('exact-older') })
+async function settle() { await vue.nextTick(); await new Promise(resolve => setImmediate(resolve)); await vue.nextTick() }
+
+function harness({ raw = null, blockedRead = false, blockedWrite = false, fetchPost = async slug => result(slug), fetchPosts = async () => ({ posts: [], hasMore: false }) } = {}) {
+  const store = new Map(raw === null ? [] : [[key, raw]])
+  const timers = new Map(), frames = new Map(), listeners = new Map(), mounted = [], unmounted = [], scrolls = [], writes = []
+  let sequence = 0
+  const route = vue.reactive({ params: { slug: '' }, hash: '', query: {}, path: '/blog/' })
+  const document = { fonts: { ready: Promise.resolve() }, body: {}, getElementById: () => null }
+  document.activeElement = document.body
+  const window = {
+    innerHeight: 800, scrollY: 0,
+    localStorage: {
+      getItem(name) { if (blockedRead) throw new Error('blocked'); return store.get(name) ?? null },
+      setItem(name, value) { if (blockedWrite) throw new Error('quota'); writes.push(value); store.set(name, value) },
+    },
+    setTimeout(fn) { const id = ++sequence; timers.set(id, fn); return id }, clearTimeout(id) { timers.delete(id) },
+    requestAnimationFrame(fn) { const id = ++sequence; frames.set(id, fn); return id }, cancelAnimationFrame(id) { frames.delete(id) },
+    addEventListener(type, fn) { if (!listeners.has(type)) listeners.set(type, new Set()); listeners.get(type).add(fn) },
+    removeEventListener(type, fn) { listeners.get(type)?.delete(fn); if (!listeners.get(type)?.size) listeners.delete(type) },
+    scrollTo(options) { scrolls.push(options); window.scrollY = options.top }, matchMedia: () => ({ matches: true }),
+  }
+  class KeyboardEvent { constructor(key, fields = {}) { Object.assign(this, { key }, fields) } }
+  const globals = { window, document, AbortController, Date, KeyboardEvent }
+  function evaluate(code, imports = {}) {
+    const module = { exports: {} }
+    vm.runInNewContext(code, { ...globals, module, exports: module.exports, require(id) {
+      assert.ok(Object.hasOwn(imports, id), `Unexpected dependency ${id}`); return imports[id]
+    } })
+    return module.exports
+  }
+  const helpers = evaluate(transpile(helper))
+  const component = evaluate(compiled, {
+    vue: { ...vue, onMounted: fn => mounted.push(fn), onUnmounted: fn => unmounted.push(fn) },
+    'vue-router': { useRoute: () => route, useRouter: () => ({ replace: noop }) },
+    'markdown-it/browser': MarkdownIt,
+    '@/components/BlogReadingMode.vue': {},
+    '@/lib/api': { fetchPost, fetchPosts, ApiError: class extends Error {} },
+    '@/lib/markdown-image-size': { applyMarkdownImageDimensions },
+    '@/lib/blog-paragraph-anchor': { paragraphAnchorId }, '@/lib/blog-reading-memory': helpers,
+    '@/lib/site-metadata': { articleMetadata: noop, errorMetadata: noop }, '@/lib/seo': { applyMetadata: noop },
+    '@/composables/useBlogBookmarks': { useBlogBookmarks: () => ({ savedSlugs: vue.ref(new Set()), sessionOnly: vue.ref(false), toggleBookmark: noop }) },
+    ...Object.fromEntries(['BlogPostTags', 'BlogBookmarkButton', 'BackTop', 'BlogPostInteractions', 'PageNav', 'Lightbox'].map(name => [`@/components/${name}.vue`, {}])),
+  }).default
+  const scope = vue.effectScope()
+  const state = scope.run(() => component.setup({}, { expose: noop }))
+  let rect = { top: 100, height: 2800, bottom: 2900 }
+  const images = []
+  const body = { getBoundingClientRect: () => rect, querySelectorAll: query => query === 'img' ? images : [], contains: () => false }
+  let stopped = false
+  return {
+    state, route, helpers, store, timers, frames, listeners, scrolls, writes, images, window, document, KeyboardEvent,
+    async navigate(slug) { route.params.slug = slug; route.path = `/blog/${slug}`; await settle(); state.markdownRef.value = body; await settle() },
+    setRect(value) { rect = value },
+    mount() { mounted.forEach(fn => fn()) },
+    emit(type, event = {}) { for (const fn of listeners.get(type) ?? []) fn(event) },
+    tickTimers() { const callbacks = [...timers.values()]; timers.clear(); callbacks.forEach(fn => fn()) },
+    tickFrames() { const callbacks = [...frames.values()]; frames.clear(); callbacks.forEach(fn => fn()) },
+    stop() { if (stopped) return; stopped = true; unmounted.forEach(fn => fn()); scope.stop() },
+  }
+}
+const memory = (slug = 'essay', ratio = .6) => JSON.stringify([[slug, { ratio, updatedAt: 1000 }]])
+
+// Real helper runs separately in each VM, so memory and storage failures never leak across cases.
+test('reading memory validates records, bounds count/serialized characters, copies values and isolates special slugs', () => {
+  const h = harness({ raw: JSON.stringify([
+    ['essay', { ratio: .6, updatedAt: 1000 }], ['bad', { ratio: 2, updatedAt: 1 }],
+    ['future', { ratio: .4, updatedAt: 9e20 }], ['bad\u0000', { ratio: .4, updatedAt: 1 }],
+    ['string', { ratio: '.5', updatedAt: 1 }], ['negative', { ratio: .5, updatedAt: -1 }],
+  ]) })
+  try {
+    const record = h.helpers.readReadingMemory('essay').record
+    assert.equal(record.ratio, .6); record.ratio = .1
+    assert.equal(h.helpers.readReadingMemory('essay').record.ratio, .6)
+    for (const slug of ['bad', 'future', 'bad\u0000', 'string', 'negative']) assert.equal(h.helpers.readReadingMemory(slug).record, null)
+    for (let n = 0; n < 100; n++) h.helpers.writeReadingMemory(`${n}-${'"'.repeat(190)}`, .5)
+    const saved = h.store.get(key)
+    assert.ok(saved.length <= 20_000); assert.ok(JSON.parse(saved).length <= 60)
+    for (const slug of ['__proto__', 'constructor']) { h.helpers.writeReadingMemory(slug, .3); assert.equal(h.helpers.readReadingMemory(slug).record.ratio, .3) }
+    const before = h.store.get(key)
+    for (const value of [NaN, Infinity, -1, 2]) h.helpers.writeReadingMemory('bad', value)
+    assert.equal(h.store.get(key), before)
+  } finally { h.stop() }
+})
+
+test('corrupt, oversized and throwing storage retains bounded session reading positions', () => {
+  for (const options of [{ raw: '{' }, { raw: '{}' }, { raw: 'x'.repeat(20001) }, { blockedRead: true }, { blockedWrite: true }]) {
+    const h = harness(options)
+    try {
+      assert.equal(h.helpers.writeReadingMemory('essay', .75), true)
+      assert.equal(h.helpers.readReadingMemory('essay').record.ratio, .75)
+      assert.equal(h.helpers.readReadingMemory('essay').sessionOnly, true)
+    } finally { h.stop() }
+  }
+})
+
+test('compiled article reuses just one recent12 request for explicit series and preserves exact neighbors', async () => {
+  const calls = []
+  const candidates = [summary('essay'), summary('first'), summary('first'), summary('substring', '系列:手记续'), summary('ordinary', '手记'), summary('second'), ...Array.from({ length: 6 }, (_, i) => summary(`filler-${i}`, 'Other')), summary('outside')]
+  const h = harness({ fetchPosts: async (...args) => { calls.push(args); return { posts: candidates, hasMore: true } } })
+  try {
+    await h.navigate('essay')
+    assert.equal(calls.length, 1); assert.deepEqual(calls[0].slice(0, 2), [12, 0])
+    assert.deepEqual(Array.from(h.state.seriesPosts.value, item => item.slug), candidates.slice(0, 12).map(item => item.slug))
+    assert.equal(h.state.prevPost.value.slug, 'exact-newer'); assert.equal(h.state.nextPostNav.value.slug, 'exact-older')
+    assert.match(source('src/components/BlogSeriesNavigation.vue'), /日期顺序不代表编辑章节顺序/)
+    assert.doesNotMatch(article, /第\s*\{\{.*series/)
+  } finally { h.stop() }
+})
+
+test('series-tagged articles retain existing ordinary same-topic recommendations', async () => {
+  const h = harness({ fetchPosts: async () => ({ posts: [summary('topic', '系列:Other,Vue'), summary('series', '系列:手记')], hasMore: true }) })
+  try {
+    await h.navigate('essay')
+    assert.deepEqual(Array.from(h.state.relatedPosts.value, item => item.slug), ['topic', 'series'])
+    const template = parse(article).descriptor.template.content
+    assert.match(template, /<section v-if="post && !loading" class="related-reading"/)
+  } finally { h.stop() }
+})
+
+test('late series lookup is aborted and cannot leak into replacement or unmounted articles', async () => {
+  const pending = deferred(), calls = []
+  const h = harness({ fetchPosts: (_limit, _offset, signal) => { calls.push(signal); return calls.length === 1 ? pending.promise : Promise.resolve({ posts: [summary('current')], hasMore: true }) } })
+  try {
+    await h.navigate('old'); await h.navigate('new')
+    assert.equal(calls[0].aborted, true)
+    pending.resolve({ posts: [summary('stale')], hasMore: true }); await settle()
+    assert.deepEqual(Array.from(h.state.seriesPosts.value, item => item.slug), ['current'])
+    h.stop(); assert.equal(calls[1].aborted, true)
+  } finally { h.stop() }
+})
+
+test('saved position never scrolls automatically, router/hash/layout scrolls never erase it, and leave/error preserves it', async () => {
+  const h = harness({ raw: memory(), fetchPost: async slug => { if (slug === 'failed') throw new Error('503'); return result(slug) } })
+  try {
+    h.mount(); await h.navigate('essay')
+    assert.equal(h.state.rememberedReading.value.ratio, .6)
+    h.emit('scroll'); h.tickFrames(); h.tickTimers()
+    assert.equal(h.scrolls.length, 0); assert.equal(h.writes.length, 0)
+    h.route.hash = '#title'; await settle(); await h.state.continueReading()
+    assert.equal(h.scrolls.length, 0); assert.equal(h.timers.size, 0)
+    await h.navigate('failed'); h.stop()
+    assert.equal(h.helpers.readReadingMemory('essay').record.ratio, .6)
+    assert.equal(h.writes.length, 0)
+    assert.equal(h.listeners.size, 0); assert.equal(h.frames.size, 0)
+  } finally { h.stop() }
+})
+
+test('explicit continue waits for image decode and fonts, remeasures body after layout and does not use page height', async () => {
+  const h = harness({ raw: memory() }), image = deferred(), font = deferred()
+  try {
+    h.mount(); await h.navigate('essay'); h.tickFrames()
+    h.images.push({ getBoundingClientRect: () => ({ top: 200 }), loading: 'lazy', decode: () => image.promise })
+    h.images.push({ getBoundingClientRect: () => ({ top: 10000 }), loading: 'lazy', decode: () => { assert.fail('image below target must stay lazy') } })
+    h.document.fonts.ready = font.promise
+    const pending = h.state.continueReading()
+    assert.equal(h.images[0].loading, 'eager'); assert.equal(h.scrolls.length, 0)
+    image.resolve(); await settle(); h.tickFrames(); assert.equal(h.scrolls.length, 0)
+    font.resolve(); await settle()
+    h.window.scrollY = 500
+    h.setRect({ top: 150, height: 3800, bottom: 3950 })
+    h.tickFrames(); h.tickFrames(); await pending
+    assert.equal(h.scrolls[0].top, 500 + 150 + 3000 * .6)
+    assert.equal(h.scrolls[0].behavior, 'instant')
+    assert.equal(h.state.restoringReading.value, false); assert.equal(h.timers.size, 0)
+    assert.match(h.state.readingNotice.value, /版面定位到约 60%/)
+  } finally { h.stop() }
+})
+
+test('restore cancels on hash, slug, user input, body replacement and unmount, disposing frames/deadlines', async () => {
+  for (const action of ['hash', 'slug', 'input', 'scroll', 'hidden', 'body', 'unmount']) {
+    const h = harness({ raw: memory() }), decode = deferred()
+    try {
+      h.mount(); await h.navigate('essay'); h.tickFrames()
+      h.images.push({ getBoundingClientRect: () => ({ top: 200 }), decode: () => decode.promise })
+      const pending = h.state.continueReading()
+      if (action === 'hash') { h.route.hash = '#heading'; await settle() }
+      if (action === 'slug') await h.navigate('another')
+      if (action === 'input') h.emit('wheel')
+      if (action === 'scroll') h.emit('scroll')
+      if (action === 'hidden') { h.document.hidden = true; h.emit('visibilitychange') }
+      if (action === 'body') { h.state.markdownRef.value = undefined; await settle() }
+      if (action === 'unmount') h.stop()
+      assert.equal(h.timers.size, 0)
+      decode.resolve(); await settle(); h.tickFrames(); h.tickFrames(); await pending
+      assert.equal(h.scrolls.length, 0, action)
+      assert.equal(h.state.restoringReading.value, false)
+      assert.equal(h.writes.length, 0)
+    } finally { h.stop() }
+  }
+})
+
+test('layout deadline permits explicit restore with stalled images, and abort during frames cancels every task', async () => {
+  const h = harness({ raw: memory() })
+  try {
+    h.mount(); await h.navigate('essay'); h.tickFrames()
+    h.images.push({ getBoundingClientRect: () => ({ top: 200 }), decode: () => new Promise(noop) })
+    const pending = h.state.continueReading()
+    h.tickTimers(); h.tickFrames(); h.tickFrames(); await pending
+    assert.equal(h.scrolls.length, 1)
+    h.images.length = 0
+    const cancelled = h.state.continueReading(); await settle()
+    assert.equal(h.frames.size > 0, true)
+    h.stop(); await cancelled
+    assert.equal(h.frames.size, 0); assert.equal(h.timers.size, 0); assert.equal(h.listeners.size, 0)
+    assert.equal(h.scrolls.length, 1)
+  } finally { h.stop() }
+})
+
+test('user-driven scroll writes are throttled, body-relative, flushed by pagehide/slug/disposal and storage failure stays usable', async () => {
+  const h = harness({ blockedWrite: true })
+  try {
+    h.mount(); await h.navigate('essay'); h.tickFrames()
+    h.emit('keydown', new h.KeyboardEvent('ArrowDown', { isComposing: true }))
+    h.emit('scroll'); assert.equal(h.timers.size, 0)
+    h.emit('wheel')
+    h.setRect({ top: -400, height: 2800, bottom: 2400 })
+    for (let i = 0; i < 20; i++) h.emit('scroll')
+    assert.equal(h.timers.size, 1)
+    h.setRect({ top: -800, height: 2800, bottom: 2000 }); h.emit('scroll')
+    h.tickTimers()
+    assert.equal(h.helpers.readReadingMemory('essay').record.ratio, .4)
+    assert.equal(h.state.readingSessionOnly.value, true)
+    h.setRect({ top: -1000, height: 2800, bottom: 1800 }); h.emit('scroll'); h.emit('pagehide')
+    assert.equal(h.helpers.readReadingMemory('essay').record.ratio, .5)
+    h.setRect({ top: -1200, height: 2800, bottom: 1600 }); h.emit('scroll'); await h.navigate('next')
+    assert.equal(h.helpers.readReadingMemory('essay').record.ratio, .6)
+    h.emit('scroll'); assert.equal(h.timers.size, 0, 'new slug is not tracked until new user input')
+    h.emit('touchstart'); h.setRect({ top: -600, height: 2800, bottom: 2200 }); h.emit('scroll'); h.stop()
+    assert.equal(h.helpers.readReadingMemory('next').record.ratio, .3)
+    assert.equal(h.timers.size, 0); assert.equal(h.frames.size, 0); assert.equal(h.listeners.size, 0)
+  } finally { h.stop() }
+})

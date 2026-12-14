@@ -36,22 +36,20 @@ function backToTop(): void {
 
 <template>
   <div ref="sentinel" class="top-sentinel" aria-hidden="true"></div>
-  <Transition name="top-btn">
-    <button v-if="visible" class="back-top" type="button" aria-label="回到顶部" title="回到顶部" @click="backToTop">
-      <svg
-        viewBox="0 0 24 24"
-        width="18"
-        height="18"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="2"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-      >
-        <path d="M12 19V5M5 12l7-7 7 7" />
-      </svg>
-    </button>
-  </Transition>
+  <button v-if="visible" class="back-top" type="button" aria-label="回到顶部" title="回到顶部" @click="backToTop">
+    <svg
+      viewBox="0 0 24 24"
+      width="18"
+      height="18"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="2"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+    >
+      <path d="M12 19V5M5 12l7-7 7 7" />
+    </svg>
+  </button>
 </template>
 
 <style scoped>
@@ -73,45 +71,27 @@ function backToTop(): void {
   border-radius: 50%;
   border: 1px solid rgba(255, 255, 255, 0.16);
   background: rgba(15, 23, 42, 0.55);
-  backdrop-filter: blur(18px) saturate(1.6);
-  -webkit-backdrop-filter: blur(18px) saturate(1.6);
   color: var(--text-normal);
   display: grid;
   place-items: center;
   cursor: pointer;
   touch-action: manipulation;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.18),
-    0 10px 26px rgba(2, 6, 23, 0.45);
-  transition:
-    background 0.2s,
-    color 0.2s,
-    transform 0.25s var(--ease-spring);
+}
+
+.back-top:focus-visible {
+  outline: 2px solid var(--accent-soft);
+  outline-offset: 2px;
 }
 
 @media (hover: hover) and (pointer: fine) {
   .back-top:hover {
     background: rgba(129, 140, 248, 0.25);
     color: var(--text-strong);
-    transform: translateY(-3px);
   }
 }
 
 .back-top:active {
   transform: scale(0.94);
-}
-
-.top-btn-enter-active,
-.top-btn-leave-active {
-  transition:
-    opacity 0.22s ease,
-    transform 0.22s var(--ease-spring);
-}
-
-.top-btn-enter-from,
-.top-btn-leave-to {
-  opacity: 0;
-  transform: translateY(10px);
 }
 
 @media (max-width: 540px) {
@@ -122,9 +102,7 @@ function backToTop(): void {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .back-top,
-  .top-btn-enter-from,
-  .top-btn-leave-to {
+  .back-top:active {
     transform: none;
   }
 }

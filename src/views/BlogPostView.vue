@@ -1,19 +1,27 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, h, nextTick, onMounted, onUnmounted, ref, shallowRef, watch, type Component } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
-import MarkdownIt from 'markdown-it'
+import MarkdownIt from 'markdown-it/browser'
 
-import { ApiError, fetchPost, type PostFull, type PostSummary } from '@/lib/api'
+import { ApiError, fetchPost, fetchPosts, type PostFull, type PostSummary } from '@/lib/api'
 import { applyMarkdownImageDimensions } from '@/lib/markdown-image-size'
+import { paragraphAnchorId } from '@/lib/blog-paragraph-anchor'
+import { bodyReadingRatio, bodyReadingTop, readReadingMemory, writeReadingMemory, waitForReadingLayout, READING_WRITE_DELAY, type ReadingRecord } from '@/lib/blog-reading-memory'
 import { articleMetadata, errorMetadata } from '@/lib/site-metadata'
 import { applyMetadata } from '@/lib/seo'
 import BlogPostTags from '@/components/BlogPostTags.vue'
 import BlogBookmarkButton from '@/components/BlogBookmarkButton.vue'
 import { useBlogBookmarks } from '@/composables/useBlogBookmarks'
-import BackTop from '@/components/BackTop.vue'
-import Lightbox from '@/components/Lightbox.vue'
+import BlogReadingMode from '@/components/BlogReadingMode.vue'
 import PageNav from '@/components/PageNav.vue'
+
+const BackTop = defineAsyncComponent<Component>(() => import('@/components/BackTop.vue').catch(() =>
+  () => h('a', { href: '#main-content', class: 'back-top' }, '回到顶部'),
+))
+const backTopRequested = ref(false)
+const ArticleLightbox = shallowRef<Component>()
+const imageNotice = ref('')
 
 const route = useRoute()
 const router = useRouter()
@@ -24,18 +32,152 @@ const preparingAnchor = ref(false)
 const errorText = ref('')
 const canRetry = ref(false)
 const titleRef = ref<HTMLElement>()
+const pageRef = ref<HTMLElement>()
 const markdownRef = ref<HTMLElement>()
+const outlineRef = ref<HTMLDetailsElement>()
+const interactionsPanel = shallowRef<Component>()
+const interactionsOpen = ref(false)
+const interactionsActivated = ref(false)
+const interactionsLoading = ref(false)
+const interactionsError = ref('')
+async function toggleInteractions(): Promise<void> {
+  if (!post.value || loading.value || interactionsLoading.value || disposed) return
+  if (interactionsPanel.value) {
+    interactionsActivated.value = true
+    interactionsOpen.value = !interactionsOpen.value
+    return
+  }
+  const id = loadId
+  interactionsError.value = ''
+  interactionsLoading.value = true
+  try {
+    const component = (await import('@/components/BlogPostInteractions.vue')).default
+    if (disposed || id !== loadId) return
+    interactionsPanel.value = component
+    interactionsActivated.value = true
+    interactionsOpen.value = true
+  } catch {
+    if (!disposed && id === loadId) interactionsError.value = '反馈与笔记加载失败，请重试。'
+  } finally {
+    if (!disposed && id === loadId) interactionsLoading.value = false
+  }
+}
+const paragraphPanel = shallowRef<Component>()
+const paragraphPanelOpen = ref(false)
+const paragraphPanelLoading = ref(false)
+const paragraphPanelError = ref('')
+const readAloudPanel = shallowRef<Component>()
+const readAloudOpen = ref(false)
+const readAloudLoading = ref(false)
+const readAloudError = ref('')
+type ArticleTool = 'compare' | 'gallery' | 'mindMap' | 'comments' | 'versions' | 'offline' | 'series' | 'sectionNav'
+const articleTool = ref<ArticleTool | null>(null)
+const articleToolLoading = ref(false)
+const articleToolError = ref('')
+const articleTools = shallowRef<Partial<Record<ArticleTool, Component>>>({})
+const articleToolLabels: Record<ArticleTool, string> = { compare: '双栏对照', gallery: '图片画廊', mindMap: '标题思维导图', comments: '评论草稿', versions: '版本对比', offline: '下载离线阅读包', series: '系列导航', sectionNav: '标题导航' }
+let articleToolRevision = 0
+async function toggleArticleTool(tool: ArticleTool): Promise<void> {
+  const revision = ++articleToolRevision
+  articleToolLoading.value = false
+  articleToolError.value = ''
+  if (articleTool.value === tool) { articleTool.value = null; return }
+  if (!post.value || disposed) return
+  articleTool.value = tool
+  lightbox.value = null
+  if (articleTools.value[tool]) return
+  const id = loadId
+  articleToolLoading.value = true
+  try {
+    const component = tool === 'gallery'
+      ? (await import('@/components/BlogImageGallery.vue')).default
+      : tool === 'offline'
+        ? (await import('@/components/BlogOfflinePackage.vue')).default
+        : (await import('@/lib/blog-editing-tools'))[tool]
+    if (disposed || id !== loadId || revision !== articleToolRevision) return
+    articleTools.value = { ...articleTools.value, [tool]: component }
+  } catch {
+    if (!disposed && id === loadId && revision === articleToolRevision) {
+      articleToolError.value = '阅读工具加载失败，请重试。'
+      articleTool.value = null
+    }
+  } finally {
+    if (!disposed && id === loadId && revision === articleToolRevision) articleToolLoading.value = false
+  }
+}
+async function navigateMindMap(id: string): Promise<void> {
+  const target = headingForHash(`#${encodeURIComponent(id)}`)
+  if (!target || !/^H[1-4]$/.test(target.tagName)) return
+  const articleId = loadId
+  // Collapse before router positioning; hiding a map after scrolling would move the heading.
+  articleToolRevision += 1
+  articleTool.value = null
+  await nextTick()
+  if (articleId !== loadId || disposed || !target.isConnected) return
+  if (route.hash !== `#${target.id}`) await router.replace({ query: route.query, hash: `#${target.id}` })
+  else target.scrollIntoView({ block: 'start', behavior: 'auto' })
+  if (articleId === loadId && !disposed && target.isConnected) target.focus({ preventScroll: true })
+}
+async function openParagraphNotes(): Promise<void> {
+  if (!post.value || paragraphPanelLoading.value || disposed) return
+  const id = loadId
+  paragraphPanelError.value = ''
+  paragraphPanelLoading.value = true
+  try {
+    const component = paragraphPanel.value ?? (await import('@/components/BlogParagraphNotes.vue')).default
+    if (disposed || id !== loadId) return
+    paragraphPanel.value = component
+    paragraphPanelOpen.value = true
+  } catch {
+    if (!disposed && id === loadId) paragraphPanelError.value = '摘录工具加载失败，请重试。'
+  } finally {
+    if (!disposed && id === loadId) paragraphPanelLoading.value = false
+  }
+}
+async function openReadAloud(): Promise<void> {
+  if (!post.value || readAloudLoading.value || disposed) return
+  const id = loadId
+  readAloudError.value = ''
+  readAloudLoading.value = true
+  try {
+    const component = readAloudPanel.value ?? (await import('@/components/BlogReadAloud.vue')).default
+    if (disposed || id !== loadId) return
+    readAloudPanel.value = component
+    readAloudOpen.value = true
+  } catch {
+    if (!disposed && id === loadId) readAloudError.value = '朗读工具加载失败，请重试。'
+  } finally {
+    if (!disposed && id === loadId) readAloudLoading.value = false
+  }
+}
 const lightbox = ref<{ images: string[]; index: number } | null>(null)
 const progress = ref(0)
+const activeHeadingId = ref('')
 const copyStatus = ref('')
 let loadId = 0
 let loadController: AbortController | undefined
 let progressFrame: number | undefined
+let progressObserver: ResizeObserver | undefined
+const relatedPosts = ref<PostSummary[]>([])
+const relatedLoading = ref(false)
+const relatedError = ref(false)
+const seriesPosts = ref<PostSummary[]>([])
+const rememberedReading = ref<ReadingRecord | null>(null)
+const readingSessionOnly = ref(false)
+const restoringReading = ref(false)
+const readingNotice = ref('')
+let readingTimer: number | undefined
+let pendingReading: { slug: string; ratio: number } | undefined
+let readingRestore: AbortController | undefined
+let readingTracking = false
+let disposed = false
+let relatedRequestedId = -1
 const copyTimers = new Map<HTMLButtonElement, number>()
-const COPY_PATH = 'M16 1H4a2 2 0 00-2 2v14h2V3h12V1zm3 4H8a2 2 0 00-2 2v14a2 2 0 002 2h11a2 2 0 002-2V7a2 2 0 00-2-2zm0 16H8V7h11v14z'
-const CHECK_PATH = 'M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z'
 
 const md = new MarkdownIt({ html: false, linkify: true, breaks: true })
+
+// Built-in reference links ([label][source] + [source]: URL) and blockquotes only.
+// No footnote syntax/plugin: unresolved [^notes] remain ordinary Markdown text.
 // 文章图片一律懒加载（正文可能内嵌多张 data URL 大图）
 const defaultImageRender = md.renderer.rules.image
 md.renderer.rules.image = (tokens, idx, options, env, self) => {
@@ -46,17 +188,36 @@ md.renderer.rules.image = (tokens, idx, options, env, self) => {
   token.attrSet('tabindex', '0')
   token.attrSet('role', 'button')
   token.attrSet('aria-label', `查看图片：${token.content || '文章图片'}`)
-  return defaultImageRender
+  const image = defaultImageRender
     ? defaultImageRender(tokens, idx, options, env, self)
     : self.renderToken(tokens, idx, options)
+  // Alt text is also a visual reading aid; escape it rather than accepting raw HTML.
+  const caption = (token.content || '').trim()
+  return `<span class="article-image">${image}${caption ? `<span class="image-caption" aria-hidden="true">${md.utils.escapeHtml(caption)}</span>` : ''}</span>`
+}
+
+// Match visible inline text, not Markdown destinations, titles or embedded image bytes.
+function inlineText(children: ReturnType<typeof md.parse>[number][]): string {
+  return children.map(child => {
+    if (child.type === 'image') return inlineText(child.children ?? [])
+    if (child.type === 'text' || child.type === 'code_inline') return child.content
+    return child.type === 'softbreak' || child.type === 'hardbreak' ? ' ' : ''
+  }).join('')
 }
 
 const renderedArticle = computed(() => {
-  if (!post.value) return { html: '', headings: [] as Array<{ id: string; title: string; level: number }> }
+  if (!post.value) return {
+    html: '',
+    headings: [] as Array<{ id: string; title: string; level: number }>,
+    stats: { hanCharacters: 0, latinWords: 0 },
+  }
   const tokens = md.parse(post.value.content_md, {})
   const headings: Array<{ id: string; title: string; level: number }> = []
-  const usedIds = new Set(['app', 'main-content'])
+  const visibleText: string[] = []
+  const usedIds = new Set(['app', 'main-content', 'related-reading-title', 'series-reading-title'])
   for (const [index, token] of tokens.entries()) {
+    if (token.type === 'fence' || token.type === 'code_block') visibleText.push(token.content)
+    if (token.type === 'inline') visibleText.push(inlineText(token.children ?? []))
     if (token.type !== 'heading_open' || !/^h[1-4]$/.test(token.tag)) continue
     const inline = tokens[index + 1]
     const title = (inline?.children?.filter((child) =>
@@ -70,10 +231,27 @@ const renderedArticle = computed(() => {
     token.attrSet('id', id)
     token.attrSet('tabindex', '-1')
     const level = Number(token.tag.slice(1))
-    if (level === 2 || level === 3) headings.push({ id, title, level })
+    if (level === 2 || level === 3) headings.push({ id, title: title || id, level })
   }
-  return { html: md.renderer.render(tokens, md.options, {}), headings }
+  // A second pass reserves every existing heading ID before paragraph allocation.
+  for (const [index, token] of tokens.entries()) {
+    if (token.type !== 'paragraph_open' || token.hidden) continue
+    const inline = tokens[index + 1]
+    const text = inlineText(inline?.children ?? []).trim()
+    if (!text) continue
+    token.attrSet('id', paragraphAnchorId(text, usedIds))
+    token.attrSet('data-paragraph', '')
+    token.attrSet('tabindex', '-1')
+  }
+  const text = visibleText.join(' ')
+  const stats = {
+    hanCharacters: (text.match(/\p{Script=Han}/gu) ?? []).length,
+    latinWords: (text.match(/\p{Script=Latin}[\p{Script=Latin}\p{M}\p{N}]*(?:['’][\p{Script=Latin}\p{M}\p{N}]+)*/gu) ?? []).length,
+  }
+  return { html: md.renderer.render(tokens, md.options, {}), headings, stats }
 })
+
+const activeHeadingTitle = computed(() => renderedArticle.value.headings.find(({ id }) => id === activeHeadingId.value)?.title ?? '')
 
 function clearCopyTimers(): void {
   for (const timer of copyTimers.values()) window.clearTimeout(timer)
@@ -82,10 +260,30 @@ function clearCopyTimers(): void {
 }
 
 async function loadPost(slug: string): Promise<void> {
+  interactionsOpen.value = false
+  interactionsActivated.value = false
+  interactionsLoading.value = false
+  interactionsError.value = ''
+  articleToolRevision += 1
+  articleTool.value = null
+  articleToolLoading.value = false
+  articleToolError.value = ''
+  paragraphPanelOpen.value = false
+  paragraphPanelLoading.value = false
+  paragraphPanelError.value = ''
+  readAloudOpen.value = false
+  readAloudLoading.value = false
+  readAloudError.value = ''
+  flushReadingMemory()
+  cancelReadingRestore()
+  readingTracking = false
+  rememberedReading.value = null
+  readingNotice.value = ''
   const id = ++loadId
   loadController?.abort()
   loadController = new AbortController()
   clearCopyTimers()
+  imageNotice.value = ''
   loading.value = true
   preparingAnchor.value = Boolean(route.hash)
   post.value = null
@@ -95,13 +293,22 @@ async function loadPost(slug: string): Promise<void> {
   nextPostNav.value = null
   lightbox.value = null
   progress.value = 0
+  activeHeadingId.value = ''
+  relatedPosts.value = []
+  seriesPosts.value = []
+  relatedLoading.value = false
+  relatedError.value = false
   try {
     const result = await fetchPost(slug, loadController.signal)
     if (id !== loadId) return
     post.value = result.post
+    const memory = readReadingMemory(result.post.slug)
+    rememberedReading.value = memory.record
+    readingSessionOnly.value = memory.sessionOnly
     prevPost.value = result.previous
     nextPostNav.value = result.next
     applyMetadata(articleMetadata(route.path, result.post))
+    void loadRelatedPosts(result.post, id, loadController.signal)
   } catch (error) {
     if (id !== loadId) return
     const missing = error instanceof ApiError && error.status === 404
@@ -112,7 +319,7 @@ async function loadPost(slug: string): Promise<void> {
     if (id === loadId) loading.value = false
   }
   if (id === loadId) {
-    await decorateCodeBlocks(id)
+    await prepareCodeBlocks(id)
     if (id === loadId) {
       if (route.hash) await prepareAnchorImages(id)
       if (id !== loadId) return
@@ -136,6 +343,36 @@ async function retryPost(): Promise<void> {
   target?.focus({ preventScroll: true })
 }
 
+function articleTags(tags: unknown): Set<string> {
+  if (typeof tags !== 'string') return new Set()
+  return new Set(tags.split(',').map(tag => tag.trim()).filter(Boolean))
+}
+
+async function loadRelatedPosts(article: PostFull, id: number, signal: AbortSignal): Promise<void> {
+  const tags = articleTags(article.tags)
+  const seriesOnly = typeof article.tags === 'string' && article.tags.split(',').some(tag => /^系列[:：]\s*\S/.test(tag.trim()))
+  if ((!tags.size && !seriesOnly) || id !== loadId || signal.aborted || relatedRequestedId === id) return
+  relatedRequestedId = id
+  relatedLoading.value = true
+  try {
+    // One bounded recent-summary window, never an all-site or adjacent-article search.
+    const page = await fetchPosts(12, 0, signal)
+    if (id !== loadId || signal.aborted) return
+    const windowPosts = page.posts.slice(0, 12)
+    seriesPosts.value = windowPosts
+    const seen = new Set([article.slug])
+    relatedPosts.value = windowPosts.filter(candidate => {
+      if (seen.has(candidate.slug)) return false
+      seen.add(candidate.slug)
+      return [...articleTags(candidate.tags)].some(tag => tags.has(tag))
+    }).slice(0, 3)
+  } catch {
+    if (id === loadId && !signal.aborted) relatedError.value = true
+  } finally {
+    if (id === loadId && !signal.aborted) relatedLoading.value = false
+  }
+}
+
 /** 上一篇（更新的）/下一篇（更旧的），列表按 created_at DESC */
 const prevPost = ref<PostSummary | null>(null)
 const nextPostNav = ref<PostSummary | null>(null)
@@ -145,6 +382,9 @@ watch(
   (slug) => {
     if (slug) void loadPost(slug)
     else {
+      flushReadingMemory()
+      cancelReadingRestore()
+      readingTracking = false
       ++loadId
       loadController?.abort()
       lightbox.value = null
@@ -154,71 +394,21 @@ watch(
 )
 
 // ---------- 代码块复制按钮（v-html 渲染后手动装饰） ----------
-async function copyText(text: string): Promise<boolean> {
-  try {
-    await navigator.clipboard.writeText(text)
-    return true
-  } catch {
-    // 非安全上下文兜底
-    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    const ta = document.createElement('textarea')
-    ta.value = text
-    ta.readOnly = true
-    ta.style.position = 'fixed'
-    ta.style.opacity = '0'
-    document.body.appendChild(ta)
-    try {
-      ta.select()
-      return document.execCommand('copy')
-    } catch {
-      return false
-    } finally {
-      const restoreFocus = document.activeElement === ta
-      ta.remove()
-      if (restoreFocus && previousFocus?.isConnected) previousFocus.focus({ preventScroll: true })
-    }
-  }
-}
-
-async function decorateCodeBlocks(id: number): Promise<void> {
+async function prepareCodeBlocks(id: number): Promise<void> {
   await nextTick()
-  if (id !== loadId) return
-  markdownRef.value?.querySelectorAll('pre').forEach((pre) => {
-    if (pre.querySelector('.code-copy')) return
-    const btn = document.createElement('button')
-    btn.type = 'button'
-    btn.className = 'code-copy'
-    btn.setAttribute('aria-label', '复制代码')
-    btn.title = '复制代码'
-    btn.innerHTML = `<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="${COPY_PATH}" /></svg>`
-    btn.addEventListener('click', async () => {
-      if (btn.disabled) return
-      const previousTimer = copyTimers.get(btn)
-      if (previousTimer !== undefined) window.clearTimeout(previousTimer)
-      copyTimers.delete(btn)
-      btn.disabled = true
-      copyStatus.value = ''
-      const code = pre.querySelector('code')?.textContent ?? ''
-      const ok = await copyText(code)
-      if (id !== loadId) return
-      btn.disabled = false
-      const label = ok ? '代码已复制' : '复制失败，请重试'
-      copyStatus.value = label
-      btn.setAttribute('aria-label', label)
-      btn.title = label
-      btn.querySelector('path')?.setAttribute('d', ok ? CHECK_PATH : COPY_PATH)
-      btn.classList.toggle('is-done', ok)
-      const timer = window.setTimeout(() => {
-        btn.querySelector('path')?.setAttribute('d', COPY_PATH)
-        btn.setAttribute('aria-label', '复制代码')
-        btn.title = '复制代码'
-        btn.classList.remove('is-done')
-        copyTimers.delete(btn)
-      }, 1600)
-      copyTimers.set(btn, timer)
-    })
-    pre.prepend(btn)
-  })
+  if (id !== loadId || !loadController) return
+  const body = markdownRef.value
+  const blocks = body?.querySelectorAll('pre')
+  if (!blocks?.length) return
+  const signal = loadController.signal
+  try {
+    const { decorateCodeBlocks } = await import('@/lib/blog-code-blocks')
+    if (!signal.aborted && body === markdownRef.value) {
+      decorateCodeBlocks(blocks, copyTimers, message => { copyStatus.value = message }, signal)
+    }
+  } catch {
+    if (!signal.aborted) copyStatus.value = '代码工具加载失败，可手动选择代码复制。'
+  }
 }
 
 function headingForHash(hash: string): HTMLElement | null {
@@ -265,53 +455,207 @@ async function onHeadingLink(event: MouseEvent): Promise<void> {
   const hash = link.getAttribute('href') ?? ''
   const target = headingForHash(hash)
   if (!target) return
+  const articleId = loadId
   event.preventDefault()
+  // Fold before the router measures the target, so hiding the menu cannot shift the final anchor.
+  if (outlineRef.value && window.matchMedia('(max-width: 720px)').matches) {
+    outlineRef.value.open = false
+    await nextTick()
+  }
+  if (articleId !== loadId || !target.isConnected) return
   const nextHash = `#${target.id}`
   if (route.hash !== nextHash) await router.replace({ query: route.query, hash: nextHash })
   else {
     const behavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'
     target.scrollIntoView({ block: 'start', behavior })
   }
-  if (target.isConnected) target.focus({ preventScroll: true })
+  if (articleId === loadId && target.isConnected) {
+    activeHeadingId.value = target.id
+    target.focus({ preventScroll: true })
+  }
 }
 
 // ---------- 文内图片点击放大（Lightbox） ----------
-function onMarkdownImage(event: MouseEvent | KeyboardEvent): void {
+async function onMarkdownImage(event: MouseEvent | KeyboardEvent): Promise<void> {
   const target = event.target
   if (!(target instanceof HTMLImageElement)) {
     if (event instanceof MouseEvent) void onHeadingLink(event)
     return
   }
-  if (event instanceof KeyboardEvent && event.key !== 'Enter' && event.key !== ' ') return
+  if (event instanceof KeyboardEvent && (event.isComposing || event.keyCode === 229 || (event.key !== 'Enter' && event.key !== ' '))) return
   const src = target.getAttribute('src')
   if (!src) return
   event.preventDefault()
   target.focus({ preventScroll: true })
+  imageNotice.value = ''
+  if (!ArticleLightbox.value) {
+    const id = loadId
+    const revision = articleToolRevision
+    try {
+      const viewer = await import('@/components/Lightbox.vue')
+      if (id !== loadId || revision !== articleToolRevision || document.activeElement !== target) return
+      ArticleLightbox.value = viewer.default
+    } catch {
+      if (id === loadId && revision === articleToolRevision) imageNotice.value = '图片查看器加载失败，请再次点击图片重试。'
+      return
+    }
+  }
   const imageElements = Array.from(markdownRef.value?.querySelectorAll('img[src]') ?? [])
   const images = imageElements.map((img) => img.getAttribute('src')!)
   lightbox.value = { images, index: Math.max(0, imageElements.indexOf(target)) }
 }
 
-// ---------- 阅读进度条：滚到底时恰好满格 ----------
+// Cache only the rendered heading elements; scroll never reparses Markdown.
+let readingHeadings: HTMLElement[] = []
+function updateActiveHeading(): void {
+  let active = ''
+  const threshold = Math.min(160, window.innerHeight * 0.25)
+  for (const heading of readingHeadings) {
+    if (heading.getBoundingClientRect().top > threshold) break
+    active = heading.id
+  }
+  activeHeadingId.value = active
+}
+
+function flushReadingMemory(): void {
+  if (readingTimer !== undefined) window.clearTimeout(readingTimer)
+  readingTimer = undefined
+  if (!pendingReading) return
+  readingSessionOnly.value = writeReadingMemory(pendingReading.slug, pendingReading.ratio)
+  pendingReading = undefined
+}
+
+function cancelReadingRestore(): void {
+  if (readingRestore) readingNotice.value = ''
+  readingRestore?.abort()
+  readingRestore = undefined
+  restoringReading.value = false
+}
+
+function beginReadingInput(event: Event): void {
+  if (event.type === 'pointerdown' && (event.target as HTMLElement)?.closest?.('input,textarea,select,[contenteditable="true"]')) return
+  if (event instanceof KeyboardEvent) {
+    if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey ||
+      !['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End', ' '].includes(event.key) ||
+      (event.target as HTMLElement)?.closest?.('input,textarea,select,[contenteditable="true"]')) return
+  }
+  // User input wins over a pending explicit restore as well as router positioning.
+  cancelReadingRestore()
+  readingTracking = true
+}
+
+function onReadingVisibility(): void {
+  if (document.hidden) {
+    cancelReadingRestore()
+    flushReadingMemory()
+  }
+}
+
+function onReadingScroll(): void {
+  cancelReadingRestore()
+  rememberReadingScroll()
+  queueProgressUpdate()
+}
+
+function rememberReadingScroll(): void {
+  if (!readingTracking || disposed || loading.value || restoringReading.value || lightbox.value || !post.value || !markdownRef.value) return
+  pendingReading = { slug: post.value.slug, ratio: bodyReadingRatio(markdownRef.value, window.innerHeight) }
+  if (readingTimer === undefined) readingTimer = window.setTimeout(flushReadingMemory, READING_WRITE_DELAY)
+}
+
+async function continueReading(): Promise<void> {
+  const body = markdownRef.value
+  const record = rememberedReading.value
+  if (!body || !record || !post.value || loading.value || route.hash || disposed || restoringReading.value) return
+  const id = loadId
+  const slug = post.value.slug
+  const controller = new AbortController()
+  readingRestore = controller
+  restoringReading.value = true
+  readingNotice.value = '正在等待图片与版面…'
+  try {
+    const ready = await waitForReadingLayout(body, controller.signal, record.ratio)
+    if (!ready || controller.signal.aborted || disposed || id !== loadId || post.value?.slug !== slug || markdownRef.value !== body || route.hash) return
+    const top = bodyReadingTop(body, record.ratio, window.innerHeight, window.scrollY)
+    window.scrollTo({ top, behavior: 'instant' })
+    readingTracking = true
+    readingNotice.value = `已按当前正文版面定位到约 ${Math.round(record.ratio * 100)}%，图片延迟加载时位置可能略有变化。`
+    queueProgressUpdate()
+  } catch {
+    if (readingRestore === controller) readingNotice.value = '暂时无法定位，请手动继续阅读。'
+  } finally {
+    controller.abort()
+    if (readingRestore === controller) {
+      restoringReading.value = false
+      readingRestore = undefined
+    }
+  }
+}
+
+watch(() => route.hash, () => {
+  cancelReadingRestore()
+  readingNotice.value = ''
+})
+
+// ---------- 阅读进度：只测正文，目录、相邻文章和推荐不计入 ----------
 function queueProgressUpdate(): void {
   if (progressFrame !== undefined) return
   progressFrame = window.requestAnimationFrame(() => {
     progressFrame = undefined
-    const max = document.documentElement.scrollHeight - window.innerHeight
-    progress.value = post.value ? (max > 0 ? Math.max(0, Math.min(1, window.scrollY / max)) : 1) : 0
+    if (window.scrollY > 160) backTopRequested.value = true
+    const body = markdownRef.value
+    if (!post.value || !body) {
+      progress.value = 0
+      activeHeadingId.value = ''
+      return
+    }
+    updateActiveHeading()
+    const rect = body.getBoundingClientRect()
+    const distance = rect.height - window.innerHeight
+    // Start when the article body reaches the viewport and finish when its end does.
+    progress.value = distance > 0
+      ? Math.max(0, Math.min(1, -rect.top / distance))
+      : rect.bottom <= window.innerHeight ? 1 : 0
   })
 }
 
+watch(markdownRef, (body) => {
+  cancelReadingRestore()
+  readingHeadings = Array.from(body?.querySelectorAll<HTMLElement>('h2[id], h3[id]') ?? [])
+  progressObserver?.disconnect()
+  progressObserver = undefined
+  if (body && typeof ResizeObserver !== 'undefined') {
+    progressObserver = new ResizeObserver(queueProgressUpdate)
+    progressObserver.observe(body)
+    // Header/font/TOC resizing can move the body without changing its own height.
+    if (body.parentElement) progressObserver.observe(body.parentElement)
+  }
+  queueProgressUpdate()
+}, { flush: 'post' })
+
 onMounted(() => {
-  window.addEventListener('scroll', queueProgressUpdate, { passive: true })
+  window.addEventListener('scroll', onReadingScroll, { passive: true })
   window.addEventListener('resize', queueProgressUpdate, { passive: true })
+  for (const type of ['wheel', 'touchstart', 'pointerdown', 'keydown']) window.addEventListener(type, beginReadingInput, { passive: true })
+  window.addEventListener('pagehide', flushReadingMemory)
+  window.addEventListener('visibilitychange', onReadingVisibility, true)
+  queueProgressUpdate()
 })
 onUnmounted(() => {
+  disposed = true
+  flushReadingMemory()
+  cancelReadingRestore()
   ++loadId
   loadController?.abort()
   clearCopyTimers()
-  window.removeEventListener('scroll', queueProgressUpdate)
+  progressObserver?.disconnect()
+  progressObserver = undefined
+  readingHeadings = []
+  window.removeEventListener('scroll', onReadingScroll)
   window.removeEventListener('resize', queueProgressUpdate)
+  for (const type of ['wheel', 'touchstart', 'pointerdown', 'keydown']) window.removeEventListener(type, beginReadingInput)
+  window.removeEventListener('pagehide', flushReadingMemory)
+  window.removeEventListener('visibilitychange', onReadingVisibility, true)
   if (progressFrame !== undefined) window.cancelAnimationFrame(progressFrame)
 })
 
@@ -321,18 +665,18 @@ function formatDate(ts: number): string {
 }
 
 
-/** 中文按字、英文按词的粗略阅读时长（分钟） */
+/** Visible Chinese characters / Latin words, including code and image captions.
+ * Estimate at 400 characters / 220 words per minute, rounded up.
+ */
 const readMinutes = computed(() => {
   if (!post.value) return 0
-  const text = post.value.content_md.replace(/!\[[^\]]*\]\([^)]*\)/g, ' ').replace(/[#*`>\-\[\]]/g, ' ')
-  const cjk = (text.match(/[\u4e00-\u9fff]/g) ?? []).length
-  const words = (text.replace(/[\u4e00-\u9fff]/g, ' ').match(/[a-zA-Z0-9]+/g) ?? []).length
-  return Math.max(1, Math.round((cjk + words * 1.8) / 400))
+  const { hanCharacters, latinWords } = renderedArticle.value.stats
+  return Math.max(1, Math.ceil(hanCharacters / 400 + latinWords / 220))
 })
 </script>
 
 <template>
-  <div class="post-page" :data-page-loading="loading || preparingAnchor">
+  <div ref="pageRef" class="post-page" :data-page-loading="loading || preparingAnchor">
     <!-- 阅读进度条 -->
     <div class="read-progress" :style="{ transform: `scaleX(${progress})` }" aria-hidden="true"></div>
     <main class="container">
@@ -350,24 +694,57 @@ const readMinutes = computed(() => {
           <p class="post-meta">
             <span>{{ formatDate(post.created_at) }}</span>
             <span class="meta-dot" aria-hidden="true">·</span>
+            <span>{{ renderedArticle.stats.hanCharacters }} 字 · {{ renderedArticle.stats.latinWords }} 词</span>
             <span>约 {{ readMinutes }} 分钟</span>
             <BlogPostTags :tags="post.tags" />
             <BlogBookmarkButton :title="post.title" :saved="savedSlugs.has(post.slug)" show-label @toggle="toggleBookmark(post.slug)" />
           </p>
           <p v-if="sessionOnly" class="post-meta" role="status">收藏仅在本次浏览中保留。</p>
         </header>
-        <details v-if="renderedArticle.headings.length >= 3" class="post-outline" @toggle="queueProgressUpdate">
-          <summary>目录 <span>{{ renderedArticle.headings.length }} 节</span></summary>
+        <BlogReadingMode :root="pageRef" :body="markdownRef" :article-key="post.slug" />
+        <div class="read-aloud-entry">
+          <button type="button" class="continue-reading" :disabled="readAloudLoading" :aria-expanded="readAloudOpen" @click="readAloudOpen ? readAloudOpen = false : openReadAloud()">
+            {{ readAloudLoading ? '正在加载朗读工具…' : readAloudOpen ? '收起朗读工具' : '朗读文章' }}
+          </button>
+          <p v-if="readAloudError" role="status">{{ readAloudError }}</p>
+        </div>
+        <component :is="readAloudPanel" v-if="readAloudOpen && readAloudPanel" :key="post.slug" :slug="post.slug" :body="markdownRef" :content="post.content_md" />
+        <section class="article-tool-entry" aria-label="更多阅读工具">
+          <div class="article-tool-buttons" role="group" aria-label="选择阅读工具">
+            <button v-for="tool in (['compare', 'gallery', 'mindMap', 'comments', 'versions', 'offline', 'series', 'sectionNav'] as const)" :key="tool" type="button" class="continue-reading" :aria-expanded="articleTool === tool" @click="toggleArticleTool(tool)">{{ articleTool === tool ? '收起' : '' }}{{ articleToolLabels[tool] }}</button>
+          </div>
+          <p v-if="articleToolLoading" role="status">正在加载阅读工具…</p>
+          <p v-if="articleToolError" role="status">{{ articleToolError }}</p>
+          <component v-if="articleTool === 'offline' && articleTools.offline" :is="articleTools.offline" :key="`${post.slug}:offline`" :slug="post.slug" :title="post.title" :content="post.content_md" :author="post.author" :created-at="post.created_at" @close="toggleArticleTool('offline')" />
+          <component v-else-if="articleTool === 'series' && articleTools.series" :is="articleTools.series" :key="`${post.slug}:series`" :slug="post.slug" :title="post.title" :tags="post.tags" :created-at="post.created_at" :posts="seriesPosts" :loading="relatedLoading" :error="relatedError" />
+          <component v-else-if="articleTool === 'sectionNav' && articleTools.sectionNav" :is="articleTools.sectionNav" :key="`${post.slug}:sectionNav`" :headings="renderedArticle.headings" :active-heading-id="activeHeadingId" @navigate="navigateMindMap" />
+          <component v-else-if="articleTool && articleTools[articleTool]" :is="articleTools[articleTool]" :key="`${post.slug}:${articleTool}`" :slug="post.slug" :title="post.title" :body="markdownRef ?? null" :content="post.content_md" @navigate="navigateMindMap" @open="lightbox = null" />
+        </section>
+        <aside class="reading-memory" aria-label="本机阅读进度">
+          <p v-if="rememberedReading">上次读到正文约 {{ Math.round(rememberedReading.ratio * 100) }}% · <time :datetime="new Date(rememberedReading.updatedAt).toISOString()">{{ formatDate(rememberedReading.updatedAt) }}</time></p>
+          <p v-else>阅读位置仅记在当前浏览器，不上传；开始滚动阅读后记录。</p>
+          <button v-if="rememberedReading" type="button" class="continue-reading" :disabled="Boolean(route.hash) || restoringReading" @click="continueReading">{{ restoringReading ? '正在定位…' : '继续上次阅读' }}</button>
+          <p v-if="route.hash && rememberedReading">当前链接含锚点，优先保留锚点定位。</p>
+          <p v-if="readingSessionOnly" role="status">浏览器存储受限，阅读位置仅在本次会话保留。</p>
+          <p v-if="readingNotice" role="status" aria-live="polite">{{ readingNotice }}</p>
+        </aside>
+        <details v-if="renderedArticle.headings.length" ref="outlineRef" class="post-outline" @toggle="queueProgressUpdate">
+          <summary>目录 <span>{{ renderedArticle.headings.length }} 节<template v-if="activeHeadingId"> · {{ activeHeadingTitle }}</template></span></summary>
           <nav aria-label="文章目录" @click="onHeadingLink">
             <a
               v-for="heading in renderedArticle.headings"
               :key="heading.id"
               :href="`#${encodeURIComponent(heading.id)}`"
               :class="{ 'is-nested': heading.level === 3 }"
-              :aria-current="route.hash === `#${heading.id}` ? 'location' : undefined"
+              :aria-current="activeHeadingId === heading.id ? 'location' : undefined"
             >{{ heading.title }}</a>
           </nav>
         </details>
+        <div class="paragraph-tools">
+          <button type="button" class="continue-reading" :disabled="paragraphPanelLoading" :aria-expanded="paragraphPanelOpen" @click="paragraphPanelOpen ? paragraphPanelOpen = false : openParagraphNotes()">{{ paragraphPanelLoading ? '正在加载摘录工具…' : paragraphPanelOpen ? '收起摘录工具' : '段落分享与摘录笔记' }}</button>
+          <p v-if="paragraphPanelError" role="status">{{ paragraphPanelError }}</p>
+        </div>
+        <component :is="paragraphPanel" v-if="paragraphPanelOpen && paragraphPanel" :key="post.slug" :slug="post.slug" :body="markdownRef" :path="route.fullPath" />
         <!-- markdown-it 已关闭 raw HTML，内容来自自己后台，v-html 安全 -->
         <div
           ref="markdownRef"
@@ -376,12 +753,14 @@ const readMinutes = computed(() => {
           @click="onMarkdownImage"
           @keydown="onMarkdownImage"
           @load.capture="queueProgressUpdate"
+          @error.capture="queueProgressUpdate"
         ></div>
-        <p class="copy-status" role="status">{{ copyStatus }}</p>
+        <p v-if="imageNotice" role="status">{{ imageNotice }}</p>
+        <p class="copy-status" role="status" aria-live="polite">{{ copyStatus }}</p>
       </article>
 
-      <Lightbox
-        v-if="lightbox"
+      <ArticleLightbox
+        v-if="lightbox && ArticleLightbox"
         :images="lightbox.images"
         :index="lightbox.index"
         @close="lightbox = null"
@@ -390,417 +769,125 @@ const readMinutes = computed(() => {
       <!-- 上一篇 / 下一篇导航 -->
       <nav v-if="prevPost || nextPostNav" class="pn-nav enter" style="--d: 0.16s" aria-label="相邻文章">
         <RouterLink v-if="prevPost" class="pn-link" :to="`/blog/${prevPost.slug}`">
-          <span class="pn-dir">← 上一篇</span>
+          <span class="pn-dir">← 上一篇 · 发布时间较新</span>
           <span class="pn-title">{{ prevPost.title }}</span>
         </RouterLink>
         <span v-else class="pn-spacer" aria-hidden="true"></span>
         <RouterLink v-if="nextPostNav" class="pn-link is-next" :to="`/blog/${nextPostNav.slug}`">
-          <span class="pn-dir">下一篇 →</span>
+          <span class="pn-dir">下一篇 · 发布时间较旧 →</span>
           <span class="pn-title">{{ nextPostNav.title }}</span>
         </RouterLink>
       </nav>
 
-      <BackTop />
+      <section v-if="post && !loading" class="interaction-entry" aria-label="阅读反馈与本地笔记">
+        <button type="button" class="continue-reading" :disabled="interactionsLoading" :aria-expanded="interactionsOpen" @click="toggleInteractions">{{ interactionsLoading ? '正在加载反馈与笔记…' : interactionsOpen ? '收起反馈与本地笔记' : '打开阅读反馈与本地笔记' }}</button>
+        <p class="related-scope">反馈与笔记仅保存在当前浏览器，不会上传；当前未开放公开评论。</p>
+        <p v-if="interactionsError" role="status">{{ interactionsError }}</p>
+        <component :is="interactionsPanel" v-if="interactionsActivated && interactionsPanel" v-show="interactionsOpen" :key="post.slug" :slug="post.slug" :title="post.title" />
+      </section>
+
+      <section v-if="post && !loading" class="related-reading" aria-labelledby="related-reading-title" :aria-busy="relatedLoading">
+          <h2 id="related-reading-title">同主题，接着读</h2>
+          <p class="related-scope">仅从最近 12 篇公开文章中，选取最多 3 篇同标签文章。</p>
+          <p v-if="relatedLoading" class="related-state" role="status">正在寻找近期同主题文章…</p>
+          <p v-else-if="relatedError" class="related-state" role="status">近期文章暂时无法加载，不影响当前正文阅读。</p>
+          <ul v-else-if="relatedPosts.length" class="related-list">
+            <li v-for="related in relatedPosts" :key="related.slug"><RouterLink :to="`/blog/${related.slug}`" class="related-link"><span class="related-date">{{ formatDate(related.created_at) }}</span><h3>{{ related.title }}</h3><p v-if="related.summary">{{ related.summary }}</p></RouterLink></li>
+          </ul>
+          <p v-else class="related-state">{{ articleTags(post.tags).size ? '最近 12 篇中暂无其他同标签文章。' : '本文尚无标签，暂不推荐同主题文章。' }}</p>
+      </section>
+
+      <BackTop v-if="backTopRequested" />
     </main>
   </div>
 </template>
 
 <style scoped>
-.post-page {
-  min-height: 100vh;
-  min-height: 100dvh;
-  position: relative;
-  z-index: 1;
-  padding: 6vh 16px 5vh;
-}
-
-.container {
-  width: min(760px, 100%);
-  margin: 0 auto;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 20px;
-}
-
-.state {
-  padding: 26px;
-  text-align: center;
-  color: var(--text-dim);
-}
-
-.retry-btn {
-  min-height: 44px;
-  padding: 0 12px;
-  border: 0;
-  background: none;
-  color: var(--text-strong);
-  font: inherit;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  cursor: pointer;
-}
-
-.post {
-  min-width: 0;
-  padding: 32px 36px 38px;
-  background: rgba(9, 14, 28, 0.54);
-}
-
-.post.has-anchor {
-  animation: none;
-}
-
-.post-title {
-  font-size: 32px;
-  font-weight: 700;
-  color: var(--text-strong);
-  line-height: 1.4;
-  overflow-wrap: anywhere;
-}
-
-.post-meta {
-  margin-top: 10px;
-  padding-bottom: 18px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-  font-size: 12.5px;
-  color: var(--text-dim);
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  overflow-wrap: anywhere;
-  gap: 8px;
-}
-
-.meta-dot {
-  color: var(--text-dim);
-}
-
-.post-outline {
-  margin-top: 18px;
-  padding: 0 14px;
-  border-inline-start: 2px solid var(--accent);
-  background: rgba(255, 255, 255, 0.045);
-  color: var(--text-normal);
-  font-size: 14px;
-}
-
-.post-outline summary {
-  cursor: pointer;
-  min-height: 44px;
-  padding-block: 10px;
-  line-height: 24px;
-  color: var(--text-strong);
-  font-weight: 600;
-}
-
-.post-outline summary span {
-  margin-left: 8px;
-  color: var(--text-normal);
-  font-size: 12px;
-  font-weight: 400;
-  font-variant-numeric: tabular-nums;
-}
-
-.post-outline nav {
-  display: grid;
-  padding-bottom: 8px;
-}
-
-.post-outline a {
-  display: block;
-  min-height: 44px;
-  padding: 11px 10px;
-  border-radius: 6px;
-  line-height: 1.5;
-  overflow-wrap: anywhere;
-  transition: background 0.2s, color 0.2s;
-}
-
-.post-outline a.is-nested {
-  padding-left: 24px;
-}
-
-.post-outline a:hover,
-.post-outline a:focus-visible,
-.post-outline a[aria-current='location'] {
-  color: var(--text-strong);
-  background: rgba(255, 255, 255, 0.06);
-}
-
-.copy-status {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-
-/* ---------- 阅读排版 ---------- */
-.markdown {
-  min-width: 0;
-  margin-top: 22px;
-  font-size: 16px;
-  color: rgba(255, 255, 255, 0.86);
-  overflow-wrap: anywhere;
-}
-
-.markdown :deep(h1),
-.markdown :deep(h2),
-.markdown :deep(h3),
-.markdown :deep(h4) {
-  margin: 28px 0 12px;
-  color: var(--text-strong);
-  line-height: 1.4;
-  scroll-margin-top: 24px;
-}
-
-.markdown :deep(:is(h1, h2, h3, h4).is-linked-heading) {
-  color: var(--accent-soft);
-  box-shadow: -3px 0 var(--accent);
-  padding-inline-start: 12px;
-}
-
-.markdown :deep(h1) {
-  font-size: 23px;
-}
-
-.markdown :deep(h2) {
-  font-size: 20px;
-}
-
-.markdown :deep(h3) {
-  font-size: 17px;
-}
-
-.markdown :deep(p) {
-  margin: 1em 0;
-  line-height: 1.85;
-}
-
-.markdown :deep(a) {
-  color: var(--accent);
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-
-.markdown :deep(ul),
-.markdown :deep(ol) {
-  margin: 12px 0;
-  padding-left: 24px;
-  line-height: 1.85;
-}
-
-.markdown :deep(blockquote) {
-  margin: 16px 0;
-  padding: 10px 18px;
-  border-left: 3px solid var(--accent);
-  border-radius: 0 12px 12px 0;
-  background: rgba(129, 140, 248, 0.08);
-  color: var(--text-normal);
-}
-
-.markdown :deep(code) {
-  font-family: Consolas, 'Courier New', monospace;
-  font-size: 0.9em;
-  background: rgba(2, 6, 23, 0.45);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 6px;
-  padding: 2px 6px;
-}
-
-.markdown :deep(pre) {
-  position: relative;
-  margin: 16px 0;
-  padding: 16px 18px;
-  background: rgba(2, 6, 23, 0.5);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 12px;
-  overflow-x: auto;
-  overflow-wrap: normal;
-  line-height: 1.7;
-}
-
-/* 代码块右上角复制按钮（v-html 后 JS 装饰） */
-.markdown :deep(.code-copy) {
-  position: sticky;
-  float: right;
-  right: 0;
-  top: 0;
-  display: grid;
-  place-items: center;
-  width: 36px;
-  height: 36px;
-  margin: -4px -6px 4px 12px;
-  padding: 0;
-  border-radius: 8px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(255, 255, 255, 0.07);
-  color: var(--text-dim);
-  font-size: 12px;
-  cursor: pointer;
-  touch-action: manipulation;
-  opacity: 0.6;
-  transition:
-    opacity 0.2s,
-    color 0.2s,
-    background 0.2s;
-}
-
-.markdown :deep(pre:hover .code-copy),
-.markdown :deep(.code-copy:focus-visible),
-.markdown :deep(.code-copy.is-done) {
-  opacity: 1;
-}
-
-.markdown :deep(.code-copy:hover) {
-  color: var(--text-strong);
-  background: rgba(255, 255, 255, 0.12);
-}
-
-.markdown :deep(.code-copy.is-done) {
-  color: #6ee7b7;
-  border-color: rgba(110, 231, 183, 0.4);
-}
-
-.markdown :deep(pre code) {
-  display: block;
-  clear: both;
-  background: none;
-  border: none;
-  padding: 0;
-}
-
-.markdown :deep(img) {
-  max-width: 100%;
-  border-radius: 12px;
-  cursor: zoom-in;
-}
-
-.markdown :deep(img:focus-visible) {
-  outline: 2px solid var(--accent);
-  outline-offset: 4px;
-}
-
-.markdown :deep(table) {
-  display: block;
-  max-width: 100%;
-  overflow-x: auto;
-  border-collapse: collapse;
-  margin: 16px 0;
-}
-
-.markdown :deep(th),
-.markdown :deep(td) {
-  min-width: 96px;
-  padding: 8px 12px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  text-align: start;
-}
-
-.markdown :deep(th) {
-  color: var(--text-strong);
-  background: rgba(255, 255, 255, 0.04);
-}
-
-@media (hover: none) {
-  .markdown :deep(.code-copy) {
-    width: 44px;
-    height: 44px;
-    opacity: 1;
-  }
-}
-
-/* ---------- 上一篇 / 下一篇 ---------- */
-.pn-nav {
-  display: flex;
-  gap: 12px;
-}
-
-.pn-link {
-  flex: 1;
-  min-width: 0;
-  display: grid;
-  gap: 4px;
-  padding: 14px 18px;
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  transition:
-    background 0.25s var(--ease-spring),
-    border-color 0.25s,
-    transform 0.25s var(--ease-spring);
-}
-
-.pn-link.is-next {
-  text-align: right;
-}
-
-.pn-link:hover {
-  background: var(--glass-hover);
-  border-color: rgba(255, 255, 255, 0.18);
-  transform: translateY(-2px);
-}
-
-.pn-dir {
-  font-size: 12px;
-  color: var(--text-dim);
-}
-
-.pn-title {
-  font-size: 13.5px;
-  font-weight: 600;
-  color: var(--text-strong);
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
-  overflow-wrap: anywhere;
-  line-height: 1.6;
-}
-
+.post-page { position: relative; z-index: 1; min-height: 100vh; min-height: 100dvh; padding: 6vh 16px 5vh; }
+.container { width: min(840px,100%); margin: auto; display: grid; grid-template-columns: minmax(0,1fr); gap: 20px; }
+.state { padding: 26px; text-align: center; color: var(--blog-ink-muted); }
+.retry-btn { min-height: 44px; padding: 0 12px; border: 0; background: none; color: inherit; text-decoration: underline; cursor: pointer; }
+.post { min-width: 0; padding: clamp(24px,5vw,52px); background: rgba(9,14,28,.64); }
+.post-header { padding-bottom: 24px; border-bottom: 1px solid var(--blog-line); }
+.post.has-anchor { animation: none; }
+.post-title { max-width: 24ch; font-size: clamp(28px,3.6vw,42px); line-height: 1.28; font-weight: 750; text-wrap: balance; overflow-wrap: anywhere; }
+.post-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 16px; font-size: 13px; color: var(--blog-ink-muted); overflow-wrap: anywhere; }
+.reading-memory { margin-top: 18px; padding: 12px 14px; border-inline-start: 2px solid var(--accent); color: var(--blog-ink-muted); font-size: 13px; overflow-wrap: anywhere; }
+.reading-memory p + p { margin-top: 6px; }
+.continue-reading { min-height: 44px; margin-top: 6px; padding: 8px 12px; border: 1px solid var(--blog-line); border-radius: 8px; color: var(--blog-ink-strong); background: var(--surface-0); cursor: pointer; }
+.continue-reading:hover { background: var(--glass-hover); }
+.continue-reading:focus-visible { outline: 2px solid var(--accent-soft); outline-offset: 2px; }
+.continue-reading:disabled { opacity: .65; cursor: default; }
+.post-outline { margin-top: 18px; padding: 0 14px; border-inline-start: 2px solid var(--accent); background: rgba(255,255,255,.045); font-size: 14px; }
+.post-outline summary { min-height: 44px; padding-block: 10px; line-height: 24px; cursor: pointer; overflow-wrap: anywhere; }
+.post-outline summary span { margin-left: 8px; font-size: 12px; color: var(--blog-ink-muted); }
+.post-outline nav { display: grid; padding-bottom: 8px; }
+.post-outline a { min-height: 44px; padding: 11px 10px; overflow-wrap: anywhere; }
+.post-outline a.is-nested { padding-left: 24px; }
+.post-outline a:is(:hover,:focus-visible,[aria-current='location']) { color: var(--blog-ink-strong); background: var(--glass-hover); }
+.copy-status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.markdown { min-width: 0; margin-top: 32px; color: var(--blog-ink); font-size: var(--blog-reading-size); line-height: var(--blog-reading-leading); overflow-wrap: anywhere; text-underline-offset: .2em; }
+.markdown :deep(> :first-child) { margin-top: 0; }
+.markdown :deep(> :last-child) { margin-bottom: 0; }
+.markdown :deep(:is(h1,h2,h3,h4)) { margin: 2em 0 .75em; color: var(--blog-ink-strong); line-height: 1.4; scroll-margin-top: 24px; }
+.markdown :deep(h1) { font-size: 1.65em; }
+.markdown :deep(h2) { font-size: 1.4em; padding-bottom: .35em; border-bottom: 1px solid var(--blog-line); }
+.markdown :deep(h3) { font-size: 1.16em; }
+.markdown :deep(.is-linked-heading) { color: var(--accent-soft); box-shadow: -3px 0 var(--accent); padding-inline-start: 12px; }
+.markdown :deep(:is(p,ul,ol)) { margin: 1.2em 0; }
+.markdown :deep(p[data-paragraph]) { scroll-margin-top: 24px; }
+.markdown :deep(p.has-local-quote) { box-shadow: -3px 0 var(--accent-soft); }
+.markdown :deep(p[data-paragraph]:focus-visible) { outline: 2px solid var(--accent-soft); outline-offset: 4px; }
+.markdown :deep(::highlight(blog-paragraph-quotes)) { background: #f4d87a; color: #172033; }
+.paragraph-tools,.read-aloud-entry { margin-top: 12px; font-size: .85rem; color: var(--blog-ink-muted); }
+.article-tool-entry { margin-top: 12px; }
+.article-tool-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.article-tool-entry > p { color: var(--blog-ink-muted); overflow-wrap: anywhere; }
+@media print { .read-aloud-entry, .article-tool-entry, .interaction-entry { display: none; } }
+.markdown :deep(:is(ul,ol)) { padding-inline-start: 1.6em; }
+.markdown :deep(li + li) { margin-top: .35em; }
+.markdown :deep(li > :is(ul,ol)) { margin-block: .5em; }
+.markdown :deep(a) { color: var(--accent-soft); text-decoration: underline; }
+.markdown :deep(a:hover) { text-decoration-thickness: 2px; }
+.markdown :deep(:is(a,img):focus-visible) { outline: 2px solid var(--accent); outline-offset: 4px; }
+.markdown :deep(blockquote) { margin: 1.5em 0; padding: .8em 1.2em; border-inline-start: 3px solid var(--accent); background: rgba(129,140,248,.09); color: var(--blog-ink-muted); }
+.markdown :deep(code) { padding: .15em .4em; border-radius: 5px; background: rgba(2,6,23,.52); font-family: var(--blog-font-mono); font-size: .88em; }
+.markdown :deep(pre) { margin: 1.5em 0; padding: 1.1em 1.2em; border: 1px solid var(--blog-line); border-radius: 10px; background: rgba(2,6,23,.62); overflow-x: auto; overflow-wrap: normal; line-height: 1.65; }
+.markdown :deep(pre code) { display: block; padding: 0; background: none; }
+.markdown :deep(.code-lines) { display: flex; clear: both; gap: 1em; width: max-content; min-width: 100%; }
+.markdown :deep(.code-line-numbers) { flex: none; padding-inline-end: 1em; border-inline-end: 1px solid var(--blog-line); color: var(--blog-ink-muted); font: .88em var(--blog-font-mono); line-height: inherit; text-align: end; user-select: none; }
+.markdown :deep(.code-copy:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+.markdown :deep(blockquote p) { margin-block: .5em; }
+.markdown :deep(blockquote a) { text-decoration-style: dotted; }
+.markdown :deep(.code-copy) { position: sticky; top: 0; right: 0; float: right; display: grid; place-items: center; width: 44px; height: 44px; margin: -4px -6px 4px 12px; border: 1px solid var(--blog-line); border-radius: 8px; background: var(--surface-0); color: var(--blog-ink); cursor: pointer; touch-action: manipulation; }
+.markdown :deep(.code-copy:is(:hover,:focus-visible,.is-done)) { color: var(--accent-soft); }
+.markdown :deep(.article-image) { display: block; margin: 1.7em auto; text-align: center; }
+.markdown :deep(img) { max-width: 100%; height: auto; border-radius: 10px; cursor: zoom-in; }
+.markdown :deep(.image-caption) { display: block; margin-top: .55em; font-size: .82em; line-height: 1.55; color: var(--blog-ink-muted); }
+.markdown :deep(table) { display: block; max-width: 100%; margin: 1.6em 0; overflow-x: auto; border-collapse: collapse; font-size: .92em; }
+.markdown :deep(:is(th,td)) { min-width: 96px; padding: .65em .85em; border: 1px solid var(--blog-line); text-align: start; vertical-align: top; }
+.markdown :deep(th) { background: var(--glass-hover); color: var(--blog-ink-strong); }
+.markdown :deep(hr) { margin: 2.4em 0; border: 0; border-top: 1px solid var(--blog-line); }
+.retry-btn:focus-visible,.post-outline summary:focus-visible,.post-outline a:focus-visible,.pn-link:focus-visible,.related-link:focus-visible { outline: 2px solid var(--accent-soft); outline-offset: 2px; }
+.pn-nav { display: flex; gap: 12px; }
+.pn-link { flex: 1; min-width: 0; display: grid; gap: 4px; padding: 14px 18px; border: 1px solid var(--blog-line); border-radius: 8px; }
+.pn-link.is-next { text-align: right; }
+.pn-link:hover,.related-link:hover { background: var(--glass-hover); }
+.pn-dir,.related-date { color: var(--blog-ink-muted); font-size: 12px; }
+.pn-title { overflow-wrap: anywhere; color: var(--blog-ink-strong); font-size: 14px; }
+.read-progress { position: fixed; inset: 0 0 auto; z-index: 60; height: 3px; transform-origin: 0 50%; background: var(--accent); }
+.related-reading { padding: 24px; border: 1px solid var(--blog-line); border-radius: 14px; background: rgba(9,14,28,.5); }
+.related-reading h2 { color: var(--blog-ink-strong); font-size: 1.15rem; }
+.related-scope,.related-state { margin-top: 8px; font-size: .85rem; color: var(--blog-ink-muted); }
+.related-list { display: grid; gap: 12px; margin-top: 24px; list-style: none; }
+.related-link { display: block; padding: 12px 16px; border: 1px solid var(--blog-line); border-radius: 10px; }
+.related-link h3 { margin: 3px 0; font-size: 1rem; color: var(--blog-ink-strong); overflow-wrap: anywhere; }
+.related-link p { color: var(--blog-ink-muted); font-size: .88rem; display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 @media (max-width: 560px) {
-  .pn-nav {
-    flex-direction: column;
-  }
-
-  .pn-link.is-next {
-    text-align: left;
-  }
-
-  .pn-spacer {
-    display: none;
-  }
-}
-
-/* ---------- 阅读进度条 ---------- */
-.read-progress {
-  position: fixed;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 2.5px;
-  z-index: 60;
-  transform-origin: 0 50%;
-  background: linear-gradient(90deg, #818cf8, #e879f9, #f472b6);
-  box-shadow: 0 0 10px rgba(129, 140, 248, 0.6);
-}
-
-.markdown :deep(hr) {
-  margin: 24px 0;
-  border: none;
-  border-top: 1px solid rgba(255, 255, 255, 0.1);
-}
-
-@media (max-width: 560px) {
-  .post {
-    padding: 24px 20px 30px;
-  }
-
-  .post-title {
-    font-size: 26px;
-  }
+  .pn-nav { flex-direction: column; }
+  .pn-link.is-next { text-align: left; }
+  .pn-spacer { display: none; }
+  .post { padding: 24px 20px 30px; }
+  .post-title { font-size: 26px; }
 }
 </style>

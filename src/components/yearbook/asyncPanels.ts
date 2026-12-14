@@ -1,0 +1,5 @@
+export { default as YearbookSlideshow } from '../YearbookSlideshow.vue'
+export { default as YearbookComparePanel } from './YearbookComparePanel.vue'
+export { default as YearbookMapPanel } from './YearbookMapPanel.vue'
+export { default as YearbookSearchBar } from './YearbookSearchBar.vue'
+export { default as YearbookPrintPanel } from './YearbookPrintPanel.vue'

@@ -1,14 +1,33 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, defineAsyncComponent } from 'vue'
 
-import { lixqConfig, tangwzConfig } from '@/config'
+import { lixqConfig, tangwzConfig, coupleConfig } from '@/config'
 import { useSiteSettings } from '@/composables/useSiteSettings'
 import { useCoupleProfile } from '@/composables/useCoupleProfile'
 
+const HubCommandBar = defineAsyncComponent(() => import('@/components/hubAsyncPanels').then((m) => m.HubCommandBar))
+const HubWidgetsBar = defineAsyncComponent(() => import('@/components/hubAsyncPanels').then((m) => m.HubWidgetsBar))
+const HubDataCards = defineAsyncComponent(() => import('@/components/hubAsyncPanels').then((m) => m.HubDataCards))
+
 const HEART_PATH =
   'M12 20.25C9.75 18 3 14.25 3 9c0-3.38 2.63-5.63 5.44-5.63 1.69 0 3 0.94 3.56 2.25 0.56-1.31 1.88-2.25 3.56-2.25C18.37 3.37 21 5.62 21 9c0 5.25-6.75 9-9 11.25Z'
+const quickLinks = [
+  { label: 'Blog', to: '/blog', icon: 'M4 5h16M4 12h16M4 19h10' },
+  { label: '小窝', to: '/nest', icon: 'M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1v-9.5Z' },
+  { label: '留言板', to: '/guestbook', icon: 'M4 5h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H8l-4 4V6a1 1 0 0 1 1-1Z' },
+  { label: '关于', to: '/about', icon: 'M12 16v-4m0-4h.01M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z' },
+]
 const siteSettings = useSiteSettings()
 const coupleProfile = useCoupleProfile()
+
+const daysTogether = computed(() => {
+  const raw = coupleProfile.value?.anniversary || coupleConfig.anniversary
+  const [y, m, d] = raw.split('-').map(Number)
+  const now = new Date()
+  const todayUtc = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())
+  const sinceUtc = Date.UTC(y ?? 1970, (m ?? 1) - 1, d ?? 1)
+  return Math.max(1, Math.floor((todayUtc - sinceUtc) / 86_400_000) + 1)
+})
 const profiles = computed(() => [
   {
     name: tangwzConfig.name,
@@ -40,6 +59,10 @@ const profiles = computed(() => [
           <path d="M6 13 C48 20 96 3 132 8 C166 12 196 6 214 11" pathLength="100" />
         </svg>
         <p class="sub">欢迎来到我们的小小角落</p>
+        <p class="hub-milestone" aria-label="相伴天数">
+          <span class="milestone-dot" aria-hidden="true"></span>
+          <span>在一起第 {{ daysTogether }} 天</span>
+        </p>
       </header>
 
       <div class="profiles">
@@ -60,6 +83,7 @@ const profiles = computed(() => [
               <div class="profile-copy">
                 <h2 class="profile-name">{{ profile.name }}</h2>
                 <p class="profile-quote">{{ profile.quote }}</p>
+                <span class="profile-go" aria-hidden="true">进入主页 <span class="go-arrow">→</span></span>
               </div>
             </RouterLink>
           </div>
@@ -74,6 +98,26 @@ const profiles = computed(() => [
           </div>
         </template>
       </div>
+
+      <HubWidgetsBar :anniversary="coupleProfile?.anniversary || coupleConfig.anniversary" />
+
+      <HubDataCards />
+
+      <nav class="quick-links enter" style="--d: 0.58s" aria-label="公开入口">
+        <RouterLink
+          v-for="item in quickLinks"
+          :key="item.to"
+          class="quick-link glass-chip spotlight"
+          :to="item.to"
+        >
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path :d="item.icon" />
+          </svg>
+          <span>{{ item.label }}</span>
+        </RouterLink>
+      </nav>
+
+      <HubCommandBar />
     </main>
   </div>
 </template>
@@ -169,6 +213,30 @@ const profiles = computed(() => [
   color: rgba(255, 255, 255, 0.76);
   letter-spacing: 0;
   text-shadow: 0 2px 10px rgba(2, 6, 23, 0.7);
+}
+
+.hub-milestone {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 2px;
+  padding: 5px 13px;
+  border-radius: 999px;
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.86);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  font-variant-numeric: tabular-nums;
+}
+
+.milestone-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent-2, #f472b6);
+  box-shadow: 0 0 8px rgba(244, 114, 182, 0.75);
 }
 
 .profiles {
@@ -285,6 +353,68 @@ const profiles = computed(() => [
   text-wrap: balance;
   text-shadow: 0 1px 8px rgba(0, 0, 0, 0.6);
   overflow-wrap: anywhere;
+}
+
+.profile-go {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 2px;
+  font-size: 12.5px;
+  letter-spacing: 0.04em;
+  color: rgba(255, 255, 255, 0.72);
+  transition: color 0.25s;
+}
+
+.go-arrow {
+  display: inline-block;
+  transition: transform 0.28s var(--ease-spring);
+}
+
+.profile-card:focus-visible .profile-go,
+.profile-card:hover .profile-go {
+  color: var(--text-strong);
+}
+
+.profile-card:focus-visible .go-arrow,
+.profile-card:hover .go-arrow {
+  transform: translateX(3px);
+}
+
+.quick-links {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  max-width: 100%;
+}
+
+.quick-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 15px;
+  border-radius: 999px;
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.82);
+  text-shadow: 0 1px 6px rgba(2, 6, 23, 0.6);
+  touch-action: manipulation;
+  transition:
+    transform 0.25s var(--ease-spring),
+    border-color 0.25s,
+    color 0.25s;
+}
+
+.quick-link:hover {
+  color: var(--text-strong);
+  border-color: rgba(255, 255, 255, 0.26);
+  transform: translateY(-2px);
+}
+
+.quick-link:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.85);
+  outline-offset: 2px;
 }
 
 .profile-card:focus-visible .avatar {
@@ -554,6 +684,15 @@ const profiles = computed(() => [
     gap: 10px;
     padding: 18px 14px;
   }
+
+  .quick-links {
+    gap: 8px;
+  }
+
+  .quick-link {
+    padding: 0 12px;
+    font-size: 12.5px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -561,6 +700,8 @@ const profiles = computed(() => [
   .profile-card .avatar,
   .profile-card:hover .avatar,
   .profile-card:focus-visible .avatar,
+  .go-arrow,
+  .quick-link,
   .heart,
   .heart:hover,
   .heart:active {

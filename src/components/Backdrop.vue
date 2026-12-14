@@ -289,7 +289,7 @@ onUnmounted(() => {
         preload="none"
       ></video>
     </template>
-    <img v-else-if="backgroundConfig.bgImage" class="bg-image" :src="backgroundConfig.bgImage" alt="" />
+    <img v-else-if="backgroundConfig.bgImage" class="bg-image" :src="backgroundConfig.bgImage" alt="" loading="lazy" decoding="async" fetchpriority="low" />
     <div class="blob blob-a" :class="{ 'is-dim': hasMedia }"></div>
     <div class="blob blob-b" :class="{ 'is-dim': hasMedia }"></div>
     <div class="blob blob-c" :class="{ 'is-dim': hasMedia }"></div>

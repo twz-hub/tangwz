@@ -38,6 +38,76 @@
     sans-serif;
 }
 
+/*
+ * Home-only editorial language. HomeView owns the .home-page scope; keeping
+ * these values here instead of changing :root prevents other routes (notably
+ * the Nest scene) from inheriting the homepage's type, rhythm, or contrast.
+ */
+.home-page {
+  --home-font-display: 'Pacifico', 'Segoe Script', 'Comic Sans MS', cursive;
+  --home-font-body:
+    system-ui,
+    -apple-system,
+    'Segoe UI',
+    'PingFang SC',
+    'Hiragino Sans GB',
+    'Microsoft YaHei',
+    sans-serif;
+  --home-font-mono: ui-monospace, 'SFMono-Regular', Consolas, monospace;
+
+  --home-size-title: clamp(1.15rem, 2vw, 1.5rem);
+  --home-size-body: 1rem;
+  --home-size-meta: 0.75rem;
+  --home-leading-tight: 1.15;
+  --home-leading-body: 1.6;
+  --home-tracking-label: 0.14em;
+
+  --home-space-1: 4px;
+  --home-space-2: 8px;
+  --home-space-3: 12px;
+  --home-space-4: 16px;
+  --home-space-5: 24px;
+  --home-space-6: 32px;
+  --home-space-7: 48px;
+
+  --home-ink-strong: rgba(255, 255, 255, 0.96);
+  --home-ink: rgba(255, 255, 255, 0.84);
+  --home-ink-muted: rgba(255, 255, 255, 0.76);
+  --home-ink-line: rgba(255, 255, 255, 0.18);
+  --home-ink-shadow: rgba(2, 6, 23, 0.58);
+
+  --home-accent-soft: #c4b5fd;
+  --home-accent-focus: rgba(224, 231, 255, 0.92);
+}
+
+/* Blog-only editorial tokens; independent of the homepage ancestor scope. */
+.blog-page,
+.post-page {
+  --blog-ink-strong: rgba(255, 255, 255, 0.96);
+  --blog-ink: rgba(255, 255, 255, 0.84);
+  --blog-ink-muted: rgba(255, 255, 255, 0.76);
+  --blog-accent: var(--accent);
+  --blog-accent-soft: var(--accent-soft);
+  --blog-line: rgba(255, 255, 255, 0.18);
+  --blog-space-1: 4px;
+  --blog-space-2: 8px;
+  --blog-space-3: 12px;
+  --blog-space-4: 16px;
+  --blog-space-5: 24px;
+  --blog-space-6: 32px;
+  --blog-space-7: 48px;
+  --blog-reading-size: clamp(1rem, 0.95rem + 0.25vw, 1.125rem);
+  --blog-reading-leading: 1.85;
+  --blog-font-mono: ui-monospace, 'SFMono-Regular', Consolas, monospace;
+}
+
+/* B-lane contrast overrides; leave unrelated routes (including Nest) unchanged. */
+.home-page, .blog-page, .post-page {
+  --text-strong: rgba(255, 255, 255, 0.95);
+  --text-normal: rgba(255, 255, 255, 0.84);
+  --text-dim: rgba(255, 255, 255, 0.72);
+}
+
 * {
   margin: 0;
   padding: 0;
@@ -163,25 +233,6 @@ select {
     inset 0 1px 1px rgba(255, 255, 255, 0.18),
     inset 0 -1px 1px rgba(255, 255, 255, 0.04),
     0 8px 22px rgba(2, 6, 23, 0.28);
-}
-
-/* 细小的结构性提示：让页面在大屏有稳定的视觉呼吸，在小屏不增加噪声。 */
-.eyebrow {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
-  color: var(--accent-soft);
-}
-
-.eyebrow::before {
-  content: '';
-  width: 22px;
-  height: 1px;
-  background: linear-gradient(90deg, var(--accent), transparent);
 }
 
 /* ---------- 入场动画 ----------
@@ -446,8 +497,23 @@ html {
   transform: translateY(calc(-100% - max(12px, env(safe-area-inset-top)) - 1px));
 }
 
-.skip-link:focus {
+.home-page :focus-visible, .blog-page :focus-visible, .post-page :focus-visible {
+  outline: 2px solid var(--accent-soft);
+  outline-offset: 2px;
+}
+
+.skip-link:focus,
+.skip-link:focus-visible {
   transform: none;
+  outline: 2px solid var(--accent-soft);
+  outline-offset: 2px;
+}
+
+.home-page [tabindex='-1']:focus,
+.blog-page [tabindex='-1']:focus,
+.post-page [tabindex='-1']:focus {
+  outline: 2px solid var(--accent-soft);
+  outline-offset: 2px;
 }
 
 [tabindex='-1']:focus {

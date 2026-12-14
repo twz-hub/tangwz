@@ -1,3 +1,7 @@
+import * as blogCollections from '../src/lib/blog-collections.ts'
+import { suggestLoadedBlogFilters } from '../src/lib/blog-search-suggestions.ts'
+import * as blogArchive from '../src/lib/blog-archive.ts'
+import { paragraphAnchorId } from '../src/lib/blog-paragraph-anchor.ts'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
@@ -45,9 +49,12 @@ async function article(fetchPost) {
   const metadata = []
   const state = setup('BlogPostView', {
     'vue-router': { useRoute: () => route, useRouter: () => router },
+    'markdown-it/browser': MarkdownIt,
     'markdown-it': MarkdownIt,
     '@/lib/api': { ApiError, fetchPost },
     '@/lib/markdown-image-size': { applyMarkdownImageDimensions },
+    '@/lib/blog-paragraph-anchor': { paragraphAnchorId },
+    '@/lib/blog-reading-memory': { readReadingMemory: () => ({ record: null, sessionOnly: false }), writeReadingMemory: () => false },
     '@/composables/useBlogBookmarks': { useBlogBookmarks: emptyBookmarks },
     '@/lib/site-metadata': { articleMetadata: () => 200, errorMetadata: (_path, code) => code },
     '@/lib/seo': { applyMetadata: code => metadata.push(code) },
@@ -58,7 +65,7 @@ async function article(fetchPost) {
 
 test('following a Chinese article heading retains query parameters and yields a directly shareable fragment', async () => {
   const { state, router, heading } = await article(noop)
-  state.markdownRef.value = { contains: value => value === heading }
+  state.markdownRef.value = { contains: value => value === heading, querySelectorAll: () => [] }
   let prevented = false
   await state.onHeadingLink({ button: 0, preventDefault() { prevented = true },
     target: { closest: () => ({ getAttribute: () => `#${encodeURIComponent(heading.id)}` }) } })
@@ -106,6 +113,9 @@ function listState({ initial, fetchPosts, profile = vue.ref(null), bookmarks = e
     '@/composables/useBlogBookmarks': { useBlogBookmarks: () => bookmarks },
     '@/composables/blogBrowseCache': { trackBlogBrowseNavigation: noop, takeBlogBrowseSnapshot: () => restored ? ({ listPath: '/blog', posts: initial, nextOffset: initial.length, hasMore: true }) : undefined },
     '@/config': { blogConfig: {}, coupleConfig: { names: ['A', 'B'] } },
+    '@/lib/blog-collections': blogCollections,
+    '@/lib/blog-search-suggestions': { suggestLoadedBlogFilters },
+    '@/lib/blog-archive': blogArchive,
     '@/lib/api': { fetchPosts },
   }, { setTimeout: () => 1, clearTimeout: noop })
 }
@@ -234,6 +244,14 @@ test('couple counts and quotes follow local calendar days through DST and skip a
       '@/composables/useSiteSettings': { useSiteSettings: () => vue.ref(null) },
       '@/composables/useCoupleProfile': { useCoupleProfile: () => vue.ref(null) },
       '@/composables/usePausableInterval': { usePausableInterval: noop }, '@/lib/api': {},
+      '@/lib/coupleAlbum': { collectAlbumPhotos: () => [], filterAlbumPhotos: () => [], formatAlbumDate: () => '' },
+      '@/lib/coupleCountdown': {
+        calendarDay: (v) => { const d = typeof v === 'string' ? v.split('-').map(Number) : [v.getFullYear(), v.getMonth() + 1, v.getDate()]; return Math.floor(Date.UTC(d[0], d[1] - 1, d[2]) / 86400000) },
+        computeYearMonthDayBreakdown: () => ({ years: 0, months: 0, days: 0 }),
+        computeNextAnniversary: () => ({ nextDate: '2025-01-01', daysLeft: 100, yearsCount: 1 }),
+        computeMilestoneInfo: () => ({ current: 0, next: 100, daysLeft: 28, progress: 72, targetDate: '2024-04-09' }),
+        buildDateDisplays: () => [],
+      },
     }, { window: { matchMedia: () => ({ matches: true }), clearTimeout: noop }, cancelAnimationFrame: noop, requestAnimationFrame: () => ++frames })
     state.now.value = new Date(2024, 2, 11, 0, 1)
     assert.equal(state.daysTogether.value, 71)

@@ -33,7 +33,7 @@ const iconMap: Record<string, string> = {
       v-for="(site, index) in siteConfig.sites"
       :key="site.name"
       class="cell enter"
-      :style="{ '--d': `${Math.min(0.48, 0.24 + index * 0.035)}s` }"
+      :style="{ '--d': `${Math.min(0.24, 0.08 + index * 0.025)}s` }"
     >
       <!-- 站内路由（以 / 开头）用 RouterLink 同页跳转 -->
       <RouterLink
@@ -43,9 +43,12 @@ const iconMap: Record<string, string> = {
         :to="site.url"
         :aria-label="site.name"
       >
-        <svg class="tile-icon" viewBox="0 0 24 24" width="30" height="30" fill="currentColor" aria-hidden="true">
-          <path :d="iconMap[site.icon] ?? ''" />
-        </svg>
+        <span class="tile-icon-frame" aria-hidden="true">
+          <svg class="tile-icon" viewBox="0 0 24 24" width="30" height="30" fill="currentColor">
+            <use v-if="brandIcons[site.icon]" :href="brandIcons[site.icon]" />
+            <path v-else :d="iconMap[site.icon] ?? ''" />
+          </svg>
+        </span>
         <span class="site-name">{{ site.name }}</span>
         <svg class="tile-arrow" viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true">
           <path :d="ARROW_PATH" />
@@ -61,9 +64,12 @@ const iconMap: Record<string, string> = {
         :aria-label="`${site.name}（在新标签页打开）`"
         :title="`${site.name}（在新标签页打开）`"
       >
-        <svg class="tile-icon" viewBox="0 0 24 24" width="30" height="30" fill="currentColor" aria-hidden="true">
-          <path :d="iconMap[site.icon] ?? ''" />
-        </svg>
+        <span class="tile-icon-frame" aria-hidden="true">
+          <svg class="tile-icon" viewBox="0 0 24 24" width="30" height="30" fill="currentColor">
+            <use v-if="brandIcons[site.icon]" :href="brandIcons[site.icon]" />
+            <path v-else :d="iconMap[site.icon] ?? ''" />
+          </svg>
+        </span>
         <span class="site-name">{{ site.name }}</span>
         <svg class="tile-arrow" viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true">
           <path :d="EXTERNAL_PATH" />
@@ -77,9 +83,12 @@ const iconMap: Record<string, string> = {
         :aria-label="`${site.name}（还未上线）`"
         title="还未上线"
       >
-        <svg class="tile-icon" viewBox="0 0 24 24" width="30" height="30" fill="currentColor" aria-hidden="true">
-          <path :d="iconMap[site.icon] ?? ''" />
-        </svg>
+        <span class="tile-icon-frame" aria-hidden="true">
+          <svg class="tile-icon" viewBox="0 0 24 24" width="30" height="30" fill="currentColor">
+            <use v-if="brandIcons[site.icon]" :href="brandIcons[site.icon]" />
+            <path v-else :d="iconMap[site.icon] ?? ''" />
+          </svg>
+        </span>
         <span class="site-name">{{ site.name }}</span>
       </div>
     </div>
@@ -87,190 +96,57 @@ const iconMap: Record<string, string> = {
 </template>
 
 <style scoped>
-.sites {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 18px;
-  min-width: 0;
-}
-
-.cell {
-  min-width: 0;
-}
-
-/* 磨砂小磁贴：白色图标 + 下方站名，整块可点 */
+.sites { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(12px, 1.4vw, 18px); min-width: 0; }
+.cell { min-width: 0; }
+/* Independent square tiles; animation remains on the outer cell. */
 .site-tile {
-  position: relative;
-  isolation: isolate;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
-  width: 100%;
-  aspect-ratio: 1;
-  min-width: 0;
-  padding: 12px 8px;
-  border-radius: 18px;
-  background: rgba(255, 255, 255, 0.085);
-  border: 1px solid rgba(255, 255, 255, 0.11);
-  border-top-color: rgba(255, 255, 255, 0.23);
-  border-bottom-color: rgba(255, 255, 255, 0.07);
-  backdrop-filter: blur(20px) saturate(1.5);
-  -webkit-backdrop-filter: blur(20px) saturate(1.5);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.1),
-    inset 0 -1px 0 rgba(255, 255, 255, 0.025),
-    0 8px 24px rgba(2, 6, 23, 0.24);
-  color: rgba(255, 255, 255, 0.92);
-  touch-action: manipulation;
-  transform: perspective(680px) rotateX(var(--tilt-x, 0deg)) rotateY(var(--tilt-y, 0deg));
-  transition:
-    background 0.25s var(--ease-spring),
-    border-color 0.2s,
-    transform 0.25s var(--ease-spring),
-    box-shadow 0.25s;
+  position: relative; isolation: isolate; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; gap: clamp(9px, 1.2vw, 13px);
+  width: 100%; aspect-ratio: 1; min-width: 0; min-height: 84px;
+  padding: clamp(10px, 1.5vw, 16px); overflow: hidden;
+  border: 1px solid rgba(255,255,255,.13); border-top-color: rgba(255,255,255,.25);
+  border-radius: 20px; background: rgba(255,255,255,.075);
+  backdrop-filter: blur(22px) saturate(1.55) brightness(1.04);
+  -webkit-backdrop-filter: blur(22px) saturate(1.55) brightness(1.04);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.1), 0 9px 26px rgba(2,6,23,.2);
+  color: var(--home-ink-strong); touch-action: manipulation;
+  transform: perspective(680px) rotateX(var(--tilt-x,0deg)) rotateY(var(--tilt-y,0deg));
+  transition: background .2s, border-color .2s, transform .28s var(--ease-spring);
 }
-
-.site-tile::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  pointer-events: none;
-  background: linear-gradient(140deg, rgba(255, 255, 255, 0.045), transparent 40%, transparent 74%, rgba(255, 255, 255, 0.015));
-}
-
-/* 图标随磁贴悬停轻轻弹大 */
-.tile-icon {
-  position: relative;
-  z-index: 2;
-  flex: 0 0 auto;
-  filter: drop-shadow(0 2px 4px rgba(2, 6, 23, 0.22));
-  transition: transform 0.35s var(--ease-spring);
-}
-
-.tile-arrow {
-  position: absolute;
-  top: 11px;
-  right: 11px;
-  z-index: 2;
-  pointer-events: none;
-  opacity: 0;
-  transform: translateX(-4px);
-  transition: opacity 0.2s, transform 0.25s var(--ease-spring);
-}
-
-.site-tile:not(.is-disabled):focus-visible {
-  background: rgba(255, 255, 255, 0.11);
-  border-color: rgba(255, 255, 255, 0.34);
-  outline: 2px solid rgba(255, 255, 255, 0.72);
-  outline-offset: 4px;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.18),
-    0 8px 24px rgba(2, 6, 23, 0.28);
-}
-
-.site-tile:focus-visible .tile-arrow {
-  opacity: 0.85;
-  transform: translateX(0);
-}
-
-.site-tile[target='_blank'] .tile-arrow {
-  opacity: 0.68;
-  transform: none;
-}
-
+.tile-icon-frame { display: grid; place-items: center; width: clamp(38px,35%,50px); aspect-ratio: 1; flex: none; }
+.tile-icon { display: block; width: clamp(22px,56%,30px); height: auto; }
+.site-name { max-width: 100%; font-size: clamp(.76rem,1.15vw,.88rem); font-weight: 560; line-height: 1.3; text-align: center; text-shadow: 0 1px 5px #020617; overflow-wrap: anywhere; }
+.tile-arrow { position: absolute; top: 11px; right: 11px; width: 14px; height: 14px; opacity: 0; pointer-events: none; }
+.site-tile[target='_blank'] .tile-arrow { opacity: .62; }
+.site-tile:not(.is-disabled):focus-visible { outline: 2px solid var(--home-accent-focus); outline-offset: 5px; }
+.site-tile:focus-visible .tile-arrow { opacity: 1; }
 @media (hover: hover) and (pointer: fine) {
-  .site-tile:not(.is-disabled):hover .tile-icon {
-    transform: scale(1.07) translateY(-1px);
-  }
-
-  .site-tile:not(.is-disabled):hover {
-    background: rgba(255, 255, 255, 0.12);
-    border-color: rgba(255, 255, 255, 0.18);
-    border-top-color: rgba(255, 255, 255, 0.34);
-    transform: perspective(680px) translateY(-3px) rotateX(var(--tilt-x, 0deg)) rotateY(var(--tilt-y, 0deg));
-    box-shadow:
-      inset 0 1px 0 rgba(255, 255, 255, 0.18),
-      inset 0 -1px 0 rgba(255, 255, 255, 0.04),
-      0 14px 30px rgba(2, 6, 23, 0.32);
-  }
-
-  .site-tile:hover .tile-arrow {
-    opacity: 0.66;
-    transform: translateX(0);
-  }
+  .site-tile:not(.is-disabled):hover { background: rgba(255,255,255,.11); border-color: rgba(255,255,255,.3); transform: perspective(680px) translateY(-3px) rotateX(var(--tilt-x,0deg)) rotateY(var(--tilt-y,0deg)); }
+  .site-tile:hover .tile-arrow { opacity: .72; }
 }
-
-.site-tile:not(.is-disabled):active {
-  background: rgba(255, 255, 255, 0.15);
-  border-color: rgba(255, 255, 255, 0.2);
-  transform: perspective(680px) scale(0.97);
-  box-shadow:
-    inset 0 2px 8px rgba(2, 6, 23, 0.16),
-    inset 0 1px 0 rgba(255, 255, 255, 0.1),
-    0 4px 12px rgba(2, 6, 23, 0.22);
-  transition-duration: 0.12s;
+.site-tile:not(.is-disabled):active { background: rgba(255,255,255,.14); transform: scale(.975); }
+.is-disabled { opacity: .46; cursor: not-allowed; }
+@media (hover: none), (pointer: coarse) {
+  .site-tile.spotlight:not(:focus-visible)::before { opacity: 0; }
+  .site-tile:not(.is-disabled) .tile-arrow { opacity: .38; }
 }
-
-.is-disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.site-name {
-  position: relative;
-  z-index: 2;
-  max-width: 100%;
-  font-size: 14px;
-  font-weight: 500;
-  line-height: 1.4;
-  letter-spacing: 0;
-  text-align: center;
-  text-shadow: 0 1px 4px rgba(2, 6, 23, 0.35);
-  overflow-wrap: anywhere;
-}
-
 @media (max-width: 540px) {
-  .sites {
-    gap: 12px;
-  }
-
-  .site-tile {
-    border-radius: 16px;
-    gap: 10px;
-  }
-
-  .tile-icon {
-    width: 26px;
-    height: 26px;
-  }
+  .sites { gap: 10px; }
+  .site-tile { border-radius: 16px; padding: 9px 6px; }
 }
-
 @media (max-width: 359px) {
   .sites { gap: 8px; }
-  .site-tile { padding: 10px 4px; gap: 7px; }
-  .site-name { font-size: 13px; }
-  .tile-arrow { top: 6px; right: 6px; }
+  .site-tile { padding: 8px 4px; gap: 7px; }
+  .tile-icon-frame { width: 36px; }
+  .tile-icon { width: 21px; }
+  .site-name { font-size: .75rem; }
+  .tile-arrow { top: 7px; right: 7px; width: 12px; height: 12px; }
 }
-
-@media (hover: none), (pointer: coarse) {
-  .site-tile.spotlight::before {
-    opacity: 0;
-  }
-
-}
-
 @media (prefers-reduced-motion: reduce) {
+  .cell { animation: none; opacity: 1; transform: none; }
+  .site-tile.spotlight::before { transition: none; }
   .site-tile,
   .site-tile:not(.is-disabled):hover,
-  .site-tile:not(.is-disabled):active,
-  .site-tile:not(.is-disabled):hover .tile-icon,
-  .tile-arrow,
-  .site-tile:hover .tile-arrow,
-  .site-tile:focus-visible .tile-arrow {
-    transform: none;
-  }
+  .site-tile:not(.is-disabled):active { transform: none; transition: none; }
 }
 </style>

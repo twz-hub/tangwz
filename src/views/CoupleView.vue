@@ -9,13 +9,28 @@ import {
   type CoupleMoment,
   type CoupleWish,
 } from '@/lib/api'
+import {
+  calendarDay,
+  computeYearMonthDayBreakdown,
+  computeMilestoneInfo,
+  computeNextAnniversary,
+  buildDateDisplays,
+  formatChineseDate,
+} from '@/lib/coupleCountdown'
+import {
+  collectAlbumPhotos,
+  filterAlbumPhotos,
+  formatAlbumDate,
+  type AlbumAuthorFilter,
+  type AlbumPhoto,
+} from '@/lib/coupleAlbum'
+import Lightbox, { type LightboxCaption } from '@/components/Lightbox.vue'
 import { coupleConfig } from '@/config'
 import { useCoupleProfile } from '@/composables/useCoupleProfile'
 import { useSiteSettings } from '@/composables/useSiteSettings'
 import { usePausableInterval } from '@/composables/usePausableInterval'
 import BackTop from '@/components/BackTop.vue'
 import EmptyState from '@/components/EmptyState.vue'
-import Lightbox from '@/components/Lightbox.vue'
 import PageNav from '@/components/PageNav.vue'
 
 const HEART_PATH =
@@ -62,17 +77,13 @@ const quotes = computed<string[]>(() => {
   return coupleConfig.quotes
 })
 
-const anniversaryText = computed(() => {
-  const a = anniversary.value
-  return `${a.getFullYear()}年${a.getMonth() + 1}月${a.getDate()}日`
-})
-
-function calendarDay(date: Date): number {
-  return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86_400_000
-}
+const anniversaryText = computed(() => formatChineseDate(anniversary.value))
 
 const todayDay = computed(() => calendarDay(now.value))
 const daysTogether = computed(() => Math.max(1, todayDay.value - calendarDay(anniversary.value) + 1))
+const ymdBreakdown = computed(() => computeYearMonthDayBreakdown(anniversary.value, now.value))
+const nextAnniversary = computed(() => computeNextAnniversary(anniversary.value, now.value))
+const milestone = computed(() => computeMilestoneInfo(anniversary.value, daysTogether.value))
 
 /** 天数进场从当前值数到目标：缓出曲线 1.1s；值变化时重新计数，冻结时自愈 */
 const animatedDays = ref(0)
@@ -133,19 +144,6 @@ onBeforeUnmount(() => {
   reducedMotion.removeEventListener('change', onMotionChange)
 })
 
-const nextMilestone = computed(() => {
-  const current = daysTogether.value
-  return (Math.floor((current - 1) / 100) + 1) * 100
-})
-
-const milestoneDate = computed(() => {
-  const date = new Date(anniversary.value.getTime())
-  date.setDate(date.getDate() + (nextMilestone.value - 1))
-  return `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日`
-})
-
-const daysToMilestone = computed(() => nextMilestone.value - daysTogether.value)
-
 /** 今日情话：按一年中的第几天轮换，每天固定一句 */
 const todayQuote = computed(() => {
   const dayOfYear = todayDay.value - calendarDay(new Date(now.value.getFullYear(), 0, 1)) + 1
@@ -156,11 +154,14 @@ const todayQuote = computed(() => {
 // ---------- 动态（公开只读；写入在 /admin/love 管理台）----------
 const moments = ref<CoupleMoment[]>([])
 const photosOnly = ref(false)
+const authorFilter = ref<'all' | 'tangwz' | 'lixq'>('all')
 const momentList = ref<HTMLUListElement>()
 const momentFilter = ref<HTMLElement>()
-const visibleMoments = computed(() => photosOnly.value
-  ? moments.value.filter((moment) => moment.images?.length)
-  : moments.value)
+const visibleMoments = computed(() => moments.value.filter((moment) => {
+  if (photosOnly.value && !moment.images?.length) return false
+  if (authorFilter.value !== 'all' && moment.author.toLowerCase() !== authorFilter.value) return false
+  return true
+}))
 const loadFailed = ref(false)
 const momentsLoading = ref(true)
 const momentPageError = ref(false)
@@ -274,69 +275,48 @@ onBeforeUnmount(() => {
   disposed = true
 })
 
-interface DateDisplay {
-  title: string
-  date: string
-  label: string
-  sortKey: number
-}
-
-/** 每年重复的月日在平年落地：2月29日钳到当年该月最后一天，而不是滚成 3 月 1 日 */
-function annualDate(year: number, monthIndex: number, day: number): Date {
-  const lastDay = new Date(year, monthIndex + 1, 0).getDate()
-  return new Date(year, monthIndex, Math.min(day, lastDay))
-}
-
 /** 倒计时：repeat 的取今年/明年的月日，固定日期可显示"已过去" */
-const dateDisplays = computed<DateDisplay[]>(() => {
-  const today = new Date(now.value)
-  today.setHours(0, 0, 0, 0)
-  // 恋爱纪念日与"在一起天数"同源（anniversary），自动倒数、无需手动添加
-  const a = anniversary.value
-  let annivNext = annualDate(today.getFullYear(), a.getMonth(), a.getDate())
-  if (annivNext < today) annivNext = annualDate(today.getFullYear() + 1, a.getMonth(), a.getDate())
-  const annivDays = calendarDay(annivNext) - todayDay.value
-  const anniversaryEntry: DateDisplay = {
-    title: '恋爱纪念日',
-    date: `${a.getMonth() + 1}月${a.getDate()}日`,
-    label: annivDays === 0 ? '就是今天！' : `还有 ${annivDays} 天`,
-    sortKey: annivDays,
-  }
-  const manualEntries = dates.value.map((item) => {
-      const [y, m, d] = item.date.split('-').map(Number)
-      if (item.repeat) {
-        let next = annualDate(today.getFullYear(), (m ?? 1) - 1, d ?? 1)
-        if (next < today) next = annualDate(today.getFullYear() + 1, (m ?? 1) - 1, d ?? 1)
-        const days = calendarDay(next) - todayDay.value
-        return {
-          title: item.title,
-          date: `${(m ?? 1)}月${(d ?? 1)}日`,
-          label: days === 0 ? '就是今天！' : `还有 ${days} 天`,
-          sortKey: days,
-        }
-      }
-      const target = new Date(y ?? 1970, (m ?? 1) - 1, d ?? 1)
-      const days = calendarDay(target) - todayDay.value
-      if (days === 0) {
-        return { title: item.title, date: item.date, label: '就是今天！', sortKey: 0 }
-      }
-      if (days > 0) {
-        return { title: item.title, date: item.date, label: `还有 ${days} 天`, sortKey: days }
-      }
-      return { title: item.title, date: item.date, label: `已过去 ${-days} 天`, sortKey: 99_999 + -days }
-    })
-  manualEntries.sort((a, b) => a.sortKey - b.sortKey)
-  return [anniversaryEntry, ...manualEntries]
-})
+const dateDisplays = computed(() => buildDateDisplays(anniversary.value, dates.value, now.value))
 
 const pendingWishes = computed(() => wishes.value.filter((w) => !w.done))
 const doneWishCount = computed(() => wishes.value.filter((w) => w.done).length)
 
-// ---------- 图片查看器 ----------
-const lightbox = ref<{ images: string[]; index: number } | null>(null)
+// ---------- Couple 相册（聚合动态中的照片）----------
+const albumAuthorFilter = ref<AlbumAuthorFilter>('all')
 
-function openLightbox(images: string[], index: number): void {
-  lightbox.value = { images, index }
+const allAlbumPhotos = computed<AlbumPhoto[]>(() => collectAlbumPhotos(moments.value))
+
+const visibleAlbumPhotos = computed<AlbumPhoto[]>(() =>
+  filterAlbumPhotos(allAlbumPhotos.value, albumAuthorFilter.value),
+)
+
+function openAlbumLightbox(index: number): void {
+  const photos = visibleAlbumPhotos.value
+  if (!photos.length) return
+  const images = photos.map((p) => p.src)
+  const captions: LightboxCaption[] = photos.map((p) => ({
+    text: p.content,
+    author: p.author,
+    date: formatAlbumDate(p.createdAt),
+  }))
+  openLightbox(images, index, captions, true)
+}
+
+// ---------- 图片查看器 ----------
+const lightbox = ref<{
+  images: string[]
+  index: number
+  captions?: LightboxCaption[]
+  thumbnails?: boolean
+} | null>(null)
+
+function openLightbox(
+  images: string[],
+  index: number,
+  captions?: LightboxCaption[],
+  thumbnails = false,
+): void {
+  lightbox.value = { images, index, captions, thumbnails }
 }
 
 function timeAgo(ts: number): string {
@@ -396,10 +376,24 @@ function timeAgo(ts: number): string {
           <span class="days-unit">天</span>
         </p>
 
-        <p class="milestone enter-blur" style="--d: 0.62s">
-          自 {{ anniversaryText }} 相遇 · 第 {{ nextMilestone }} 天在 {{ milestoneDate }}
-          <span class="milestone-gap">（还有 {{ daysToMilestone }} 天）</span>
+        <p class="together-breakdown enter-blur" style="--d: 0.58s">
+          <span>{{ ymdBreakdown.text }}</span>
+          <span class="breakdown-sep" aria-hidden="true">·</span>
+          <span>
+            <template v-if="nextAnniversary.daysRemaining === 0">今天是第 {{ nextAnniversary.yearsCount }} 周年！</template>
+            <template v-else>距第 {{ nextAnniversary.yearsCount }} 周年还有 {{ nextAnniversary.daysRemaining }} 天</template>
+          </span>
         </p>
+
+        <div class="milestone-box enter-blur" style="--d: 0.62s">
+          <p class="milestone">
+            <span>自 {{ anniversaryText }} 相遇 · 第 {{ milestone.next }} 天在 {{ milestone.dateText }}</span>
+            <span class="milestone-gap">（还有 {{ milestone.daysRemaining }} 天）</span>
+          </p>
+          <div class="milestone-bar" role="progressbar" :aria-valuenow="milestone.progressPct" aria-valuemin="0" aria-valuemax="100" :aria-label="`距离第 ${milestone.next} 天里程碑进度 ${milestone.progressPct}%`">
+            <div class="milestone-fill" :style="{ width: `${milestone.progressPct}%` }"></div>
+          </div>
+        </div>
 
         <p v-if="todayQuote" class="quote enter-blur" style="--d: 0.7s">「{{ todayQuote }}」</p>
       </section>
@@ -441,11 +435,34 @@ function timeAgo(ts: number): string {
               <button class="btn ghost" type="button" @click="loadDates">重试</button>
             </p>
             <ul class="date-list">
-              <li v-for="item in dateDisplays" :key="item.title + item.date" class="date-row spotlight">
-                <span class="date-title">{{ item.title }}</span>
+              <li
+                v-for="item in dateDisplays"
+                :key="item.title + item.date"
+                class="date-row spotlight"
+                :class="{ 'is-highlight': item.isHighlight, 'is-past': item.status === 'past' }"
+              >
+                <div class="date-main">
+                  <span class="date-title">{{ item.title }}</span>
+                  <span v-if="item.badge" class="date-badge">{{ item.badge }}</span>
+                </div>
                 <span class="date-info">{{ item.date }}</span>
-                <span class="date-count" :class="{ 'is-today': item.label === '就是今天！' }">
+                <span
+                  class="date-count"
+                  :class="{
+                    'is-today': item.status === 'today',
+                    'is-tomorrow': item.status === 'tomorrow',
+                    'is-soon': item.status === 'upcoming' && item.daysRemaining <= 7,
+                    'is-past': item.status === 'past',
+                  }"
+                >
                   {{ item.label }}
+                </span>
+                <span
+                  v-if="item.status !== 'past'"
+                  class="date-progress"
+                  aria-hidden="true"
+                >
+                  <span class="date-progress-fill" :style="{ width: `${Math.round(item.progress * 100)}%` }"></span>
                 </span>
               </li>
             </ul>
@@ -456,11 +473,17 @@ function timeAgo(ts: number): string {
         <header class="feed-heading">
           <h2 class="moments-title">我们的动态</h2>
           <div v-if="moments.length" ref="momentFilter" class="moment-filter" role="group" aria-label="动态筛选">
-            <button type="button" :aria-pressed="!photosOnly" @click="photosOnly = false">
+            <button type="button" :aria-pressed="authorFilter === 'all' && !photosOnly" @click="authorFilter = 'all'; photosOnly = false">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16M4 12h16M4 19h10" /></svg>
               全部动态
             </button>
-            <button type="button" :aria-pressed="photosOnly" @click="photosOnly = true">
+            <button type="button" :aria-pressed="authorFilter === 'tangwz'" @click="authorFilter = authorFilter === 'tangwz' ? 'all' : 'tangwz'">
+              {{ names[0] }}
+            </button>
+            <button type="button" :aria-pressed="authorFilter === 'lixq'" @click="authorFilter = authorFilter === 'lixq' ? 'all' : 'lixq'">
+              {{ names[1] }}
+            </button>
+            <button type="button" :aria-pressed="photosOnly" @click="photosOnly = !photosOnly">
               <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3" /><circle cx="8" cy="9" r="1" /><path d="m4 17 4-4 3 3 5-6 5 6" /></svg>
               只看照片
             </button>
@@ -507,10 +530,65 @@ function timeAgo(ts: number): string {
         </div>
       </div>
 
+      <section v-reveal class="album glass" aria-labelledby="couple-album-title">
+        <header class="feed-heading">
+          <div class="album-heading-main">
+            <h2 id="couple-album-title" class="moments-title">Couple 相册</h2>
+            <span v-if="allAlbumPhotos.length" class="album-count">
+              {{ visibleAlbumPhotos.length }} / {{ allAlbumPhotos.length }} 张
+            </span>
+          </div>
+          <div v-if="allAlbumPhotos.length" class="moment-filter" role="group" aria-label="相册筛选">
+            <button type="button" :aria-pressed="albumAuthorFilter === 'all'" @click="albumAuthorFilter = 'all'">
+              全部
+            </button>
+            <button
+              type="button"
+              :aria-pressed="albumAuthorFilter === 'tangwz'"
+              @click="albumAuthorFilter = albumAuthorFilter === 'tangwz' ? 'all' : 'tangwz'"
+            >
+              {{ names[0] }}
+            </button>
+            <button
+              type="button"
+              :aria-pressed="albumAuthorFilter === 'lixq'"
+              @click="albumAuthorFilter = albumAuthorFilter === 'lixq' ? 'all' : 'lixq'"
+            >
+              {{ names[1] }}
+            </button>
+          </div>
+        </header>
+
+        <p v-if="momentsLoading" class="empty" role="status">相册加载中…</p>
+        <EmptyState v-else-if="allAlbumPhotos.length === 0" text="还没有照片，去管理台发一条带图动态吧" />
+        <p v-else-if="visibleAlbumPhotos.length === 0" class="empty" role="status">
+          {{ hasMore ? '已加载的动态里还没有 TA 的照片。' : '还没有 TA 的照片。' }}
+        </p>
+        <div v-else class="album-grid">
+          <button
+            v-for="(photo, i) in visibleAlbumPhotos"
+            :key="`${photo.momentId}-${i}`"
+            type="button"
+            class="album-tile"
+            :aria-label="`查看${photo.author}的照片，第 ${i + 1} 张，共 ${visibleAlbumPhotos.length} 张`"
+            aria-haspopup="dialog"
+            @click="openAlbumLightbox(i)"
+          >
+            <img :src="photo.src" :alt="photo.content || `${photo.author}的照片`" loading="lazy" />
+            <span class="album-meta">
+              <span class="album-author">{{ photo.author }}</span>
+              <span class="album-time">{{ timeAgo(photo.createdAt) }}</span>
+            </span>
+          </button>
+        </div>
+      </section>
+
       <Lightbox
         v-if="lightbox"
         :images="lightbox.images"
         :index="lightbox.index"
+        :captions="lightbox.captions"
+        :thumbnails="lightbox.thumbnails"
         @close="lightbox = null"
       />
 
@@ -520,12 +598,11 @@ function timeAgo(ts: number): string {
 </template>
 
 <style scoped>
-.together-links { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; padding: 20px 4px; margin: 0; border-block: 1px solid #ffffff1a; }
+.together-links { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; padding: 20px 4px; border-block: 1px solid #ffffff1a; }
 .together-links a { display: grid; grid-template-columns: 24px minmax(0, 1fr); align-items: center; gap: 7px 12px; min-height: 60px; padding: 8px; color: var(--text-strong); }
 .together-links svg { grid-row: span 2; width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.6; }
 .together-links small { grid-column: 2; color: var(--text-dim); font-size: 11px; }
 .together-links a:focus-visible { outline: 2px solid #79c8b6; outline-offset: 3px; }
-@media(max-width: 360px) { .together-links { gap: 8px; }.together-links a { column-gap: 8px; font-size: 13px; } }
 .love-page {
   min-height: 100vh;
   min-height: 100dvh;
@@ -533,51 +610,57 @@ function timeAgo(ts: number): string {
   z-index: 1;
   padding: 8vh 16px 5vh;
 }
-
+.container,
+.love-layout,
+.love-left,
+.love-right,
+.milestone-box,
+.moments,
+.dates,
+.wishes,
+.album,
+.moment-list,
+.date-list,
+.wish-list,
+.moment-images,
+.album-grid {
+  display: grid;
+}
 .container {
   width: min(1240px, 100%);
   margin: 0 auto;
-  display: grid;
   gap: 16px;
 }
-
 .love-layout {
-  display: grid;
   grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr);
   align-items: start;
   gap: 20px;
 }
-
 .love-left,
 .love-right {
-  display: grid;
   min-width: 0;
   gap: 16px;
-}
-
-.love-left {
   min-height: 760px;
+}
+.love-left {
   grid-template-rows: auto minmax(160px, 1fr) auto;
 }
-
 .love-right {
-  min-height: 760px;
-  /* Preserve the initial split without stretching dates as the feed grows. */
   grid-template-rows: minmax(248px, auto) minmax(496px, 1fr);
 }
-
 .love-card {
   padding: 42px 32px 36px;
   text-align: center;
 }
-
-.avatars {
+.avatars,
+.names,
+.days,
+.together-breakdown {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 28px;
 }
-
+.avatars { gap: 28px; }
 .avatar {
   position: relative;
   width: 92px;
@@ -590,29 +673,10 @@ function timeAgo(ts: number): string {
   font-weight: 700;
   color: #fff;
   background: linear-gradient(145deg, #818cf8, #6366f1 45%, #ec4899);
-  box-shadow:
-    0 0 0 4px rgba(255, 255, 255, 0.14),
-    0 10px 28px rgba(129, 140, 248, 0.45);
+  box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.14), 0 10px 28px rgba(129, 140, 248, 0.45);
 }
-
-.avatar img {
-  position: absolute;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
-.avatar span {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-}
-
-.placeholder-heart {
-  color: rgba(255, 255, 255, 0.9);
-}
-
+.avatar img { position: absolute; width: 100%; height: 100%; object-fit: cover; }
+.avatar span { position: absolute; inset: 0; display: grid; place-items: center; }
 .heart {
   display: grid;
   place-items: center;
@@ -620,60 +684,17 @@ function timeAgo(ts: number): string {
   filter: drop-shadow(0 0 14px rgba(244, 114, 182, 0.65));
   animation: heart-beat 1.6s ease-in-out infinite;
   cursor: pointer;
-  transition: filter 0.3s;
 }
-
-.heart:hover {
-  filter: drop-shadow(0 0 22px rgba(244, 114, 182, 0.9));
-}
-
 @keyframes heart-beat {
-  0%,
-  100% {
-    transform: scale(1);
-  }
-  25% {
-    transform: scale(1.22);
-  }
-  45% {
-    transform: scale(1.05);
-  }
-  65% {
-    transform: scale(1.18);
-  }
+  0%, 100% { transform: scale(1); }
+  25% { transform: scale(1.22); }
+  45% { transform: scale(1.05); }
+  65% { transform: scale(1.18); }
 }
-
-.names {
-  margin-top: 22px;
-  font-size: 19px;
-  color: var(--text-strong);
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  gap: 12px;
-}
-
-.amp {
-  color: var(--text-dim);
-  font-family: 'Pacifico', cursive;
-  font-size: 16px;
-}
-
-.days-label {
-  margin-top: 30px;
-  font-size: 13px;
-  color: var(--text-dim);
-  letter-spacing: 0.12em;
-}
-
-.days {
-  margin-top: 2px;
-  display: flex;
-  align-items: baseline;
-  justify-content: center;
-  gap: 8px;
-}
-
+.names { margin-top: 22px; font-size: 19px; color: var(--text-strong); gap: 12px; }
+.amp { color: var(--text-dim); font-family: 'Pacifico', cursive; font-size: 16px; }
+.days-label { margin-top: 30px; font-size: 13px; color: var(--text-dim); letter-spacing: 0.12em; }
+.days { margin-top: 2px; align-items: baseline; gap: 8px; }
 .days-number {
   font-size: 64px;
   font-weight: 700;
@@ -685,22 +706,45 @@ function timeAgo(ts: number): string {
   -webkit-text-fill-color: transparent;
   filter: drop-shadow(0 2px 16px rgba(167, 139, 250, 0.45));
 }
-
-.days-unit {
-  font-size: 20px;
+.days-unit { font-size: 20px; color: var(--text-normal); }
+.together-breakdown {
+  margin-top: 10px;
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 12.5px;
   color: var(--text-normal);
 }
-
-.milestone {
-  margin-top: 18px;
-  font-size: 13px;
+.breakdown-sep,
+.milestone,
+.moments-title,
+.empty,
+.moment-time,
+.date-info,
+.wish-done,
+.album-count {
   color: var(--text-dim);
 }
-
-.milestone-gap {
-  color: rgba(244, 114, 182, 0.75);
+.milestone-box { margin-top: 16px; gap: 8px; justify-items: center; }
+.milestone { font-size: 13px; }
+.milestone-gap { color: rgba(244, 114, 182, 0.75); }
+.milestone-bar {
+  width: min(320px, 100%);
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
 }
-
+.milestone-fill,
+.date-progress-fill {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, var(--accent), #f472b6);
+}
 .quote {
   margin-top: 26px;
   padding-top: 22px;
@@ -708,30 +752,23 @@ function timeAgo(ts: number): string {
   font-size: 15px;
   color: var(--text-normal);
 }
-
-/* ---------- 动态区（公开只读） ---------- */
-.moments {
+.moments,
+.dates,
+.wishes,
+.album {
   padding: 24px 28px;
-  display: grid;
   align-content: start;
   gap: 14px;
 }
-
-.moments-title {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--text-dim);
-  letter-spacing: 0.08em;
-}
-
-.feed-heading {
+.moments-title { font-size: 14px; font-weight: 600; letter-spacing: 0.08em; }
+.feed-heading,
+.moments-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 8px 12px;
 }
-
 .moment-filter {
   display: inline-flex;
   max-width: 100%;
@@ -739,7 +776,6 @@ function timeAgo(ts: number): string {
   border-radius: 14px;
   background: rgb(12 15 24 / 0.48);
 }
-
 .moment-filter button {
   display: inline-flex;
   align-items: center;
@@ -754,70 +790,39 @@ function timeAgo(ts: number): string {
   font: inherit;
   font-size: 13px;
   cursor: pointer;
-  touch-action: manipulation;
 }
-
 .moment-filter button[aria-pressed='true'] {
   background: rgb(255 255 255 / 0.14);
   box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.24);
   color: #fff;
   font-weight: 600;
 }
-
-.moment-filter button:focus-visible { outline: 2px solid white; outline-offset: -3px; }
-.moment-filter svg { width: 15px; height: 15px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
-
-@media (hover: hover) and (pointer: fine) {
-  .moment-filter button[aria-pressed='false']:hover { background: rgb(255 255 255 / 0.07); color: #fff; }
-}
-@media (prefers-reduced-motion: no-preference) {
-  .moment-filter button { transition: background-color 150ms ease, color 150ms ease; }
-}
-
-.empty {
-  color: var(--text-dim);
-  font-size: 13.5px;
-}
-
-.moment-list {
+.moment-filter button:focus-visible { outline: 2px solid #fff; outline-offset: -3px; }
+.moment-filter svg { width: 15px; height: 15px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; }
+.empty { font-size: 13.5px; }
+.moment-list,
+.date-list,
+.wish-list {
   list-style: none;
-  display: grid;
   gap: 10px;
 }
-
-.moment {
+.moment,
+.date-row {
   padding: 12px 16px;
   border-radius: var(--radius-chip);
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid rgba(255, 255, 255, 0.08);
-  transition:
-    background 0.25s,
-    border-color 0.25s;
 }
-
-.moment:hover {
-  background: rgba(255, 255, 255, 0.06);
-  border-color: rgba(255, 255, 255, 0.16);
-}
-
-.moment-head {
+.moment-head,
+.date-main,
+.album-heading-main {
   display: flex;
   align-items: center;
   gap: 10px;
 }
-
-.moment-author {
-  font-size: 13.5px;
-  font-weight: 600;
-  color: var(--accent);
-}
-
-.moment-time {
-  flex: 1;
-  font-size: 12px;
-  color: var(--text-dim);
-}
-
+.moment-author { font-size: 13.5px; font-weight: 600; color: var(--accent); }
+.moment-time, .date-info, .wish-done, .album-count { font-size: 12px; }
+.moment-time, .date-main { flex: 1; min-width: 0; }
 .moment-content {
   margin-top: 8px;
   font-size: 14.5px;
@@ -826,204 +831,71 @@ function timeAgo(ts: number): string {
   white-space: pre-wrap;
   word-break: break-word;
 }
-
-/* ---------- 动态配图 ---------- */
-.moment-images {
-  margin-top: 10px;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px;
-}
-
-.moment-images button {
-  display: block;
+.moment-images { margin-top: 10px; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.moment-images button,
+.album-tile {
   position: relative;
-  aspect-ratio: 4 / 3;
-  min-width: 0;
   padding: 0;
-  border-radius: 10px;
-  overflow: hidden;
-  background: transparent;
   border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 12px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.04);
   cursor: zoom-in;
 }
-
+.moment-images button { aspect-ratio: 4 / 3; min-width: 0; }
 .moment-images[data-count='1'] button { grid-column: span 2; aspect-ratio: 16 / 9; }
 .moment-images[data-count='3'] button:first-child { grid-row: span 2; aspect-ratio: auto; }
-.moment-images button:focus-visible { outline: 2px solid white; outline-offset: 2px; }
-.moment-images img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-@media (hover: hover) and (prefers-reduced-motion: no-preference) {
-  .moment-images img { transition: transform 0.3s var(--ease-spring); }
-  .moment-images button:hover img { transform: scale(1.04); }
-}
-
-/* ---------- 加载更早的动态 ---------- */
-.load-more {
-  display: flex;
-  justify-content: center;
-}
-
+.moment-images img,
+.album-tile img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.moment-images img { position: absolute; inset: 0; }
+.load-more { display: flex; justify-content: center; }
 .btn.ghost {
   padding: 9px 20px;
   border-radius: 12px;
   border: 1px solid rgba(255, 255, 255, 0.16);
-  background: linear-gradient(145deg, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.04));
+  background: rgba(255, 255, 255, 0.08);
   color: var(--text-normal);
   cursor: pointer;
-  transition:
-    background 0.2s,
-    transform 0.25s var(--ease-spring);
 }
-
-.btn.ghost:hover:not(:disabled) {
-  background: var(--glass-hover);
-  color: var(--text-strong);
-  transform: translateY(-1px);
-}
-
-/* ---------- 纪念日 ---------- */
-.dates {
-  padding: 24px 28px;
-  display: grid;
-  gap: 14px;
-}
-
-.date-list {
-  list-style: none;
-  display: grid;
-  gap: 10px;
-}
-
-.date-row {
+.date-row { position: relative; display: flex; align-items: center; gap: 12px; overflow: hidden; }
+.date-row.is-highlight { border-color: rgba(244, 114, 182, 0.28); background: rgba(244, 114, 182, 0.06); }
+.date-row.is-past { opacity: 0.78; }
+.date-title, .album-author { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.date-title { font-size: 14px; color: var(--text-strong); }
+.date-badge { font-size: 11px; padding: 1px 7px; border-radius: 999px; background: rgba(255, 255, 255, 0.07); color: var(--text-dim); }
+.date-count { font-size: 12.5px; color: var(--accent); font-variant-numeric: tabular-nums; }
+.date-count.is-today, .date-count.is-soon, .date-count.is-tomorrow { color: #f472b6; font-weight: 600; }
+.date-count.is-past { color: var(--text-dim); }
+.date-progress { position: absolute; inset: auto 0 0; height: 2px; background: rgba(255, 255, 255, 0.04); }
+.wish-item { display: flex; align-items: baseline; gap: 10px; font-size: 14.5px; color: var(--text-normal); }
+.wish-marker { width: 6px; height: 6px; border-radius: 50%; background: #f472b6; transform: translateY(-2px); }
+.album-grid { grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); gap: 12px; }
+.album-tile { aspect-ratio: 1; }
+.album-meta {
+  position: absolute;
+  inset: auto 0 0;
+  padding: 20px 10px 8px;
   display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 10px 16px;
-  border-radius: var(--radius-chip);
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  transition:
-    background 0.25s,
-    border-color 0.25s;
-}
-
-.date-row:hover {
-  background: rgba(255, 255, 255, 0.06);
-  border-color: rgba(255, 255, 255, 0.16);
-}
-
-.date-title {
-  flex: 1;
-  font-size: 14px;
-  color: var(--text-strong);
-}
-
-.date-info {
-  font-size: 12px;
-  color: var(--text-dim);
-}
-
-.date-count {
-  font-size: 12.5px;
-  color: var(--accent);
-  font-variant-numeric: tabular-nums;
-}
-
-.date-count.is-today {
-  color: #f472b6;
-  font-weight: 700;
-}
-
-/* ---------- 心愿清单 ---------- */
-.wishes {
-  padding: 24px 28px;
-  display: grid;
-  gap: 14px;
-}
-
-.moments-header {
-  display: flex;
-  align-items: center;
   justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.92);
+  background: linear-gradient(to top, rgba(10, 12, 20, 0.72), transparent);
+  opacity: 0;
+  pointer-events: none;
 }
-
-.wish-done {
-  font-size: 12px;
-  color: var(--text-dim);
-}
-
-.wish-list {
-  list-style: none;
-  display: grid;
-  align-content: start;
-  gap: 8px;
-}
-
-.wish-item {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  font-size: 14.5px;
-  color: var(--text-normal);
-}
-
-.wish-marker {
-  width: 6px;
-  height: 6px;
-  flex-shrink: 0;
-  border-radius: 50%;
-  background: #f472b6;
-  transform: translateY(-2px);
-}
-
+.album-tile:hover .album-meta, .album-tile:focus-visible .album-meta { opacity: 1; }
 @media (max-width: 900px) {
-  .love-layout {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .love-left,
-  .love-right {
-    min-height: 0;
-  }
-
-  .love-left {
-    grid-template-rows: auto auto auto;
-  }
-
-  .love-right {
-    grid-template-rows: auto auto;
-  }
+  .love-layout { grid-template-columns: minmax(0, 1fr); }
+  .love-left, .love-right { min-height: 0; grid-template-rows: auto; }
 }
-
 @media (max-width: 560px) {
-  .love-card,
-  .moments,
-  .dates,
-  .wishes {
-    padding-left: 18px;
-    padding-right: 18px;
-  }
-
-  .avatars {
-    gap: 18px;
-  }
-
-  .avatar {
-    width: 78px;
-    height: 78px;
-  }
-
-  .days-number {
-    font-size: 54px;
-  }
-
-  .date-row {
-    align-items: flex-start;
-    flex-wrap: wrap;
-  }
-
-  .date-count {
-    width: 100%;
-  }
+  .love-card, .moments, .dates, .wishes, .album { padding-inline: 18px; }
+  .avatars { gap: 18px; }
+  .avatar { width: 78px; height: 78px; }
+  .days-number { font-size: 54px; }
+  .date-row { flex-wrap: wrap; }
+  .date-count { width: 100%; }
+  .album-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 }
 </style>

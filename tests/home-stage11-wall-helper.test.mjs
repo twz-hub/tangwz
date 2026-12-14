@@ -1,0 +1,230 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import test from 'node:test'
+import vm from 'node:vm'
+import ts from 'typescript'
+
+const source = readFileSync(new URL('../src/lib/home-activity-wall.ts', import.meta.url), 'utf8')
+const code = ts.transpileModule(source, {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+}).outputText
+const module = { exports: {} }
+vm.runInNewContext(code, { module, exports: module.exports })
+const { buildHomeActivityWall, filterHomeActivityWall } = module.exports
+
+const post = (slug, created_at, extra = {}) => ({
+  slug, author: 'tangwz', title: `Title ${slug}`, summary: `Summary ${slug}`,
+  tags: '', created_at, updated_at: created_at, ...extra,
+})
+const moment = (id, created_at, extra = {}) => ({
+  id, author: 'lixq', content: `Moment ${id}`, created_at, ...extra,
+})
+
+test('activity search rejects incomplete surrogate queries without excluding complete emoji', () => {
+  const items = buildHomeActivityWall([post('emoji', 1, { title: 'A 🐈 B', summary: '🌙' })], [])
+  for (const query of ['\ud83d', '\udc08', '\udf19', 'A \ud83d']) {
+    assert.equal(filterHomeActivityWall(items, { kind: 'all', author: 'all', query }).length, 0)
+  }
+  assert.equal(filterHomeActivityWall(items, { kind: 'all', author: 'all', query: '🐈' }).length, 1)
+  assert.equal(filterHomeActivityWall(items, { kind: 'all', author: 'all', query: '🌙' }).length, 1)
+})
+
+test('zero-width spaces cannot create blank activity titles or hide placeholder status', () => {
+  const items = buildHomeActivityWall([
+    post('blank', 1, { title: '​ ​' }),
+    post('visible', 2, { title: 'First​Second', summary: '​' }),
+  ], [moment(1, 3, { content: '​' })])
+  assert.equal(items.some(item => item.key === 'post:blank'), false)
+  assert.equal(items.find(item => item.key === 'post:visible').title, 'First Second')
+  assert.equal(items.find(item => item.key === 'post:visible').placeholder, true)
+  assert.equal(items.find(item => item.key === 'moment:1').placeholder, true)
+  assert.equal(filterHomeActivityWall(items, { kind: 'all', author: 'all', query: 'First Second' }).length, 1)
+})
+
+test('word joiners cannot create invisible activity cards or phantom searchable excerpts', () => {
+  const items = buildHomeActivityWall([
+    post('blank', 1, { title: '⁠' }),
+    post('visible', 2, { title: 'First⁠Second', summary: '⁠' }),
+  ], [moment(1, 3, { content: '⁠' })])
+  assert.equal(items.some(item => item.key === 'post:blank'), false)
+  assert.equal(items.find(item => item.key === 'post:visible').title, 'First Second')
+  assert.equal(items.find(item => item.key === 'post:visible').placeholder, true)
+  assert.equal(items.find(item => item.key === 'moment:1').placeholder, true)
+  assert.equal(filterHomeActivityWall(items, { kind: 'all', author: 'all', query: 'First Second' }).length, 1)
+  assert.equal(filterHomeActivityWall(items, { kind: 'all', author: 'all', query: '⁠' }).length, 0)
+})
+
+test('soft hyphens cannot create invisible activity titles or searchable phantom excerpts', () => {
+  const items = buildHomeActivityWall([
+    post('invisible', 1, { title: '­' }),
+    post('visible', 2, { title: 'read­able', summary: '­' }),
+  ], [moment(1, 3, { content: '­' })])
+  assert.equal(items.some(item => item.key === 'post:invisible'), false)
+  assert.equal(items.find(item => item.key === 'post:visible').title, 'readable')
+  assert.equal(items.find(item => item.key === 'post:visible').placeholder, true)
+  assert.equal(items.find(item => item.key === 'moment:1').placeholder, true)
+  assert.equal(filterHomeActivityWall(items, { kind: 'all', author: 'all', query: '­' }).length, 0)
+})
+
+test('normalizes bounded recent inputs with exact source-qualified keys and stable time ordering', () => {
+  const posts = [post('same', 100), post('newer', 300), post('same', 400), post('not-read', 900)]
+  const moments = [moment(1, 200), moment(2, 250), moment(3, 1000)]
+  const items = buildHomeActivityWall(posts, moments)
+  assert.deepEqual(Array.from(items, item => item.key), [
+    'post:newer', 'moment:2', 'moment:1', 'post:same',
+  ])
+  assert.deepEqual(Array.from(items, item => item.kind), ['post', 'moment', 'moment', 'post'])
+  assert.equal(items.some(item => item.key === 'moment:3' || item.key === 'post:not-read'), false)
+})
+
+test('rejects malformed entries, invalid timestamps, and unsupported authors safely', () => {
+  const posts = [
+    post('no-author', 1, { author: 'admin' }),
+    post('bad-time', Infinity),
+    post('valid', 4),
+  ]
+  const moments = [
+    moment(0, 1),
+    moment(5, 5),
+  ]
+  assert.deepEqual(Array.from(buildHomeActivityWall(posts, moments), item => item.key), ['moment:5', 'post:valid'])
+  assert.deepEqual(Array.from(buildHomeActivityWall(null, undefined)), [])
+})
+
+test('control whitespace separates excerpt words instead of inventing joined search tokens', () => {
+  const items = buildHomeActivityWall([post('lines', 1, { title: 'First\nSecond', summary: 'hello\tworld' })], [moment(1, 2, { content: 'morning\r\nwalk' })])
+  const p = items.find(item => item.kind === 'post')
+  assert.equal(p.title, 'First Second')
+  assert.equal(p.text, 'hello world')
+  assert.equal(items.find(item => item.kind === 'moment').text, 'morning walk')
+  const find = query => filterHomeActivityWall(items, { kind: 'all', author: 'all', query })
+  assert.equal(find('helloworld').length, 0)
+  assert.equal(find('hello world').length, 1)
+  assert.equal(find('morning walk').length, 1)
+  const unicodeSpace = buildHomeActivityWall([post('unicode-space', 3, { title: 'hello\u0085world', summary: 'morning\u0085walk' })], [])
+  assert.equal(unicodeSpace[0].title, 'hello world')
+  assert.equal(unicodeSpace[0].text, 'morning walk')
+  assert.equal(filterHomeActivityWall(unicodeSpace, { kind: 'all', author: 'all', query: 'morning walk' }).length, 1)
+})
+
+test('directional formatting controls cannot reorder public activity titles or excerpts', () => {
+  const [item] = buildHomeActivityWall([post('bidi', 1, { title: 'Chapter ‮1', summary: 'visible⁦hidden⁩' })], [])
+  assert.equal(item.title, 'Chapter 1')
+  assert.equal(item.text, 'visiblehidden')
+})
+
+test('malformed surrogate text is removed without damaging supplementary activity characters', () => {
+  const items = buildHomeActivityWall([
+    post('valid', 1, { title: '猫 🐈‍⬛\ud800', summary: '音乐 🎼\udfff' }),
+    post('empty-title', 2, { title: '\ud800' }),
+    post('empty-summary', 3, { summary: '\udfff' }),
+  ], [moment(1, 4, { content: '\ud800' }), moment(2, 5, { content: '散步 🙂\udfff' })])
+  assert.equal(items.find(item => item.key === 'post:valid').title, '猫 🐈‍⬛')
+  assert.equal(items.find(item => item.key === 'post:valid').text, '音乐 🎼')
+  assert.equal(items.some(item => item.key === 'post:empty-title'), false)
+  assert.equal(items.find(item => item.key === 'post:empty-summary').placeholder, true)
+  assert.equal(items.find(item => item.key === 'moment:1').placeholder, true)
+  assert.equal(items.find(item => item.key === 'moment:2').text, '散步 🙂')
+  assert.ok(items.every(item => !/[\ud800-\udfff]/u.test(item.title + item.text)))
+})
+
+test('retains a published post with an empty summary and displays a truthful fallback', () => {
+  const items = buildHomeActivityWall([post('empty-summary', 60, { summary: '' })], [])
+  assert.equal(items.length, 1)
+  assert.equal(items[0].key, 'post:empty-summary')
+  assert.equal(items[0].text, '本文暂无摘要。')
+})
+
+test('search ignores generated placeholders but matches identical author text and real titles', () => {
+  const items = buildHomeActivityWall([
+    post('empty', 10, { title: '日记', summary: ' ' }),
+    post('real', 20, { summary: '本文暂无摘要。' }),
+  ], [moment(1, 30, { content: '' }), moment(2, 40, { content: '这条公开动态没有文字；首页不展示照片。' })])
+  const matches = query => Array.from(filterHomeActivityWall(items, { kind: 'all', author: 'all', query }), item => item.key)
+  assert.deepEqual(matches('暂无摘要'), ['post:real'])
+  assert.deepEqual(matches('照片'), ['moment:2'])
+  assert.deepEqual(matches('日记'), ['post:empty'])
+  assert.equal(matches('').length, 4)
+})
+
+test('dot-segment slugs cannot turn article links into unrelated routes', () => {
+  const items = buildHomeActivityWall([post('.', 1), post('..', 2), post('chapter..one', 3)], [])
+  assert.deepEqual(Array.from(items, item => item.href), ['/blog/chapter..one'])
+})
+
+test('accepts the full API slug limit on the home activity wall', () => {
+  const slug = 'a'.repeat(200)
+  const items = buildHomeActivityWall([post(slug, 60)], [])
+  assert.equal(items.length, 1)
+  assert.equal(items[0].href, `/blog/${slug}`)
+})
+
+test('retains a public moment with empty text and explains that photos are not shown', () => {
+  const items = buildHomeActivityWall([], [moment(9, 50, { content: ' \n\t' })])
+  assert.equal(items.length, 1)
+  assert.equal(items[0].key, 'moment:9')
+  assert.match(items[0].text, /没有文字/)
+  assert.match(items[0].text, /不展示照片/)
+})
+
+test('filters independently by activity kind and author without changing source items', () => {
+  const items = buildHomeActivityWall([
+    post('tangwz-post', 10), post('lixq-post', 20, { author: 'lixq' }),
+  ], [moment(1, 30), moment(2, 40, { author: 'tangwz' })])
+  assert.deepEqual(Array.from(filterHomeActivityWall(items, { kind: 'posts', author: 'all' }), item => item.key), [
+    'post:lixq-post', 'post:tangwz-post',
+  ])
+  assert.deepEqual(Array.from(filterHomeActivityWall(items, { kind: 'all', author: 'tangwz' }), item => item.key), [
+    'moment:2', 'post:tangwz-post',
+  ])
+  assert.deepEqual(Array.from(filterHomeActivityWall(items, { kind: 'moments', author: 'lixq' }), item => item.key), [
+    'moment:1',
+  ])
+  assert.deepEqual(Array.from(filterHomeActivityWall(items, { kind: 'unknown', author: 'all' })), [])
+  assert.equal(items.length, 4)
+})
+
+test('local keyword search matches literal normalized titles and excerpts alongside existing filters', () => {
+  const items = buildHomeActivityWall([
+    post('one', 10, { title: '周末 Café', summary: '春天散步' }),
+    post('two', 20, { author: 'lixq', summary: 'CAFE [周末]' }),
+  ], [moment(1, 30, { content: '一起春天散步' })])
+  const keys = filter => Array.from(filterHomeActivityWall(items, { kind: 'all', author: 'all', ...filter }), item => item.key)
+  assert.deepEqual(keys({ query: '  ｃａｆｅ  ' }), ['post:two'])
+  assert.deepEqual(keys({ query: 'Café' }).slice(-1), ['post:one'])
+  assert.deepEqual(keys({ query: '春天散步' }), ['moment:1', 'post:one'])
+  assert.deepEqual(keys({ query: '[周末]' }), ['post:two'], 'query is literal text, not a regex')
+  assert.deepEqual(keys({ query: '春天散步', kind: 'posts', author: 'lixq' }), [])
+  assert.deepEqual(keys({ query: '  \t ' }), Array.from(items, item => item.key))
+  assert.deepEqual(keys({ query: null }), [], 'invalid search values do not silently broaden results')
+  assert.equal(items.length, 3)
+})
+
+test('search only sees displayed text inside the bounded loaded window, not tags, links, photos or truncated tails', () => {
+  const items = buildHomeActivityWall([
+    post('secret-slug', 10, { title: '显示标题', summary: 'a'.repeat(280) + '隐藏尾部', tags: '隐藏标签' }),
+    post('two', 20), post('three', 30), post('outside', 40, { summary: '未读取内容' }),
+  ], [moment(1, 50, { content: '可见动态', images: ['隐藏照片'] })])
+  for (const query of ['secret-slug', '隐藏尾部', '隐藏标签', '隐藏照片', '未读取内容']) {
+    assert.equal(filterHomeActivityWall(items, { kind: 'all', author: 'all', query }).length, 0)
+  }
+  assert.equal(filterHomeActivityWall(items, { kind: 'all', author: 'all', query: '显示标题' }).length, 1)
+})
+
+test('bounds Unicode excerpts by code point and does not mutate input arrays or records', () => {
+  const long = '🙂漢字'.repeat(100)
+  const posts = [post('unicode', 20, { title: long, summary: long })]
+  const moments = [moment(7, 30, { content: long })]
+  const beforePosts = structuredClone(posts)
+  const beforeMoments = structuredClone(moments)
+  const items = buildHomeActivityWall(posts, moments)
+  const title = items.find(item => item.kind === 'post').title
+  const summary = items.find(item => item.kind === 'post').text
+  const excerpt = items.find(item => item.kind === 'moment').text
+  assert.equal(Array.from(title).length, 121)
+  assert.equal(Array.from(summary).length, 281)
+  assert.equal(Array.from(excerpt).length, 281)
+  assert.ok(summary.endsWith('…'))
+  assert.deepEqual(posts, beforePosts)
+  assert.deepEqual(moments, beforeMoments)
+})

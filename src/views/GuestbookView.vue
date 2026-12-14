@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue'
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref } from 'vue'
 
 import BackTop from '@/components/BackTop.vue'
 import EmptyState from '@/components/EmptyState.vue'
@@ -7,12 +7,298 @@ import PageNav from '@/components/PageNav.vue'
 import PageFooter from '@/components/PageFooter.vue'
 import { usePausableInterval } from '@/composables/usePausableInterval'
 import { fetchGuestbook, postGuestbook, type GuestbookMessage } from '@/lib/api'
+import type {
+  GuestbookReactionEntry as ReactionEntry,
+  GuestbookReactionMap as ReactionMap,
+  HotTimeRange,
+} from '@/lib/guestbook-hot'
+import {
+  applyGuestbookFilters,
+  getRepliesFor,
+  groupGuestbookReplies,
+  type GuestbookFilterMode,
+} from '@/lib/guestbook-replies'
+import {
+  MODERATION_HIDE_WALL_STORAGE_KEY,
+  MODERATION_STATE_STORAGE_KEY,
+  filterModeratedMessages,
+  type ModerationStateMap,
+} from '@/lib/guestbook-moderation'
+import {
+  GUESTBOOK_STICKERS_V2,
+  REACTION_PALETTE_V2 as REACTION_EMOJIS,
+  parseGuestbookStickers as parseMessageParts,
+  recordRecentSticker,
+} from '@/lib/guestbook-stickers'
 import { safeStorage } from '@/utils'
+
+const GuestbookHotBoard = defineAsyncComponent(() => import('@/components/guestbook/asyncPanels').then((m) => m.GuestbookHotBoard))
+const GuestbookModerationPanel = defineAsyncComponent(() => import('@/components/guestbook/asyncPanels').then((m) => m.GuestbookModerationPanel))
+const GuestbookThreadNode = defineAsyncComponent(() => import('@/components/guestbook/asyncPanels').then((m) => m.GuestbookThreadNode))
+const GuestbookStickerPopover = defineAsyncComponent(() => import('@/components/guestbook/asyncPanels').then((m) => m.GuestbookStickerPopover))
+
+const AVATAR_TONES = [
+  'linear-gradient(135deg, #818cf8, #6366f1)',
+  'linear-gradient(135deg, #f472b6, #ec4899)',
+  'linear-gradient(135deg, #38bdf8, #0284c7)',
+  'linear-gradient(135deg, #34d399, #059669)',
+  'linear-gradient(135deg, #fbbf24, #d97706)',
+  'linear-gradient(135deg, #c084fc, #9333ea)',
+]
+
+function avatarTone(name: string): string {
+  let hash = 0
+  for (let i = 0; i < name.length; i++) hash = (hash * 31 + name.charCodeAt(i)) >>> 0
+  return AVATAR_TONES[hash % AVATAR_TONES.length]!
+}
+
+function avatarInitial(name: string): string {
+  const ch = Array.from(name.trim())[0]
+  return ch ? ch.toUpperCase() : '匿'
+}
+
+const GUESTBOOK_STICKERS = GUESTBOOK_STICKERS_V2.slice(0, 6)
+const RECENT_STICKERS_KEY = 'tangwz:gb-recent-stickers'
+const stickerPanelOpen = ref(false)
+const recentStickers = ref<string[]>((() => {
+  try {
+    const parsed = JSON.parse(safeStorage.get(RECENT_STICKERS_KEY) ?? '[]')
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : []
+  } catch { return [] }
+})())
+
+function insertSticker(token: string): void {
+  const cur = content.value
+  const prefix = cur && !/\s$/.test(cur) ? ' ' : ''
+  const next = `${cur}${prefix}${token} `
+  if (next.length <= 500) {
+    content.value = next
+    recentStickers.value = recordRecentSticker(recentStickers.value, token)
+    safeStorage.set(RECENT_STICKERS_KEY, JSON.stringify(recentStickers.value))
+  }
+  composerInput.value?.focus()
+}
+const REACTIONS_KEY = 'tangwz:guestbook-reactions'
+const PINS_KEY = 'tangwz:guestbook-pins'
+
+function loadReactions(): ReactionMap {
+  try {
+    const raw = safeStorage.get(REACTIONS_KEY)
+    if (!raw) return {}
+    const parsed = JSON.parse(raw) as unknown
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as ReactionMap) : {}
+  } catch {
+    return {}
+  }
+}
+
+function loadPins(): number[] {
+  try {
+    const raw = safeStorage.get(PINS_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw) as unknown
+    return Array.isArray(parsed) ? parsed.filter((id): id is number => typeof id === 'number') : []
+  } catch {
+    return []
+  }
+}
+
+const reactions = ref<ReactionMap>(loadReactions())
+const pinnedIds = ref<number[]>(loadPins())
+
+function loadModerationMap(): ModerationStateMap {
+  try {
+    const raw = safeStorage.get(MODERATION_STATE_STORAGE_KEY)
+    const parsed = raw ? JSON.parse(raw) : {}
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as ModerationStateMap) : {}
+  } catch {
+    return {}
+  }
+}
+
+const moderationMap = ref<ModerationStateMap>(loadModerationMap())
+const hideFlaggedOnWall = ref<boolean>(safeStorage.get(MODERATION_HIDE_WALL_STORAGE_KEY) !== '0')
+
+function updateModerationMap(next: ModerationStateMap): void {
+  moderationMap.value = next
+  safeStorage.set(MODERATION_STATE_STORAGE_KEY, JSON.stringify(next))
+}
+
+function updateHideFlagged(val: boolean): void {
+  hideFlaggedOnWall.value = val
+  safeStorage.set(MODERATION_HIDE_WALL_STORAGE_KEY, val ? '1' : '0')
+}
+
+function onModeratedDeleted(ids: number[]): void {
+  const idSet = new Set(ids)
+  messages.value = messages.value.filter((m) => !idSet.has(m.id))
+}
+
+function isPinned(id: number): boolean {
+  return pinnedIds.value.includes(id)
+}
+
+function togglePin(id: number): void {
+  if (isPinned(id)) {
+    pinnedIds.value = pinnedIds.value.filter((item) => item !== id)
+  } else {
+    pinnedIds.value = [id, ...pinnedIds.value]
+  }
+  safeStorage.set(PINS_KEY, JSON.stringify(pinnedIds.value))
+}
+
+function getReaction(messageId: number, emoji: string): ReactionEntry {
+  return reactions.value[String(messageId)]?.[emoji] ?? { count: 0, reacted: false }
+}
+
+function toggleReaction(messageId: number, emoji: string): void {
+  const key = String(messageId)
+  const current = getReaction(messageId, emoji)
+  const next: ReactionEntry = current.reacted
+    ? { count: Math.max(0, current.count - 1), reacted: false }
+    : { count: current.count + 1, reacted: true }
+  reactions.value = {
+    ...reactions.value,
+    [key]: {
+      ...(reactions.value[key] ?? {}),
+      [emoji]: next,
+    },
+  }
+  safeStorage.set(REACTIONS_KEY, JSON.stringify(reactions.value))
+}
 
 const messages = ref<GuestbookMessage[]>([])
 const loading = ref(true)
 const loadFailed = ref(false)
 const refreshing = ref(false)
+const filterQuery = ref('')
+const selectedAuthor = ref<string | null>(null)
+const wallTab = ref<'all' | 'hot' | 'moderation'>('all')
+const hotTimeRange = ref<HotTimeRange>('all')
+const hotLimit = ref(5)
+const sortOrder = ref<'newest' | 'oldest'>('newest')
+const filterMode = ref<GuestbookFilterMode>('all')
+const filterModes = [
+  { id: 'all', label: '全部' },
+  { id: 'pinned', label: '已置顶' },
+  { id: 'reacted', label: '有回应' },
+  { id: 'with-replies', label: '有回复' },
+  { id: 'with-stickers', label: '含表情包' },
+  { id: 'recent', label: '近 7 天' },
+] as const
+const composerInput = ref<HTMLTextAreaElement | null>(null)
+const wallSection = ref<HTMLElement | null>(null)
+
+interface AvatarWallAuthor {
+  nickname: string
+  count: number
+  latestAt: number
+  latestContent: string
+  tone: string
+  initial: string
+}
+
+const avatarWallAuthors = computed<AvatarWallAuthor[]>(() => {
+  const map = new Map<string, AvatarWallAuthor>()
+  for (const m of messages.value) {
+    const name = m.nickname.trim() || '匿名'
+    const existing = map.get(name)
+    if (!existing) {
+      map.set(name, {
+        nickname: name,
+        count: 1,
+        latestAt: m.created_at,
+        latestContent: m.content,
+        tone: avatarTone(name),
+        initial: avatarInitial(name),
+      })
+    } else {
+      existing.count += 1
+      if (m.created_at > existing.latestAt) {
+        existing.latestAt = m.created_at
+        existing.latestContent = m.content
+      }
+    }
+  }
+  return Array.from(map.values()).sort((a, b) => b.latestAt - a.latestAt)
+})
+
+function toggleAuthorFilter(author: string): void {
+  if (selectedAuthor.value === author) {
+    selectedAuthor.value = null
+    return
+  }
+  selectedAuthor.value = author
+  wallSection.value?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+}
+
+function clearAllFilters(): void {
+  filterQuery.value = ''
+  selectedAuthor.value = null
+  filterMode.value = 'all'
+}
+
+const groupedMessages = computed(() => groupGuestbookReplies(messages.value))
+
+function repliesFor(id: number): GuestbookMessage[] {
+  return getRepliesFor(groupedMessages.value.repliesByParent, id)
+}
+
+const filteredMessages = computed(() => {
+  const q = filterQuery.value.trim().toLowerCase()
+  const author = selectedAuthor.value
+  let base = filterModeratedMessages(groupedMessages.value.topLevel, moderationMap.value, {
+    includePending: !hideFlaggedOnWall.value,
+  })
+  if (author) {
+    base = base.filter((m) => (m.nickname.trim() || '匿名') === author)
+  }
+  if (q) {
+    base = base.filter((m) => {
+      if (m.content.toLowerCase().includes(q) || m.nickname.toLowerCase().includes(q)) return true
+      return repliesFor(m.id).some(
+        (r) => r.content.toLowerCase().includes(q) || r.nickname.toLowerCase().includes(q),
+      )
+    })
+  }
+  if (filterMode.value === 'pinned') {
+    base = base.filter((m) => isPinned(m.id))
+  } else if (filterMode.value === 'reacted') {
+    base = base.filter((m) => REACTION_EMOJIS.some((emoji) => getReaction(m.id, emoji).count > 0))
+  } else if (filterMode.value === 'recent') {
+    const cutoff = now.value.getTime() - 7 * 86_400_000
+    base = base.filter((m) => m.created_at >= cutoff)
+  } else if (filterMode.value === 'with-replies') {
+    base = base.filter((m) => repliesFor(m.id).length > 0)
+  } else if (filterMode.value === 'with-stickers') {
+    base = applyGuestbookFilters(base, {
+      mode: 'with-stickers',
+      repliesFor,
+    })
+  }
+  return sortOrder.value === 'newest' ? base : [...base].reverse()
+})
+
+const pinnedMessages = computed(() => filteredMessages.value.filter((m) => isPinned(m.id)))
+const unpinnedMessages = computed(() => filteredMessages.value.filter((m) => !isPinned(m.id)))
+
+const replyTarget = ref<{ id: number; nickname: string; content: string } | null>(null)
+
+function replyTo(message: GuestbookMessage, isNested = false): void {
+  const nick = message.nickname.trim() || '匿名'
+  replyTarget.value = { id: message.id, nickname: nick, content: message.content }
+  if (isNested) {
+    const mention = `@${nick} `
+    if (!content.value.startsWith(mention)) {
+      content.value = `${mention}${content.value}`.slice(0, 500)
+    }
+  }
+  composerInput.value?.focus()
+}
+
+function cancelReply(): void {
+  replyTarget.value = null
+}
 
 function savedNickname(): string {
   return safeStorage.get('tangwz:gb-nick') ?? ''
@@ -20,6 +306,18 @@ function savedNickname(): string {
 
 const nickname = ref(savedNickname())
 const content = ref('')
+
+const SENSITIVE_TERMS: Array<{ label: string; pattern: RegExp }> = [
+  { label: '外链网址', pattern: /https?:\/\/|www\./i },
+  { label: '引流/广告词', pattern: /(?:加微|微信群|QQ群|代购|刷单|兼职日结|免费领)/i },
+  { label: '不文明用语', pattern: /(?:傻逼|操你|妈的|去死|垃圾站)/i },
+]
+
+const sensitiveHints = computed(() => {
+  const text = `${nickname.value} ${content.value}`.trim()
+  if (!text) return []
+  return SENSITIVE_TERMS.filter((item) => item.pattern.test(text)).map((item) => item.label)
+})
 const posting = ref(false)
 const composerError = ref('')
 const composerSuccess = ref('')
@@ -79,12 +377,14 @@ async function submit(): Promise<void> {
   composerError.value = ''
   const submittedContent = content.value
   const submittedNickname = nickname.value.trim()
+  const submittedParentId = replyTarget.value?.id ?? null
   const previousIds = new Set(messages.value.map((message) => message.id))
   try {
-    await postGuestbook(submittedNickname, submittedContent)
+    await postGuestbook(submittedNickname, submittedContent, submittedParentId)
     if (disposed) return
     if (content.value === submittedContent) content.value = ''
-    composerSuccess.value = '留言已发布'
+    replyTarget.value = null
+    composerSuccess.value = submittedParentId ? '回复已发布' : '留言已发布'
     safeStorage.set('tangwz:gb-nick', submittedNickname)
     if (await loadMessages()) {
       freshId.value = messages.value.find((message) =>
@@ -126,10 +426,18 @@ function timeAgo(ts: number): string {
       <!-- 发布 -->
       <section class="composer glass enter" style="--d: 0.16s" :aria-busy="posting">
         <div class="field-heading">
-          <label for="guestbook-message">留言内容</label>
-          <span id="guestbook-count" class="count">{{ content.length }}/500</span>
+          <label for="guestbook-message">{{ replyTarget ? `回复 @${replyTarget.nickname}` : '留言内容' }}</label>
+          <span class="heading-meta">
+            <span class="hint">Ctrl / ⌘ + Enter 发布</span>
+            <span id="guestbook-count" class="count" :class="{ 'is-warn': content.length >= 450 }">{{ content.length }}/500</span>
+          </span>
+        </div>
+        <div v-if="replyTarget" class="reply-banner" role="status">
+          <span class="reply-banner-text">正在回复 <strong>@{{ replyTarget.nickname }}</strong>：{{ replyTarget.content }}</span>
+          <button class="reply-banner-cancel" type="button" @click="cancelReply">取消回复</button>
         </div>
         <textarea
+          ref="composerInput"
           id="guestbook-message"
           v-model="content"
           class="field"
@@ -139,6 +447,39 @@ function timeAgo(ts: number): string {
           aria-describedby="guestbook-count"
           @keydown="onComposerKeydown"
         ></textarea>
+        <p v-if="sensitiveHints.length" class="gb-sensitive-hint" role="status">
+          提示：检测到可能包含{{ sensitiveHints.join('、') }}，建议文明友好交流、避免外链或广告。
+        </p>
+        <div class="sticker-picker" role="group" aria-label="插入表情包">
+          <span class="sticker-label">表情包</span>
+          <button
+            v-for="s in GUESTBOOK_STICKERS"
+            :key="s.key"
+            type="button"
+            class="sticker-btn"
+            :title="`${s.key} ${s.kaomoji}`"
+            :aria-label="`插入${s.key}表情包`"
+            @click="insertSticker(s.token)"
+          >
+            <span aria-hidden="true">{{ s.icon }}</span>
+            <span>{{ s.key }}</span>
+          </button>
+          <button
+            type="button"
+            class="sticker-btn"
+            :aria-expanded="stickerPanelOpen"
+            @click="stickerPanelOpen = !stickerPanelOpen"
+          >
+            {{ stickerPanelOpen ? '收起表情' : '更多表情 ▾' }}
+          </button>
+        </div>
+        <GuestbookStickerPopover
+          v-if="stickerPanelOpen"
+          :recent-tokens="recentStickers"
+          :messages="messages"
+          @select-sticker="insertSticker"
+          @select-kaomoji="insertSticker"
+        />
         <div class="form-row">
           <input
             v-model="nickname"
@@ -156,18 +497,257 @@ function timeAgo(ts: number): string {
         <p v-if="composerSuccess" class="success" role="status">{{ composerSuccess }}</p>
       </section>
 
+      <!-- 留言头像墙 -->
+      <section
+        v-if="!loading && avatarWallAuthors.length > 0"
+        v-reveal
+        class="avatar-wall glass"
+        aria-label="留言头像墙"
+      >
+        <div class="wall-title">
+          <h2>留言头像墙</h2>
+          <div class="wall-actions">
+            <button
+              v-if="selectedAuthor"
+              class="glass-chip author-filter-chip"
+              type="button"
+              @click="selectedAuthor = null"
+            >
+              <span>筛选：{{ selectedAuthor }}</span>
+              <span aria-hidden="true">×</span>
+            </button>
+            <span class="count">{{ avatarWallAuthors.length }} 位访客</span>
+          </div>
+        </div>
+        <div class="avatar-wall-grid" role="group" aria-label="按访客筛选留言">
+          <button
+            v-for="author in avatarWallAuthors"
+            :key="author.nickname"
+            type="button"
+            class="avatar-wall-item"
+            :class="{ 'is-active': selectedAuthor === author.nickname }"
+            :aria-pressed="selectedAuthor === author.nickname"
+            :title="`${author.nickname} · ${author.count} 条留言 · 最近 ${timeAgo(author.latestAt)}`"
+            :aria-label="`筛选 ${author.nickname} 的 ${author.count} 条留言`"
+            @click="toggleAuthorFilter(author.nickname)"
+          >
+            <span class="wall-squircle" :style="{ background: author.tone }" aria-hidden="true">
+              {{ author.initial }}
+            </span>
+            <span v-if="author.count > 1" class="wall-count" aria-hidden="true">{{ author.count }}</span>
+            <span class="wall-tooltip" role="tooltip">
+              <strong>{{ author.nickname }}</strong>
+              <span>{{ author.count }} 条 · {{ timeAgo(author.latestAt) }}</span>
+            </span>
+          </button>
+        </div>
+      </section>
+
       <!-- 留言墙 -->
-      <section v-reveal class="wall glass" :aria-busy="refreshing">
-        <h2 class="wall-title">最近留言 <span v-if="!loading && (!loadFailed || messages.length)" class="count">已显示 {{ messages.length }} 条</span></h2>
-        <p v-if="loading" class="empty">加载中…</p>
+      <section ref="wallSection" v-reveal class="wall glass" :aria-busy="refreshing">
+        <div class="wall-title">
+          <div class="wall-heading-group">
+            <h2>{{ wallTab === 'hot' ? '留言热榜' : wallTab === 'moderation' ? '留言审核' : '最近留言' }}</h2>
+            <div v-if="messages.length > 0" class="wall-tabs" role="tablist" aria-label="留言视图切换">
+              <button
+                type="button"
+                role="tab"
+                class="wall-tab"
+                :class="{ 'is-active': wallTab === 'all' }"
+                :aria-selected="wallTab === 'all'"
+                @click="wallTab = 'all'"
+              >
+                全部留言
+              </button>
+              <button
+                type="button"
+                role="tab"
+                class="wall-tab"
+                :class="{ 'is-active': wallTab === 'hot' }"
+                :aria-selected="wallTab === 'hot'"
+                @click="wallTab = 'hot'"
+              >
+                留言热榜
+              </button>
+              <button
+                type="button"
+                role="tab"
+                class="wall-tab"
+                :class="{ 'is-active': wallTab === 'moderation' }"
+                :aria-selected="wallTab === 'moderation'"
+                @click="wallTab = 'moderation'"
+              >
+                留言审核
+              </button>
+            </div>
+          </div>
+          <div class="wall-actions">
+            <span v-if="!loading && (!loadFailed || messages.length)" class="count">
+              {{ wallTab === 'hot' ? `Top ${hotLimit}` : `已显示 ${filteredMessages.length} 条` }}
+            </span>
+            <template v-if="!loading && messages.length > 0">
+              <button
+                v-for="mode in filterModes"
+                :key="mode.id"
+                class="sort-btn"
+                type="button"
+                :class="{ active: filterMode === mode.id }"
+                :aria-pressed="filterMode === mode.id"
+                @click="filterMode = mode.id"
+              >
+                {{ mode.label }}
+              </button>
+            </template>
+            <button
+              v-if="wallTab === 'all' && messages.length > 1"
+              class="sort-btn"
+              type="button"
+              :aria-pressed="sortOrder === 'oldest'"
+              @click="sortOrder = sortOrder === 'newest' ? 'oldest' : 'newest'"
+            >
+              {{ sortOrder === 'newest' ? '最新在前' : '最早在前' }}
+            </button>
+            <button
+              class="icon-btn"
+              type="button"
+              aria-label="刷新留言"
+              title="刷新留言"
+              :disabled="refreshing"
+              @click="loadMessages"
+            >
+              <svg :class="{ spinning: refreshing }" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6" />
+              </svg>
+            </button>
+          </div>
+        </div>
+        <div v-if="!loading && messages.length > 0" class="wall-search">
+          <input
+            v-model="filterQuery"
+            class="field search-field"
+            type="search"
+            aria-label="搜索留言"
+            placeholder="搜索留言、昵称或回复…"
+          />
+          <button v-if="filterQuery" class="clear-btn" type="button" @click="filterQuery = ''">清除</button>
+        </div>
+        <div v-if="loading" class="sk-list" role="status" aria-label="留言加载中">
+          <div v-for="n in 3" :key="n" class="sk-card">
+            <div class="sk-head">
+              <span class="skeleton sk-av"></span>
+              <span class="skeleton sk-name"></span>
+            </div>
+            <span class="skeleton sk-line"></span>
+            <span class="skeleton sk-line short"></span>
+          </div>
+        </div>
         <div v-if="!loading && loadFailed" class="empty" role="alert">
           {{ messages.length ? '留言刷新失败。' : '留言加载失败。' }}
           <button class="retry-btn" type="button" :disabled="refreshing" @click="loadMessages">重试</button>
         </div>
         <EmptyState v-if="!loading && !loadFailed && messages.length === 0" text="还没有留言，来做第一个吧" />
-        <ul v-if="messages.length > 0" class="message-list">
+        <div v-else-if="!loading && messages.length > 0 && filteredMessages.length === 0" class="empty">
+          没有找到匹配的留言。
+          <button class="retry-btn" type="button" @click="clearAllFilters">清除筛选</button>
+        </div>
+        <GuestbookHotBoard
+          v-if="!loading && wallTab === 'hot' && messages.length > 0"
+          v-model:time-range="hotTimeRange"
+          v-model:limit="hotLimit"
+          :messages="filteredMessages"
+          :reactions="reactions"
+          :pinned-ids="pinnedIds"
+          :replies-by-parent="groupedMessages.repliesByParent"
+          :selected-author="selectedAuthor"
+          :filter-query="filterQuery"
+          @select-author="toggleAuthorFilter"
+          @select-query="filterQuery = filterQuery === $event ? '' : $event"
+        />
+        <template v-else-if="wallTab === 'all'">
+        <div v-if="pinnedMessages.length > 0" class="pinned-section" aria-label="置顶留言">
+          <div class="pinned-heading">
+            <span class="pin-badge">置顶留言</span>
+            <span class="count">{{ pinnedMessages.length }} 条</span>
+          </div>
+          <ul class="message-list">
+            <li
+              v-for="(message, i) in pinnedMessages"
+              :key="`pinned-${message.id}`"
+              v-reveal
+              class="message spotlight is-pinned"
+              :class="{ 'is-fresh': message.id === freshId }"
+              :style="{ '--rd': `${(i % 6) * 0.05}s` }"
+            >
+              <div class="message-head">
+                <div class="message-author">
+                  <span class="message-avatar" :style="{ background: avatarTone(message.nickname) }" aria-hidden="true">
+                    {{ avatarInitial(message.nickname) }}
+                  </span>
+                  <span class="message-name">{{ message.nickname }}</span>
+                  <span class="pin-badge">置顶</span>
+                </div>
+                <div class="message-meta">
+                  <span class="message-time">{{ timeAgo(message.created_at) }}</span>
+                  <button
+                    class="pin-btn is-pinned"
+                    type="button"
+                    :aria-pressed="true"
+                    :aria-label="`取消置顶 ${message.nickname} 的留言`"
+                    @click="togglePin(message.id)"
+                  >
+                    取消置顶
+                  </button>
+                  <button
+                    class="reply-btn"
+                    type="button"
+                    :aria-label="`回复 ${message.nickname}`"
+                    @click="replyTo(message)"
+                  >
+                    回复
+                  </button>
+                </div>
+              </div>
+              <p class="message-content">
+                <template v-for="(part, idx) in parseMessageParts(message.content)" :key="idx">
+                  <span v-if="part.type === 'sticker'" class="gb-sticker-badge" :title="part.sticker.kaomoji">
+                    <span aria-hidden="true">{{ part.sticker.icon }}</span>
+                    <span>{{ part.sticker.key }}</span>
+                  </span>
+                  <template v-else>{{ part.value }}</template>
+                </template>
+              </p>
+              <div class="message-reactions" role="group" :aria-label="`${message.nickname} 留言的表情回应`">
+                <button
+                  v-for="emoji in REACTION_EMOJIS"
+                  :key="emoji"
+                  type="button"
+                  class="reaction-btn"
+                  :class="{ 'is-reacted': getReaction(message.id, emoji).reacted }"
+                  :aria-pressed="getReaction(message.id, emoji).reacted"
+                  :aria-label="`${emoji} 回应 (${getReaction(message.id, emoji).count})`"
+                  @click="toggleReaction(message.id, emoji)"
+                >
+                  <span aria-hidden="true">{{ emoji }}</span>
+                  <span v-if="getReaction(message.id, emoji).count > 0" class="reaction-count">
+                    {{ getReaction(message.id, emoji).count }}
+                  </span>
+                </button>
+              </div>
+              <GuestbookThreadNode
+                v-if="repliesFor(message.id).length > 0"
+                :root-message="message"
+                :all-messages="messages"
+                :replies="repliesFor(message.id)"
+                :time-ago="timeAgo"
+                :active-reply-id="replyTarget?.id ?? null"
+                @reply="replyTo"
+              />
+            </li>
+          </ul>
+        </div>
+        <ul v-if="unpinnedMessages.length > 0" class="message-list">
           <li
-            v-for="(message, i) in messages"
+            v-for="(message, i) in unpinnedMessages"
             :key="message.id"
             v-reveal
             class="message spotlight"
@@ -175,12 +755,81 @@ function timeAgo(ts: number): string {
             :style="{ '--rd': `${(i % 6) * 0.05}s` }"
           >
             <div class="message-head">
-              <span class="message-name">{{ message.nickname }}</span>
-              <span class="message-time">{{ timeAgo(message.created_at) }}</span>
+              <div class="message-author">
+                <span class="message-avatar" :style="{ background: avatarTone(message.nickname) }" aria-hidden="true">
+                  {{ avatarInitial(message.nickname) }}
+                </span>
+                <span class="message-name">{{ message.nickname }}</span>
+              </div>
+              <div class="message-meta">
+                <span class="message-time">{{ timeAgo(message.created_at) }}</span>
+                <button
+                  class="pin-btn"
+                  type="button"
+                  :aria-pressed="false"
+                  :aria-label="`置顶 ${message.nickname} 的留言`"
+                  @click="togglePin(message.id)"
+                >
+                  置顶
+                </button>
+                <button
+                  class="reply-btn"
+                  type="button"
+                  :aria-label="`回复 ${message.nickname}`"
+                  @click="replyTo(message)"
+                >
+                  回复
+                </button>
+              </div>
             </div>
-            <p class="message-content">{{ message.content }}</p>
+            <p class="message-content">
+              <template v-for="(part, idx) in parseMessageParts(message.content)" :key="idx">
+                <span v-if="part.type === 'sticker'" class="gb-sticker-badge" :title="part.sticker.kaomoji">
+                  <span aria-hidden="true">{{ part.sticker.icon }}</span>
+                  <span>{{ part.sticker.key }}</span>
+                </span>
+                <template v-else>{{ part.value }}</template>
+              </template>
+            </p>
+            <div class="message-reactions" role="group" :aria-label="`${message.nickname} 留言的表情回应`">
+              <button
+                v-for="emoji in REACTION_EMOJIS"
+                :key="emoji"
+                type="button"
+                class="reaction-btn"
+                :class="{ 'is-reacted': getReaction(message.id, emoji).reacted }"
+                :aria-pressed="getReaction(message.id, emoji).reacted"
+                :aria-label="`${emoji} 回应 (${getReaction(message.id, emoji).count})`"
+                @click="toggleReaction(message.id, emoji)"
+              >
+                <span aria-hidden="true">{{ emoji }}</span>
+                <span v-if="getReaction(message.id, emoji).count > 0" class="reaction-count">
+                  {{ getReaction(message.id, emoji).count }}
+                </span>
+              </button>
+            </div>
+            <GuestbookThreadNode
+              v-if="repliesFor(message.id).length > 0"
+              :root-message="message"
+              :all-messages="messages"
+              :replies="repliesFor(message.id)"
+              :time-ago="timeAgo"
+              :active-reply-id="replyTarget?.id ?? null"
+              @reply="replyTo"
+            />
           </li>
         </ul>
+        </template>
+        <GuestbookModerationPanel
+          v-else-if="wallTab === 'moderation'"
+          :messages="messages"
+          :moderation-map="moderationMap"
+          :hide-flagged-on-wall="hideFlaggedOnWall"
+          @update:moderation-map="updateModerationMap"
+          @update:hide-flagged-on-wall="updateHideFlagged"
+          @deleted="onModeratedDeleted"
+          @refresh="loadMessages"
+        />
       </section>
 
       <PageFooter class="enter" style="--d: 0.3s" />
@@ -190,240 +839,65 @@ function timeAgo(ts: number): string {
 </template>
 
 <style scoped>
-.guestbook-page {
-  min-height: 100vh;
-  min-height: 100dvh;
-  position: relative;
-  z-index: 1;
-  display: flex;
-  flex-direction: column;
-  padding: 4vh 16px 0;
-}
-
-.container {
-  width: min(680px, 100%);
-  margin: 0 auto;
-  flex: 1;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 20px;
-  align-content: start;
-}
-
-.gb-title {
-  font-size: 30px;
-  font-weight: 700;
-  background: linear-gradient(120deg, #a5b4fc, #e879f9 60%, #f472b6);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  -webkit-text-fill-color: transparent;
-}
-
-.gb-sub {
-  margin-top: 4px;
-  font-size: 13.5px;
-  color: var(--text-dim);
-}
-
-.composer {
-  padding: 20px 24px;
-  display: grid;
-  gap: 12px;
-}
-
-.field-heading,
-.wall-title {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: 12px;
-  color: var(--text-strong);
-  font-weight: 600;
-}
-
-.field-heading { font-size: 15px; }
-
-.form-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-}
-
-.form-row .field {
-  min-width: 0;
-  min-height: 44px;
-  width: 100%;
-}
-
-.field {
-  width: 100%;
-  padding: 10px 14px;
-  border-radius: 12px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  background: rgba(2, 6, 23, 0.25);
-  box-shadow:
-    inset 0 2px 5px rgba(2, 6, 23, 0.35),
-    inset 0 -1px 1px rgba(255, 255, 255, 0.08);
-  color: var(--text-strong);
-}
-
-.field::placeholder {
-  color: var(--text-dim);
-}
-
-.field:focus-visible {
-  outline: none;
-  border-color: var(--accent);
-  box-shadow:
-    inset 0 2px 5px rgba(2, 6, 23, 0.35),
-    0 0 0 3px rgba(129, 140, 248, 0.25);
-}
-
-textarea.field {
-  resize: vertical;
-  line-height: 1.7;
-}
-
-.count {
-  align-self: center;
-  flex-shrink: 0;
-  font-size: 12px;
-  color: var(--text-dim);
-  font-variant-numeric: tabular-nums;
-  font-weight: 400;
-}
-
-.btn {
-  min-height: 44px;
-  padding: 9px 20px;
-  border-radius: 12px;
-  border: 1px solid rgba(255, 255, 255, 0.25);
-  background: linear-gradient(145deg, #818cf8, #6366f1 55%, #d946ef);
-  color: #fff;
-  font-weight: 600;
-  cursor: pointer;
-  box-shadow:
-    inset 0 1px 1px rgba(255, 255, 255, 0.4),
-    0 6px 18px rgba(99, 102, 241, 0.4);
-  transition:
-    filter 0.2s,
-    transform 0.25s var(--ease-spring);
-}
-
-.btn:hover:not(:disabled) {
-  filter: brightness(1.08);
-  transform: translateY(-1px);
-}
-
-.btn:disabled {
-  opacity: 0.55;
-  cursor: wait;
-}
-
-.error {
-  color: var(--danger);
-  background: rgba(127, 29, 29, 0.18);
-}
-
-.success {
-  color: var(--success);
-  background: rgba(6, 78, 59, 0.2);
-}
-
-.error,
-.success {
-  padding: 6px 10px;
-  border-inline-start: 2px solid currentColor;
-  font-size: 13px;
-}
-
-.retry-btn {
-  min-height: 44px;
-  padding: 0 10px;
-  border: none;
-  background: none;
-  color: var(--accent);
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  cursor: pointer;
-}
-
-.wall {
-  padding: 22px 26px;
-  display: grid;
-  gap: 14px;
-}
-
-.wall-title {
-  font-size: 17px;
-}
-
-.empty {
-  color: var(--text-dim);
-  font-size: 13.5px;
-}
-
-.message-list {
-  list-style: none;
-  display: grid;
-  gap: 10px;
-}
-
-.message {
-  min-width: 0;
-  padding: 14px 16px;
-  border-radius: var(--radius-chip);
-  background: rgba(8, 14, 32, 0.3);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  transition:
-    background 0.25s,
-    border-color 0.25s;
-}
-
-.message:hover {
-  border-color: rgba(255, 255, 255, 0.16);
-}
-
-.message-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  overflow-wrap: anywhere;
-  gap: 2px 10px;
-}
-
-.message-name {
-  font-size: 13.5px;
-  font-weight: 600;
-  color: var(--accent-soft);
-}
-
-.message-time {
-  font-size: 12px;
-  color: var(--text-normal);
-}
-
-.message-content {
-  margin-top: 6px;
-  font-size: 16px;
-  color: var(--text-strong);
-  line-height: 1.8;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-@media (max-width: 560px) {
-  .composer,
-  .wall {
-    padding-left: 16px;
-    padding-right: 16px;
-  }
-
-  .form-row {
-    gap: 8px;
-  }
-
-  .field { font-size: 16px; }
-}
+.guestbook-page{min-height:100dvh;position:relative;z-index:1;display:flex;flex-direction:column;padding:4vh 16px 0}
+.container,.composer,.avatar-wall,.wall,.sk-list,.message-list,.sk-card,.pinned-section{display:grid}
+.container{width:min(680px,100%);margin:0 auto;flex:1;grid-template-columns:minmax(0,1fr);gap:20px;align-content:start}
+.gb-title{font-size:30px;font-weight:700;background:linear-gradient(120deg,#a5b4fc,#e879f9 60%,#f472b6);-webkit-background-clip:text;background-clip:text;color:transparent}
+.gb-sub{margin-top:4px;font-size:13.5px;color:rgba(255,255,255,.72)}
+.composer,.avatar-wall,.wall{padding:20px 24px;gap:14px}
+.field-heading,.wall-title,.pinned-heading,.message-head,.reply-banner{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.field-heading,.wall-title{color:var(--text-strong);font-weight:600}
+.field-heading{font-size:15px}
+.wall-title h2{font-size:17px}
+.heading-meta,.wall-actions,.message-author,.message-meta,.message-reactions,.wall-heading-group,.sticker-picker{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap}
+.hint,.wall-tooltip span,.sticker-label{font-size:11.5px;color:rgba(255,255,255,.6)}
+.form-row{display:grid;grid-template-columns:minmax(0,1fr) auto}
+.form-row .field,.search-field,.btn,.icon-btn,.clear-btn,.retry-btn{min-height:44px}
+.field{width:100%;min-width:0;padding:10px 14px;border-radius:12px;border:1px solid rgba(255,255,255,.12);background:rgba(2,6,23,.25);color:var(--text-strong)}
+.field::placeholder{color:rgba(255,255,255,.54)}
+.field:focus-visible{outline:2px solid var(--accent);border-color:var(--accent)}
+textarea.field{resize:vertical;line-height:1.7}
+.gb-sensitive-hint{margin:0;padding:8px 12px;border-radius:10px;font-size:12.5px;color:#fde68a;background:rgba(245,158,11,.12);border:1px solid rgba(245,158,11,.28)}
+.count,.reaction-count,.wall-count,.message-time{font-size:12px;color:rgba(255,255,255,.68);font-variant-numeric:tabular-nums}
+.count.is-warn{color:var(--accent-pink);font-weight:600}
+.btn{padding:9px 20px;border-radius:12px;border:1px solid rgba(255,255,255,.25);background:linear-gradient(145deg,#818cf8,#6366f1 55%,#d946ef);color:#fff;font-weight:600;cursor:pointer}
+.btn:disabled{opacity:.55;cursor:wait}
+.icon-btn,.clear-btn{min-width:44px;padding:0 10px;display:inline-grid;place-items:center;border-radius:10px;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.04);color:var(--text-normal);font-size:12.5px;cursor:pointer}
+.spinning{animation:spin .9s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.wall-search,.avatar-wall-grid{display:flex;flex-wrap:wrap;gap:8px}
+.error,.success{padding:6px 10px;border-inline-start:2px solid currentColor;font-size:13px}
+.error{color:var(--danger);background:rgba(127,29,29,.18)}
+.success{color:var(--success);background:rgba(6,78,59,.2)}
+.retry-btn,.reply-banner-cancel{border:0;background:none;color:var(--accent);font-size:12.5px;cursor:pointer}
+.empty{color:rgba(255,255,255,.7);font-size:13.5px}
+.sk-list,.message-list{list-style:none;margin:0;padding:0;gap:10px}
+.sk-card,.message{min-width:0;padding:14px 16px;border-radius:var(--radius-chip);background:rgba(8,14,32,.3);border:1px solid rgba(255,255,255,.08)}
+.sk-card{gap:10px}
+.sk-head{display:flex;align-items:center;gap:10px}
+.sk-av{width:28px;height:28px;border-radius:50%}
+.sk-name{width:96px;height:14px}
+.sk-line{width:100%;height:14px}
+.sk-line.short{width:64%}
+.message-avatar,.wall-squircle{display:grid;place-items:center;font-weight:700;color:#fff}
+.message-avatar{width:26px;height:26px;border-radius:50%;font-size:12px}
+.message-name{font-size:13.5px;font-weight:600;color:var(--accent-soft)}
+.message-content{margin-top:8px;font-size:15px;color:var(--text-strong);line-height:1.7;white-space:pre-wrap;overflow-wrap:anywhere}
+.sort-btn,.reply-btn,.pin-btn,.reaction-btn,.sticker-btn,.gb-sticker-badge,.pin-badge,.author-filter-chip{display:inline-flex;align-items:center;gap:4px;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.05);color:var(--text-normal);font-size:12px;padding:2px 8px;border-radius:999px;cursor:pointer}
+.pin-btn.is-pinned,.pin-badge,.gb-sticker-badge{color:#fbcfe8;border-color:rgba(244,114,182,.4);background:rgba(236,72,153,.16)}
+.pinned-section{gap:10px;padding:12px;border-radius:var(--radius-chip);background:rgba(244,114,182,.06);border:1px solid rgba(244,114,182,.22)}
+.message.is-pinned{border-color:rgba(244,114,182,.28)}
+.message-reactions{margin-top:10px;gap:6px}
+.reaction-btn.is-reacted,.wall-tab.is-active,.sort-btn.active{border-color:rgba(129,140,248,.55);background:rgba(99,102,241,.28);color:#fff}
+.avatar-wall-item{position:relative;padding:3px;border-radius:15px;border:1px solid transparent;background:none;cursor:pointer}
+.avatar-wall-item.is-active{border-color:rgba(244,114,182,.7)}
+.wall-squircle{width:40px;height:40px;border-radius:12px;font-size:16px}
+.wall-count{position:absolute;top:-3px;right:-3px;padding:0 5px;border-radius:999px;background:rgba(15,23,42,.9);border:1px solid rgba(255,255,255,.24);font-size:10.5px}
+.wall-tooltip{position:absolute;left:50%;bottom:calc(100% + 6px);transform:translateX(-50%);padding:4px 8px;border-radius:8px;background:rgba(15,23,42,.92);font-size:11px;white-space:nowrap;display:grid;pointer-events:none;opacity:0;z-index:10}
+.avatar-wall-item:hover .wall-tooltip,.avatar-wall-item:focus-visible .wall-tooltip{opacity:1}
+.wall-tabs{display:inline-flex;gap:4px;padding:3px;border-radius:999px;background:rgba(255,255,255,.05)}
+.wall-tab{border:0;background:none;color:var(--muted);font:inherit;font-size:12px;padding:4px 10px;border-radius:999px;cursor:pointer}
+.reply-banner{padding:6px 10px;border-radius:10px;background:rgba(99,102,241,.14);font-size:12px}
+.reply-banner-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media (max-width:560px){.composer,.avatar-wall,.wall{padding-inline:16px}.form-row{gap:8px}}
 </style>

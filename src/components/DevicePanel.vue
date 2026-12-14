@@ -91,8 +91,9 @@ const displayDevices = computed<DisplayDevice[]>(() => {
   <section
     v-if="displayDevices.length > 0 || (liveDevices === null && siteConfig.devices.length > 0)"
     class="devices glass"
+    aria-labelledby="device-panel-title"
   >
-    <h2 class="panel-title">设备状态</h2>
+    <h2 id="device-panel-title" class="panel-title">设备状态</h2>
     <!-- 首次拉取中的骨架占位 -->
     <ul v-if="liveDevices === null" class="device-list" aria-hidden="true">
       <li v-for="n in siteConfig.devices.length" :key="n" class="device is-ghost">
