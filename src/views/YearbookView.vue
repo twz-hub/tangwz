@@ -16,7 +16,8 @@ import { getJournalEntry, listJournalEntries, type JournalBook, type JournalSumm
 import { useCoupleProfile } from '@/composables/useCoupleProfile'
 import { fetchJson, HttpError, safeStorage } from '@/utils'
 import {
-  buildYearbookHtml, extractYearbookSearchSuggestions, isInlineYearbookPhoto, searchYearbookCandidates,
+  buildYearbookHtml, createDefaultYearbookFilters, extractYearbookSearchSuggestions, filterYearbookTimelineAndWall,
+  hasActiveYearbookFilters, isInlineYearbookPhoto, searchYearbookCandidates,
   sortYearbookRecords, YEARBOOK_SELECTION_LIMIT, yearbookSourceLabels,
   type YearbookRecord, type YearbookSortMode, type YearbookSource,
 } from '@/lib/yearbook'
@@ -72,6 +73,7 @@ const year = ref(new Date().getFullYear())
 const title = ref(`${year.value} 年度回忆册`)
 const sourceFilter = ref<'all' | YearbookSource>('all')
 const monthFilter = ref<'all' | string>('all')
+const onlyWithPhotos = ref(false)
 const searchQuery = ref('')
 const searchSortMode = ref<YearbookSortMode>('date-desc')
 const viewMode = ref<'timeline' | 'album' | 'report' | 'map'>('timeline')
@@ -206,10 +208,13 @@ const monthTimeline = computed(() => {
 })
 const searchSuggestions = computed(() => extractYearbookSearchSuggestions(candidates.value))
 const filteredCandidates = computed(() => {
-  const bySource = sourceFilter.value === 'all' ? candidates.value : candidates.value.filter((entry) => entry.source === sourceFilter.value)
-  const byMonth = monthFilter.value === 'all' ? bySource : bySource.filter((entry) => entry.date.slice(5, 7) === monthFilter.value)
+  const shared = filterYearbookTimelineAndWall(candidates.value, {
+    source: sourceFilter.value,
+    month: monthFilter.value,
+    onlyWithPhotos: onlyWithPhotos.value,
+  })
   return searchYearbookCandidates(
-    byMonth.map((entry) => ({
+    shared.map((entry) => ({
       ...entry,
       content: entry.moment?.content ?? entry.excerpt,
       sourceLabel: yearbookSourceLabels[entry.source],
@@ -218,6 +223,20 @@ const filteredCandidates = computed(() => {
     { sort: searchSortMode.value },
   )
 })
+
+function resetYearbookFilters(): void {
+  const defaults = createDefaultYearbookFilters()
+  sourceFilter.value = defaults.source
+  monthFilter.value = defaults.month
+  onlyWithPhotos.value = defaults.onlyWithPhotos
+  searchQuery.value = ''
+}
+
+function jumpToAlbumByMonth(date: string): void {
+  const m = date.slice(5, 7)
+  if (m) monthFilter.value = m
+  viewMode.value = 'album'
+}
 
 interface AlbumPhoto {
   id: string
@@ -859,6 +878,7 @@ onBeforeUnmount(() => {
             <div v-if="monthTimeline.length > 1" class="yb-chips" role="group" aria-label="月份时间线">
               <button type="button" class="yb-chip" :class="{ active: monthFilter === 'all' }" :aria-pressed="monthFilter === 'all'" @click="monthFilter = 'all'">全部月份 {{ sourceCounts[sourceFilter] }}</button>
               <button v-for="m in monthTimeline" :key="m.month" type="button" class="yb-chip" :class="{ active: monthFilter === m.month }" :aria-pressed="monthFilter === m.month" @click="monthFilter = monthFilter === m.month ? 'all' : m.month">{{ m.label }} {{ m.count }}</button>
+              <button type="button" class="yb-chip" :class="{ active: onlyWithPhotos }" :aria-pressed="onlyWithPhotos" @click="onlyWithPhotos = !onlyWithPhotos">仅看有图</button>
             </div>
             <button class="yb-text-button" type="button" :disabled="!filteredCandidates.length || previewLoading || loading" @click="selectVisible">一键全选当前（最多 {{ YEARBOOK_SELECTION_LIMIT }} 条）</button>
             <button class="yb-text-button" type="button" :disabled="!candidates.length || previewLoading || loading" @click="autoSelectHighlights">自动精选年度亮点</button>
@@ -866,10 +886,14 @@ onBeforeUnmount(() => {
           <p v-if="loading && !candidates.length" class="yb-state" role="status">正在读取回忆…</p>
           <p v-else-if="!anyLoaded" class="yb-state">目录还没有翻开。</p>
           <p v-else-if="!candidates.length" class="yb-state">已读取的目录里还没有这一年的记录。</p>
-          <p v-else-if="!filteredCandidates.length" class="yb-state">{{ searchQuery.trim() ? `没有找到与“${searchQuery.trim()}”相关的记录。` : '当前筛选下还没有这一年的记录。' }}</p>
+          <div v-else-if="!filteredCandidates.length" class="yb-state">
+            <p>{{ searchQuery.trim() ? `没有找到与“${searchQuery.trim()}”相关的记录。` : '当前筛选下还没有这一年的记录。' }}</p>
+            <button v-if="hasActiveYearbookFilters({ source: sourceFilter, month: monthFilter, onlyWithPhotos }) || searchQuery.trim()" type="button" class="yb-text-button" @click="resetYearbookFilters">重置筛选</button>
+          </div>
           <ul v-else-if="viewMode === 'timeline'" class="yearbook-candidates">
             <li v-for="entry in filteredCandidates" :key="entry.key" class="yearbook-candidate" :class="{ 'is-selected': selection.has(entry.key) }" :data-memory-key="entry.key">
               <label><input type="checkbox" :checked="selection.has(entry.key)" :disabled="previewLoading || loading" :aria-label="`选入《${entry.title}》`" @change="select(entry, $event)" /><span class="candidate-copy"><strong>{{ entry.title }}</strong><span class="candidate-meta"><span class="yb-pill">{{ yearbookSourceLabels[entry.source] }}</span><span>{{ authorName(entry.author) }}</span><span v-if="entry.photoCount" class="yb-pill photo">{{ entry.photoCount }} 张照片</span></span><small v-if="entry.excerpt">{{ entry.excerpt }}</small></span><time>{{ entry.date }}</time></label>
+              <button v-if="entry.photoCount > 0" type="button" class="yb-text-button" @click="jumpToAlbumByMonth(entry.date)">定位到照片墙</button>
             </li>
           </ul>
           <section v-else-if="viewMode === 'report'" class="yb-report glass" aria-label="年度报告">

@@ -14,8 +14,12 @@ import type {
 } from '@/lib/guestbook-hot'
 import {
   applyGuestbookFilters,
+  countUnreadGuestbookReplies,
+  filterFeaturedMessages,
   getRepliesFor,
   groupGuestbookReplies,
+  markAllGuestbookRepliesRead,
+  toggleFeaturedMessage,
   type GuestbookFilterMode,
 } from '@/lib/guestbook-replies'
 import {
@@ -80,6 +84,9 @@ function insertSticker(token: string): void {
 }
 const REACTIONS_KEY = 'tangwz:guestbook-reactions'
 const PINS_KEY = 'tangwz:guestbook-pins'
+const FEATURED_KEY = 'tangwz:guestbook-featured'
+const REPLY_NOTIFY_KEY = 'tangwz:guestbook-reply-notify'
+const REPLY_READ_IDS_KEY = 'tangwz:guestbook-reply-read-ids'
 const EXPANDED_THREADS_KEY = 'tangwz:guestbook-expanded-threads'
 const SEARCH_HISTORY_KEY = 'tangwz:guestbook-search-history'
 const MAX_SEARCH_HISTORY = 6
@@ -366,8 +373,42 @@ const filteredMessages = computed(() => {
       repliesFor,
     })
   }
+  if (onlyFeatured.value) {
+    base = filterFeaturedMessages(base, featuredIds.value)
+  }
   return sortOrder.value === 'newest' ? base : [...base].reverse()
 })
+
+function loadIdList(key: string): number[] {
+  try {
+    const raw = safeStorage.get(key)
+    if (!raw) return []
+    const parsed = JSON.parse(raw) as unknown
+    return Array.isArray(parsed) ? parsed.filter((x): x is number => typeof x === 'number' && Number.isInteger(x) && x > 0) : []
+  } catch {
+    return []
+  }
+}
+
+const featuredIds = ref<number[]>(loadIdList(FEATURED_KEY))
+const onlyFeatured = ref(false)
+const isFeatured = (id: number) => featuredIds.value.includes(id)
+function toggleFeatured(id: number): void {
+  featuredIds.value = toggleFeaturedMessage(featuredIds.value, id)
+  safeStorage.set(FEATURED_KEY, JSON.stringify(featuredIds.value))
+}
+
+const replyNotifyEnabled = ref<boolean>(safeStorage.get(REPLY_NOTIFY_KEY) !== '0')
+const readReplyIds = ref<number[]>(loadIdList(REPLY_READ_IDS_KEY))
+const unreadReplyCount = computed(() => countUnreadGuestbookReplies(messages.value, readReplyIds.value, replyNotifyEnabled.value))
+function toggleReplyNotify(): void {
+  replyNotifyEnabled.value = !replyNotifyEnabled.value
+  safeStorage.set(REPLY_NOTIFY_KEY, replyNotifyEnabled.value ? '1' : '0')
+}
+function markRepliesRead(): void {
+  readReplyIds.value = markAllGuestbookRepliesRead(messages.value)
+  safeStorage.set(REPLY_READ_IDS_KEY, JSON.stringify(readReplyIds.value))
+}
 
 const pinnedMessages = computed(() => filteredMessages.value.filter((m) => isPinned(m.id)))
 const unpinnedMessages = computed(() => filteredMessages.value.filter((m) => !isPinned(m.id)))
@@ -724,6 +765,32 @@ function timeAgo(ts: number): string {
               >
                 {{ mode.label }}
               </button>
+              <button
+                class="sort-btn"
+                type="button"
+                :class="{ active: onlyFeatured }"
+                :aria-pressed="onlyFeatured"
+                @click="onlyFeatured = !onlyFeatured"
+              >
+                精选留言 ({{ featuredIds.length }})
+              </button>
+              <button
+                class="sort-btn"
+                type="button"
+                :class="{ active: replyNotifyEnabled }"
+                :aria-pressed="replyNotifyEnabled"
+                @click="toggleReplyNotify"
+              >
+                新回复提醒{{ replyNotifyEnabled ? '：开' : '：关' }}
+              </button>
+              <button
+                v-if="unreadReplyCount > 0"
+                class="sort-btn active"
+                type="button"
+                @click="markRepliesRead"
+              >
+                {{ unreadReplyCount }} 条新回复 · 全部已读
+              </button>
             </template>
             <button
               v-if="wallTab === 'all' && threadedRootIds.length > 0"
@@ -872,6 +939,15 @@ function timeAgo(ts: number): string {
                     取消置顶
                   </button>
                   <button
+                    class="pin-btn"
+                    type="button"
+                    :class="{ active: isFeatured(message.id) }"
+                    :aria-pressed="isFeatured(message.id)"
+                    @click="toggleFeatured(message.id)"
+                  >
+                    {{ isFeatured(message.id) ? '已精选' : '精选' }}
+                  </button>
+                  <button
                     class="reply-btn"
                     type="button"
                     :aria-label="`回复 ${message.nickname}`"
@@ -958,6 +1034,15 @@ function timeAgo(ts: number): string {
                   @click="togglePin(message.id)"
                 >
                   置顶
+                </button>
+                <button
+                  class="pin-btn"
+                  type="button"
+                  :class="{ active: isFeatured(message.id) }"
+                  :aria-pressed="isFeatured(message.id)"
+                  @click="toggleFeatured(message.id)"
+                >
+                  {{ isFeatured(message.id) ? '已精选' : '精选' }}
                 </button>
                 <button
                   class="reply-btn"

@@ -13,6 +13,18 @@ const TodosStatsPanel = defineAsyncComponent(() => import('@/components/todos/as
 const TodosCollabPanel = defineAsyncComponent(() => import('@/components/todos/asyncPanels').then((m) => m.TodosCollabPanel))
 import { type TodoCollabMap } from '@/lib/todosCollab'
 import {
+  TODO_ACTIVITY_STORAGE_KEY,
+  TODO_COMMENTS_STORAGE_KEY,
+  addTodoComment,
+  appendTodoActivity,
+  deleteTodoComment,
+  sanitizeTodoActivityLog,
+  sanitizeTodoComments,
+  type TodoActivityEntry,
+  type TodoCollabActor,
+  type TodoComment,
+} from '@/lib/todosCollaboration'
+import {
   QUADRANT_META,
   classifyTodoQuadrant,
   groupTodosByQuadrant,
@@ -357,6 +369,90 @@ function cycleAssignee(todo: CoupleTodo): void {
     [String(todo.id)]: next,
   }
   safeStorage.set(ASSIGNEES_KEY, JSON.stringify(todoAssignees.value))
+  recordTodoActivity(todo.id, todo.content, 'assignee', `负责人切换为 ${assigneeLabel(next)}`)
+}
+
+const todoComments = ref<Record<string, TodoComment[]>>((() => {
+  try {
+    const raw = safeStorage.get(TODO_COMMENTS_STORAGE_KEY)
+    return raw ? sanitizeTodoComments(JSON.parse(raw)) : {}
+  } catch {
+    return {}
+  }
+})())
+
+const todoActivityLog = ref<TodoActivityEntry[]>((() => {
+  try {
+    const raw = safeStorage.get(TODO_ACTIVITY_STORAGE_KEY)
+    return raw ? sanitizeTodoActivityLog(JSON.parse(raw)) : []
+  } catch {
+    return []
+  }
+})())
+
+const expandedCommentTodoId = ref<number | null>(null)
+const commentDrafts = ref<Record<number, string>>({})
+const commentAuthors = ref<Record<number, TodoCollabActor>>({})
+const showActivityLogPanel = ref(false)
+
+function getTodoComments(todoId: number): TodoComment[] {
+  return todoComments.value[String(todoId)] ?? []
+}
+
+function recordTodoActivity(
+  todoId: number,
+  todoContent: string,
+  type: TodoActivityEntry['type'],
+  detail: string,
+  actor?: TodoCollabActor,
+): void {
+  const activeActor: TodoCollabActor = actor ?? (author.value === 'lixq' ? 'lixq' : 'tangwz')
+  todoActivityLog.value = appendTodoActivity(todoActivityLog.value, {
+    todoId,
+    todoContent,
+    type,
+    actor: activeActor,
+    detail,
+  })
+  safeStorage.set(TODO_ACTIVITY_STORAGE_KEY, JSON.stringify(todoActivityLog.value))
+}
+
+function toggleCommentDrawer(todoId: number): void {
+  expandedCommentTodoId.value = expandedCommentTodoId.value === todoId ? null : todoId
+}
+
+function submitTodoComment(todo: CoupleTodo): void {
+  const text = (commentDrafts.value[todo.id] ?? '').trim()
+  if (!text) return
+  const actor: TodoCollabActor = commentAuthors.value[todo.id] ?? (author.value === 'lixq' ? 'lixq' : 'tangwz')
+  const { next, comment } = addTodoComment(todoComments.value, todo.id, actor, text)
+  if (!comment) return
+  todoComments.value = next
+  safeStorage.set(TODO_COMMENTS_STORAGE_KEY, JSON.stringify(next))
+  commentDrafts.value = { ...commentDrafts.value, [todo.id]: '' }
+  recordTodoActivity(todo.id, todo.content, 'comment-add', `新增评论：${comment.text}`, actor)
+}
+
+function removeTodoComment(todo: CoupleTodo, commentId: string): void {
+  const next = deleteTodoComment(todoComments.value, todo.id, commentId)
+  if (next === todoComments.value) return
+  todoComments.value = next
+  safeStorage.set(TODO_COMMENTS_STORAGE_KEY, JSON.stringify(next))
+  recordTodoActivity(todo.id, todo.content, 'comment-delete', '删除了一条评论')
+}
+
+function clearTodoActivityLog(): void {
+  todoActivityLog.value = []
+  safeStorage.set(TODO_ACTIVITY_STORAGE_KEY, JSON.stringify([]))
+}
+
+function formatCollabTime(ts: number): string {
+  const d = new Date(ts)
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  const hh = String(d.getHours()).padStart(2, '0')
+  const mm = String(d.getMinutes()).padStart(2, '0')
+  return `${m}-${day} ${hh}:${mm}`
 }
 const savedViewMode = safeStorage.get(VIEW_MODE_KEY)
 type TodosViewMode = 'list' | 'quadrant' | 'gantt' | 'reminders' | 'calendar' | 'stats' | 'collab'
@@ -977,6 +1073,7 @@ async function toggle(id: number): Promise<void> {
     if (currentSession !== sessionId) return
     ++listRevision
     todos.value = todos.value.map((item) => item.id === id ? { ...item, done: !todo.done } : item)
+    recordTodoActivity(id, todo.content, 'status', !todo.done ? '标记为已完成' : '恢复为待办')
     const rule = getTodoRecurrence(id)
     if (!todo.done && rule !== 'none') {
       const nextDue = computeNextDueDate(reminders.value[id]?.dueAt, rule, new Date(nowMs.value))
@@ -1277,8 +1374,51 @@ function authorName(key: string): string {
               >
                 周报
               </button>
+              <button
+                class="filter-pill"
+                type="button"
+                :aria-pressed="showActivityLogPanel"
+                @click="showActivityLogPanel = !showActivityLogPanel"
+              >
+                活动日志 ({{ todoActivityLog.length }})
+              </button>
             </div>
           </div>
+        </section>
+
+        <!-- 活动日志面板 -->
+        <section v-if="showActivityLogPanel" class="weekly-report glass enter" style="--d: 0.14s" aria-label="协作活动日志">
+          <div class="weekly-head">
+            <div class="weekly-title-group">
+              <strong class="weekly-title">协作活动日志</strong>
+              <span class="weekly-range">共 {{ todoActivityLog.length }} 条记录</span>
+            </div>
+            <div class="weekly-actions">
+              <button
+                class="filter-pill"
+                type="button"
+                :disabled="todoActivityLog.length === 0"
+                @click="clearTodoActivityLog"
+              >
+                清空日志
+              </button>
+            </div>
+          </div>
+          <p v-if="todoActivityLog.length === 0" class="muted" style="margin: 8px 0 0">暂无协作活动记录</p>
+          <ul v-else style="list-style: none; padding: 0; margin: 10px 0 0; display: grid; gap: 6px; max-height: 220px; overflow-y: auto">
+            <li
+              v-for="act in todoActivityLog"
+              :key="act.id"
+              style="display: flex; justify-content: space-between; gap: 8px; font-size: 0.84rem; padding: 6px 8px; border-radius: 8px; background: rgba(255, 255, 255, 0.04)"
+            >
+              <span>
+                <strong>{{ assigneeLabel(act.actor) }}</strong>
+                · {{ act.detail }}
+                <span class="muted">（{{ act.todoContent }}）</span>
+              </span>
+              <span class="muted" style="white-space: nowrap">{{ formatCollabTime(act.createdAt) }}</span>
+            </li>
+          </ul>
         </section>
 
         <!-- 周报 -->
@@ -1478,6 +1618,15 @@ function authorName(key: string): string {
                 >
                   {{ editingReminderId === todo.id ? '收起' : '提醒' }}
                 </button>
+                <button
+                  class="mini"
+                  type="button"
+                  :aria-expanded="expandedCommentTodoId === todo.id"
+                  :aria-label="`协作评论：${todo.content}`"
+                  @click="toggleCommentDrawer(todo.id)"
+                >
+                  评论 ({{ getTodoComments(todo.id).length }})
+                </button>
                 <span
                   v-if="getTodoRecurrence(todo.id) !== 'none'"
                   class="recurrence-badge"
@@ -1543,6 +1692,57 @@ function authorName(key: string): string {
                   清除
                 </button>
               </form>
+              <div
+                v-if="expandedCommentTodoId === todo.id"
+                class="todo-comments-drawer"
+                style="margin-top: 8px; padding-top: 8px; border-top: 1px dashed rgba(255, 255, 255, 0.14); display: grid; gap: 6px"
+              >
+                <ul
+                  v-if="getTodoComments(todo.id).length > 0"
+                  style="list-style: none; padding: 0; margin: 0; display: grid; gap: 4px"
+                >
+                  <li
+                    v-for="c in getTodoComments(todo.id)"
+                    :key="c.id"
+                    style="display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 0.82rem; padding: 4px 8px; border-radius: 6px; background: rgba(255, 255, 255, 0.04)"
+                  >
+                    <span>
+                      <strong>{{ assigneeLabel(c.author) }}</strong>：{{ c.text }}
+                      <span class="muted" style="margin-left: 6px">{{ formatCollabTime(c.createdAt) }}</span>
+                    </span>
+                    <button
+                      class="mini"
+                      type="button"
+                      :aria-label="`删除评论：${c.text}`"
+                      @click="removeTodoComment(todo, c.id)"
+                    >
+                      删除
+                    </button>
+                  </li>
+                </ul>
+                <p v-else class="muted" style="margin: 0; font-size: 0.82rem">暂无协作评论</p>
+                <form class="form-row" @submit.prevent="submitTodoComment(todo)">
+                  <select
+                    :value="commentAuthors[todo.id] ?? (author === 'lixq' ? 'lixq' : 'tangwz')"
+                    class="field is-compact"
+                    aria-label="评论作者"
+                    @change="commentAuthors = { ...commentAuthors, [todo.id]: ($event.target as HTMLSelectElement).value as TodoCollabActor }"
+                  >
+                    <option value="tangwz">Tangwz</option>
+                    <option value="lixq">Lixq</option>
+                    <option value="shared">共同</option>
+                  </select>
+                  <input
+                    :value="commentDrafts[todo.id] ?? ''"
+                    class="field is-compact"
+                    type="text"
+                    placeholder="添加协作评论..."
+                    :aria-label="`添加评论：${todo.content}`"
+                    @input="commentDrafts = { ...commentDrafts, [todo.id]: ($event.target as HTMLInputElement).value }"
+                  />
+                  <button class="btn primary" type="submit">发送</button>
+                </form>
+              </div>
             </li>
           </ul>
         </section>
