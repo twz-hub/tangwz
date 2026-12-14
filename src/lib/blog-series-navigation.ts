@@ -120,7 +120,7 @@ export function deriveBlogSeries(
 
     return {
       tag,
-      label: tag.slice(3) + (currentTags.includes(`系列${tag[2] === ':' ? '：' : ':'}${tag.slice(3)}`)
+      label: (safeTitle(tag.slice(3)) || '未命名系列') + (currentTags.includes(`系列${tag[2] === ':' ? '：' : ':'}${tag.slice(3)}`)
         ? `（${tag[2] === ':' ? '半角' : '全角'}冒号）` : ''),
       posts,
       collectionTo: { path: '/blog', query: { collection: tag } },

@@ -14,6 +14,7 @@ const estimatedBytes = ref(0)
 const notice = ref('')
 const loaded = ref(false)
 const confirmation = ref(false)
+const confirmationElement = ref<HTMLElement>()
 const reader = shallowRef<BlogOfflinePackage | null>(null)
 const readerTitle = ref('')
 const readerElement = ref<HTMLElement>()
@@ -42,7 +43,8 @@ function failure(error: unknown): void {
 }
 function refresh(): void {
   if (disposed) return
-  const restoreFocus = reader.value !== null && (readerElement.value?.contains(document.activeElement) ?? false)
+  const restoreFocus = (reader.value !== null && (readerElement.value?.contains(document.activeElement) ?? false))
+    || (confirmation.value && (confirmationElement.value?.contains(document.activeElement) ?? false))
   readerTrigger = null
   reader.value = null
   revoke()
@@ -233,7 +235,7 @@ onBeforeUnmount(() => {
       <button type="button" :disabled="!loaded" :aria-describedby="`${id}-cleanup`" @click="cleanupExpired">清理过期副本</button>
       <button ref="clearButton" type="button" :aria-expanded="confirmation" :aria-controls="confirmation ? `${id}-clear` : undefined" @click="confirmation = !confirmation">清空本机阅读库</button>
     </div>
-    <div v-if="confirmation" :id="`${id}-clear`" class="library-actions" role="group" aria-label="确认清空本机阅读库" @keydown="dismissWithEscape($event, cancelClear)">
+    <div v-if="confirmation" ref="confirmationElement" :id="`${id}-clear`" class="library-actions" role="group" aria-label="确认清空本机阅读库" @keydown="dismissWithEscape($event, cancelClear)">
       <p>仅删除此阅读库的全部副本，无法撤销；不会删除其他站点设置或已下载文件。</p>
       <button type="button" @click="clear">确认清空全部副本</button>
       <button type="button" @click="cancelClear">取消清空</button>

@@ -29,6 +29,14 @@ const current = (slug, title, tags, created_at) => ({
   content_md: '', status: 'published',
 })
 
+test('series names have visible display labels without rewriting exact membership or filter tags', () => {
+  const tags = '系列:⁠,系列:First⁠Second'
+  const groups = deriveBlogSeries(current('current', 'Current', tags, 2), [summary('other', 'Other', tags, 1)])
+  assert.deepEqual(plain(groups.map(group => group.label)), ['未命名系列', 'First Second'])
+  assert.deepEqual(plain(groups.map(group => group.collectionTo.query.collection)), tags.split(','))
+  assert.ok(groups.every(group => group.posts.length === 2))
+})
+
 test('copied BOM separators preserve series label word boundaries without rewriting slugs', () => {
   const [group] = deriveBlogSeries(current('current', 'First﻿Second', '系列:Notes', 2), [
     summary('original﻿slug', '', '系列:Notes', 1),

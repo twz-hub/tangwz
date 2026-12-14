@@ -140,7 +140,7 @@ function monthKey(timestamp: number): string | null {
 /** Distinct local publication months represented by the already-loaded items. */
 export function homeActivityWallMonths(items: readonly HomeActivityItem[]): string[] {
   return Array.isArray(items)
-    ? [...new Set(items.map(item => monthKey(item.createdAt)).filter((month): month is string => month !== null))].sort((a, b) => b.localeCompare(a))
+    ? [...new Set(items.map(item => monthKey(item.createdAt)).filter((month): month is string => month !== null))].sort((a, b) => Number(b.replace('-', '')) - Number(a.replace('-', '')))
     : []
 }
 

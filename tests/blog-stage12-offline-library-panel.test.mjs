@@ -305,6 +305,23 @@ test('an external storage close cannot steal focus or clear the trigger of a new
   } finally { h.stop() }
 })
 
+test('inventory refresh rescues focus only when it removes a focused clear-confirmation control', async () => {
+  for (const inside of [true, false]) {
+    const h = mountLibrary()
+    try {
+      h.click('清空本机阅读库'); await vue.nextTick()
+      const refresh = h.button('刷新本机列表')
+      const toggle = h.button('清空本机阅读库')
+      const focused = inside ? h.button('确认清空全部副本') : toggle
+      focused.focus()
+      await h.listeners.get('focus')(); await vue.nextTick()
+      assert.equal(h.button('确认清空全部副本'), undefined)
+      assert.equal(refresh.focused, inside ? 1 : 0, 'removed confirmation focus needs a stable fallback; outside focus must not be stolen')
+      assert.equal(h.storageCalls.includes('removeItem'), false)
+    } finally { h.stop() }
+  }
+})
+
 test('returning to the tab closes an expired reader without discarding its stored snapshot', async () => {
   const h = mountLibrary()
   try {
