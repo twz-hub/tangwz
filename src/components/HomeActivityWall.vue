@@ -71,6 +71,13 @@ const selectedFilters = computed(() => [
   ...(day.value === 'all' ? [] : [{ key: 'day', label: `发布日：${day.value}` }]),
   ...(!query.value ? [] : [{ key: 'query', label: `文字：${query.value}` }]),
 ])
+const recoveryChoices = computed(() => {
+  if (visibleEntries.value.length) return []
+  return selectedFilters.value.map(filter => {
+    const relaxed = { ...selection.value, [filter.key]: filter.key === 'query' ? '' : filter.key === 'kind' || filter.key === 'author' ? 'all' : undefined }
+    return { ...filter, count: filterHomeActivityWall(entries.value, relaxed).length }
+  }).filter(item => item.count > 0)
+})
 function removeFilter(key: string): void {
   if (key === 'kind') kind.value = 'all'
   if (key === 'author') author.value = 'all'
@@ -182,6 +189,9 @@ function dateLabel(timestamp: number): string {
       <div v-if="selectedFilters.length" class="activity-months" role="group" aria-label="当前筛选，可逐项移除">
         <button v-for="filter in selectedFilters" :key="filter.key" type="button" :data-remove-filter="filter.key" :aria-controls="`${id}-results`" @click="removeFilter(filter.key)">移除{{ filter.label }}</button>
       </div>
+      <nav v-if="recoveryChoices.length" class="activity-months" aria-label="保留其他条件的空结果恢复">
+        <button v-for="choice in recoveryChoices" :key="choice.key" type="button" :data-recover-filter="choice.key" :aria-controls="`${id}-results`" @click="removeFilter(choice.key)">仅移除{{ choice.label }}，显示 {{ choice.count }} 条</button>
+      </nav>
     </div>
     <p :id="`${id}-month-scope`" class="activity-scope">月份按本机时区计算，仅接受本次已读取片段实际覆盖的月份；不会补载历史。{{ months.length ? `本次可选月份：${months.join('、')}。` : '' }}</p>
     <p :id="`${id}-search-scope`" class="activity-scope">仅匹配本次片段的标题与文字摘录，不搜索全文或更早历史；忽略大小写与全半角差异，不会发起请求。</p>

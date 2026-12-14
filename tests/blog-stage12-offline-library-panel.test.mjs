@@ -610,7 +610,7 @@ test('clear disclosure references its confirmation only while that group is moun
     const assertCollapsed = () => {
       assert.equal(toggle.props['aria-expanded'], false)
       assert.equal(toggle.props['aria-controls'], undefined)
-      assert.equal(h.nodes('div').some(node => node.props.role === 'group'), false)
+      assert.equal(h.nodes('div').some(node => node.props.role === 'group' && node.props['aria-label'] === '确认清空本机阅读库'), false)
     }
     assertCollapsed()
     h.click('清空本机阅读库'); await vue.nextTick()
@@ -823,6 +823,30 @@ test('failed selected cleanup keeps preview and all copies for explicit retry', 
     h.click('确认移除所选副本'); await vue.nextTick()
     assert.match(h.text(), /已移除 1 篇/)
     assert.match(h.text(), /本机阅读库为空/)
+  } finally { h.stop() }
+})
+
+test('Block70 validity filters bulk-select only visible copies while preserving off-filter cleanup selections', async () => {
+  const h = mountLibrary()
+  try {
+    h.click('保存当前文章到本机'); await vue.nextTick()
+    offline.saveBlogOfflineArticle(h.storage, h.origin, fixtureArticle('expired', h.now), h.now)
+    offline.saveBlogOfflineArticle(h.storage, h.origin, fixtureArticle('live', h.now), h.now + 1)
+    h.click('刷新本机列表'); await vue.nextTick()
+    h.clock = h.now + offline.BLOG_OFFLINE_STORAGE_TTL
+    h.click('刷新本机列表'); await vue.nextTick()
+    h.click('过期副本')
+    await vue.nextTick()
+    assert.match(h.text(), /当前显示 2 \/ 3 篇/)
+    h.click('选择当前显示副本'); await vue.nextTick()
+    assert.match(h.text(), /预览移除所选副本（2）/)
+    h.nodes('button').find(node => node.text === '有效副本').props.onClick(); await vue.nextTick()
+    assert.match(h.text(), /当前显示 1 \/ 3 篇/)
+    h.click('选择当前显示副本'); await vue.nextTick()
+    assert.match(h.text(), /预览移除所选副本（3）/)
+    h.click('清除全部清理选择'); await vue.nextTick()
+    assert.match(h.text(), /预览移除所选副本（0）/)
+    assert.equal(offline.listBlogOfflineArticles(h.storage, h.origin, h.now + offline.BLOG_OFFLINE_STORAGE_TTL).entries.length, 3)
   } finally { h.stop() }
 })
 

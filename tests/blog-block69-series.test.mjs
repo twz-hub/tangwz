@@ -108,6 +108,19 @@ function mountProgress(t, initial = {}) {
   return { props, calls, memory, all, text, root }
 }
 
+test('Block70 series position filter selects saved, absent and unavailable categories without re-reading', async t => {
+  const h = mountProgress(t)
+  const select = h.all('select')[0]
+  assert.equal(select.props.value, 'all')
+  select.props.onChange({ target: { value: 'saved' } }); await vue.nextTick()
+  assert.match(h.text(h.root), /当前显示 2 \/ 2 项/)
+  assert.doesNotMatch(h.text(h.root), /无本机位置记录/)
+  select.props.onChange({ target: { value: 'absent' } }); await vue.nextTick()
+  assert.equal(h.text(h.root).includes('无本机位置记录'), false)
+  assert.match(h.text(h.root), /当前显示 0 \/ 2 项/)
+  assert.deepEqual(h.calls, ['a', 'b'], 'filtering is local and does not reread storage')
+})
+
 test('Block69 mounted progress reads only explicitly opened directory slugs and refreshes without writes or requests', async t => {
   const h = mountProgress(t)
   assert.deepEqual(h.calls, ['a', 'b'])

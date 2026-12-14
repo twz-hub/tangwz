@@ -40,6 +40,7 @@ function mount(t, options = {}) {
       const origin = new URL(pageUrl).origin
       return { format, title: '博客订阅', url: origin + (format === 'atom' ? '/atom.xml' : '/feed.xml'), type: format === 'atom' ? 'application/atom+xml' : 'application/rss+xml', htmlUrl: origin + '/blog', scope: 'recent40-summary' }
     },
+    createBlogSubscriptionHandoff: helperModule.exports.createBlogSubscriptionHandoff,
     createBlogSubscriptionOpml(pageUrl, format) {
       calls.opml.push({ pageUrl, format })
       if (options.realHelper) return helperModule.exports.createBlogSubscriptionOpml(pageUrl, format)
@@ -169,6 +170,49 @@ test('closed mounting is inert; explicit opening reads choice and exposes honest
   await h.fire(field)
   assert.equal(h.focused, field)
   assert.equal(h.selections, 1)
+})
+
+test('reader selection previews a private-safe handoff and follows format changes without starting external work', async t => {
+  const h = mount(t, { open: true, realHelper: true, href: 'https://preview.example:8443/blog?token=secret#private' })
+  const external = () => h.all('a').filter(node => node.props.target === '_blank')
+  assert.equal(external().length, 0, 'opening the panel does not choose an external service')
+  await h.fire(h.button('选择 Feedly'))
+  assert.equal(h.button('选择 Feedly').props['aria-pressed'], true)
+  let [link] = external()
+  assert.equal(link.props.rel, 'noopener noreferrer')
+  assert.equal(link.props.referrerpolicy, 'no-referrer')
+  assert.equal(decodeURIComponent(new URL(link.props.href).pathname), '/i/subscription/feed/https://preview.example:8443/feed.xml')
+  const summary = h.all('p').find(node => node.props.id === link.props['aria-describedby'])
+  assert.match(h.text(summary), /RSS → Feedly.*feedly\.com.*https:\/\/preview\.example:8443\/feed\.xml/)
+  assert.doesNotMatch(link.props.href, /token|secret|private/)
+  assert.match(h.text(h.all('fieldset')[0]), /只有点击“前往”才会向第三方.*公开订阅地址/)
+  assert.match(h.text(link), /新标签页/)
+  await h.choose('atom')
+  ;[link] = external()
+  assert.equal(decodeURIComponent(new URL(link.props.href).pathname), '/i/subscription/feed/https://preview.example:8443/atom.xml')
+  assert.match(h.text(h.all('p').find(node => node.props.id === link.props['aria-describedby'])), /Atom → Feedly/)
+  await h.fire(h.button('选择 Inoreader'))
+  ;[link] = external()
+  assert.equal(new URL(link.props.href).searchParams.get('add_feed'), 'https://preview.example:8443/atom.xml')
+  assert.equal(h.button('选择 Feedly').props['aria-pressed'], false)
+  assert.equal(h.button('选择 Inoreader').props['aria-pressed'], true)
+  assert.equal(h.calls.copies.length + h.calls.downloads.length + h.calls.save.length + h.calls.opml.length, 0)
+  await h.fire(h.button('取消阅读器选择'))
+  assert.equal(external().length, 0)
+  await h.fire(h.button('选择 Feedly'))
+  await h.open(false)
+  assert.equal(external().length, 0)
+  await h.open()
+  assert.equal(external().length, 0, 'reader choice is session-only; reopen never replays a handoff')
+  assert.equal(h.button('取消阅读器选择'), undefined)
+})
+
+test('reader actions are unavailable without a safe page origin', async t => {
+  for (const href of ['file:///blog', 'https://user:pass@example.test/blog']) {
+    const h = mount(t, { open: true, realHelper: true, href })
+    assert.equal(h.button('选择 Feedly'), undefined)
+    assert.equal(h.all('a').filter(node => node.props.target === '_blank').length, 0)
+  }
 })
 
 test('choice is loaded only on opens, saved only on explicit click, and helper failures stay usable', async t => {

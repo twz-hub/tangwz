@@ -3,11 +3,13 @@ import { computed, nextTick, onBeforeUnmount, ref, shallowRef, useId, watch } fr
 import {
   acquireBlogSubscriptionClipboard,
   createBlogSubscription,
+  createBlogSubscriptionHandoff,
   createBlogSubscriptionOpml,
   loadBlogSubscriptionPreference,
   releaseBlogSubscriptionClipboard,
   saveBlogSubscriptionPreference,
   type BlogSubscriptionFormat,
+  type BlogSubscriptionReader,
 } from '@/lib/blog-subscription'
 
 const props = defineProps<{ open: boolean }>()
@@ -26,6 +28,10 @@ const copyFailed = ref(false)
 const copyOpmlFailed = ref(false)
 const exportFailed = ref(false)
 const pageUrl = ref('')
+const reader = ref<BlogSubscriptionReader | null>(null)
+const handoff = computed(() => visible.value && reader.value
+  ? createBlogSubscriptionHandoff(pageUrl.value, format.value, reader.value)
+  : null)
 const addressField = shallowRef<HTMLInputElement | null>(null)
 const opmlOpen = ref(false)
 const opmlField = shallowRef<HTMLTextAreaElement | null>(null)
@@ -84,6 +90,7 @@ function reset(): void {
   generation++
   visible.value = false
   pageUrl.value = ''
+  reader.value = null
   notice.value = ''
   exportNotice.value = ''
   preferenceNotice.value = ''
@@ -154,6 +161,11 @@ function chooseFormat(event: Event): void {
   copyOpmlFailed.value = false
   exportFailed.value = false
   releaseDownload()
+}
+
+function chooseReader(value: BlogSubscriptionReader | null): void {
+  if (!current(generation) || !feed.value) return
+  reader.value = value
 }
 
 function saveChoice(): void {
@@ -324,6 +336,19 @@ onBeforeUnmount(() => { disposed = true; reset() })
         <input :id="`${id}-address`" ref="addressField" type="text" :value="feed.url" :aria-describedby="addressDescription" readonly spellcheck="false" autocomplete="off" @focus="selectAddress" @click="selectAddress" />
       </label>
       <a :href="feed.url" :type="feed.type">打开 {{ format === 'rss' ? 'RSS' : 'Atom' }} 文件</a>
+      <fieldset class="blog-subscription-panel__readers" :aria-describedby="`${id}-reader-help`">
+        <legend>用在线阅读器添加</legend>
+        <p :id="`${id}-reader-help`">先选阅读器，再检查下方地址并前往。只有点击“前往”才会向第三方提供本站公开订阅地址；可能需要登录，是否添加成功请在阅读器内确认。其他阅读器仍可使用上方复制或 OPML。</p>
+        <div class="blog-subscription-panel__actions">
+          <button type="button" :aria-pressed="reader === 'feedly'" @click="chooseReader('feedly')">选择 Feedly</button>
+          <button type="button" :aria-pressed="reader === 'inoreader'" @click="chooseReader('inoreader')">选择 Inoreader</button>
+          <button v-if="reader" type="button" @click="chooseReader(null)">取消阅读器选择</button>
+        </div>
+        <div v-if="handoff" class="blog-subscription-panel__handoff">
+          <p :id="`${id}-handoff-summary`" role="status" aria-live="polite">{{ format === 'rss' ? 'RSS' : 'Atom' }} → {{ handoff.name }}（{{ handoff.host }}）<br />将传递的公开源：{{ handoff.feedUrl }}</p>
+          <a :href="handoff.url" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" :aria-describedby="`${id}-handoff-summary`">前往 {{ handoff.name }} 添加（新标签页）</a>
+        </div>
+      </fieldset>
       <p>打开链接可能显示 XML，这是正常的订阅文件。OPML 只包含本站所选格式的订阅地址，不包含文章内容或其他网站订阅。</p>
       <button ref="opmlToggle" type="button" :aria-expanded="opmlOpen" :aria-controls="opmlOpen ? `${id}-opml-preview` : undefined" @click="toggleOpml">{{ opmlOpen ? '收起 OPML 文本' : '查看 / 手动保存 OPML 文本' }}</button>
       <div v-if="opmlOpen" :id="`${id}-opml-preview`" ref="opmlRegion" class="blog-subscription-panel__opml">
@@ -365,6 +390,10 @@ onBeforeUnmount(() => { disposed = true; reset() })
 .blog-subscription-panel__address { display: block; font-size: 13px; line-height: 1.8; }
 .blog-subscription-panel input, .blog-subscription-panel textarea { display: block; width: 100%; }
 .blog-subscription-panel__opml { min-width: 0; }
+.blog-subscription-panel__readers { min-width: 0; margin: 12px 0; padding: 10px; border: 1px solid var(--blog-line); border-radius: 6px; }
+.blog-subscription-panel__readers legend { padding-inline: 4px; font-size: 13px; }
+.blog-subscription-panel__readers button[aria-pressed="true"] { border-color: var(--blog-accent-soft); color: var(--blog-ink-strong); }
+.blog-subscription-panel__handoff { min-width: 0; }
 .blog-subscription-panel__opml label { display: block; margin-block: var(--blog-space-2, 8px); font-size: 13px; line-height: 1.8; }
 .blog-subscription-panel textarea { resize: vertical; overflow-wrap: anywhere; white-space: pre-wrap; }
 .blog-subscription-panel a { display: inline-flex; min-height: 44px; align-items: center; color: inherit; overflow-wrap: anywhere; }

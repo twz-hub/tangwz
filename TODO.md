@@ -4,7 +4,15 @@ Status checked: 2026-12-14 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
-## B lane Block69 — 系列、离线、动态与分享（2026-12-14，本地验收中）
+## B lane Block70 — 订阅、活动墙、系列与离线深化（2026-12-14，本地验收通过，待双推）
+
+- [x] 博客订阅：在现有按需面板里增加 Feedly／Inoreader 显式选择和公开源地址预览，只有“前往”链接才向固定 HTTPS 第三方传递源地址；选择只在面板会话内，`noopener`／`noreferrer`，不自动请求、跳转、记录成功或更改冷包边界。子代理定向订阅回归 67 项通过；实际第三方导入行为未浏览器验收。
+- [x] 主页活动墙：空结果时提供逐个解除当前筛选的恢复按钮，显示单项放宽后匹配数；保留其他筛选，不自动清空条件或补载历史。最多仍筛选本次已读取片段。
+- [x] 系列阅读位置：新增本机记录状态过滤（全部／有记录／无记录／暂不可读取），不把存储异常混同无记录；仅过滤现有至多 13 项，不增加 storage 读取或写入。
+- [x] 离线库：新增按最近刷新时有效期的视图筛选，并可把当前可见副本加入清理选择；其他筛选下已选副本仍保留，操作只预览、确认时沿用原子重读保护；未显示“自动估算浏览器配额”或执行任何隐式清理。
+- [x] 集成聚焦回归 124/124；全量 `npm run check` 退出 0，Node 2322 项／2315 pass／0 fail／0 cancelled／7 个显式构建门控 skip／0 todo，Worker／Functions／Vue 类型、生产构建、资源与普通性能预算通过。首次全量轮在单项旧断言失败后退出非零，该失败单独复现通过且整套离线面板 38/38 通过；仅最终冻结源码轮计为全量结果。fresh build 上 Stage4/5/6/10 与 Home 构建门控 24/24 通过，BlogList 冷 JS gzip 73,957 B（≤74,500 B，原 76,500 B 上限未改）；Pages 规则 100 条，53 路径范围、132 项保护指纹和冻结哈希通过。证据 `output/home-redesign-20261214/{check-block70-final3.log,block70-build-gates-final.log,block70-postcheck-scope.log}`。未提交／推送；外部服务、真实浏览器／设备仍待验。
+
+## B lane Block69 — 系列、离线、动态与分享（2026-12-14，已交付，等待评审）
 
 - [x] 博客系列与专栏：已加载合集可按名称／类型筛选、排序与分批展开；专题目录只使用已加载摘要。系列进度按需只读既有 `readReadingMemory`，无记录不等于未读、位置不等于完成。推荐按同系列／专栏、共同主题、日期及稳定 slug 排序，至多分析 12 篇已加载摘要并展示 3 篇；没有扩大请求范围。
 - [x] 离线阅读：新增本机快照比较、过期与应用容量预检、所选副本显式预览／确认移除；确认时重读并保留更新／新增／未选副本。区分应用 UTF-16 序列化估算和浏览器真实配额；写失败不驱逐有效副本。离线代理报告 80/80 通过。
