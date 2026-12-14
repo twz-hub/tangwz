@@ -27,6 +27,15 @@ Shared project backlog. Agents should update this file when an item is completed
 
 ## Nest Cartoon Redesign (2026-12-12, Branch Only)
 
+### 第八十块 Nest（2026-12-14，本地工程验收完成，待交付核验）
+- 从已评审 `a09a7ea` 开始；先检查保留的脏工作区，再 fetch/merge `origin/main`，当前为 up-to-date。最多2个实现子代理分别负责互动新玩法与节日深化；协调者实现装饰编辑历史与猫咪表情。仅 Nest 专属源/回归及本块 TODO/证据，不做 aria 微调，不动共享文件、预算配置、生产 TODO、后端或部署。
+- [x] 新增独立本地“毛线归筐”三关挑战：确定性固定题面、四筐缓冲、同图案合法叠放、每关40步封顶和可信的手动下一关；关卡状态仅本弹窗内存，关闭/后台/换游戏/卸载清空，不写成就、记忆进度、网络或存储。
+- [x] 春季花瓣与叶片增强折纸脊线、正反面和边缘明暗；沿用每主题原有单一合并网格与顶点色，不新增绘制对象、材质、纹理、运行时上传或动态时钟，默认隐藏和静态/reduced-motion 生命周期不变。
+- [x] 墙饰编辑加入本次访问最多8步的安全布局撤销/重做；采用前仍需预演和独立可信确认，仅记录父级接受的 allowlist 布局；关闭、隐藏、禁用或外部选择变化作废历史，不持久化。
+- [x] 麦麦 playful 表情增加确定性错相位眨眼，复用眼睛骨架通道；交互反应/reduced-motion/停用时回静态，不新增模型资源，不影响父眼睑闭合、导航、肢体或真实完成规则。
+- [x] 聚焦合并回归 173/173；fresh 完整 `npm run check` 退出0：Node 2558 项／2551 pass／0 fail／0 cancelled／7 项既有构建门控 skip／0 todo；API/Functions 与 Vue 类型、生产构建、182 项资源引用／101 文件缺失孤儿0、原性能预算均通过。构建后显式门控 24/24 通过。最终 Nest gzip 50,979 B（≤57,000，原60,000 B预算未改），首包 JS/CSS 54,231/3,793 B、Three 159,441 B。日志 `output/nest-eightieth-npm-check.log`、`output/nest-eightieth-build-gates.log`、`output/nest-eightieth-site-dist.log`、`output/nest-eightieth-performance-budget.log`、`output/nest-eightieth-typecheck-api.log`。
+- 两个实现子代理已完成，无额外实现代理；Ego 不可用，浏览器/视觉/窄屏及实体设备验收待做。未部署或操作生产/D1/Cloudflare，未合回 main。
+
 ### 第七十九块 Nest（2026-12-14，待推送评审）
 - 先 fetch 并合入 `origin/main`：`512cae9` 已并入当前功能分支，合并提交 `30f786f`；未合回 main。最多2个实现子代理：天气联动与照片分享各一，协调者实现成就／成长深化和移动性能降级。仅改 Nest 专属实现／回归与本节证据，不改共享应用文件、预算配置、生产 TODO 或后端。
 - [x] 自动离线季节样本只在同帧、清醒且真实安全静止时影响猫咪既有绝对采样小动作；手动插画预演不参与。即时照料、互动、移动、睡眠、低质量和 reduced-motion 的优先级不变，无新状态、计时器、网络或资源。

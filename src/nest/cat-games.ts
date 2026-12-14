@@ -164,6 +164,47 @@ export function moveSlidingTile(round: SlidingRound, index: number): SlidingRoun
   return slidingSnapshot(tiles, round.moves + 1)
 }
 
+export const YARN_SORT_CAPACITY = 3
+export const YARN_SORT_MAX_MOVES = 40
+export type YarnSortPattern = 'cat' | 'yarn' | 'fish'
+/** Baskets are bottom-to-top. Authored puzzles, never scene inventory or stored progress. */
+export const YARN_SORT_LEVELS: ReadonlyArray<Readonly<{ name: string; baskets: readonly (readonly YarnSortPattern[])[] }>> = Object.freeze([
+  { name: '两种小物', baskets: [['cat', 'cat', 'yarn'], ['yarn', 'yarn', 'cat'], [], []] },
+  { name: '三筐交错', baskets: [['cat', 'yarn', 'cat'], ['fish', 'cat', 'yarn'], ['yarn', 'fish', 'fish'], []] },
+  { name: '层层归筐', baskets: [['cat', 'yarn', 'fish'], ['yarn', 'fish', 'cat'], ['fish', 'cat', 'yarn'], []] },
+].map(level => Object.freeze({ ...level, baskets: Object.freeze(level.baskets.map(basket => Object.freeze(basket as YarnSortPattern[]))) })))
+export interface YarnSortRound {
+  readonly level: number
+  readonly baskets: readonly (readonly YarnSortPattern[])[]
+  readonly moves: number
+  readonly phase: 'playing' | 'won' | 'exhausted'
+}
+function yarnSortSnapshot(round: YarnSortRound): YarnSortRound {
+  return Object.freeze({ ...round, baskets: Object.freeze(round.baskets.map(basket => Object.freeze([...basket]))) })
+}
+export function createYarnSortRound(level = 0): YarnSortRound {
+  if (!Number.isInteger(level) || !YARN_SORT_LEVELS[level]) throw new RangeError('Invalid yarn sorting level')
+  return yarnSortSnapshot({ level, baskets: YARN_SORT_LEVELS[level]!.baskets, moves: 0, phase: 'playing' })
+}
+/** One top ball per turn, onto the same pattern or an empty basket. Illegal moves cost nothing. */
+export function moveYarnBall(round: YarnSortRound, from: number, to: number): YarnSortRound {
+  if (round.phase !== 'playing' || !Number.isInteger(from) || !Number.isInteger(to) || from === to) return round
+  const source = round.baskets[from], target = round.baskets[to]
+  if (!source?.length || !target || target.length >= YARN_SORT_CAPACITY) return round
+  const ball = source[source.length - 1]!
+  if (target.length && target[target.length - 1] !== ball) return round
+  const baskets = round.baskets.map(basket => [...basket])
+  baskets[from]!.pop()
+  baskets[to]!.push(ball)
+  const moves = round.moves + 1
+  const won = baskets.every(basket => !basket.length || (basket.length === YARN_SORT_CAPACITY && basket.every(pattern => pattern === basket[0])))
+  return yarnSortSnapshot({ ...round, baskets, moves, phase: won ? 'won' : moves >= YARN_SORT_MAX_MOVES ? 'exhausted' : 'playing' })
+}
+/** Advancing always requires a separate action; the third level never wraps or auto-starts. */
+export function nextYarnSortLevel(round: YarnSortRound): YarnSortRound {
+  return round.phase === 'won' && round.level + 1 < YARN_SORT_LEVELS.length ? createYarnSortRound(round.level + 1) : round
+}
+
 export const DAILY_LIGHTS_MAX_MOVES = 27
 export interface DailyLightsRound {
   readonly day: string

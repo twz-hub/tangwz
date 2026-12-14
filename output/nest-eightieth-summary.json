@@ -1,0 +1,39 @@
+{
+  "block": 80,
+  "base": "a09a7ea09b540656cfcd8f47215363981c69deca",
+  "originMain": "512cae9826fdfc136cb708bfe8058b8d45262359",
+  "validation": {
+    "focused": { "tests": 173, "passed": 173, "failed": 0, "cancelled": 0, "skipped": 0 },
+    "fullCheck": { "nodeTests": 2558, "passed": 2551, "failed": 0, "cancelled": 0, "skipped": 7, "todo": 0, "exitCode": 0 },
+    "freshBuildGates": { "tests": 24, "passed": 24, "failed": 0, "cancelled": 0, "skipped": 0, "todo": 0, "exitCode": 0 },
+    "apiFunctionsTypes": { "exitCode": 0 },
+    "frontendTypesAndBuild": { "exitCode": 0 },
+    "resources": { "references": 182, "files": 101, "missing": 0, "orphans": 0 },
+    "gzipBytes": { "initialJs": 54231, "initialCss": 3793, "nestChunk": 50979, "threeChunk": 159441, "nestChunkUserCeiling": 57000, "configuredNestBudget": 60000 }
+  },
+  "scope": [
+    "src/components/NestCatGames.vue",
+    "src/components/NestFurnitureEditor.vue",
+    "src/nest/cat-expression.ts",
+    "src/nest/cat-games.ts",
+    "src/nest/furniture-history.ts",
+    "src/nest/room-festivals.ts",
+    "tests/nest-cat-expression.test.mjs",
+    "tests/nest-cat-games.test.mjs",
+    "tests/nest-furniture-editor.test.mjs",
+    "tests/nest-room-festivals.test.mjs",
+    "TODO.md"
+  ],
+  "limitations": [
+    "Ego unavailable; no browser, visual, responsive, or device GPU/FPS acceptance claimed.",
+    "Existing local VITE_API_BASE warning and existing Vite dynamic-import/plugin-timing diagnostics remain.",
+    "No deployment, production data write, migration, Cloudflare change, or merge to main."
+  ],
+  "evidence": [
+    "output/nest-eightieth-npm-check.log",
+    "output/nest-eightieth-build-gates.log",
+    "output/nest-eightieth-typecheck-api.log",
+    "output/nest-eightieth-site-dist.log",
+    "output/nest-eightieth-performance-budget.log"
+  ]
+}

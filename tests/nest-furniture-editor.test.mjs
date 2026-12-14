@@ -7,6 +7,7 @@ import ts from 'typescript'
 import * as vue from 'vue'
 import * as THREE from 'three'
 import * as editor from '../src/nest/furniture-editor.ts'
+import * as historyModule from '../src/nest/furniture-history.ts'
 import { createRoomGrowthDecor } from '../src/nest/room-growth-decor.ts'
 import { batchStaticMeshes } from '../src/nest/batch-static.ts'
 import { TrackedResources } from '../src/nest/resource-manager.ts'
@@ -342,7 +343,7 @@ function component(selected = 'original', disabled = false) {
   }
   const imports = { vue: { ...vue, useId: () => 'furniture-test',
     onMounted: callback => mounted.push(callback), onBeforeUnmount: callback => cleanup.push(callback),
-  }, '@/nest/furniture-editor': editor }
+  }, '@/nest/furniture-editor': editor, '@/nest/furniture-history': historyModule }
   vm.runInNewContext(compiled, { module, exports: module.exports, document, window, MouseEvent: TestMouseEvent,
     require(id) { assert.ok(id in imports, id); return imports[id] },
   })
@@ -374,6 +375,43 @@ test('compiled component emits only known changed choices and a separate reset, 
   disabled.state.choose('compact')
   disabled.state.reset()
   assert.deepEqual(disabled.events, [])
+})
+
+test('layout history is bounded, allowlisted, and requires a trusted preview plus confirmed matching state', async () => {
+  const control = component()
+  try {
+    const state = control.state
+    state.choose('airy')
+    control.props.selected = 'airy'
+    await vue.nextTick()
+    state.choose('compact')
+    control.props.selected = 'compact'
+    await vue.nextTick()
+    assert.deepEqual(state.history.value.past, ['original', 'airy'])
+    state.previewHistory('undo', new TestMouseEvent())
+    state.previewHistory('undo', click())
+    assert.equal(state.historyTarget.value, 'airy')
+    state.applyHistory(new TestMouseEvent())
+    assert.equal(state.history.value.current, 'compact')
+    state.applyHistory(click())
+    assert.deepEqual(control.events.slice(-1), [['select', 'airy']])
+    control.props.selected = 'airy'
+    await vue.nextTick()
+    assert.deepEqual(state.history.value, { past: ['original'], current: 'airy', future: ['compact'] })
+    state.previewHistory('redo', click())
+    assert.equal(state.historyTarget.value, 'compact')
+    control.props.selected = 'original'
+    await vue.nextTick()
+    assert.equal(state.historyPreview.value, null)
+    assert.equal(state.history.value.past.length, 0)
+    assert.equal(state.history.value.future.length, 0)
+  } finally { control.dispose() }
+  let history = historyModule.createFurnitureHistory('original')
+  for (const id of ['airy', 'compact', 'arch', 'balanced', 'original', 'airy', 'compact', 'arch', 'balanced', 'original']) {
+    history = historyModule.recordFurnitureHistory(history, id)
+  }
+  assert.equal(history.past.length, historyModule.FURNITURE_HISTORY_LIMIT)
+  assert.equal(historyModule.recordFurnitureHistory(history, '__proto__'), history)
 })
 
 test('keyboard guard stops room movement but keeps native Tab/arrows/buttons; composition cannot select or reset', () => {

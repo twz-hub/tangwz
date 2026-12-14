@@ -114,7 +114,7 @@ test('festival motifs are bounded, hidden by default, unlit, noninteractive and 
     assert.equal(theme.children[0].material.vertexColors, true)
     const colors = theme.children[0].geometry.getAttribute('color')
     const palette = new Set(Array.from({ length: colors.count }, (_, index) => [colors.getX(index), colors.getY(index), colors.getZ(index)].join(',')))
-    assert.equal(palette.size, 3, 'all three motif colors are retained')
+    assert.ok(palette.size > 3 && palette.size <= 64, 'three authored inks gain bounded baked relief shades')
     const bounds = new THREE.Box3().setFromObject(theme)
     assert.ok(bounds.min.x > 1.15 && bounds.max.x < 1.7, 'stays between the wall clock and window')
     assert.ok(bounds.min.y > 2.2 && bounds.max.y < 2.85, 'stays high above floor furnishings and below ceiling trim')
@@ -245,6 +245,76 @@ test('spring main blossom carries six raised gold cut-paper veins inside its ori
   const resources = new TrackedResources()
   resources.track(decor.group)
   assert.deepEqual(resources.getStats(), { geometries: 2, materials: 2, textures: 0 }, 'veins are baked into the existing single mesh')
+  resources.dispose()
+})
+
+test('all six spring petals gain real folded spines while their tips and footprint stay pinned', () => {
+  const decor = createRoomFestivals()
+  const geometry = decor.group.children[0].children[0].geometry
+  const position = geometry.getAttribute('position')
+  const original = new THREE.SphereGeometry(1, 6, 5)
+  const baseline = original.getAttribute('position')
+  // Each main petal is followed by one four-vertex gold vein.
+  const verticesPerPetal = baseline.count + 4
+  for (let petal = 0; petal < 6; petal++) {
+    const angle = petal * Math.PI / 3
+    const transform = new THREE.Matrix4().compose(
+      new THREE.Vector3(-Math.sin(angle) * 0.092, 0.039 + Math.cos(angle) * 0.092, 0),
+      new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), angle),
+      new THREE.Vector3(0.061, 0.108, 0.022),
+    )
+    let creased = 0, pinned = 0
+    for (let vertex = 0; vertex < baseline.count; vertex++) {
+      const point = new THREE.Vector3().fromBufferAttribute(baseline, vertex)
+      const lift = 0.32 * Math.max(0, 1 - point.y ** 2) * Math.max(0, 1 - Math.abs(point.x))
+      const expected = point.clone().add(new THREE.Vector3(0, 0, lift)).applyMatrix4(transform)
+      const actual = new THREE.Vector3().fromBufferAttribute(position, petal * verticesPerPetal + vertex)
+      assert.ok(actual.distanceTo(expected) < 1e-7, `folded vertex ${vertex} on petal ${petal}`)
+      if (lift > 0.05) creased++
+      if (Math.abs(point.y) === 1) {
+        pinned++
+        assert.ok(actual.distanceTo(point.applyMatrix4(transform)) < 1e-7, 'tips do not grow beyond the original silhouette')
+      }
+    }
+    assert.ok(creased >= 1, 'the low-poly petal has a visibly raised central fold')
+    assert.ok(pinned >= 2)
+  }
+  original.dispose()
+  const resources = new TrackedResources()
+  resources.track(decor.group)
+  resources.dispose()
+})
+
+test('baked relief preserves the three authored inks with darker edges and reverse faces, not a room light', () => {
+  const decor = createRoomFestivals()
+  for (const [theme, palette] of [
+    [0, [0xee887c, 0x578868, 0xffd477]],
+    [1, [0x609ec8, 0xa0dafa, 0xf5fbff]],
+  ]) {
+    const mesh = decor.group.children[theme].children[0]
+    const colors = mesh.geometry.getAttribute('color')
+    const inks = palette.map(value => new THREE.Color(value))
+    const shades = inks.map(() => [])
+    for (let vertex = 0; vertex < colors.count; vertex++) {
+      const rgb = [colors.getX(vertex), colors.getY(vertex), colors.getZ(vertex)]
+      const inkIndex = inks.findIndex(ink => {
+        const strength = rgb[0] / ink.r
+        return strength >= 0.72 - 1e-6 && strength <= 1 + 1e-6 &&
+          Math.abs(rgb[1] - ink.g * strength) < 1e-6 && Math.abs(rgb[2] - ink.b * strength) < 1e-6
+      })
+      assert.notEqual(inkIndex, -1, 'relief changes brightness only; no fourth ink, transparency or overbright values')
+      shades[inkIndex].push(rgb[0] / inks[inkIndex].r)
+    }
+    for (const inkIndex of [0, 1]) {
+      assert.ok(shades[inkIndex].some(shade => Math.abs(shade - 0.72) < 1e-6), 'edge/reverse faces remain legibly darker with the unlit material')
+      assert.ok(shades[inkIndex].some(shade => shade > 0.9), 'front faces stay bright')
+    }
+    assert.ok(shades[2].length > 0 && shades[2].every(shade => Math.abs(shade - 1) < 1e-6), 'raised gold/white inlays keep their original ink')
+    assert.equal(mesh.material.isMeshBasicMaterial, true)
+    assert.equal(mesh.material.onBeforeCompile, THREE.Material.prototype.onBeforeCompile, 'no shader-time animation bypasses static/reduced-motion rendering')
+  }
+  const resources = new TrackedResources()
+  resources.track(decor.group)
   resources.dispose()
 })
 
