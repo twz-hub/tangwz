@@ -269,7 +269,7 @@ export interface LowFpsEvent {
 
 /**
  * 自适应性能调节器：连续多帧低于阈值时逐级降级。
- * Exhaustion emits an actionable signal, rather than secretly reducing resolution or shadows.
+ * Exhaustion emits a signal; the scene may apply its bounded mobile-only sampling fallback.
  */
 export class AdaptivePerformanceGovernor {
   currentPreset: PerformancePreset

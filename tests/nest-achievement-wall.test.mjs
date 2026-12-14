@@ -89,6 +89,28 @@ function mountWall(initial = empty(), storageAvailable = true) {
   return { app, state, available, findAll, text, click }
 }
 
+test('pinned badge survives filters and updates only from canonical parent records', async () => {
+  const wall = mountWall()
+  try {
+    const select = wall.findAll('select')[0]
+    select.props.onChange({ target: { value: 'room-explorer' } })
+    await vue.nextTick()
+    assert.match(wall.text(wall.findAll('section').find(node => 'data-achievement-pin' in node.props)), /还需任选 4 种/)
+    wall.click('待完成建议')
+    await vue.nextTick()
+    wall.click('游戏与拍照')
+    await vue.nextTick()
+    assert.equal(select.props.value, 'room-explorer')
+    wall.state.value = ['cat', 'tea', 'fire', 'art'].map(interact).reduce(apply, empty())
+    await vue.nextTick()
+    assert.match(wall.text(wall.findAll('section').find(node => 'data-achievement-pin' in node.props)), /已获得；无需重复体验/)
+    wall.state.value = empty()
+    await vue.nextTick()
+    assert.equal(select.props.value, '')
+    assert.deepEqual(forbiddenCalls, [])
+  } finally { wall.app.unmount() }
+})
+
 test('eleventh-phase cards merge canonical summaries into closed read-only disclosure triggers across all v1 signals', async () => {
   const catalog = badges(empty())
   const wall = mountWall(empty(), false)
@@ -636,7 +658,7 @@ test('earned filter selection invalidates when existing state removes its catego
     assert.equal(filterGroup.children.filter(button => button.type === 'button' && button.props['aria-pressed'] === true).length, 1)
     const allButton = filterGroup.children.find(button => button.type === 'button' && button.props['aria-label']?.startsWith('全部已获得'))
     assert.equal(allButton?.props['aria-pressed'], true)
-    assert.doesNotMatch(wall.text(), /记忆搭档/)
+    assert.deepEqual(wall.findAll('li').flatMap(card => wall.findAll('h3', card).map(node => wall.text(node))), ['初次摸摸'])
   } finally {
     wall.app.unmount()
   }

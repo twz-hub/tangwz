@@ -5,6 +5,7 @@ import { sampleCatRoutine, sampleCatAftercare, catPresentationWindowScale, sampl
 import { CatNavigationController } from '../src/nest/cat-navigation.ts'
 import { applyCatLocomotion, applyCatMotion, applyCatRoutinePose } from '../src/nest/cat-motion.ts'
 import { buildCat } from '../src/nest/build-cat.ts'
+import { sampleRoomWeather } from '../src/nest/room-weather.ts'
 import { TrackedResources } from '../src/nest/resource-manager.ts'
 import { installDomStub } from './helpers/dom-stub.mjs'
 
@@ -115,6 +116,48 @@ test('daily behavior alternates absolute wake/play bouts and honors aftercare on
     const sample = sampleCatDailyBehavior(date, play, null, 0)
     assert.ok(Number.isFinite(sample.blend) && sample.blend >= 0 && sample.blend <= 0.75)
   }
+})
+
+test('offline calendar weather visibly selects different waking vignettes without changing the routine', () => {
+  for (const [month, expected] of [
+    [2, ['groom', 'idle', 'lookAround']], [5, ['idle', 'idle', 'stretch']],
+    [8, ['lookAround', 'idle', 'play']], [11, ['idle', 'groom', 'stretch']],
+  ]) {
+    const date = new Date(2026, month, 15, 16, 0)
+    const routine = sampleCatRoutine(date)
+    assert.equal(routine.activity, 'wake')
+    for (const [index, second] of [6, 10, 14].entries()) {
+      date.setSeconds(second)
+      const weather = sampleRoomWeather(date)
+      Object.freeze(weather.cycle)
+      Object.freeze(weather)
+      const before = date.getTime()
+      const sample = sampleCatDailyBehavior(date, routine, null, 18, weather)
+      assert.equal(sample.behavior, expected[index])
+      assert.ok(sample.blend > 0 && sample.blend <= 0.55, 'existing pose has a visible bounded blend')
+      assert.deepEqual(sampleCatDailyBehavior(date, routine, null, 18, weather), sample)
+      assert.equal(date.getTime(), before)
+      assert.equal(sampleCatRoutine(date), routine)
+    }
+  }
+})
+
+test('weather cannot override care, sleep, feeding, night or missing-cycle fallback', () => {
+  const date = new Date(2026, 11, 15, 16, 0, 6)
+  const weather = sampleRoomWeather(date)
+  for (const routine of [wake, play, sleep, feed]) {
+    for (const [careKind, careAge] of [['cat', 12], ['feed', 12], ['yarn', 15]]) {
+      assert.deepEqual(sampleCatDailyBehavior(date, routine, careKind, careAge, weather),
+        sampleCatDailyBehavior(date, routine, careKind, careAge))
+    }
+  }
+  for (const sample of [sampleRoomWeather(at(21)), { ...weather, cycle: undefined },
+    { ...weather, cycle: { ...weather.cycle, daylight: NaN } }]) {
+    assert.deepEqual(sampleCatDailyBehavior(date, wake, null, 18, sample),
+      sampleCatDailyBehavior(date, wake, null, 18))
+  }
+  assert.deepEqual(sampleCatDailyBehavior(new Date(NaN), wake, null, 18, sampleRoomWeather(new Date(NaN))),
+    sampleCatDailyBehavior(new Date(NaN), wake, null, 18))
 })
 
 test('sleep/feed wait for the authored jump and stride chains to reach supported rest', () => {

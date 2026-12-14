@@ -2,7 +2,7 @@ import type { Object3D } from 'three'
 import type { RoomGrowthDecorationId } from './room-growth.ts'
 
 /** Safe presets for existing upper-wall keepsakes, not movable floor furniture. */
-export type FurnitureLayoutId = 'original' | 'airy' | 'compact' | 'arch'
+export type FurnitureLayoutId = 'original' | 'airy' | 'compact' | 'arch' | 'balanced'
 export interface FurnitureEditorState {
   readonly version: 1
   readonly selected: FurnitureLayoutId
@@ -18,6 +18,7 @@ export const FURNITURE_LAYOUTS = Object.freeze([
   Object.freeze({ id: 'airy', label: '舒展错落', description: '花枝与搁板分列两侧，织旗居中稍低，留出舒展的凹谷轮廓' }),
   Object.freeze({ id: 'compact', label: '紧凑相伴', description: '织旗低起、搁板居中、花枝高收，沿左墙排成紧凑上行的阶梯' }),
   Object.freeze({ id: 'arch', label: '拱桥留白', description: '搁板居高，花枝与织旗分守两侧，留出低处的安静空白' }),
+  Object.freeze({ id: 'balanced', label: '平衡相望', description: '花枝与织旗在两侧呼应，小搁板居中略低' }),
 ] as const)
 
 function placement(id: RoomGrowthDecorationId, y: number, z: number): FurniturePlacement {
@@ -50,6 +51,11 @@ const LAYOUT_PLACEMENTS: Readonly<Record<FurnitureLayoutId, readonly FurniturePl
     placement('wall-sprig', 2.4, -1.78),
     placement('keepsake-shelf', 2.56, -0.87),
     placement('woven-banner', 2.4, 0.1),
+  ]),
+  balanced: Object.freeze([
+    placement('wall-sprig', 2.5, -1.45),
+    placement('keepsake-shelf', 2.43, -0.87),
+    placement('woven-banner', 2.5, -0.29),
   ]),
 })
 

@@ -42,6 +42,16 @@ export function createRoomFestivals(): RoomFestivals {
     const center = new THREE.MeshBasicMaterial({ color: centerColor, side: THREE.DoubleSide })
     const bar = new THREE.BoxGeometry(1, 1, 1)
     const petal = new THREE.SphereGeometry(1, 6, 5)
+    // Press the existing low-poly petals/leaves into folded paper. Pin the tips
+    // and side edges so the sprig keeps its wall footprint, but raise the spine
+    // on both hemispheres instead of inflating its thickness or adding a layer.
+    const foldHeight = (x: number, y: number) => 0.32 * Math.max(0, 1 - y * y) * Math.max(0, 1 - Math.abs(x))
+    const petalPositions = petal.getAttribute('position')
+    for (let vertex = 0; vertex < petalPositions.count; vertex++) {
+      const x = petalPositions.getX(vertex), y = petalPositions.getY(vertex)
+      petalPositions.setZ(vertex, petalPositions.getZ(vertex) + foldHeight(x, y))
+    }
+    petal.computeVertexNormals()
     const veinShape = new THREE.Shape()
     veinShape.moveTo(-0.18, 0.16)
     veinShape.lineTo(0, 0.82)
@@ -52,7 +62,7 @@ export function createRoomFestivals(): RoomFestivals {
     const veinPositions = vein.getAttribute('position')
     for (let vertex = 0; vertex < veinPositions.count; vertex++) {
       const x = veinPositions.getX(vertex), y = veinPositions.getY(vertex)
-      veinPositions.setZ(vertex, Math.sqrt(1 - x * x - y * y) + 0.02)
+      veinPositions.setZ(vertex, Math.sqrt(1 - x * x - y * y) + foldHeight(x, y) + 0.02)
     }
     veinPositions.needsUpdate = true
     const bead = name === 'spring'
@@ -141,16 +151,22 @@ export function createRoomFestivals(): RoomFestivals {
       mesh(bead, center, [0, 0, 0.018], [0.034, 0.034, 0.02])
     }
 
-    // Bake the three flat colors into vertices so each theme needs one draw.
+    // Bake paper relief into the existing color buffer. The front-facing fold
+    // stays bright, its edges/reverse darken; sampling LOCAL normals keeps the
+    // six crystal rays and rotated petals equally shaded. No room light, shader
+    // clock, per-frame upload or extra material is needed, even in static mode.
     const transformed = sourceMeshes.map(item => {
       item.updateMatrix()
       const geometry = item.geometry.clone().applyMatrix4(item.matrix)
       const color = (item.material as THREE.MeshBasicMaterial).color
+      const normals = item.geometry.getAttribute('normal')
       const colors = new Float32Array(geometry.getAttribute('position').count * 3)
       for (let offset = 0; offset < colors.length; offset += 3) {
-        colors[offset] = color.r
-        colors[offset + 1] = color.g
-        colors[offset + 2] = color.b
+        // Gold pollen/veins and white crystal inlays retain their authored color.
+        const relief = item.material === center ? 1 : 0.72 + 0.28 * Math.max(0, normals.getZ(offset / 3))
+        colors[offset] = color.r * relief
+        colors[offset + 1] = color.g * relief
+        colors[offset + 2] = color.b * relief
       }
       geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3))
       return geometry

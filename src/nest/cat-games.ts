@@ -95,6 +95,44 @@ export function concealMemoryChallengeMismatch(round: MemoryChallengeRound): Mem
   return next === round ? round : challengeSnapshot({ ...next, maxMoves: round.maxMoves })
 }
 
+export const MAZE_SIZE = 5
+export const MAZE_START = 20
+export const MAZE_MAX_MOVES = 24
+export const MAZE_WALLS: ReadonlySet<number> = new Set([2, 7, 12, 17])
+export interface MazeRound {
+  readonly position: number
+  readonly treats: readonly number[]
+  readonly collected: readonly number[]
+  readonly moves: number
+  readonly phase: 'playing' | 'won' | 'exhausted'
+}
+function mazeSnapshot(round: MazeRound): MazeRound {
+  return Object.freeze({ ...round, treats: Object.freeze([...round.treats]), collected: Object.freeze([...round.collected]) })
+}
+/** Three deterministic targets in the existing room grid; no random source or stored record. */
+export function createMazeRound(seed = 1): MazeRound {
+  if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) throw new RangeError('Maze seed must be a uint32')
+  const candidates = Array.from({ length: MAZE_SIZE * MAZE_SIZE }, (_, index) => index)
+    .filter(index => index !== MAZE_START && !MAZE_WALLS.has(index))
+  let state = seed >>> 0
+  for (let index = candidates.length - 1; index > 0; index--) {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0
+    const other = state % (index + 1)
+    ;[candidates[index], candidates[other]] = [candidates[other]!, candidates[index]!]
+  }
+  return mazeSnapshot({ position: MAZE_START, treats: candidates.slice(0, 3), collected: [], moves: 0, phase: 'playing' })
+}
+export function moveMazeCat(round: MazeRound, direction: 'up' | 'right' | 'down' | 'left'): MazeRound {
+  if (round.phase !== 'playing') return round
+  const delta = direction === 'up' ? -MAZE_SIZE : direction === 'right' ? 1 : direction === 'down' ? MAZE_SIZE : direction === 'left' ? -1 : 0
+  const next = round.position + delta
+  if (!delta || next < 0 || next >= MAZE_SIZE * MAZE_SIZE || (Math.abs(delta) === 1 && Math.floor(next / MAZE_SIZE) !== Math.floor(round.position / MAZE_SIZE)) || MAZE_WALLS.has(next)) return round
+  const moves = round.moves + 1
+  const collected = round.treats.includes(next) && !round.collected.includes(next) ? [...round.collected, next] : [...round.collected]
+  return mazeSnapshot({ position: next, treats: [...round.treats], collected, moves,
+    phase: collected.length === round.treats.length ? 'won' : moves >= MAZE_MAX_MOVES ? 'exhausted' : 'playing' })
+}
+
 export interface SlidingRound {
   readonly tiles: readonly number[]
   readonly moves: number
@@ -124,6 +162,47 @@ export function moveSlidingTile(round: SlidingRound, index: number): SlidingRoun
   const tiles = [...round.tiles]
   tiles[blank] = tiles[index]!; tiles[index] = 0
   return slidingSnapshot(tiles, round.moves + 1)
+}
+
+export const YARN_SORT_CAPACITY = 3
+export const YARN_SORT_MAX_MOVES = 40
+export type YarnSortPattern = 'cat' | 'yarn' | 'fish'
+/** Baskets are bottom-to-top. Authored puzzles, never scene inventory or stored progress. */
+export const YARN_SORT_LEVELS: ReadonlyArray<Readonly<{ name: string; baskets: readonly (readonly YarnSortPattern[])[] }>> = Object.freeze([
+  { name: '两种小物', baskets: [['cat', 'cat', 'yarn'], ['yarn', 'yarn', 'cat'], [], []] },
+  { name: '三筐交错', baskets: [['cat', 'yarn', 'cat'], ['fish', 'cat', 'yarn'], ['yarn', 'fish', 'fish'], []] },
+  { name: '层层归筐', baskets: [['cat', 'yarn', 'fish'], ['yarn', 'fish', 'cat'], ['fish', 'cat', 'yarn'], []] },
+].map(level => Object.freeze({ ...level, baskets: Object.freeze(level.baskets.map(basket => Object.freeze(basket as YarnSortPattern[]))) })))
+export interface YarnSortRound {
+  readonly level: number
+  readonly baskets: readonly (readonly YarnSortPattern[])[]
+  readonly moves: number
+  readonly phase: 'playing' | 'won' | 'exhausted'
+}
+function yarnSortSnapshot(round: YarnSortRound): YarnSortRound {
+  return Object.freeze({ ...round, baskets: Object.freeze(round.baskets.map(basket => Object.freeze([...basket]))) })
+}
+export function createYarnSortRound(level = 0): YarnSortRound {
+  if (!Number.isInteger(level) || !YARN_SORT_LEVELS[level]) throw new RangeError('Invalid yarn sorting level')
+  return yarnSortSnapshot({ level, baskets: YARN_SORT_LEVELS[level]!.baskets, moves: 0, phase: 'playing' })
+}
+/** One top ball per turn, onto the same pattern or an empty basket. Illegal moves cost nothing. */
+export function moveYarnBall(round: YarnSortRound, from: number, to: number): YarnSortRound {
+  if (round.phase !== 'playing' || !Number.isInteger(from) || !Number.isInteger(to) || from === to) return round
+  const source = round.baskets[from], target = round.baskets[to]
+  if (!source?.length || !target || target.length >= YARN_SORT_CAPACITY) return round
+  const ball = source[source.length - 1]!
+  if (target.length && target[target.length - 1] !== ball) return round
+  const baskets = round.baskets.map(basket => [...basket])
+  baskets[from]!.pop()
+  baskets[to]!.push(ball)
+  const moves = round.moves + 1
+  const won = baskets.every(basket => !basket.length || (basket.length === YARN_SORT_CAPACITY && basket.every(pattern => pattern === basket[0])))
+  return yarnSortSnapshot({ ...round, baskets, moves, phase: won ? 'won' : moves >= YARN_SORT_MAX_MOVES ? 'exhausted' : 'playing' })
+}
+/** Advancing always requires a separate action; the third level never wraps or auto-starts. */
+export function nextYarnSortLevel(round: YarnSortRound): YarnSortRound {
+  return round.phase === 'won' && round.level + 1 < YARN_SORT_LEVELS.length ? createYarnSortRound(round.level + 1) : round
 }
 
 export const DAILY_LIGHTS_MAX_MOVES = 27

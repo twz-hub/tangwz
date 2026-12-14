@@ -101,6 +101,18 @@ test('curiosity and play animate eye direction while motion is enabled and freez
   })
 })
 
+test('playful expression adds a deterministic staggered wink without changing inactive or reaction gates', () => {
+  withCat((cat, room) => {
+    applyCatExpression(room, 'playful', 'play', 1.2, true)
+    const first = cat.expression.eyes.map(eye => eye.scale.y)
+    assert.ok(first[0] < first[1], 'left eye should lead the playful wink')
+    applyCatExpression(room, 'playful', 'play', 1.2, true, { reaction: true })
+    assert.deepEqual(cat.expression.eyes.map(eye => eye.scale.y), [1, 1])
+    applyCatExpression(room, 'playful', 'play', 1.2, false)
+    assert.deepEqual(cat.expression.eyes.map(eye => eye.scale.y), [1, 1])
+  })
+})
+
 test('reduced motion and low-performance motion gate keep static mood at any timestamp', () => {
   withCat((cat, room) => {
     for (const mood of moods) for (const behavior of behaviors) {
