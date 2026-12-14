@@ -113,9 +113,41 @@ test('search highlighting maps NFKC syllables across compatibility jamo back to 
   assert.deepEqual(highlightSearchText(text, 'ㄱ'), [{ text, matched: false }])
 })
 
-test('search highlighting respects whole-string Greek final-sigma casing like loaded search', () => {
-  assert.deepEqual(highlightSearchText('ΟΣ', 'ος'), [{ text: 'ΟΣ', matched: true }])
-  assert.equal(highlightSearchText('ΟΣ', 'σ').some(part => part.matched), false)
+test('Greek sigma search matches case-equivalent text in results and highlights', async () => {
+  const h = harness([{ ...row('greek', 'lixq'), title: 'ΟΣ', summary: '' }])
+  try {
+    h.state.search.value = 'σ'
+    await vue.nextTick()
+    assert.deepEqual(Array.from(h.state.filteredPosts.value, post => post.slug), ['greek'])
+    assert.deepEqual(highlightSearchText('ΟΣ', 'σ'), [
+      { text: 'Ο', matched: false }, { text: 'Σ', matched: true },
+    ])
+  } finally { h.close() }
+})
+
+test('Greek sigma empty-result suggestions recover the same loaded article as direct search', async () => {
+  for (const query of ['σ', 'ς', 'Σ']) {
+    for (const kind of ['tag', 'collection']) {
+      const h = harness([row('greek', 'lixq', 'ΟΣ,系列:ΟΣ')])
+      try {
+        const s = h.state
+        s.search.value = query
+        await vue.nextTick()
+        assert.deepEqual(Array.from(s.filteredPosts.value, post => post.slug), ['greek'])
+        s.activeTag.value = 'Missing'
+        await vue.nextTick()
+        assert.equal(s.filteredPosts.value.length, 0)
+        const suggestion = s.searchSuggestions.value.find(item => item.kind === kind)
+        assert.ok(suggestion, `${JSON.stringify(query)} must suggest the loaded ${kind}`)
+        s.selectSearchSuggestion(suggestion)
+        await vue.nextTick()
+        assert.deepEqual(Array.from(s.filteredPosts.value, post => post.slug), ['greek'])
+        assert.equal(s.search.value, query)
+        assert.equal(s.searchHistory.value.length, 0)
+        assert.equal(s.posts.value.length, 1)
+      } finally { h.close() }
+    }
+  }
 })
 
 test('loaded search rejects incomplete surrogate queries instead of matching malformed summaries', async () => {
@@ -287,5 +319,6 @@ test('returning before URL sync keeps the suggestion and does not revive the pre
 test('search affordance describes all searchable loaded summary fields', () => {
   assert.match(source, /placeholder="搜索标题、摘要、标签或作者…"/)
   assert.match(script.content, /entry\.author !== author/)
-  assert.match(script.content, /authorName\(post\.author\)\.normalize\('NFKC'\)\.toLowerCase\(\)/)
+  assert.match(script.content, /const author = foldSearchText\(authorName\(post\.author\)\)/)
+  assert.match(script.content, /function foldSearchText\(value: string\): string[\s\S]*replaceAll\('ς', 'σ'\)/)
 })

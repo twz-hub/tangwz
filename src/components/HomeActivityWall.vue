@@ -48,7 +48,7 @@ function resetFilters(): void {
   query.value = ''
 }
 function changeQuery(event: Event): void {
-  query.value = (event.target as HTMLInputElement).value.slice(0, 120)
+  query.value = (event.target as HTMLInputElement).value.slice(0, 120).replace(/[\ud800-\udbff]$/, '')
 }
 function changeOrder(event: Event): void {
   const value = (event.target as HTMLSelectElement).value
@@ -58,7 +58,7 @@ function changeMonth(event: Event): void {
   const input = event.target as HTMLInputElement
   const value = input.value
   if (!value) month.value = 'all'
-  else if (/^\d{4}-(0[1-9]|1[0-2])$/u.test(value) && months.value.includes(value)) month.value = value
+  else if (/^\d{4,}-(0[1-9]|1[0-2])$/u.test(value) && months.value.includes(value)) month.value = value
   else input.value = month.value === 'all' ? '' : month.value
 }
 function changeKind(event: Event): void {

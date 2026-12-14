@@ -83,6 +83,32 @@ test('only second and third level headings become navigation targets', async t =
   assert.deepEqual(h.emitted, [])
 })
 
+test('interior BOM separators are readable consistently without changing heading targets', async t => {
+  const h = harness(t, { headings: [{ id: 'original﻿id', title: 'First﻿Second', level: 2 }] })
+  assert.equal(h.all('button')[1].props['aria-label'], '前往下一个标题：First Second')
+  assert.match(h.text(h.all('option')[1]), /First Second/)
+  await h.select('original﻿id')
+  assert.equal(h.go().props['aria-label'], '前往所选标题：First Second')
+  h.go().props.onClick()
+  assert.deepEqual(h.emitted, ['original﻿id'])
+})
+
+test('formatting-only heading text cannot hide navigation labels or reorder visible titles', async t => {
+  const h = harness(t, { headings: [
+    { id: 'fallback', title: '­\u009b', level: 2 },
+    { id: 'readable', title: 'Read­able ‮🐈\ud800', level: 3 },
+  ] })
+  assert.equal(h.all('button')[1].props['aria-label'], '前往下一个标题：fallback')
+  assert.equal(h.text(h.all('option')[2]), '2 · 子标题：Readable 🐈')
+  await h.select('readable')
+  assert.equal(h.go().props['aria-label'], '前往所选标题：Readable 🐈')
+  h.go().props.onClick()
+  assert.deepEqual(h.emitted, ['readable'])
+  h.props.activeHeadingId = 'fallback'
+  await vue.nextTick()
+  assert.match(h.text(h.all('p')[0]), /标题 1 \/ 2 · fallback/)
+})
+
 test('untitled headings have a consistent fallback in options, position and navigation buttons', async t => {
   const h = harness(t, { headings: [
     { id: 'section', title: '', level: 2 },
@@ -333,6 +359,21 @@ test('adjacent navigation cancels a pending Go before the active heading catches
     assert.equal(h.all('select')[0].props.value, '')
     assert.equal(h.go().props.disabled, true)
   }
+})
+
+test('malformed formatting-only heading anchors cannot become fallback labels', async t => {
+  const h = harness(t, { activeHeadingId: '‮', headings: [
+    { id: '‮', title: '', level: 2 },
+    { id: 'chapter-2', title: '​Readable', level: 3 },
+  ] })
+  assert.equal(h.all('button')[1].props['aria-label'], '前往下一个标题：Readable')
+  assert.match(h.text(h.all('option')[1]), /未命名标题/)
+  assert.match(h.text(h.all('option')[2]), /Readable/)
+  await h.select('‮')
+  assert.equal(h.go().props.disabled, false)
+  assert.equal(h.go().props['aria-label'], '前往所选标题：未命名标题')
+  h.go().props.onClick()
+  assert.deepEqual(h.emitted, ['‮'], 'display cleanup must not rewrite the original valid heading target')
 })
 
 test('invisible heading labels fall back to their exact anchors without rewriting destinations', async t => {

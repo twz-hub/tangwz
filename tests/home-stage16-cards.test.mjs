@@ -20,6 +20,16 @@ vm.runInNewContext(ts.transpileModule(compiledCards.code, {
 }).outputText, { module, exports: module.exports, require: () => vue })
 
 const helpers = {}
+const dateSource = descriptor.scriptSetup.content.match(/function articleDate\([\s\S]*?\n\}/)[0]
+vm.runInNewContext(ts.transpileModule(dateSource, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
+  + '\nObject.assign(helpers, { articleDate })', { helpers })
+
+test('card publication labels accept Unix epoch zero and omit invalid timestamps', () => {
+  const epoch = new Date(0)
+  const expected = `${epoch.getFullYear()}.${String(epoch.getMonth() + 1).padStart(2, '0')}.${String(epoch.getDate()).padStart(2, '0')}`
+  assert.equal(helpers.articleDate(0), expected)
+  for (const value of [-1, NaN, Infinity, 8.64e15 + 1]) assert.equal(helpers.articleDate(value), '')
+})
 const scriptAst = ts.createSourceFile('HomeView.ts', descriptor.scriptSetup.content, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
 const helperSource = scriptAst.statements.filter(statement => ts.isFunctionDeclaration(statement)
   && statement.name?.text === 'publicArticleText').map(statement => statement.getText(scriptAst)).join('\n')
@@ -41,6 +51,29 @@ async function renderCards(posts, profileKey = 'tangwz', copies = 1) {
   })
   return renderToString(app)
 }
+
+test('slug fallback labels are sanitized while encoded link destinations stay intact', async () => {
+  const html = await renderCards([
+    { slug: 'report‮fdp', title: '', summary: '', author: 'lixq', created_at: 1 },
+    { slug: '⁠', title: '', summary: '', author: 'tangwz', created_at: 1 },
+  ])
+  const links = html.match(/<a\b[^>]*>[\s\S]*?<\/a>/g)
+  assert.match(links[0], /href="\/blog\/report‮fdp"/)
+  assert.match(links[0], /aria-label="reportfdp"/)
+  assert.match(links[0], /<h3>reportfdp<\/h3>/)
+  assert.match(links[1], /href="\/blog\/⁠"/)
+  assert.match(links[1], /aria-label="未命名文章"/)
+  assert.match(links[1], /<h3>未命名文章<\/h3>/)
+  assert.doesNotMatch(html, /article-summary|home-summary-/)
+})
+
+test('copied interior BOM separators stay readable in card names and descriptions', async () => {
+  const html = await renderCards([{ slug: 'copied', title: 'First﻿Second', summary: 'One﻿Two', author: 'tangwz', created_at: 1 }])
+  assert.match(html, /aria-label="First Second"/)
+  assert.match(html, /<h3>First Second<\/h3>/)
+  assert.match(html, /class="article-summary">One Two<\/p>/)
+  assert.doesNotMatch(html, /﻿/u)
+})
 
 test('word-joiner-only card fields cannot create blank link names or descriptions', async () => {
   const html = await renderCards([{ slug: 'joiner', title: '⁠', summary: '⁠', author: 'lixq', created_at: 1 }])

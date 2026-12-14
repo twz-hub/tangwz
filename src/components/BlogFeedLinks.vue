@@ -73,8 +73,10 @@ async function syncSubscription(): Promise<void> {
   } catch {
     if (alive && subscriptionOpen.value && revision === subscriptionRevision) {
       subscriptionError.value = true
+      subscriptionLoading.value = false
       await nextTick()
-      if (alive && subscriptionOpen.value && revision === subscriptionRevision) {
+      if (alive && subscriptionOpen.value && revision === subscriptionRevision &&
+          document.activeElement === subscriptionDetails.value?.querySelector('summary')) {
         subscriptionRetry.value?.focus({ preventScroll: true })
       }
     }

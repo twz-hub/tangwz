@@ -58,16 +58,20 @@ function mountLibrary(initial = undefined) {
   for (const name of ['cleanupExpiredBlogOfflineArticles', 'listBlogOfflineArticles', 'removeBlogOfflineArticle', 'retrieveBlogOfflineArticleWithInventory', 'saveBlogOfflineArticle']) {
     helpers[name] = (...args) => { calls.push(name); return offline[name](...args, clock) }
   }
+  const document = { activeElement: null, createElement() { throw new Error('cleanup must not download') } }
   const module = { exports: {} }
   vm.runInNewContext(code, { module, exports: module.exports,
     require: name => { if (name === 'vue') return vue; if (name === '@/lib/blog-offline-storage') return helpers; throw new Error(name) },
     window: { localStorage: storage, location: { origin },
       addEventListener: (type, fn) => listeners.set(type, fn), removeEventListener: type => listeners.delete(type) },
     URL: { revokeObjectURL() { throw new Error('no download URL should exist') } },
-    document: { createElement() { throw new Error('cleanup must not download') } },
+    document,
     setTimeout() { throw new Error('cleanup must not schedule work') }, clearTimeout() {},
   })
-  const make = (type, text = '') => vue.markRaw({ type, text, props: {}, children: [], parent: null, focused: 0, focus() { this.focused++ } })
+  const make = (type, text = '') => vue.markRaw({ type, text, props: {}, children: [], parent: null, focused: 0,
+    focus() { this.focused++; document.activeElement = this },
+    contains(node) { for (let item = node; item; item = item.parent) if (item === this) return true; return false },
+  })
   const renderer = vue.createRenderer({
     createElement: type => make(type), createText: text => make('#text', text), createComment: text => make('#comment', text),
     setText(node, text) { node.text = text }, setElementText(node, text) { node.text = text; node.children = [] },
@@ -173,6 +177,23 @@ test('reader labels and HTML use the same freshly read snapshot after an externa
   } finally { h.stop() }
 })
 
+test('queued cancellation cannot restore toggle focus after a newer clear confirmation opens', async () => {
+  const h = mountLibrary()
+  try {
+    h.click('清空本机阅读库'); await vue.nextTick()
+    const toggle = h.button('清空本机阅读库')
+    h.storageCalls.length = 0
+    const pending = h.click('取消清空')
+    h.click('清空本机阅读库')
+    await pending; await vue.nextTick()
+    assert.ok(h.button('确认清空全部副本'))
+    assert.equal(toggle.focused, 0, 'the superseded cancellation must not focus outside the new confirmation')
+    assert.deepEqual(h.storageCalls, [])
+    await h.click('取消清空')
+    assert.equal(toggle.focused, 1, 'the active cancellation still restores focus')
+  } finally { h.stop() }
+})
+
 test('queued clear cancellation cannot steal focus from a newer reader opening', async () => {
   const h = mountLibrary()
   try {
@@ -187,6 +208,48 @@ test('queued clear cancellation cannot steal focus from a newer reader opening',
     assert.equal(h.button('关闭副本阅读').focused, 1)
     assert.equal(h.button('确认清空全部副本'), undefined)
   } finally { h.stop() }
+})
+
+test('queued reader focus cannot escape a newer clear confirmation', async () => {
+  for (const action of ['open', 'close', 'storage']) {
+    const h = mountLibrary()
+    try {
+      h.click('保存当前文章到本机'); await vue.nextTick()
+      if (action !== 'open') await h.click('阅读副本')
+      const trigger = h.button('阅读副本')
+      trigger.isConnected = true
+      const refresh = h.button('刷新本机列表')
+      const close = h.button('关闭副本阅读')
+      const baseline = close?.focused ?? 0
+      const pending = action === 'open' ? h.click('阅读副本') : action === 'close' ? h.click('关闭副本阅读')
+        : h.listeners.get('storage')({ storageArea: h.storage, key: offline.BLOG_OFFLINE_STORAGE_KEY })
+      h.click('清空本机阅读库')
+      await pending; await vue.nextTick()
+      assert.ok(h.button('确认清空全部副本'), action)
+      assert.equal(trigger.focused, 0, `${action} must not focus outside confirmation`)
+      assert.equal(refresh.focused, 0, action)
+      assert.equal(h.button('关闭副本阅读')?.focused ?? baseline, baseline, action)
+    } finally { h.stop() }
+  }
+})
+
+test('queued inventory mutations cannot move focus outside a newer clear confirmation', async () => {
+  for (const action of ['清理过期副本', '移除副本', '确认清空全部副本']) {
+    const h = mountLibrary()
+    try {
+      h.click('保存当前文章到本机'); await vue.nextTick()
+      if (action === '确认清空全部副本') { h.click('清空本机阅读库'); await vue.nextTick() }
+      const refresh = h.button('刷新本机列表')
+      const pending = h.click(action)
+      h.click('清空本机阅读库')
+      await pending; await vue.nextTick()
+      assert.ok(h.button('确认清空全部副本'), action)
+      assert.equal(refresh.focused, 0, `${action} must respect the newer confirmation`)
+      await h.click('取消清空')
+      await h.click('清理过期副本')
+      assert.equal(refresh.focused, 1, 'an unsuperseded mutation still restores focus')
+    } finally { h.stop() }
+  }
 })
 
 test('queued inventory mutations cannot steal focus from a newly opened reader', async () => {
@@ -239,6 +302,55 @@ test('an external storage close cannot steal focus or clear the trigger of a new
     assert.equal(trigger.focused, 0)
     await h.click('关闭副本阅读')
     assert.equal(trigger.focused, 1)
+  } finally { h.stop() }
+})
+
+test('inventory refresh rescues focus only when it removes a focused clear-confirmation control', async () => {
+  for (const inside of [true, false]) {
+    const h = mountLibrary()
+    try {
+      h.click('清空本机阅读库'); await vue.nextTick()
+      const refresh = h.button('刷新本机列表')
+      const toggle = h.button('清空本机阅读库')
+      const focused = inside ? h.button('确认清空全部副本') : toggle
+      focused.focus()
+      await h.listeners.get('focus')(); await vue.nextTick()
+      assert.equal(h.button('确认清空全部副本'), undefined)
+      assert.equal(refresh.focused, inside ? 1 : 0, 'removed confirmation focus needs a stable fallback; outside focus must not be stolen')
+      assert.equal(h.storageCalls.includes('removeItem'), false)
+    } finally { h.stop() }
+  }
+})
+
+test('returning to the tab closes an expired reader without discarding its stored snapshot', async () => {
+  const h = mountLibrary()
+  try {
+    h.click('保存当前文章到本机'); await vue.nextTick()
+    await h.click('阅读副本')
+    const stored = h.storage.getItem(offline.BLOG_OFFLINE_STORAGE_KEY)
+    h.clock = h.now + offline.BLOG_OFFLINE_STORAGE_TTL
+    h.storageCalls.length = 0
+    await h.listeners.get('focus')(); await vue.nextTick()
+    assert.equal(h.nodes('iframe').length, 0, 'a successful refresh must not leave the now-expired snapshot open')
+    assert.equal(h.button('阅读副本').props.disabled, true)
+    assert.equal(h.button('刷新本机列表').focused, 1, 'focus inside the removed reader returns to the stable list control')
+    assert.deepEqual(h.storageCalls, ['getItem'])
+    assert.equal(h.storage.getItem(offline.BLOG_OFFLINE_STORAGE_KEY), stored, 'refresh never deletes expired data')
+  } finally { h.stop() }
+})
+
+test('external storage changes do not steal focus after the user has left the reader', async () => {
+  const h = mountLibrary()
+  try {
+    h.click('保存当前文章到本机'); await vue.nextTick()
+    await h.click('阅读副本')
+    const toggle = h.button('清空本机阅读库')
+    toggle.focus()
+    await h.listeners.get('storage')({ storageArea: h.storage, key: offline.BLOG_OFFLINE_STORAGE_KEY })
+    await vue.nextTick()
+    assert.equal(h.nodes('iframe').length, 0, 'external changes still discard stale content')
+    assert.equal(h.button('刷新本机列表').focused, 0, 'an unrelated focused control must retain focus')
+    assert.equal(toggle.focused, 1)
   } finally { h.stop() }
 })
 

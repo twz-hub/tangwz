@@ -196,6 +196,28 @@ test('loaded suggestions use the same locale-independent case folding as search 
   assert.deepEqual(suggestLoadedBlogFilters('index', true, tags, collections), [])
 })
 
+test('suggestions fold Greek final sigma consistently for matching, ranking and tag deduplication', () => {
+  const tags = [
+    { name: 'ΟΣ', count: 2 },
+    { name: 'οσ', count: 9 },
+    { name: 'σ notes', count: 4 },
+    { name: 'A σ', count: 8 },
+  ]
+  const collections = [{ key: 'series:ΟΣ', name: 'ΟΣ', tag: '系列:ΟΣ', kindLabel: '系列', count: 3 }]
+  const expected = [
+    { kind: 'tag', label: 'ΟΣ', value: 'ΟΣ', count: 2 },
+    { kind: 'collection', label: '系列 · ΟΣ', value: '系列:ΟΣ', count: 3 },
+  ]
+  for (const query of ['οσ', 'ος', 'ΟΣ']) {
+    assert.deepEqual(suggestLoadedBlogFilters(query, false, tags, collections), expected)
+  }
+  for (const query of ['σ', 'ς', 'Σ']) {
+    assert.deepEqual(suggestLoadedBlogFilters(query, false, tags, collections).map(item => item.value), [
+      'σ notes', 'A σ', 'ΟΣ', '系列:ΟΣ',
+    ])
+  }
+})
+
 test('locale-independent suggestions agree with compiled loaded search without requests or filter changes', async t => {
   const localeLower = String.prototype.toLocaleLowerCase
   t.mock.method(String.prototype, 'toLocaleLowerCase', function () { return localeLower.call(this, 'tr') })

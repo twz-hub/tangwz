@@ -38,7 +38,7 @@ function validSlug(value: unknown): value is string {
 
 function safeTitle(value: unknown): string {
   if (typeof value !== 'string') return ''
-  return value.replace(/[\t-\r\u0085​]+/g, ' ').replace(/[\u0000-\u001f\u007f-\u009f\ud800-\udfff؜‎‏‪-‮⁦-⁩­]/gu, '')
+  return value.replace(/[\t-\r\u0085​⁠﻿]+/g, ' ').replace(/[\u0000-\u001f\u007f-\u009f\ud800-\udfff؜‎‏‪-‮⁦-⁩­]/gu, '')
     .replace(/ {2,}/g, ' ').trim().slice(0, MAX_TITLE_LENGTH).replace(/[\ud800-\udbff]$/, '').trimEnd()
 }
 
@@ -79,7 +79,7 @@ export function deriveBlogSeries(
   const currentCreatedAt = 'created_at' in current ? current.created_at : current.createdAt
   const currentPost = {
     slug: current.slug,
-    title: safeTitle(current.title) || current.slug,
+    title: safeTitle(current.title) || safeTitle(current.slug) || '未命名文章',
     tags: current.tags,
     createdAt: postDate(currentCreatedAt),
     isCurrent: true,
@@ -94,7 +94,7 @@ export function deriveBlogSeries(
     seenSlugs.add(candidate.slug)
     candidates.push({
       slug: candidate.slug,
-      title: safeTitle(candidate.title) || candidate.slug,
+      title: safeTitle(candidate.title) || safeTitle(candidate.slug) || '未命名文章',
       tags: candidate.tags,
       createdAt: postDate(candidate.created_at),
       isCurrent: false,
@@ -120,7 +120,7 @@ export function deriveBlogSeries(
 
     return {
       tag,
-      label: tag.slice(3) + (currentTags.includes(`系列${tag[2] === ':' ? '：' : ':'}${tag.slice(3)}`)
+      label: (safeTitle(tag.slice(3)) || '未命名系列') + (currentTags.includes(`系列${tag[2] === ':' ? '：' : ':'}${tag.slice(3)}`)
         ? `（${tag[2] === ':' ? '半角' : '全角'}冒号）` : ''),
       posts,
       collectionTo: { path: '/blog', query: { collection: tag } },

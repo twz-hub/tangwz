@@ -93,6 +93,60 @@ test('canonical URLs preserve trailing article-path spaces instead of naming a d
   assert.equal(canonicalUrl('/blog/chapter ?ref=share#part'), `${SITE_ORIGIN}/blog/chapter%20`)
 })
 
+test('encoded dot-segment articles fail closed without a mismatched origin or metadata fetch', async () => {
+  const { resolveMetadata } = await import('../src/lib/resolve-metadata.ts')
+  for (const slug of ['%2e', '%2E%2E', '.', '..']) {
+    const calls = []
+    const meta = await resolveMetadata(`/blog/${slug}`, 'https://api.test', async url => {
+      calls.push(url)
+      return Response.json({ post: { status: 'published', title: 'Dot segment', summary: 'Summary' } })
+    })
+    assert.deepEqual(calls, [], slug)
+    assert.equal(meta.status, 404, slug)
+    assert.equal(metadataFields(meta).robots, 'noindex, nofollow', slug)
+  }
+})
+
+test('unencodable article paths return noindex 404 without throwing or fetching', async () => {
+  const { resolveMetadata } = await import('../src/lib/resolve-metadata.ts')
+  for (const slug of ['bad\ud800', '\udfff', '%ED%A0%80']) {
+    let requests = 0
+    const meta = await resolveMetadata(`/blog/${slug}`, 'https://api.test', async () => { requests++; throw new Error('must not fetch') })
+    assert.equal(requests, 0)
+    assert.equal(meta.status, 404)
+    assert.equal(meta.noindex, true)
+  }
+})
+
+test('article paths with URL-normalized controls fail closed before fetching mismatched metadata', async () => {
+  const { resolveMetadata } = await import('../src/lib/resolve-metadata.ts')
+  for (const slug of ['line\nbreak', 'tab\tname', 'carriage\rreturn', '%00', '%0A', '%7f']) {
+    const calls = []
+    const meta = await resolveMetadata(`/blog/${slug}`, 'https://api.test', async url => {
+      calls.push(url)
+      return Response.json({ post: { status: 'published', title: 'Control path', summary: 'Summary' } })
+    })
+    assert.deepEqual(calls, [], slug)
+    assert.equal(meta.status, 404, slug)
+    assert.equal(meta.noindex, true, slug)
+  }
+})
+
+test('metadata resolution ignores query and fragment before fetching the canonical article slug', async () => {
+  const { resolveMetadata } = await import('../src/lib/resolve-metadata.ts')
+  for (const path of ['/blog/%E9%9B%AA?ref=feed#part', '/blog/%E9%9B%AA/#part', '/blog/%E9%9B%AA/']) {
+    const calls = []
+    const meta = await resolveMetadata(path, 'https://api.test', async (url) => {
+      calls.push(url)
+      return Response.json({ post: { status: 'published', title: '雪', summary: 'Summary' } })
+    })
+    assert.deepEqual(calls, ['https://api.test/api/posts/%E9%9B%AA'])
+    assert.equal(meta.publishedArticle, true)
+    assert.equal(meta.path, '/blog/%E9%9B%AA')
+    assert.equal(metadataFields(meta)['og:url'], `${SITE_ORIGIN}/blog/%E9%9B%AA`)
+  }
+})
+
 test('initial article sharing retains validated author dates and keywords from the public response', async () => {
   const { resolveMetadata } = await import('../src/lib/resolve-metadata.ts')
   const post = { status: 'published', title: 'Public article', summary: 'Summary', author: 'lixq',

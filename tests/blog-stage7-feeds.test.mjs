@@ -16,12 +16,14 @@ const deferred = () => { let resolve, reject; const promise = new Promise((yes, 
 
 // Mount the real compiled SFC with Vue's renderer; the host records DOM operations,
 // event handlers, focus and selection. No browser, network, clipboard or dependency added.
-function mount({ href = 'https://preview.example/blog?q=private#anchor', write = async () => {}, navigator: suppliedNavigator } = {}) {
+function mount({ href = 'https://preview.example/blog?q=private#anchor', write = async () => {}, navigator: suppliedNavigator, loadSubscription } = {}) {
   const writes = [], network = [], dom = []
   let focused = null
   class Node {
-    constructor(type, text = '') { this.type = type; this.text = text; this.props = {}; this.children = []; this.parent = null }
+    constructor(type, text = '') { this.type = type; this.text = text; this.props = {}; this.children = []; this.parent = null; vue.markRaw(this) }
     focus(options) { focused = this; dom.push(['focus', this.type, options]) }
+    contains(node) { for (let current = node; current; current = current.parent) if (current === this) return true; return false }
+    querySelector(selector) { return selector === 'summary' ? this.children.find(child => child.type === 'summary') ?? null : null }
     select() { this.selectionStart = 0; this.selectionEnd = String(this.props.value ?? '').length; dom.push(['select', this.type]) }
   }
   class Input extends Node {}
@@ -51,10 +53,14 @@ function mount({ href = 'https://preview.example/blog?q=private#anchor', write =
   const module = { exports: {} }
   vm.runInNewContext(compiled, {
     module, exports: module.exports, URL, window: { location: { href } },
+    document: { get activeElement() { return focused } },
     navigator: suppliedNavigator ?? { clipboard: { writeText(address) { writes.push(address); return write(address) } } },
     HTMLInputElement: Input, HTMLDetailsElement: Details,
     fetch(...args) { network.push(args); throw new Error('Unexpected network') },
-    require(id) { assert.equal(id, 'vue'); return vue },
+    require(id) {
+      if (id === '@/components/BlogSubscriptionPanel.vue' && loadSubscription) return loadSubscription.promise
+      assert.equal(id, 'vue'); return vue
+    },
   })
   const root = new Node('root')
   const app = renderer.createApp(module.exports.default)
@@ -245,6 +251,37 @@ test('native details toggle stays in sync across opening, closing and later copy
     await h.copy(1); await settle()
     assert.equal(help.props.open, true)
   } finally { h.unmount() }
+})
+
+test('delayed subscription load failure preserves newer manual-field focus and selection', async () => {
+  for (const moveFocus of [false, true]) {
+    const loading = deferred()
+    const h = mount({ loadSubscription: loading })
+    try {
+      const [subscription] = h.all('details')
+      const summary = h.all('summary')[0]
+      h.focus(summary)
+      subscription.props.open = true
+      const request = subscription.props.onToggle({ currentTarget: subscription })
+      await settle()
+      const [field] = h.all('input')
+      if (moveFocus) {
+        h.focus(field)
+        field.selectionStart = 3; field.selectionEnd = 8
+      }
+      loading.reject(new Error('chunk unavailable'))
+      await request; await settle()
+      const retry = h.all('button').find(node => h.text(node) === '重新加载订阅选项')
+      assert.ok(retry, 'failure retains an explicit retry')
+      assert.ok(h.focused === (moveFocus ? field : retry), 'only unchanged loading focus may move to retry')
+      if (moveFocus) {
+        assert.equal(field.selectionStart, 3)
+        assert.equal(field.selectionEnd, 8)
+      }
+      assert.deepEqual(h.writes, [])
+      assert.deepEqual(h.network, [])
+    } finally { h.unmount() }
+  }
 })
 
 test('SFC template/styles compile and list discovery remains one reusable component with mobile entry hints', () => {
