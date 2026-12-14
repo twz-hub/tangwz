@@ -89,6 +89,8 @@ test('real Vue list archive drilldown preserves existing filters and performs no
     '@/components/BlogAnnualArchive.vue': { default: {} },
     '@/lib/blog-archive': blogArchive,
     '@/lib/blog-collections': collections,
+    '@/lib/blog-collections-minimal': collections,
+    '@/lib/blog-collection-browser': collections,
     '@/lib/blog-search-suggestions': { suggestLoadedBlogFilters },
     '@/lib/api': { fetchPosts: (...args) => { calls.push(args); return Promise.resolve({ posts: [], hasMore: false }) } },
     '@/config': { blogConfig: {}, coupleConfig: { names: [] } },

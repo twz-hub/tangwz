@@ -22,6 +22,8 @@ function harness(initial) {
     'vue-router': { useRoute: () => route, useRouter: () => ({ replace() {}, resolve: () => ({ query: {} }) }), onBeforeRouteLeave() {} },
     '@/config': { blogConfig: {}, coupleConfig: { names: [] } },
     '@/lib/blog-collections': collections,
+    '@/lib/blog-collections-minimal': collections,
+    '@/lib/blog-collection-browser': collections,
     '@/lib/blog-search-suggestions': { suggestLoadedBlogFilters },
     '@/lib/blog-archive': {},
     '@/lib/api': { fetchPosts: async () => ({ posts: [], hasMore: false }) },

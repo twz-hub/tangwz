@@ -29,6 +29,7 @@ function setup(name, imports, globals = {}) {
     module, exports: module.exports, AbortController, Date, ...globals,
     require(id) {
       if (id === 'vue') return { ...vue, onMounted: noop, onUnmounted: noop, onBeforeUnmount: noop }
+      if (id === '@/lib/blog-recommendations') return blogCollections
       if (id.endsWith('.vue')) return {}
       assert.ok(Object.hasOwn(imports, id), `Missing test dependency: ${id}`)
       return imports[id]
@@ -113,7 +114,10 @@ function listState({ initial, fetchPosts, profile = vue.ref(null), bookmarks = e
     '@/composables/useBlogBookmarks': { useBlogBookmarks: () => bookmarks },
     '@/composables/blogBrowseCache': { trackBlogBrowseNavigation: noop, takeBlogBrowseSnapshot: () => restored ? ({ listPath: '/blog', posts: initial, nextOffset: initial.length, hasMore: true }) : undefined },
     '@/config': { blogConfig: {}, coupleConfig: { names: ['A', 'B'] } },
+    '@/lib/blog-recommendations': blogCollections,
     '@/lib/blog-collections': blogCollections,
+    '@/lib/blog-collections-minimal': blogCollections,
+    '@/lib/blog-collection-browser': blogCollections,
     '@/lib/blog-search-suggestions': { suggestLoadedBlogFilters },
     '@/lib/blog-archive': blogArchive,
     '@/lib/api': { fetchPosts },

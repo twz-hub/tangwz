@@ -2,6 +2,21 @@ import { tangwzConfig, lixqConfig } from '../config.ts'
 
 export const SITE_ORIGIN = 'https://www.tangwz.cn'
 
+export interface ArticleImageCandidate {
+  src?: unknown
+  alt?: unknown
+  width?: unknown
+  height?: unknown
+}
+
+export interface ShareImage {
+  url: string
+  alt: string
+  type: string
+  width?: number
+  height?: number
+}
+
 export interface PageMetadata {
   title: string
   description: string
@@ -15,6 +30,52 @@ export interface PageMetadata {
   keywords?: string[]
   articleTitle?: string
   publishedArticle?: true
+  image?: ShareImage
+}
+
+// This is an existing square site avatar, not an article cover or a generated card.
+const FALLBACK_IMAGE: ShareImage = {
+  url: `${SITE_ORIGIN}/avatar.jpg`, alt: 'Tangwz 的头像', type: 'image/jpeg', width: 1080, height: 1080,
+}
+
+export function publicAuthorUrl(author: string | undefined): string | undefined {
+  if (author === 'tangwz' || author === tangwzConfig.name) return `${SITE_ORIGIN}/tangwz`
+  if (author === 'lixq' || author === lixqConfig.name) return `${SITE_ORIGIN}/lixq`
+  return undefined
+}
+
+function articleImage(candidate: ArticleImageCandidate, title: string): ShareImage | undefined {
+  const src = candidate?.src
+  if (typeof src !== 'string' || src.length > 2048 || /[\s\\\u0000-\u001f\u007f]/u.test(src)) return undefined
+  if (!(src.startsWith('https://') || src.startsWith('/') && !src.startsWith('//'))) return undefined
+  // Do not publish capability URLs, private routes, SVG, data URLs or local hosts.
+  if (/%(?:2e|2f|5c|0[0-9a-f]|1[0-9a-f]|7f)/i.test(src) || /(?:^|\/)\.{1,2}(?:\/|$)/.test(src)) return undefined
+  try {
+    const url = new URL(src, SITE_ORIGIN)
+    const host = url.hostname
+    if (url.protocol !== 'https:' || url.username || url.password || url.port || url.search || url.hash) return undefined
+    if (!host.includes('.') || /^[\d.]+$/.test(host) || host.includes(':') || /\.(?:localhost|local|internal|test|invalid)$/.test(host)) return undefined
+    if (url.origin === SITE_ORIGIN && !/^\/(?:img|assets)\//.test(url.pathname)) return undefined
+    const extension = /\.(jpe?g|png|webp)$/i.exec(url.pathname)?.[1]?.toLowerCase()
+    if (!extension) return undefined
+    const image: ShareImage = {
+      url: url.href, alt: cleanText(candidate.alt, 300) || title,
+      type: extension === 'jpg' || extension === 'jpeg' ? 'image/jpeg' : `image/${extension}`,
+    }
+    const { width, height } = candidate
+    if (typeof width === 'number' && typeof height === 'number' && Number.isSafeInteger(width) && Number.isSafeInteger(height)
+      && width > 0 && height > 0 && width <= 100_000 && height <= 100_000) {
+      image.width = width
+      image.height = height
+    }
+    return image
+  } catch { return undefined }
+}
+
+export function articleShareImage(meta: PageMetadata): ShareImage | undefined {
+  if (meta.type !== 'article' || !meta.publishedArticle || meta.noindex || meta.status !== 200 || !meta.image) return undefined
+  // Validate again at the output boundary; callers may have assembled PageMetadata themselves.
+  return articleImage({ ...meta.image, src: meta.image.url }, meta.articleTitle ?? meta.title)
 }
 const pages: Record<string, [string, string]> = {
   '/': ['Tangwz & Lixq', 'Tangwz \u548c Lixq \u7684\u5171\u540c\u4e3b\u9875\uff0c\u6c47\u96c6\u4e24\u4e2a\u4eba\u7684\u4e2a\u4eba\u4e3b\u9875\u3001\u60c5\u4fa3\u7a7a\u95f4\u4e0e\u535a\u5ba2\u3002'],
@@ -97,7 +158,7 @@ export function articleMetadata(path: string, post: {
   created_at?: unknown
   updated_at?: unknown
   status?: unknown
-}): PageMetadata {
+}, presentation?: { images?: readonly ArticleImageCandidate[] }): PageMetadata {
   if (post?.status !== undefined && post.status !== 'published') return errorMetadata(path, 404)
   const articleTitle = cleanText(post?.title, 200)
   if (!articleTitle) return errorMetadata(path, 503)
@@ -117,6 +178,10 @@ export function articleMetadata(path: string, post: {
   if (keywords) meta.keywords = keywords
   if (datePublished) meta.datePublished = datePublished
   if (dateModified) meta.dateModified = dateModified
+  for (const candidate of presentation?.images ?? []) {
+    const image = articleImage(candidate, articleTitle)
+    if (image) { meta.image = image; break }
+  }
   return meta
 }
 
@@ -125,6 +190,12 @@ export function errorMetadata(path: string, status: number): PageMetadata {
 }
 
 export function metadataFields(meta: PageMetadata): Record<string, string> {
+  const image = articleShareImage(meta)
+  // A generic avatar is a site fallback only; do not present it as an article photo.
+  const selectedImage = image ?? FALLBACK_IMAGE
+  const largeImage = Boolean(image) && selectedImage?.width !== undefined && selectedImage.height !== undefined
+    && selectedImage.width >= 600 && selectedImage.height >= 315
+    && selectedImage.width / selectedImage.height >= 1.5 && selectedImage.width / selectedImage.height <= 2.1
   const fields: Record<string, string> = {
     description: meta.description,
     robots: meta.noindex ? 'noindex, nofollow' : 'index, follow, max-image-preview:large',
@@ -134,18 +205,22 @@ export function metadataFields(meta: PageMetadata): Record<string, string> {
     'og:type': meta.type,
     'og:site_name': 'Tangwz & Lixq',
     'og:locale': 'zh_CN',
-    'og:image': `${SITE_ORIGIN}/avatar.jpg`,
-    'og:image:width': '1080',
-    'og:image:height': '1080',
-    'og:image:alt': 'Tangwz \u7684\u5934\u50cf',
-    'twitter:card': 'summary',
+    ...(selectedImage ? {
+      'og:image': selectedImage.url,
+      'og:image:secure_url': selectedImage.url,
+      'og:image:type': selectedImage.type,
+      ...(selectedImage.width && selectedImage.height ? { 'og:image:width': String(selectedImage.width), 'og:image:height': String(selectedImage.height) } : {}),
+      'og:image:alt': selectedImage.alt,
+    } : {}),
+    'twitter:card': largeImage ? 'summary_large_image' : 'summary',
     'twitter:title': meta.title,
     'twitter:description': meta.description,
-    'twitter:image': `${SITE_ORIGIN}/avatar.jpg`,
-    'twitter:image:alt': 'Tangwz \u7684\u5934\u50cf',
+    ...(selectedImage ? { 'twitter:image': selectedImage.url, 'twitter:image:alt': selectedImage.alt } : {}),
   }
   if (meta.type === 'article') {
     if (meta.author) fields.author = meta.author
+    const authorUrl = publicAuthorUrl(meta.author)
+    if (meta.publishedArticle && !meta.noindex && meta.status === 200 && authorUrl) fields['article:author'] = authorUrl
     if (meta.datePublished) fields['article:published_time'] = meta.datePublished
     if (meta.dateModified) fields['article:modified_time'] = meta.dateModified
     if (meta.keywords?.length) fields.keywords = meta.keywords.join(', ')

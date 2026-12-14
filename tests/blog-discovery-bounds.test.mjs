@@ -55,6 +55,8 @@ function listHarness({ fetchPosts, initial = rows(0), restored = true, restoreOf
     },
     '@/config': { blogConfig: {}, coupleConfig: { names: ['A', 'B'] } },
     '@/lib/blog-collections': blogCollections,
+    '@/lib/blog-collections-minimal': blogCollections,
+    '@/lib/blog-collection-browser': blogCollections,
     '@/lib/blog-search-suggestions': { suggestLoadedBlogFilters },
     '@/lib/blog-archive': blogArchive,
     '@/lib/api': { fetchPosts },

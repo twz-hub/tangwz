@@ -16,12 +16,15 @@ export interface BlogOfflineEntry {
   revision?: number
 }
 export interface BlogOfflineInventory { entries: BlogOfflineEntry[]; estimatedBytes: number }
-export type BlogOfflineStorageCode = 'unavailable' | 'corrupt' | 'full' | 'missing' | 'expired' | 'invalid'
+export type BlogOfflineStorageCode = 'unavailable' | 'quota' | 'corrupt' | 'full' | 'missing' | 'expired' | 'invalid'
 export class BlogOfflineStorageError extends Error {
   readonly code: BlogOfflineStorageCode
   constructor(code: BlogOfflineStorageCode) { super(code); this.name = 'BlogOfflineStorageError'; this.code = code }
 }
 const fail = (code: BlogOfflineStorageCode): never => { throw new BlogOfflineStorageError(code) }
+const writeFailure = (error: unknown): never => fail(
+  error && typeof error === 'object' && 'name' in error && error.name === 'QuotaExceededError' ? 'quota' : 'unavailable',
+)
 
 function checkContext(origin: string, now: number): void {
   try {
@@ -83,9 +86,60 @@ export function cleanupExpiredBlogOfflineArticles(storage: StoragePort, origin: 
   if (!removedCount) return { ...inventory(data, bytes, now), removedCount }
   const next: Envelope = { version: 1, origin, entries }
   const raw = JSON.stringify(next)
-  try { storage.setItem(BLOG_OFFLINE_STORAGE_KEY, raw) } catch { return fail('unavailable') }
+  try { storage.setItem(BLOG_OFFLINE_STORAGE_KEY, raw) } catch (error) { writeFailure(error) }
   return { ...inventory(next, raw.length * 2, now), removedCount }
 }
+/** Read-only, local comparison: “different” is not proof of a newer server version.
+ * The byte bound uses the longest possible revision; browser quota remains unknown. */
+export function inspectBlogOfflineSave(storage: StoragePort, origin: string, article: BlogOfflineArticle, now = Date.now()) {
+  if (!isArticle(article)) return fail('invalid')
+  try { createBlogOfflinePackage(article, origin) } catch { return fail('invalid') }
+  const { data, bytes } = read(storage, origin, now)
+  const current = data.entries.find(entry => entry.article.slug === article.slug)
+  const entries = data.entries.filter(entry => entry.expiresAt > now && entry.article.slug !== article.slug)
+  entries.unshift({ article: snapshot(article), savedAt: now, expiresAt: now + BLOG_OFFLINE_STORAGE_TTL, revision: 0xffff_ffff })
+  const projectedBytes = JSON.stringify({ version: 1, origin, entries }).length * 2
+  return {
+    inventory: inventory(data, bytes, now), projectedBytes, projectedCount: entries.length,
+    fits: entries.length <= BLOG_OFFLINE_STORAGE_COUNT && projectedBytes <= BLOG_OFFLINE_STORAGE_LIMIT,
+    comparison: !current ? 'missing' as const : JSON.stringify(snapshot(current.article)) === JSON.stringify(snapshot(article)) ? 'same' as const : 'different' as const,
+    expiringSoon: data.entries.filter(entry => entry.expiresAt > now && entry.expiresAt <= now + 3 * 86_400_000).length,
+    expiredBytes: data.entries.filter(entry => entry.expiresAt <= now).reduce((sum, entry) => sum + JSON.stringify(entry).length * 2, 0),
+  }
+}
+
+export interface BlogOfflineRemovalPlan {
+  targets: { slug: string; title: string; snapshot: string }[]
+  estimatedFreedBytes: number
+}
+/** Preview only the selected, freshly read copies; retain exact content for legacy v1
+ * snapshots too. Nothing is written and no expiration is renewed. */
+export function planBlogOfflineRemoval(storage: StoragePort, origin: string, slugs: readonly string[], now = Date.now()): BlogOfflineRemovalPlan {
+  if (!Array.isArray(slugs) || slugs.length > BLOG_OFFLINE_STORAGE_COUNT || slugs.some(slug => typeof slug !== 'string')) return fail('invalid')
+  const { data } = read(storage, origin, now)
+  const targets = data.entries.filter(entry => slugs.includes(entry.article.slug)).map(entry => ({
+    slug: entry.article.slug, title: entry.article.title, snapshot: JSON.stringify(entry),
+  }))
+  const remaining = data.entries.filter(entry => !slugs.includes(entry.article.slug))
+  return { targets, estimatedFreedBytes: (JSON.stringify(data).length - JSON.stringify({ ...data, entries: remaining }).length) * 2 }
+}
+/** Re-read at confirmation. Updated, newly added and unselected copies survive;
+ * exact snapshot comparison also protects same-millisecond and legacy replacements.
+ * A rejected single atomic write leaves every original byte intact. */
+export function applyBlogOfflineRemoval(storage: StoragePort, origin: string, plan: BlogOfflineRemovalPlan, now = Date.now()) {
+  if (!plan || !Array.isArray(plan.targets) || plan.targets.length > BLOG_OFFLINE_STORAGE_COUNT ||
+    plan.targets.some(target => !target || typeof target.snapshot !== 'string' || typeof target.slug !== 'string') ||
+    plan.targets.reduce((size, target) => size + target.snapshot.length * 2, 0) > BLOG_OFFLINE_STORAGE_LIMIT) return fail('invalid')
+  const { data, bytes } = read(storage, origin, now)
+  const entries = data.entries.filter(entry => !plan.targets.some(target => target.slug === entry.article.slug && target.snapshot === JSON.stringify(entry)))
+  const removedCount = data.entries.length - entries.length
+  if (!removedCount) return { ...inventory(data, bytes, now), removedCount, retainedCount: plan.targets.length }
+  const next = { ...data, entries }
+  const raw = JSON.stringify(next)
+  try { storage.setItem(BLOG_OFFLINE_STORAGE_KEY, raw) } catch (error) { writeFailure(error) }
+  return { ...inventory(next, raw.length * 2, now), removedCount, retainedCount: plan.targets.length - removedCount }
+}
+
 /** Explicit writes only. Expired entries are evicted on a successful save, never live entries.
  * One atomic setItem preserves the old library on quota/security failures. */
 export function saveBlogOfflineArticle(storage: StoragePort, origin: string, article: BlogOfflineArticle, now = Date.now()): BlogOfflineInventory {
@@ -99,7 +153,7 @@ export function saveBlogOfflineArticle(storage: StoragePort, origin: string, art
   const next: Envelope = { version: 1, origin, entries }
   const raw = JSON.stringify(next)
   if (entries.length > BLOG_OFFLINE_STORAGE_COUNT || raw.length * 2 > BLOG_OFFLINE_STORAGE_LIMIT) return fail('full')
-  try { storage.setItem(BLOG_OFFLINE_STORAGE_KEY, raw) } catch { return fail('unavailable') }
+  try { storage.setItem(BLOG_OFFLINE_STORAGE_KEY, raw) } catch (error) { writeFailure(error) }
   return inventory(next, raw.length * 2, now)
 }
 /** Storage is untrusted: do not persist or execute stored HTML. Rebuild from a validated
@@ -132,7 +186,7 @@ export function removeBlogOfflineArticle(
   }
   data.entries = data.entries.filter(e => e !== entry)
   const raw = JSON.stringify(data)
-  try { storage.setItem(BLOG_OFFLINE_STORAGE_KEY, raw) } catch { return fail('unavailable') }
+  try { storage.setItem(BLOG_OFFLINE_STORAGE_KEY, raw) } catch (error) { writeFailure(error) }
   return { ...inventory(data, raw.length * 2, now), status: 'removed' }
 }
 export function clearBlogOfflineArticles(storage: StoragePort): void {

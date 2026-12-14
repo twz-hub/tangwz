@@ -5,7 +5,7 @@ import vm from 'node:vm'
 import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
 import * as vue from 'vue'
-import { extractBlogCollections, parseBlogCollectionTag } from '../src/lib/blog-collections.ts'
+import { browseBlogCollections, extractBlogCollections, loadedBlogCollectionDirectory, parseBlogCollectionTag } from '../src/lib/blog-collections.ts'
 import * as blogArchive from '../src/lib/blog-archive.ts'
 import { suggestLoadedBlogFilters } from '../src/lib/blog-search-suggestions.ts'
 
@@ -79,7 +79,9 @@ function createHarness({
     },
     '@/config': { blogConfig: { since: '2020-01-01', notice: '', now: '' }, coupleConfig: { names: ['A', 'B'] } },
     '@/lib/api': { fetchPosts: (...args) => { calls.push({ fetch: args }); return fetchPosts(...args) } },
-    '@/lib/blog-collections': { extractBlogCollections, parseBlogCollectionTag },
+    '@/lib/blog-collections': { browseBlogCollections, extractBlogCollections, loadedBlogCollectionDirectory, parseBlogCollectionTag },
+    '@/lib/blog-collections-minimal': { browseBlogCollections, extractBlogCollections, loadedBlogCollectionDirectory, parseBlogCollectionTag },
+    '@/lib/blog-collection-browser': { browseBlogCollections, extractBlogCollections, loadedBlogCollectionDirectory, parseBlogCollectionTag },
     '@/lib/blog-search-suggestions': { suggestLoadedBlogFilters },
     '@/lib/blog-archive': blogArchive,
     '@/composables/useSiteConfig': { useSiteConfig: () => ({ name: 'Blog', quote: '', avatar: '' }) },
@@ -139,6 +141,15 @@ function createHarness({
     },
   }
 }
+
+test('collection directory and browser are deterministic, loaded-only and preserve exact collection filtering', () => {
+  const rows = [post('late', '系列：Road', 5000), post('early', '系列:Road', 1000), post('early', '系列:Road', 700), post('column', '专栏:Road', 0)]
+  assert.deepEqual(loadedBlogCollectionDirectory(rows, '系列:Road').map(item => item.slug), ['early', 'late'])
+  assert.deepEqual(loadedBlogCollectionDirectory(rows, '专栏:Road').map(item => item.slug), ['column'])
+  assert.deepEqual(loadedBlogCollectionDirectory(rows, '系列:missing'), [])
+  const catalog = extractBlogCollections(rows)
+  assert.deepEqual(browseBlogCollections(catalog, { kind: 'series', query: 'road', order: 'loaded' }).map(item => item.kind), ['series'])
+})
 
 test('collection parser recognizes only explicit, canonical, bounded public tags', () => {
   assert.equal(parseBlogCollectionTag('系列:漫游札记').tag, '系列:漫游札记')

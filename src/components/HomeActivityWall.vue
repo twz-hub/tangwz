@@ -2,7 +2,7 @@
 import { computed, ref, useId, watch } from 'vue'
 import type { PostSummary } from '@/lib/api'
 import { resolveProfile } from '@/composables/useSiteConfig'
-import { buildHomeActivityWall, filterHomeActivityWall, homeActivityWallMonths } from '@/lib/home-activity-wall'
+import { buildHomeActivityWall, filterHomeActivityWall, homeActivityWallMonths, homeActivityWallDay, homeActivityWallFacets } from '@/lib/home-activity-wall'
 
 const props = defineProps<{
   posts: PostSummary[]
@@ -15,6 +15,7 @@ const kind = ref<'all' | 'posts' | 'moments'>('all')
 const author = ref<'all' | 'tangwz' | 'lixq'>('all')
 const order = ref<'newest' | 'oldest'>('newest')
 const month = ref('all')
+const day = ref('all')
 const query = ref('')
 const postsReceiptDate = computed(() => {
   if (props.postsStatus === 'loading' || props.postsStatus === 'error' || props.postsReadAt === undefined) return null
@@ -26,10 +27,57 @@ const postCount = computed(() => entries.value.filter(entry => entry.kind === 'p
 const authors = computed(() => (['tangwz', 'lixq'] as const)
   .filter(value => entries.value.some(entry => entry.author === value)))
 const months = computed(() => homeActivityWallMonths(entries.value))
-const visibleEntries = computed(() => filterHomeActivityWall(entries.value, {
+const sourceChoices = [
+  { value: 'all', label: '全部片段', detail: '文章与公开动态合排' },
+  { value: 'posts', label: '只看文章', detail: '前往博客继续阅读' },
+  { value: 'moments', label: '只看动态', detail: '前往情侣空间查看' },
+] as const
+// 月份索引与类型／作者／文字联动，但不使用当前月份，避免选中后其他月份消失。
+const monthMatches = computed(() => {
+  const items = filterHomeActivityWall(entries.value, { kind: kind.value, author: author.value, query: query.value })
+  return months.value.map(value => ({ value, count: filterHomeActivityWall(items, { kind: 'all', author: 'all', month: value }).length }))
+})
+const selection = computed(() => ({
   kind: kind.value, author: author.value, query: query.value,
   ...(month.value === 'all' ? {} : { month: month.value }),
-}).sort((a, b) => (order.value === 'newest' ? b.createdAt - a.createdAt : a.createdAt - b.createdAt)))
+  ...(day.value === 'all' ? {} : { day: day.value }),
+}))
+const facets = computed(() => homeActivityWallFacets(entries.value, selection.value))
+function chooseMonth(value: string): void {
+  if (value !== 'all' && !months.value.includes(value)) return
+  month.value = value
+  // An explicit switch to another month replaces an incompatible day, not the other filters.
+  if (day.value !== 'all' && value !== 'all' && !day.value.startsWith(`${value}-`)) day.value = 'all'
+}
+function chooseDay(value: string): void {
+  if (value === 'all' || facets.value.days.some(item => item.value === value)) day.value = value
+}
+function entryMonth(timestamp: number): string {
+  const date = new Date(timestamp)
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`
+}
+const visibleEntries = computed(() => filterHomeActivityWall(entries.value, selection.value)
+  .sort((a, b) => (order.value === 'newest' ? b.createdAt - a.createdAt : a.createdAt - b.createdAt)))
+const resultContext = computed(() => ({
+  posts: visibleEntries.value.filter(item => item.kind === 'post').length,
+  moments: visibleEntries.value.filter(item => item.kind === 'moment').length,
+  authors: new Set(visibleEntries.value.map(item => item.author)).size,
+  days: new Set(visibleEntries.value.map(item => homeActivityWallDay(item.createdAt))).size,
+}))
+const selectedFilters = computed(() => [
+  ...(kind.value === 'all' ? [] : [{ key: 'kind', label: kind.value === 'posts' ? '类型：文章' : '类型：动态' }]),
+  ...(author.value === 'all' ? [] : [{ key: 'author', label: `作者：${resolveProfile(author.value).name}` }]),
+  ...(month.value === 'all' ? [] : [{ key: 'month', label: `月份：${month.value}` }]),
+  ...(day.value === 'all' ? [] : [{ key: 'day', label: `发布日：${day.value}` }]),
+  ...(!query.value ? [] : [{ key: 'query', label: `文字：${query.value}` }]),
+])
+function removeFilter(key: string): void {
+  if (key === 'kind') kind.value = 'all'
+  if (key === 'author') author.value = 'all'
+  if (key === 'month') month.value = 'all'
+  if (key === 'day') day.value = 'all'
+  if (key === 'query') query.value = ''
+}
 
 // Keep a deliberate empty combination, but do not retain authors absent from the loaded page.
 watch(entries, (items) => {
@@ -37,6 +85,7 @@ watch(entries, (items) => {
   else {
     if (author.value !== 'all' && !items.some(item => item.author === author.value)) author.value = 'all'
     if (month.value !== 'all' && !homeActivityWallMonths(items).includes(month.value)) month.value = 'all'
+    if (day.value !== 'all' && !items.some(item => homeActivityWallDay(item.createdAt) === day.value)) day.value = 'all'
   }
 }, { flush: 'sync' })
 
@@ -45,6 +94,7 @@ function resetFilters(): void {
   author.value = 'all'
   order.value = 'newest'
   month.value = 'all'
+  day.value = 'all'
   query.value = ''
 }
 function changeQuery(event: Event): void {
@@ -57,8 +107,8 @@ function changeOrder(event: Event): void {
 function changeMonth(event: Event): void {
   const input = event.target as HTMLInputElement
   const value = input.value
-  if (!value) month.value = 'all'
-  else if (/^\d{4,}-(0[1-9]|1[0-2])$/u.test(value) && months.value.includes(value)) month.value = value
+  if (!value) chooseMonth('all')
+  else if (/^\d{4,}-(0[1-9]|1[0-2])$/u.test(value) && months.value.includes(value)) chooseMonth(value)
   else input.value = month.value === 'all' ? '' : month.value
 }
 function changeKind(event: Event): void {
@@ -105,7 +155,33 @@ function dateLabel(timestamp: number): string {
       <label :for="`${id}-month`">发布时间月份（留空为全部）
         <input :id="`${id}-month`" type="month" :value="month === 'all' ? '' : month" :min="months.at(-1)" :max="months[0]" :aria-describedby="`${id}-month-scope`" @change="changeMonth">
       </label>
-      <button type="button" :disabled="kind === 'all' && author === 'all' && order === 'newest' && month === 'all' && !query" @click="resetFilters">清除搜索、筛选与排序</button>
+      <button type="button" :disabled="kind === 'all' && author === 'all' && order === 'newest' && month === 'all' && day === 'all' && !query" @click="resetFilters">清除搜索、筛选与排序</button>
+    </div>
+    <div class="activity-explorer">
+      <nav class="activity-sources" aria-label="按内容类型浏览本次片段">
+        <button v-for="source in sourceChoices" :key="source.value" :data-activity-kind="source.value" type="button" :aria-pressed="kind === source.value" :aria-controls="`${id}-results`" @click="kind = source.value">
+          <strong>{{ source.label }}</strong><small>{{ source.detail }}</small>
+          <small>匹配 {{ facets.kinds[source.value] }} 条</small>
+        </button>
+      </nav>
+      <div class="activity-months" role="group" aria-label="按作者浏览本次片段">
+        <button type="button" data-activity-author="all" :aria-pressed="author === 'all'" :aria-controls="`${id}-results`" @click="author = 'all'">全部作者 · 匹配 {{ facets.authors.all }} 条</button>
+        <button v-for="value in authors" :key="value" type="button" :data-activity-author="value" :aria-pressed="author === value" :aria-controls="`${id}-results`" @click="author = value">{{ resolveProfile(value).name }} · 匹配 {{ facets.authors[value] }} 条</button>
+      </div>
+      <p class="activity-scope">类型、作者按钮的匹配数保留其他筛选条件，仅替换本组选择；与上方固定的本次数量不同，零匹配仍可选。</p>
+      <div v-if="months.length" class="activity-months" role="group" aria-label="按发布月份定位本次片段" :aria-describedby="`${id}-month-index-scope`">
+        <button type="button" :aria-pressed="month === 'all'" :aria-controls="`${id}-results`" @click="chooseMonth('all')">全部月份</button>
+        <button v-for="item in monthMatches" :key="item.value" type="button" :aria-pressed="month === item.value" :aria-controls="`${id}-results`" @click="chooseMonth(item.value)">{{ item.value }} · 匹配 {{ item.count }} 条</button>
+      </div>
+      <p :id="`${id}-month-index-scope`" class="activity-scope">月份索引与类型、作者和文字搜索联动；匹配数不受当前月份或发布日限制。切换到其他月份会解除不属于该月的发布日，保留其余条件。零匹配月份仍可选，不会请求历史。</p>
+      <div v-if="facets.days.length || day !== 'all'" class="activity-months" role="group" aria-label="同日公开片段" :aria-describedby="`${id}-day-scope`">
+        <button type="button" :aria-pressed="day === 'all'" :aria-controls="`${id}-results`" @click="chooseDay('all')">不限发布日</button>
+        <button v-for="item in facets.days" :key="item.value" type="button" :data-activity-day="item.value" :aria-pressed="day === item.value" :aria-controls="`${id}-results`" @click="chooseDay(item.value)">{{ item.value }} · {{ item.count }} 条（文章 {{ item.posts }} / 动态 {{ item.moments }}）</button>
+      </div>
+      <p :id="`${id}-day-scope`" class="activity-scope">同日片段按本机日期合并两种来源，仅列符合类型、作者、月份和文字条件的发布日；不受当前发布日选择限制。相同文字不视为同一记录。</p>
+      <div v-if="selectedFilters.length" class="activity-months" role="group" aria-label="当前筛选，可逐项移除">
+        <button v-for="filter in selectedFilters" :key="filter.key" type="button" :data-remove-filter="filter.key" :aria-controls="`${id}-results`" @click="removeFilter(filter.key)">移除{{ filter.label }}</button>
+      </div>
     </div>
     <p :id="`${id}-month-scope`" class="activity-scope">月份按本机时区计算，仅接受本次已读取片段实际覆盖的月份；不会补载历史。{{ months.length ? `本次可选月份：${months.join('、')}。` : '' }}</p>
     <p :id="`${id}-search-scope`" class="activity-scope">仅匹配本次片段的标题与文字摘录，不搜索全文或更早历史；忽略大小写与全半角差异，不会发起请求。</p>
@@ -113,8 +189,11 @@ function dateLabel(timestamp: number): string {
     <p v-else-if="postsStatus === 'error'" class="activity-state" role="status">文章摘要暂时无法读取，已读取的公开片段仍保留。</p>
     <p v-else-if="postsStatus === 'empty'" class="activity-state" role="status">本次没有公开文章摘要。</p>
     <p v-if="entries.length" class="activity-state" role="status">本次 {{ entries.length }} 条可展示片段中，筛选显示 {{ visibleEntries.length }} 条；{{ month !== 'all' ? `已按本机月份 ${month} 筛选；` : '' }}{{ query ? '已应用文字搜索；' : '' }}{{ order === 'newest' ? '最新发布优先' : '最早发布优先' }}。</p>
+    <p v-if="entries.length" class="activity-state" role="status">当前结果：文章 {{ resultContext.posts }} 篇、动态 {{ resultContext.moments }} 条；涉及 {{ resultContext.authors }} 位作者、{{ resultContext.days }} 个发布日。</p>
+    <div :id="`${id}-results`" class="activity-results">
     <ol v-if="visibleEntries.length" class="activity-list" role="list" :aria-label="`本次公开片段，按发布时间${order === 'newest' ? '从新到旧' : '从旧到新'}排列`">
-      <li v-for="entry in visibleEntries" :key="entry.key">
+      <li v-for="(entry, index) in visibleEntries" :key="entry.key">
+        <h3 v-if="index === 0 || entryMonth(visibleEntries[index - 1]!.createdAt) !== entryMonth(entry.createdAt)" class="activity-month-heading">{{ entryMonth(entry.createdAt) }} <span>发布片段</span></h3>
         <article class="activity-card">
           <div class="activity-meta">
             <span>{{ entry.kind === 'post' ? '博客文章' : '情侣空间 · 公开动态' }}</span>
@@ -130,6 +209,7 @@ function dateLabel(timestamp: number): string {
       </li>
     </ol>
     <p v-else-if="entries.length || postsStatus !== 'loading'" class="activity-state" role="status">{{ entries.length ? '本次已读取的片段中，没有符合当前筛选的内容。可清除筛选查看其他片段。' : '本次尚无可展示的公开片段。' }}</p>
+    </div>
   </section>
 </template>
 
@@ -146,6 +226,16 @@ button,input { white-space: normal; overflow-wrap: anywhere; cursor: pointer; }
 input { min-width: 44px; min-height: 44px; max-width: 100%; width: 100%; padding: var(--home-space-2) var(--home-space-3); border: 1px solid var(--home-ink-line); border-radius: 6px; background: transparent; color: var(--home-ink-strong); font: inherit; }
 input::placeholder { color: var(--home-ink-muted); }
 button:disabled { color: var(--home-ink-muted); cursor: default; }
+.activity-explorer { display: grid; gap: var(--home-space-3); margin-block: var(--home-space-4); }
+.activity-sources { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--home-space-3); }
+.activity-sources button { display: grid; gap: var(--home-space-2); text-align: left; min-width: 0; padding: var(--home-space-4); }
+.activity-sources strong { font-size: var(--home-size-body); font-weight: 500; }
+.activity-sources small { color: var(--home-ink-muted); font-size: var(--home-size-meta); line-height: var(--home-leading-body); }
+.activity-months { display: flex; flex-wrap: wrap; gap: var(--home-space-2); }
+.activity-explorer button[aria-pressed='true'] { border-color: var(--home-accent-focus); box-shadow: inset 3px 0 var(--home-accent-focus); }
+.activity-month-heading { margin: var(--home-space-5) 0 var(--home-space-2); color: var(--home-ink-strong); font-family: var(--home-font-mono); }
+.activity-month-heading span { margin-left: var(--home-space-2); color: var(--home-ink-muted); font-family: var(--home-font-body); font-size: var(--home-size-meta); }
+@media (max-width: 540px) { .activity-sources { grid-template-columns: minmax(0, 1fr); } }
 .activity-list { list-style: none; margin: var(--home-space-4) 0 0; padding: 0; }
 .activity-list li { min-width: 0; }
 .activity-card { padding: var(--home-space-4) 0; border-top: 1px solid var(--home-ink-line); }
@@ -163,6 +253,7 @@ button:not(:disabled):active,.activity-link:active { color: var(--home-accent-so
   .activity-wall { color: #000; text-shadow: none; }
   .activity-wall :is(p,span,time,a,h3) { color: inherit; }
   .activity-filters { display: none; }
+  .activity-explorer { display: none; }
   .activity-card { break-inside: avoid; border-color: #999; }
 }
 </style>

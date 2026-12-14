@@ -57,10 +57,11 @@ function harness({ raw = null, blockedRead = false, blockedWrite = false, fetchP
     '@/components/BlogReadingMode.vue': {},
     '@/lib/api': { fetchPost, fetchPosts, ApiError: class extends Error {} },
     '@/lib/markdown-image-size': { applyMarkdownImageDimensions },
+    '@/lib/blog-recommendations': { rankLoadedBlogRecommendations: (current, posts) => posts.filter(item => item.slug !== current.slug && item.tags.split(',').some(tag => current.tags.split(',').map(value => value.trim()).includes(tag.trim()))).slice(0, 3).map(post => ({ post, reason: 'test' })) },
     '@/lib/blog-paragraph-anchor': { paragraphAnchorId }, '@/lib/blog-reading-memory': helpers,
     '@/lib/site-metadata': { articleMetadata: noop, errorMetadata: noop }, '@/lib/seo': { applyMetadata: noop },
     '@/composables/useBlogBookmarks': { useBlogBookmarks: () => ({ savedSlugs: vue.ref(new Set()), sessionOnly: vue.ref(false), toggleBookmark: noop }) },
-    ...Object.fromEntries(['BlogPostTags', 'BlogBookmarkButton', 'BackTop', 'BlogPostInteractions', 'PageNav', 'Lightbox'].map(name => [`@/components/${name}.vue`, {}])),
+    ...Object.fromEntries(['BlogReadingSettings', 'BlogArticleSearch', 'BlogPostTags', 'BlogBookmarkButton', 'BackTop', 'BlogPostInteractions', 'PageNav', 'Lightbox'].map(name => [`@/components/${name}.vue`, {}])),
   }).default
   const scope = vue.effectScope()
   const state = scope.run(() => component.setup({}, { expose: noop }))

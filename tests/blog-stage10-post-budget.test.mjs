@@ -28,10 +28,13 @@ function harness(loader) {
     'markdown-it/browser': MarkdownIt,
     '@/lib/api': { ApiError: class extends Error {}, fetchPost: async slug => ({ post: { slug, title: slug, tags: '', created_at: 1, content_md: '## Title\n\nArticle text.' }, previous: null, next: null }) },
     '@/lib/markdown-image-size': { applyMarkdownImageDimensions },
+    '@/lib/blog-recommendations': { rankLoadedBlogRecommendations: () => [] },
     '@/lib/blog-paragraph-anchor': { paragraphAnchorId },
     '@/lib/blog-reading-memory': { readReadingMemory: () => ({ record: null, sessionOnly: false }), writeReadingMemory: () => false },
     '@/lib/site-metadata': { articleMetadata: noop, errorMetadata: noop }, '@/lib/seo': { applyMetadata: noop },
     '@/composables/useBlogBookmarks': { useBlogBookmarks: () => ({ savedSlugs: vue.ref(new Set()), sessionOnly: vue.ref(false), toggleBookmark: noop }) },
+    '@/components/BlogReadingSettings.vue': {}, '@/components/BlogArticleSearch.vue': {},
+    '@/lib/blog-article-search': { articleSearchQuery: () => '' },
     ...Object.fromEntries(['BlogReadingMode', 'BlogPostTags', 'BlogBookmarkButton', 'BackTop', 'PageNav', 'Lightbox'].map(name => [`@/components/${name}.vue`, {}])),
   }
   let code = ts.transpileModule(compileScript(descriptor, { id: 'post-budget10' }).content, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true } }).outputText
@@ -122,12 +125,16 @@ test('feedback chunk failure offers retry, and navigation or unmount cannot atta
 test('article keeps direct Markdown, lazy image Lightbox, accessible feedback scope and existing body measurement', () => {
   const result = compileTemplate({ source: descriptor.template.content, filename: 'BlogPostView.vue', id: 'post-budget10', compilerOptions: { bindingMetadata: compileScript(descriptor, { id: 'post-budget10' }).bindings } })
   assert.deepEqual(result.errors, [])
-  assert.match(source, /^\s*const \{ default: MarkdownIt \} = await import\('markdown-it\/browser'\)/m)
+  assert.match(source, /import\('markdown-it\/browser'\)/)
   assert.match(source, /const markdownParser = shallowRef<MarkdownItType>\(\)/)
   assert.match(source, /if \(!post\.value \|\| !md\) return/)
   assert.doesNotMatch(source, /^import MarkdownIt(?:\s|\{).*from 'markdown-it\/browser'/m)
   assert.doesNotMatch(source, /^import Lightbox from '@\/components\/Lightbox.vue'/m)
   assert.match(source, /await import\('@\/components\/Lightbox\.vue'\)/)
+  assert.match(source, /defineAsyncComponent\(\(\) => import\('@\/components\/BlogReadingMode\.vue'\)\)/)
+  assert.match(source, /const \[\{ default: MarkdownIt \}, \{ applyMarkdownImageDimensions \}, \{ paragraphAnchorId \}\] = await Promise\.all\(/)
+  assert.match(source, /api = await import\('@\/lib\/api'\)/)
+  assert.doesNotMatch(source, /^import \{[^\n]*(?:fetchPost|fetchPosts|applyMarkdownImageDimensions)/m)
   assert.match(descriptor.template.content, /<ArticleLightbox\s+v-if="lightbox && ArticleLightbox"/)
   assert.doesNotMatch(source, /^import .*BlogPostInteractions/m)
   assert.match(source, /v-html="renderedArticle.html"/)

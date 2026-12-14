@@ -4,18 +4,20 @@ import { useRoute, useRouter } from 'vue-router'
 
 import type { MarkdownIt as MarkdownItType } from 'markdown-it/browser'
 
-import { ApiError, fetchPost, fetchPosts, type PostFull, type PostSummary } from '@/lib/api'
-import { applyMarkdownImageDimensions } from '@/lib/markdown-image-size'
-import { paragraphAnchorId } from '@/lib/blog-paragraph-anchor'
+import type { PostFull, PostSummary } from '@/lib/api'
 import { bodyReadingRatio, bodyReadingTop, readReadingMemory, writeReadingMemory, waitForReadingLayout, READING_WRITE_DELAY, type ReadingRecord } from '@/lib/blog-reading-memory'
 import { articleMetadata, errorMetadata } from '@/lib/site-metadata'
 import { applyMetadata } from '@/lib/seo'
-import BlogPostTags from '@/components/BlogPostTags.vue'
-import BlogBookmarkButton from '@/components/BlogBookmarkButton.vue'
 import { useBlogBookmarks } from '@/composables/useBlogBookmarks'
-import BlogReadingMode from '@/components/BlogReadingMode.vue'
-import PageNav from '@/components/PageNav.vue'
 
+// Keep the first article response lean; small header/navigation panels can arrive independently.
+const BlogPostTags = defineAsyncComponent(() => import('@/components/BlogPostTags.vue'))
+const BlogBookmarkButton = defineAsyncComponent(() => import('@/components/BlogBookmarkButton.vue'))
+const PageNav = defineAsyncComponent(() => import('@/components/PageNav.vue'))
+// Reading settings stay synchronous so stored styles apply before any position measurement.
+import BlogReadingSettings from '@/components/BlogReadingSettings.vue'
+const BlogArticleSearch = defineAsyncComponent(() => import('@/components/BlogArticleSearch.vue'))
+const BlogReadingMode = defineAsyncComponent(() => import('@/components/BlogReadingMode.vue'))
 const BackTop = defineAsyncComponent<Component>(() => import('@/components/BackTop.vue').catch(() =>
   () => h('a', { href: '#main-content', class: 'back-top' }, '回到顶部'),
 ))
@@ -70,6 +72,27 @@ const readAloudPanel = shallowRef<Component>()
 const readAloudOpen = ref(false)
 const readAloudLoading = ref(false)
 const readAloudError = ref('')
+const shareCardPanel = shallowRef<Component>()
+const shareCardOpen = ref(false)
+const shareCardLoading = ref(false)
+const shareCardError = ref('')
+const shareMetadata = computed(() => post.value ? articleMetadata(route.path, post.value) : null)
+async function openShareCard(): Promise<void> {
+  if (!post.value || loading.value || shareCardLoading.value || disposed) return
+  const id = loadId
+  shareCardError.value = ''
+  shareCardLoading.value = true
+  try {
+    const component = shareCardPanel.value ?? (await import('@/components/BlogShareCard.vue')).default
+    if (disposed || id !== loadId || document.hidden) return
+    shareCardPanel.value = component
+    shareCardOpen.value = true
+  } catch {
+    if (!disposed && id === loadId) shareCardError.value = '分享卡加载失败，请重试。'
+  } finally {
+    if (!disposed && id === loadId) shareCardLoading.value = false
+  }
+}
 type ArticleTool = 'compare' | 'gallery' | 'mindMap' | 'comments' | 'versions' | 'offline' | 'series' | 'sectionNav'
 const articleTool = ref<ArticleTool | null>(null)
 const articleToolLoading = ref(false)
@@ -159,6 +182,7 @@ let loadController: AbortController | undefined
 let progressFrame: number | undefined
 let progressObserver: ResizeObserver | undefined
 const relatedPosts = ref<PostSummary[]>([])
+const relatedReasons = ref(new Map<string, string>())
 const relatedLoading = ref(false)
 const relatedError = ref(false)
 const seriesPosts = ref<PostSummary[]>([])
@@ -176,8 +200,22 @@ const copyTimers = new Map<HTMLButtonElement, number>()
 
 // Error/404 article routes need no parser. Load it only after a valid post arrives.
 const markdownParser = shallowRef<MarkdownItType>()
+const articleFind = computed(() => {
+  const value = route.query.find
+  if (typeof value !== 'string' || value.length > 80) return ''
+  const query = value.trim()
+  return /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/u.test(query) ? '' : query
+})
+let settingsReflow = false
+let settingsReflowRevision = 0
+const paragraphAnchor = shallowRef<typeof import('@/lib/blog-paragraph-anchor').paragraphAnchorId>()
 async function prepareMarkdown(): Promise<MarkdownItType> {
-  const { default: MarkdownIt } = await import('markdown-it/browser')
+  const [{ default: MarkdownIt }, { applyMarkdownImageDimensions }, { paragraphAnchorId }] = await Promise.all([
+    import('markdown-it/browser'),
+    import('@/lib/markdown-image-size'),
+    import('@/lib/blog-paragraph-anchor'),
+  ])
+  paragraphAnchor.value = paragraphAnchorId
   const md = new MarkdownIt({ html: false, linkify: true, breaks: true })
 
 // Built-in reference links ([label][source] + [source]: URL) and blockquotes only.
@@ -217,6 +255,7 @@ const renderedArticle = computed(() => {
     html: '',
     headings: [] as Array<{ id: string; title: string; level: number }>,
     stats: { hanCharacters: 0, latinWords: 0 },
+    images: [] as Array<{ src: string; alt: string; width?: number; height?: number }>,
   }
   const tokens = md.parse(post.value.content_md, {})
   const headings: Array<{ id: string; title: string; level: number }> = []
@@ -244,7 +283,9 @@ const renderedArticle = computed(() => {
     const inline = tokens[index + 1]
     const text = inlineText(inline?.children ?? []).trim()
     if (!text) continue
-    token.attrSet('id', paragraphAnchorId(text, usedIds))
+    const createParagraphAnchorId = paragraphAnchor.value
+    if (!createParagraphAnchorId) continue
+    token.attrSet('id', createParagraphAnchorId(text, usedIds))
     token.attrSet('data-paragraph', '')
     token.attrSet('tabindex', '-1')
   }
@@ -253,7 +294,19 @@ const renderedArticle = computed(() => {
     hanCharacters: (text.match(/\p{Script=Han}/gu) ?? []).length,
     latinWords: (text.match(/\p{Script=Latin}[\p{Script=Latin}\p{M}\p{N}]*(?:['’][\p{Script=Latin}\p{M}\p{N}]+)*/gu) ?? []).length,
   }
-  return { html: md.renderer.render(tokens, md.options, {}), headings, stats }
+  const html = md.renderer.render(tokens, md.options, {})
+  // The renderer has already applied editor-recorded dimensions. Reuse parsed image
+  // tokens, never scan raw Markdown (which would treat code and data bytes as covers).
+  const images: Array<{ src: string; alt: string; width?: number; height?: number }> = []
+  for (const token of tokens) {
+    if (token.type !== 'inline') continue
+    for (const child of token.children ?? []) {
+      if (child.type !== 'image') continue
+      images.push({ src: String(child.attrGet('src') ?? ''), alt: inlineText(child.children ?? []) || String(child.content ?? ''),
+        width: Number(child.attrGet('width')) || undefined, height: Number(child.attrGet('height')) || undefined })
+    }
+  }
+  return { html, headings, stats, images }
 })
 
 const activeHeadingTitle = computed(() => renderedArticle.value.headings.find(({ id }) => id === activeHeadingId.value)?.title ?? '')
@@ -279,6 +332,9 @@ async function loadPost(slug: string): Promise<void> {
   readAloudOpen.value = false
   readAloudLoading.value = false
   readAloudError.value = ''
+  shareCardOpen.value = false
+  shareCardLoading.value = false
+  shareCardError.value = ''
   flushReadingMemory()
   cancelReadingRestore()
   readingTracking = false
@@ -300,11 +356,15 @@ async function loadPost(slug: string): Promise<void> {
   progress.value = 0
   activeHeadingId.value = ''
   relatedPosts.value = []
+  relatedReasons.value = new Map()
   seriesPosts.value = []
   relatedLoading.value = false
   relatedError.value = false
+  let api: typeof import('@/lib/api') | undefined
   try {
-    const result = await fetchPost(slug, loadController.signal)
+    api = await import('@/lib/api')
+    if (id !== loadId || disposed) return
+    const result = await api.fetchPost(slug, loadController.signal)
     if (id !== loadId) return
     const parser = markdownParser.value ?? await prepareMarkdown()
     if (id !== loadId || disposed) return
@@ -315,11 +375,11 @@ async function loadPost(slug: string): Promise<void> {
     readingSessionOnly.value = memory.sessionOnly
     prevPost.value = result.previous
     nextPostNav.value = result.next
-    applyMetadata(articleMetadata(route.path, result.post))
+    applyMetadata(articleMetadata(route.path, result.post, { images: renderedArticle.value.images }))
     void loadRelatedPosts(result.post, id, loadController.signal)
   } catch (error) {
     if (id !== loadId) return
-    const missing = error instanceof ApiError && error.status === 404
+    const missing = api && error instanceof api.ApiError && error.status === 404
     errorText.value = missing ? '文章不存在。' : '服务暂时不可用，请稍后重试。'
     canRetry.value = !missing
     applyMetadata(errorMetadata(route.path, missing ? 404 : 503))
@@ -364,16 +424,17 @@ async function loadRelatedPosts(article: PostFull, id: number, signal: AbortSign
   relatedLoading.value = true
   try {
     // One bounded recent-summary window, never an all-site or adjacent-article search.
+    const { fetchPosts } = await import('@/lib/api')
+    if (id !== loadId || signal.aborted) return
     const page = await fetchPosts(12, 0, signal)
     if (id !== loadId || signal.aborted) return
     const windowPosts = page.posts.slice(0, 12)
     seriesPosts.value = windowPosts
-    const seen = new Set([article.slug])
-    relatedPosts.value = windowPosts.filter(candidate => {
-      if (seen.has(candidate.slug)) return false
-      seen.add(candidate.slug)
-      return [...articleTags(candidate.tags)].some(tag => tags.has(tag))
-    }).slice(0, 3)
+    const { rankLoadedBlogRecommendations } = await import('@/lib/blog-recommendations')
+    if (id !== loadId || signal.aborted) return
+    const ranked = rankLoadedBlogRecommendations(article, windowPosts)
+    relatedPosts.value = ranked.map(({ post }) => post)
+    relatedReasons.value = new Map(ranked.map(({ post, reason }) => [post.slug, reason]))
   } catch {
     if (id === loadId && !signal.aborted) relatedError.value = true
   } finally {
@@ -552,6 +613,23 @@ function beginReadingInput(event: Event): void {
   readingTracking = true
 }
 
+function onReadingSettingsLayoutStart(): void {
+  settingsReflowRevision++
+  settingsReflow = true
+  if (readingTimer !== undefined) window.clearTimeout(readingTimer)
+  readingTimer = undefined
+  pendingReading = undefined
+  cancelReadingRestore()
+}
+function onReadingSettingsLayoutEnd(result: { preserved: boolean }): void {
+  settingsReflow = false
+  if (result.preserved) {
+    readingTracking = true
+    rememberReadingScroll()
+    queueProgressUpdate()
+  }
+}
+
 function onReadingVisibility(): void {
   if (document.hidden) {
     cancelReadingRestore()
@@ -568,7 +646,17 @@ function onReadingScroll(): void {
 function rememberReadingScroll(): void {
   if (!readingTracking || disposed || loading.value || restoringReading.value || lightbox.value || !post.value || !markdownRef.value) return
   pendingReading = { slug: post.value.slug, ratio: bodyReadingRatio(markdownRef.value, window.innerHeight) }
-  if (readingTimer === undefined) readingTimer = window.setTimeout(flushReadingMemory, READING_WRITE_DELAY)
+  if (readingTimer === undefined) {
+    const reflowRevision = settingsReflowRevision
+    readingTimer = window.setTimeout(() => {
+      if (settingsReflow || reflowRevision !== settingsReflowRevision) {
+        readingTimer = undefined
+        pendingReading = undefined
+        return
+      }
+      flushReadingMemory()
+    }, READING_WRITE_DELAY)
+  }
 }
 
 async function continueReading(): Promise<void> {
@@ -709,7 +797,13 @@ const readMinutes = computed(() => {
           </p>
           <p v-if="sessionOnly" class="post-meta" role="status">收藏仅在本次浏览中保留。</p>
         </header>
+        <BlogReadingSettings :key="`${post.slug}:reading-settings`" :root="pageRef" :body="markdownRef" :article-key="post.slug" :position-locked="restoringReading || preparingAnchor" @layout-start="onReadingSettingsLayoutStart" @layout-end="onReadingSettingsLayoutEnd" />
         <BlogReadingMode :root="pageRef" :body="markdownRef" :article-key="post.slug" />
+        <div class="share-card-entry">
+          <button type="button" class="continue-reading" :disabled="shareCardLoading" :aria-expanded="shareCardOpen" @click="shareCardOpen ? shareCardOpen = false : openShareCard()">{{ shareCardLoading ? '正在加载分享卡…' : shareCardOpen ? '收起文章分享卡' : '生成文章分享卡' }}</button>
+          <p v-if="shareCardError" role="status">{{ shareCardError }}</p>
+        </div>
+        <component :is="shareCardPanel" v-if="shareCardOpen && shareCardPanel && shareMetadata" :key="`${post.slug}:share-card`" :metadata="shareMetadata" @close="shareCardOpen = false" />
         <div class="read-aloud-entry">
           <button type="button" class="continue-reading" :disabled="readAloudLoading" :aria-expanded="readAloudOpen" @click="readAloudOpen ? readAloudOpen = false : openReadAloud()">
             {{ readAloudLoading ? '正在加载朗读工具…' : readAloudOpen ? '收起朗读工具' : '朗读文章' }}
@@ -754,6 +848,7 @@ const readMinutes = computed(() => {
         </div>
         <component :is="paragraphPanel" v-if="paragraphPanelOpen && paragraphPanel" :key="post.slug" :slug="post.slug" :body="markdownRef" :path="route.fullPath" />
         <!-- markdown-it 已关闭 raw HTML，内容来自自己后台，v-html 安全 -->
+        <BlogArticleSearch v-if="articleFind" :body="markdownRef" :query="articleFind" :article-key="post.slug" :disabled="restoringReading || preparingAnchor || Boolean(route.hash)" @ready="queueProgressUpdate" />
         <div
           ref="markdownRef"
           class="markdown"
@@ -796,11 +891,11 @@ const readMinutes = computed(() => {
 
       <section v-if="post && !loading" class="related-reading" aria-labelledby="related-reading-title" :aria-busy="relatedLoading">
           <h2 id="related-reading-title">同主题，接着读</h2>
-          <p class="related-scope">仅从最近 12 篇公开文章中，选取最多 3 篇同标签文章。</p>
+          <p class="related-scope">仅从最近 12 篇已加载公开摘要中推荐最多 3 篇；同系列或专栏优先，其次按共同主题数、发布日期与文章标识排序，不额外请求。</p>
           <p v-if="relatedLoading" class="related-state" role="status">正在寻找近期同主题文章…</p>
           <p v-else-if="relatedError" class="related-state" role="status">近期文章暂时无法加载，不影响当前正文阅读。</p>
           <ul v-else-if="relatedPosts.length" class="related-list">
-            <li v-for="related in relatedPosts" :key="related.slug"><RouterLink :to="{ name: 'blog-post', params: { slug: related.slug } }" class="related-link"><span class="related-date">{{ formatDate(related.created_at) }}</span><h3>{{ related.title }}</h3><p v-if="related.summary">{{ related.summary }}</p></RouterLink></li>
+            <li v-for="related in relatedPosts" :key="related.slug"><RouterLink :to="{ name: 'blog-post', params: { slug: related.slug } }" class="related-link"><span class="related-date">{{ formatDate(related.created_at) }}</span><h3>{{ related.title }}</h3><p class="related-reason">{{ relatedReasons.get(related.slug) }}</p><p v-if="related.summary">{{ related.summary }}</p></RouterLink></li>
           </ul>
           <p v-else class="related-state">{{ articleTags(post.tags).size ? '最近 12 篇中暂无其他同标签文章。' : '本文尚无标签，暂不推荐同主题文章。' }}</p>
       </section>
@@ -890,6 +985,7 @@ const readMinutes = computed(() => {
 .related-list { display: grid; gap: 12px; margin-top: 24px; list-style: none; }
 .related-link { display: block; padding: 12px 16px; border: 1px solid var(--blog-line); border-radius: 10px; }
 .related-link h3 { margin: 3px 0; font-size: 1rem; color: var(--blog-ink-strong); overflow-wrap: anywhere; }
+.related-link .related-reason { display: block; margin: 3px 0; color: var(--blog-ink-muted); font-size: .8rem; }
 .related-link p { color: var(--blog-ink-muted); font-size: .88rem; display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 @media (max-width: 560px) {
   .pn-nav { flex-direction: column; }

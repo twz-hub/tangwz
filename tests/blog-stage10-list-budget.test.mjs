@@ -10,6 +10,7 @@ const index = 'index.html'
 const list = 'src/views/BlogListView.vue'
 const archive = 'src/components/BlogAnnualArchive.vue'
 const limit = 76_500
+const block69Target = 74_500
 // npm test runs before build; validate emitted artifacts only after a fresh build.
 const builtOnly = { skip: process.env.BLOG_STAGE10_BUILD !== '1' && 'Run after integration build with BLOG_STAGE10_BUILD=1' }
 
@@ -48,6 +49,7 @@ test('archive chart stays outside the cold BlogList route closure and can load o
 
   const cold = await measure(manifest, list)
   assert.ok(cold.js <= limit, `BlogList cold JavaScript ${cold.js} gzip bytes exceeds ${limit}`)
+  assert.ok(cold.js <= block69Target, `Block69 BlogList cold JavaScript ${cold.js} gzip bytes must be <= ${block69Target} with at least 2 KB headroom`)
 })
 
 test('archive-open dependency closure is reported separately from the cold list closure', builtOnly, async () => {

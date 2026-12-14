@@ -1,0 +1,285 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import test from 'node:test'
+import vm from 'node:vm'
+import { compileScript, compileStyle, parse } from '@vue/compiler-sfc'
+import ts from 'typescript'
+import * as vue from 'vue'
+
+const read = path => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')
+const transpile = source => ts.transpileModule(source.replaceAll('import.meta.env.VITE_API_BASE', 'undefined'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+}).outputText
+const forbidden = name => () => assert.fail(`Unexpected side effect: ${name}`)
+function evaluate(source, imports = {}) {
+  const module = { exports: {} }
+  vm.runInNewContext(transpile(source), {
+    module, exports: module.exports, AbortController,
+    fetch: forbidden('fetch'), setTimeout: forbidden('timer'), setInterval: forbidden('interval'),
+    require(name) {
+      assert.ok(Object.hasOwn(imports, name), `Unexpected dependency: ${name}`)
+      return imports[name]
+    },
+  })
+  return module.exports
+}
+function component(path, imports) {
+  const { descriptor, errors } = parse(read(path))
+  assert.deepEqual(errors, [])
+  return evaluate(compileScript(descriptor, { id: 'block68', inlineTemplate: true }).content, imports).default
+}
+const helper = evaluate(read('src/lib/home-activity-wall.ts'))
+const profile = { resolveProfile: key => ({ name: key === 'lixq' ? 'Lixq' : 'Tangwz' }) }
+const Wall = component('src/components/HomeActivityWall.vue', {
+  vue, '@/lib/home-activity-wall': helper, '@/composables/useSiteConfig': profile,
+})
+const node = (tag, text = '') => ({ tag, text, props: {}, children: [], parent: null, style: {},
+  focus(options) { this.focused = options }, scrollIntoView(options) { this.scrolled = options },
+  matches() { return false }, addEventListener() {}, removeEventListener() {},
+  get options() { return this.children.filter(child => child.tag === 'option') },
+  get tagName() { return this.tag.toUpperCase() },
+  get value() { return this.props.value },
+})
+const renderer = vue.createRenderer({
+  createElement: tag => node(tag), createText: text => node('text', text), createComment: text => node('comment', text),
+  setText: (item, text) => { item.text = text },
+  setElementText: (item, text) => { item.text = text; item.children = [] },
+  parentNode: item => item.parent,
+  nextSibling: item => item.parent?.children[item.parent.children.indexOf(item) + 1] ?? null,
+  patchProp: (item, key, _old, value) => { item.props[key] = value },
+  insert(item, parent, anchor = null) {
+    if (item.parent) item.parent.children.splice(item.parent.children.indexOf(item), 1)
+    parent.children.splice(anchor ? parent.children.indexOf(anchor) : parent.children.length, 0, item)
+    item.parent = parent
+  },
+  remove(item) {
+    if (item.parent) item.parent.children.splice(item.parent.children.indexOf(item), 1)
+    item.parent = null
+  },
+})
+const walk = item => [item, ...item.children.flatMap(walk)]
+const text = item => item.tag === 'comment' ? '' : item.text + item.children.map(text).join('')
+const flush = async () => { await new Promise(resolve => setImmediate(resolve)); await vue.nextTick() }
+function mount(Component, initial = {}) {
+  const props = vue.reactive(initial)
+  const root = node('root')
+  const app = renderer.createApp({ render: () => vue.h(Component, props) })
+  app.component('RouterLink', { props: ['to'], setup: (p, { slots }) => () => vue.h('a', { href: p.to }, slots.default?.()) })
+  app.mount(root)
+  return { props, root, nodes: () => walk(root), unmount: () => app.unmount() }
+}
+const date = month => new Date(2026, month - 1, 15, 12).getTime()
+const post = (slug, month, author = 'tangwz') => ({ slug, author, title: slug, summary: 'walking', created_at: date(month) })
+const moment = (id, month, author = 'lixq') => ({ id, author, content: 'walking together', created_at: date(month) })
+const wallProps = () => ({ posts: [post('feb', 2), post('jan', 1, 'lixq')], moments: [moment(1, 1)], postsStatus: 'ready' })
+const select = (h, index) => h.nodes().filter(n => n.tag === 'select')[index]
+const button = (h, label) => h.nodes().find(n => n.tag === 'button' && text(n).startsWith(label))
+const links = h => h.nodes().filter(n => n.tag === 'a').map(n => n.props.href)
+
+test('real wall type cards, native controls, month index and month-grouped results cross-filter together', async () => {
+  const h = mount(Wall, wallProps())
+  try {
+    assert.deepEqual(links(h), ['/blog/feb', '/blog/jan', '/love'])
+    assert.deepEqual(h.nodes().filter(n => n.props.class === 'activity-month-heading').map(text), ['2026-02 发布片段', '2026-01 发布片段'])
+    button(h, '只看动态').props.onClick()
+    await vue.nextTick()
+    assert.equal(select(h, 0).props.value, 'moments')
+    assert.deepEqual(links(h), ['/love'])
+    assert.equal(text(button(h, '2026-02')), '2026-02 · 匹配 0 条')
+    assert.equal(text(button(h, '2026-01')), '2026-01 · 匹配 1 条')
+    button(h, '2026-02').props.onClick()
+    await vue.nextTick()
+    assert.deepEqual(links(h), [])
+    assert.equal(h.nodes().find(n => n.props.type === 'month').props.value, '2026-02')
+    assert.match(text(h.root), /没有符合当前筛选/)
+    assert.equal(button(h, '2026-02').props['aria-pressed'], true)
+    assert.equal(button(h, '2026-01').props['aria-pressed'], false)
+    assert.equal(text(button(h, '2026-01')), '2026-01 · 匹配 1 条', 'other month remains reachable after an empty selection')
+    button(h, '2026-01').props.onClick()
+    await vue.nextTick()
+    assert.deepEqual(links(h), ['/love'])
+    select(h, 0).props.onChange({ target: { value: 'posts' } })
+    await vue.nextTick()
+    assert.equal(button(h, '只看文章').props['aria-pressed'], true)
+    assert.deepEqual(links(h), ['/blog/jan'])
+    for (const control of h.nodes().filter(n => n.props['aria-controls'])) {
+      assert.ok(h.nodes().some(n => n.props.id === control.props['aria-controls']))
+    }
+  } finally { h.unmount() }
+})
+
+test('month matching respects author and text, keeps empty selections, and clears stale indexes on supplied data changes', async () => {
+  const h = mount(Wall, wallProps())
+  try {
+    select(h, 1).props.onChange({ target: { value: 'tangwz' } })
+    await vue.nextTick()
+    assert.equal(text(button(h, '2026-01')), '2026-01 · 匹配 0 条')
+    h.nodes().find(n => n.props.type === 'search').props.onInput({ target: { value: 'unmatched' } })
+    await vue.nextTick()
+    assert.equal(text(button(h, '2026-02')), '2026-02 · 匹配 0 条')
+    button(h, '2026-01').props.onClick()
+    await vue.nextTick()
+    assert.equal(h.nodes().find(n => n.props.type === 'search').props.value, 'unmatched')
+    assert.equal(select(h, 1).props.value, 'tangwz')
+    button(h, '清除搜索').props.onClick()
+    await vue.nextTick()
+    assert.deepEqual(links(h), ['/blog/feb', '/blog/jan', '/love'])
+    button(h, '2026-02').props.onClick()
+    await vue.nextTick()
+    h.props.posts = [post('march', 3)]
+    h.props.moments = []
+    await vue.nextTick()
+    assert.equal(button(h, '2026-02'), undefined)
+    assert.equal(button(h, '全部月份').props['aria-pressed'], true)
+    assert.deepEqual(links(h), ['/blog/march'])
+  } finally { h.unmount() }
+})
+
+test('month group order follows publication sorting and separate explorers keep independent controls and result IDs', async () => {
+  const Pair = { render: () => vue.h('div', [vue.h(Wall, wallProps()), vue.h(Wall, wallProps())]) }
+  const h = mount(Pair)
+  try {
+    const walls = h.nodes().filter(n => n.props.class === 'activity-wall')
+    const groups = root => walk(root).filter(n => n.props.class === 'activity-month-heading').map(text)
+    const first = { nodes: () => walk(walls[0]) }
+    const second = { nodes: () => walk(walls[1]) }
+    select(first, 2).props.onChange({ target: { value: 'oldest' } })
+    await vue.nextTick()
+    assert.deepEqual(groups(walls[0]), ['2026-01 发布片段', '2026-02 发布片段'])
+    assert.deepEqual(groups(walls[1]), ['2026-02 发布片段', '2026-01 发布片段'])
+    assert.notEqual(button(first, '只看动态').props['aria-controls'], button(second, '只看动态').props['aria-controls'])
+    button(first, '只看动态').props.onClick()
+    await vue.nextTick()
+    assert.deepEqual(links(first), ['/love'])
+    assert.equal(button(second, '全部片段').props['aria-pressed'], true)
+    assert.equal(links(second).length, 3)
+  } finally { h.unmount() }
+})
+
+function homeHarness() {
+  const requests = [], imports = []
+  const minimal = vue.ref(false)
+  const route = vue.reactive({ meta: { profile: 'tangwz' } })
+  const passthrough = { inheritAttrs: false, setup: (_, { slots }) => () => slots.default?.() }
+  const deps = {
+    vue: { ...vue, Transition: passthrough }, 'vue-router': { useRoute: () => route },
+    '@/composables/useSiteConfig': profile,
+    '@/composables/useMinimal': { useMinimal: () => ({ minimal, toggle: () => { minimal.value = !minimal.value } }) },
+    '@/lib/api': { fetchPosts: (limit, offset, signal) => {
+      requests.push({ limit, offset, signal })
+      return Promise.resolve({ posts: [post('loaded', 2)] })
+    } },
+  }
+  for (const name of ['DevicePanel', 'HeroCard', 'HomeGreeting', 'PageFooter', 'SiteList', 'TimePanel']) {
+    deps[`@/components/${name}.vue`] = { default: { render: () => vue.h('div', { 'data-stub': name }) } }
+  }
+  deps['@/components/ProfileScope.vue'] = { default: passthrough }
+  deps['@/components/HomeTimeline.vue'] = { get default() { imports.push('timeline'); return { render: () => vue.h('div', 'timeline') } } }
+  deps['@/components/HomeOptionalTools.vue'] = { get default() { imports.push('tools'); return { render: () => vue.h('div', 'optional') } } }
+  const h = mount(component('src/views/HomeView.vue', deps))
+  return { ...h, requests, imports, minimal, route }
+}
+
+test('real Home section directory navigates to all four headings without loading optional code or issuing more requests', async () => {
+  const h = homeHarness()
+  try {
+    await flush()
+    const directory = h.nodes().find(n => n.props['aria-label'] === '本页内容导航')
+    const items = walk(directory).filter(n => n.tag === 'a')
+    assert.equal(items.length, 4)
+    assert.match(text(directory), /最近写下.*公开片段.*可选工具.*两人空间/)
+    for (const link of items) {
+      const target = h.nodes().find(n => `#${n.props.id}` === link.props.href)
+      assert.ok(target, 'each directory link resolves inside this home instance')
+      let prevented = false
+      link.props.onClick({ button: 0, preventDefault() { prevented = true } })
+      assert.equal(prevented, true)
+      const heading = walk(target).find(n => n.tag === 'h2')
+      assert.equal(heading.focused.preventScroll, true)
+      assert.equal(heading.scrolled.block, 'start')
+      assert.equal(heading.scrolled.behavior, 'auto', 'navigation adds no motion')
+    }
+    assert.deepEqual(h.imports, [])
+    assert.deepEqual(h.requests.map(r => [r.limit, r.offset]), [[3, 0]])
+    assert.match(text(directory), /进入后解锁/)
+    assert.equal(h.nodes().some(n => n.props['data-stub'] === 'HeroCard'), true)
+    assert.equal(h.nodes().filter(n => n.props.class === 'col-side' || n.props.class === 'col-main').length, 2)
+    for (const flags of [{ ctrlKey: true }, { metaKey: true }, { shiftKey: true }, { altKey: true }, { button: 1 }]) {
+      items[0].props.onClick({ button: 0, ...flags, preventDefault: forbidden('modified navigation interception') })
+    }
+    h.minimal.value = true
+    await vue.nextTick()
+    assert.equal(h.nodes().some(n => n.props['aria-label'] === '本页内容导航'), false)
+    assert.deepEqual(h.imports, [])
+  } finally { h.unmount() }
+})
+
+test('directory does not bypass explicit timeline and optional-tool loading gates', async () => {
+  const h = homeHarness()
+  try {
+    await flush()
+    button(h, '加载公开动态').props.onClick()
+    await flush()
+    assert.ok(h.imports.includes('timeline'))
+    assert.equal(h.imports.includes('tools'), false)
+    button(h, '打开可选工具').props.onClick()
+    await flush()
+    assert.ok(h.imports.includes('tools'))
+    assert.equal(h.requests.length, 1)
+  } finally { h.unmount() }
+})
+
+test('actual timeline + wall render no updates before attempt, one bounded anonymous page after attempt, and no requests on cross-filter', async () => {
+  const calls = []
+  const Timeline = component('src/components/HomeTimeline.vue', {
+    vue, '@/components/HomeActivityWall.vue': { default: Wall },
+    '@/utils': { fetchJson: (url, timeout, options) => {
+      const pending = Promise.withResolvers()
+      calls.push({ url, timeout, options, ...pending })
+      return pending.promise
+    } },
+  })
+  const h = mount(Timeline, { profileKey: 'tangwz', active: true, posts: [post('feb', 2)], postsStatus: 'ready', attempt: 0 })
+  try {
+    assert.equal(calls.length, 0)
+    h.props.attempt = 1
+    await vue.nextTick()
+    assert.equal(calls.length, 1)
+    assert.equal(calls[0].url, '/api/couple/moments?limit=2')
+    assert.equal(calls[0].options.credentials, 'omit')
+    assert.equal(calls[0].options.headers, undefined)
+    calls[0].resolve({ moments: [moment(1, 1), moment(2, 2), moment(3, 3)] })
+    await flush()
+    assert.equal(h.nodes().filter(n => n.tag === 'article').length, 3)
+    button(h, '只看动态').props.onClick()
+    await vue.nextTick()
+    button(h, '2026-01').props.onClick()
+    await vue.nextTick()
+    assert.deepEqual(links(h), ['/love'])
+    assert.equal(calls.length, 1)
+    assert.equal(button(h, '2026-03'), undefined, 'out-of-bound update is not indexed')
+    h.props.active = false
+    await vue.nextTick()
+    assert.equal(calls[0].options.signal.aborted, false, 'completed request does not need cancellation')
+    assert.equal(h.nodes().some(n => n.props.class === 'activity-wall'), false)
+    h.props.active = true
+    await vue.nextTick()
+    assert.equal(calls.length, 1, 'restoring active does not auto-load')
+  } finally { h.unmount() }
+})
+
+test('new organization compiles with narrow-screen layouts and retains equal columns and lazy boundaries', () => {
+  for (const path of ['src/views/HomeView.vue', 'src/components/HomeActivityWall.vue']) {
+    const { descriptor } = parse(read(path))
+    const style = compileStyle({ source: descriptor.styles[0].content, filename: path, id: 'block68', scoped: true })
+    assert.deepEqual(style.errors, [])
+    assert.match(style.code, /@media \(max-width: 540px\)/)
+    assert.match(style.code, /:focus-visible/)
+  }
+  const home = read('src/views/HomeView.vue')
+  assert.match(home, /grid-template-columns: minmax\(340px, 460px\) minmax\(340px, 460px\)/)
+  assert.match(home, /column-gap: 96px/)
+  assert.match(home, /await import\('@\/components\/HomeTimeline.vue'\)/)
+  assert.match(home, /await import\('@\/components\/HomeOptionalTools.vue'\)/)
+  assert.doesNotMatch(home, /\/api\/(?:nest|couple\/trips|couple\/places)/)
+})
