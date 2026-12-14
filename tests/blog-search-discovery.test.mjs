@@ -62,6 +62,8 @@ function harness({ storage = memoryStorage(), initial = rows(0), restored = true
     },
     '@/config': { blogConfig: {}, coupleConfig: { names: ['A', 'B'] } },
     '@/lib/blog-collections': blogCollections,
+    '@/lib/blog-collections-minimal': blogCollections,
+    '@/lib/blog-collection-browser': blogCollections,
     '@/lib/blog-search-suggestions': { suggestLoadedBlogFilters },
     '@/lib/blog-archive': blogArchive,
     '@/lib/api': { fetchPosts: (limit, offset, signal) => { calls.push({ limit, offset, signal }); return fetchPosts(limit, offset, signal) } },

@@ -2,11 +2,11 @@
 import { computed, defineAsyncComponent, h, nextTick, onMounted, onUnmounted, ref, shallowRef, watch, type Component } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter, type LocationQueryValue } from 'vue-router'
 
-import SocialLinks from '@/components/SocialLinks.vue'
-import PageFooter from '@/components/PageFooter.vue'
-import EmptyState from '@/components/EmptyState.vue'
-import BlogPostTags from '@/components/BlogPostTags.vue'
-import BlogBookmarkButton from '@/components/BlogBookmarkButton.vue'
+const SocialLinks = defineAsyncComponent(() => import('@/components/SocialLinks.vue'))
+const PageFooter = defineAsyncComponent(() => import('@/components/PageFooter.vue'))
+const EmptyState = defineAsyncComponent(() => import('@/components/EmptyState.vue'))
+const BlogPostTags = defineAsyncComponent(() => import('@/components/BlogPostTags.vue'))
+const BlogBookmarkButton = defineAsyncComponent(() => import('@/components/BlogBookmarkButton.vue'))
 import { blogConfig, coupleConfig } from '@/config'
 import { useSiteConfig } from '@/composables/useSiteConfig'
 import { useProfileHome } from '@/composables/useProfileHome'
@@ -21,7 +21,8 @@ import {
   trackBlogBrowseNavigation,
 } from '@/composables/blogBrowseCache'
 import { fetchPosts, type PostSummary } from '@/lib/api'
-import { extractBlogCollections, parseBlogCollectionTag } from '@/lib/blog-collections'
+import { extractBlogCollections, parseBlogCollectionTag } from '@/lib/blog-collections-minimal'
+import { browseBlogCollections, loadedBlogCollectionDirectory } from '@/lib/blog-collection-browser'
 import { suggestLoadedBlogFilters } from '@/lib/blog-search-suggestions'
 import type { BlogArchiveFilter, matchesBlogArchiveFilter } from '@/lib/blog-archive'
 
@@ -584,13 +585,26 @@ const savedPosts = computed(() => posts.value.filter(post => savedSlugs.value.ha
 const savedTags = computed(() => countTags(savedPosts.value))
 const savedCollections = computed(() => extractBlogCollections(savedPosts.value))
 const collectionGroups = computed(() => extractBlogCollections(posts.value))
-const visibleCollectionGroups = computed(() => collectionGroups.value.slice(0, COLLECTION_DISPLAY_LIMIT))
-const collectionGroupsTruncated = computed(() => collectionGroups.value.length > COLLECTION_DISPLAY_LIMIT)
+const collectionSearch = ref('')
+const collectionKind = ref<'all' | 'series' | 'column'>('all')
+const collectionOrder = ref<'loaded' | 'count'>('loaded')
+const collectionVisibleLimit = ref(COLLECTION_DISPLAY_LIMIT)
+const browsableCollectionGroups = computed(() => browseBlogCollections(collectionGroups.value, {
+  kind: collectionKind.value, query: collectionSearch.value, order: collectionOrder.value,
+}))
+const visibleCollectionGroups = computed(() => browsableCollectionGroups.value.slice(0, collectionVisibleLimit.value))
+const collectionGroupsTruncated = computed(() => browsableCollectionGroups.value.length > collectionVisibleLimit.value)
+watch([collectionSearch, collectionKind, collectionOrder], () => { collectionVisibleLimit.value = COLLECTION_DISPLAY_LIMIT })
 const selectedCollectionInfo = computed(() => {
   if (!selectedCollection.value) return null
   return collectionGroups.value.find(group => group.tag === selectedCollection.value)
     ?? parseBlogCollectionTag(selectedCollection.value)
 })
+
+const collectionDirectory = computed(() => loadedBlogCollectionDirectory(posts.value, selectedCollection.value))
+const collectionDirectoryLimit = ref(12)
+watch(selectedCollection, () => { collectionDirectoryLimit.value = 12 })
+const visibleCollectionDirectory = computed(() => collectionDirectory.value.slice(0, collectionDirectoryLimit.value))
 
 const searchIndex = new WeakMap<PostSummary, { tags: string[]; fields: string[]; author: string }>()
 function foldSearchText(value: string): string {
@@ -916,8 +930,14 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
           </section>
           <section v-if="posts.length || !loading" ref="collectionSection" class="side-section" aria-labelledby="blog-collections-title">
             <h2 id="blog-collections-title" class="side-title">专栏与系列</h2>
-            <p class="side-empty">{{ hasMore ? `仅统计已加载 ${posts.length} 篇，之后加载可能变化。` : `统计全部 ${posts.length} 篇公开文章。` }}<template v-if="collectionGroupsTruncated">最多展示 {{ COLLECTION_DISPLAY_LIMIT }} 组。</template></p>
-            <p v-if="!visibleCollectionGroups.length" class="side-empty">当前已加载文章中暂无“专栏:”或“系列:”标签。</p>
+            <p class="side-empty">{{ hasMore ? `仅统计已加载 ${posts.length} 篇，之后加载可能变化。` : `统计全部 ${posts.length} 篇公开文章。` }}<template v-if="collectionGroupsTruncated">每次最多展示 {{ COLLECTION_DISPLAY_LIMIT }} 组，可继续展开已加载合集。</template></p>
+            <div class="collection-browser">
+              <label>查找合集<input v-model="collectionSearch" type="search" maxlength="80" placeholder="已加载的合集名称" /></label>
+              <label>合集类型<select v-model="collectionKind"><option value="all">全部合集</option><option value="series">系列</option><option value="column">专栏</option></select></label>
+              <label>合集排序<select v-model="collectionOrder"><option value="loaded">摘要出现顺序</option><option value="count">已加载篇数优先</option></select></label>
+            </div>
+            <p class="side-empty" role="status">匹配 {{ browsableCollectionGroups.length }} 组，显示 {{ visibleCollectionGroups.length }} 组。查找、排序和展开只使用已加载摘要。</p>
+            <p v-if="!visibleCollectionGroups.length" class="side-empty">{{ collectionGroups.length ? '没有匹配的已加载合集，请修改合集名称或类型。' : '当前已加载文章中暂无“专栏:”或“系列:”标签。' }}</p>
             <ul v-else class="collection-list">
               <li v-for="collection in visibleCollectionGroups" :key="collection.key">
                 <button
@@ -934,6 +954,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
                 </button>
               </li>
             </ul>
+            <button v-if="collectionGroupsTruncated" type="button" class="tag-chip" @click="collectionVisibleLimit += COLLECTION_DISPLAY_LIMIT">展开更多已加载合集</button>
           </section>
           <nav class="side-nav" aria-label="博客导航">
             <RouterLink class="side-link" to="/tangwz">
@@ -994,6 +1015,16 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
             <component :is="reportPanel" v-if="reportOpen && reportPanel" :open="reportOpen" @close="closeReadingReport" />
             <p v-else-if="reportLoading" role="status">正在加载本机阅读年报…</p>
             <p v-else-if="reportError" role="status">年报工具加载失败，请收起后重试。</p>
+          </details>
+
+          <details v-if="selectedCollectionInfo" :key="selectedCollectionInfo.key" class="archive-disclosure collection-directory">
+            <summary>{{ selectedCollectionInfo.kindLabel }}专题目录 · {{ selectedCollectionInfo.name }}（已加载 {{ collectionDirectory.length }} 篇）</summary>
+            <p class="discovery-note">按发布日期从早到晚排列，非章节顺序；仅含已加载公开摘要，不代表完整合集。此目录独立于关键词、收藏和年月筛选，不额外请求。</p>
+            <ol class="collection-directory-list" aria-label="已加载合集专题目录">
+              <li v-for="item in visibleCollectionDirectory" :key="item.slug"><RouterLink :to="{ name: 'blog-post', params: { slug: item.slug } }">{{ item.title || item.slug }}</RouterLink><span>{{ formatDate(item.created_at) }}</span></li>
+            </ol>
+            <p v-if="!collectionDirectory.length" class="discovery-note">已加载范围尚无此合集文章，不代表合集为空。</p>
+            <button v-if="collectionDirectory.length > collectionDirectoryLimit" class="tag-chip" type="button" @click="collectionDirectoryLimit += 12">展开更多已加载目录项</button>
           </details>
 
           <!-- 文章列表 -->
@@ -1639,6 +1670,14 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
   cursor: pointer;
 }
 .collection-back { margin-right: 0; }
+.collection-directory-list { padding-inline-start: 24px; }
+.collection-directory-list li { padding-block: 4px; overflow-wrap: anywhere; }
+.collection-directory-list a { display: inline-flex; min-height: 44px; align-items: center; margin-inline-end: 12px; color: var(--blog-ink-strong); }
+.collection-directory-list span { color: var(--blog-ink-muted); font-size: 12px; }
+.collection-browser { display: grid; gap: 8px; margin-block: 10px; }
+.collection-browser label { display: grid; gap: 4px; color: var(--blog-ink-muted); font-size: 12px; }
+.collection-browser input, .collection-browser select { width: 100%; max-width: 100%; min-width: 0; min-height: 44px; padding: 8px; border: 1px solid var(--blog-line); border-radius: 8px; background: var(--surface-0, #111827); color: var(--blog-ink-strong); font: inherit; }
+.collection-browser input:focus-visible, .collection-browser select:focus-visible { outline: 2px solid var(--blog-accent-soft); outline-offset: 2px; }
 .saved-filter[aria-pressed='true'] {
   border-color: rgba(255, 255, 255, .25);
   background: rgba(255, 255, 255, .08);

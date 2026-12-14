@@ -10,7 +10,7 @@ const code = ts.transpileModule(source, {
 }).outputText
 const module = { exports: {} }
 vm.runInNewContext(code, { module, exports: module.exports })
-const { buildHomeActivityWall, filterHomeActivityWall } = module.exports
+const { buildHomeActivityWall, filterHomeActivityWall, homeActivityWallFacets, homeActivityWallDay } = module.exports
 
 const post = (slug, created_at, extra = {}) => ({
   slug, author: 'tangwz', title: `Title ${slug}`, summary: `Summary ${slug}`,
@@ -18,6 +18,52 @@ const post = (slug, created_at, extra = {}) => ({
 })
 const moment = (id, created_at, extra = {}) => ({
   id, author: 'lixq', content: `Moment ${id}`, created_at, ...extra,
+})
+
+const localDate = (month, day, hour = 12) => new Date(2026, month - 1, day, hour).getTime()
+
+test('Block69 local day selection intersects month, type, author and query without changing items', () => {
+  const items = buildHomeActivityWall([
+    post('walk', localDate(2, 4)), post('other-day', localDate(2, 5)),
+  ], [moment(1, localDate(2, 4), { content: 'walk' })])
+  const before = JSON.stringify(items)
+  const find = extra => Array.from(filterHomeActivityWall(items, { kind: 'all', author: 'all', day: '2026-02-04', ...extra }), item => item.key)
+  assert.deepEqual(find({}), ['post:walk', 'moment:1'])
+  assert.deepEqual(find({ kind: 'moments', author: 'lixq', month: '2026-02', query: 'walk' }), ['moment:1'])
+  assert.deepEqual(find({ month: '2026-01' }), [])
+  assert.deepEqual(find({ author: 'tangwz', kind: 'moments' }), [])
+  for (const day of ['2026-02-30', '2026-2-04', null, 123, '2026-02-04T12:00']) assert.deepEqual(find({ day }), [])
+  assert.equal(homeActivityWallDay(localDate(2, 4, 0)), '2026-02-04')
+  assert.equal(homeActivityWallDay(Infinity), null)
+  assert.equal(JSON.stringify(items), before)
+})
+
+test('Block69 contextual facets ignore only their own selection and preserve empty combinations', () => {
+  const items = buildHomeActivityWall([
+    post('walk', localDate(2, 4)), post('walk-old', localDate(1, 3), { author: 'lixq' }),
+  ], [moment(1, localDate(2, 4), { content: 'walk' }), moment(2, localDate(2, 5), { content: 'walk', author: 'tangwz' })])
+  const facets = homeActivityWallFacets(items, { kind: 'posts', author: 'lixq', month: '2026-02', query: 'walk' })
+  assert.deepEqual(JSON.parse(JSON.stringify(facets.kinds)), { all: 1, posts: 0, moments: 1 })
+  assert.deepEqual(JSON.parse(JSON.stringify(facets.authors)), { all: 1, tangwz: 1, lixq: 0 })
+  assert.deepEqual(Array.from(facets.days), [], 'date index respects the intentionally empty type/author combination')
+  const all = homeActivityWallFacets(items, { kind: 'all', author: 'all', month: '2026-02', day: '2026-02-05', query: 'walk' })
+  assert.deepEqual(Array.from(all.days, day => [day.value, day.count, day.posts, day.moments]), [
+    ['2026-02-05', 1, 0, 1], ['2026-02-04', 2, 1, 1],
+  ])
+  assert.equal(all.kinds.all, 1, 'source counts respect the selected day')
+  assert.equal(all.authors.lixq, 0)
+})
+
+test('Block69 daily aggregation counts source-qualified identities rather than equal text as duplicates', () => {
+  const items = buildHomeActivityWall([
+    post('1', localDate(2, 4), { title: 'same', summary: 'same' }), post('1', localDate(2, 4)), post('2', localDate(2, 4)), post('outside', localDate(2, 5)),
+  ], [moment(1, localDate(2, 4), { author: 'tangwz', content: 'same' }), moment(1, localDate(2, 4)), moment(3, localDate(2, 5))])
+  const facets = homeActivityWallFacets(items, { kind: 'all', author: 'all' })
+  assert.equal(facets.kinds.all, 3)
+  assert.equal(facets.days.length, 1)
+  assert.equal(facets.days[0].count, 3, 'identical text in a post and moment is not proof of duplicate content')
+  assert.equal(facets.days[0].posts, 2)
+  assert.equal(facets.days[0].moments, 1)
 })
 
 test('interior BOM separators preserve activity word boundaries in display and search', () => {

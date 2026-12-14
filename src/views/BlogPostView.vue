@@ -72,6 +72,27 @@ const readAloudPanel = shallowRef<Component>()
 const readAloudOpen = ref(false)
 const readAloudLoading = ref(false)
 const readAloudError = ref('')
+const shareCardPanel = shallowRef<Component>()
+const shareCardOpen = ref(false)
+const shareCardLoading = ref(false)
+const shareCardError = ref('')
+const shareMetadata = computed(() => post.value ? articleMetadata(route.path, post.value) : null)
+async function openShareCard(): Promise<void> {
+  if (!post.value || loading.value || shareCardLoading.value || disposed) return
+  const id = loadId
+  shareCardError.value = ''
+  shareCardLoading.value = true
+  try {
+    const component = shareCardPanel.value ?? (await import('@/components/BlogShareCard.vue')).default
+    if (disposed || id !== loadId || document.hidden) return
+    shareCardPanel.value = component
+    shareCardOpen.value = true
+  } catch {
+    if (!disposed && id === loadId) shareCardError.value = '分享卡加载失败，请重试。'
+  } finally {
+    if (!disposed && id === loadId) shareCardLoading.value = false
+  }
+}
 type ArticleTool = 'compare' | 'gallery' | 'mindMap' | 'comments' | 'versions' | 'offline' | 'series' | 'sectionNav'
 const articleTool = ref<ArticleTool | null>(null)
 const articleToolLoading = ref(false)
@@ -161,6 +182,7 @@ let loadController: AbortController | undefined
 let progressFrame: number | undefined
 let progressObserver: ResizeObserver | undefined
 const relatedPosts = ref<PostSummary[]>([])
+const relatedReasons = ref(new Map<string, string>())
 const relatedLoading = ref(false)
 const relatedError = ref(false)
 const seriesPosts = ref<PostSummary[]>([])
@@ -233,6 +255,7 @@ const renderedArticle = computed(() => {
     html: '',
     headings: [] as Array<{ id: string; title: string; level: number }>,
     stats: { hanCharacters: 0, latinWords: 0 },
+    images: [] as Array<{ src: string; alt: string; width?: number; height?: number }>,
   }
   const tokens = md.parse(post.value.content_md, {})
   const headings: Array<{ id: string; title: string; level: number }> = []
@@ -271,7 +294,19 @@ const renderedArticle = computed(() => {
     hanCharacters: (text.match(/\p{Script=Han}/gu) ?? []).length,
     latinWords: (text.match(/\p{Script=Latin}[\p{Script=Latin}\p{M}\p{N}]*(?:['’][\p{Script=Latin}\p{M}\p{N}]+)*/gu) ?? []).length,
   }
-  return { html: md.renderer.render(tokens, md.options, {}), headings, stats }
+  const html = md.renderer.render(tokens, md.options, {})
+  // The renderer has already applied editor-recorded dimensions. Reuse parsed image
+  // tokens, never scan raw Markdown (which would treat code and data bytes as covers).
+  const images: Array<{ src: string; alt: string; width?: number; height?: number }> = []
+  for (const token of tokens) {
+    if (token.type !== 'inline') continue
+    for (const child of token.children ?? []) {
+      if (child.type !== 'image') continue
+      images.push({ src: String(child.attrGet('src') ?? ''), alt: inlineText(child.children ?? []) || String(child.content ?? ''),
+        width: Number(child.attrGet('width')) || undefined, height: Number(child.attrGet('height')) || undefined })
+    }
+  }
+  return { html, headings, stats, images }
 })
 
 const activeHeadingTitle = computed(() => renderedArticle.value.headings.find(({ id }) => id === activeHeadingId.value)?.title ?? '')
@@ -297,6 +332,9 @@ async function loadPost(slug: string): Promise<void> {
   readAloudOpen.value = false
   readAloudLoading.value = false
   readAloudError.value = ''
+  shareCardOpen.value = false
+  shareCardLoading.value = false
+  shareCardError.value = ''
   flushReadingMemory()
   cancelReadingRestore()
   readingTracking = false
@@ -318,6 +356,7 @@ async function loadPost(slug: string): Promise<void> {
   progress.value = 0
   activeHeadingId.value = ''
   relatedPosts.value = []
+  relatedReasons.value = new Map()
   seriesPosts.value = []
   relatedLoading.value = false
   relatedError.value = false
@@ -336,7 +375,7 @@ async function loadPost(slug: string): Promise<void> {
     readingSessionOnly.value = memory.sessionOnly
     prevPost.value = result.previous
     nextPostNav.value = result.next
-    applyMetadata(articleMetadata(route.path, result.post))
+    applyMetadata(articleMetadata(route.path, result.post, { images: renderedArticle.value.images }))
     void loadRelatedPosts(result.post, id, loadController.signal)
   } catch (error) {
     if (id !== loadId) return
@@ -391,12 +430,11 @@ async function loadRelatedPosts(article: PostFull, id: number, signal: AbortSign
     if (id !== loadId || signal.aborted) return
     const windowPosts = page.posts.slice(0, 12)
     seriesPosts.value = windowPosts
-    const seen = new Set([article.slug])
-    relatedPosts.value = windowPosts.filter(candidate => {
-      if (seen.has(candidate.slug)) return false
-      seen.add(candidate.slug)
-      return [...articleTags(candidate.tags)].some(tag => tags.has(tag))
-    }).slice(0, 3)
+    const { rankLoadedBlogRecommendations } = await import('@/lib/blog-recommendations')
+    if (id !== loadId || signal.aborted) return
+    const ranked = rankLoadedBlogRecommendations(article, windowPosts)
+    relatedPosts.value = ranked.map(({ post }) => post)
+    relatedReasons.value = new Map(ranked.map(({ post, reason }) => [post.slug, reason]))
   } catch {
     if (id === loadId && !signal.aborted) relatedError.value = true
   } finally {
@@ -761,6 +799,11 @@ const readMinutes = computed(() => {
         </header>
         <BlogReadingSettings :key="`${post.slug}:reading-settings`" :root="pageRef" :body="markdownRef" :article-key="post.slug" :position-locked="restoringReading || preparingAnchor" @layout-start="onReadingSettingsLayoutStart" @layout-end="onReadingSettingsLayoutEnd" />
         <BlogReadingMode :root="pageRef" :body="markdownRef" :article-key="post.slug" />
+        <div class="share-card-entry">
+          <button type="button" class="continue-reading" :disabled="shareCardLoading" :aria-expanded="shareCardOpen" @click="shareCardOpen ? shareCardOpen = false : openShareCard()">{{ shareCardLoading ? '正在加载分享卡…' : shareCardOpen ? '收起文章分享卡' : '生成文章分享卡' }}</button>
+          <p v-if="shareCardError" role="status">{{ shareCardError }}</p>
+        </div>
+        <component :is="shareCardPanel" v-if="shareCardOpen && shareCardPanel && shareMetadata" :key="`${post.slug}:share-card`" :metadata="shareMetadata" @close="shareCardOpen = false" />
         <div class="read-aloud-entry">
           <button type="button" class="continue-reading" :disabled="readAloudLoading" :aria-expanded="readAloudOpen" @click="readAloudOpen ? readAloudOpen = false : openReadAloud()">
             {{ readAloudLoading ? '正在加载朗读工具…' : readAloudOpen ? '收起朗读工具' : '朗读文章' }}
@@ -848,11 +891,11 @@ const readMinutes = computed(() => {
 
       <section v-if="post && !loading" class="related-reading" aria-labelledby="related-reading-title" :aria-busy="relatedLoading">
           <h2 id="related-reading-title">同主题，接着读</h2>
-          <p class="related-scope">仅从最近 12 篇公开文章中，选取最多 3 篇同标签文章。</p>
+          <p class="related-scope">仅从最近 12 篇已加载公开摘要中推荐最多 3 篇；同系列或专栏优先，其次按共同主题数、发布日期与文章标识排序，不额外请求。</p>
           <p v-if="relatedLoading" class="related-state" role="status">正在寻找近期同主题文章…</p>
           <p v-else-if="relatedError" class="related-state" role="status">近期文章暂时无法加载，不影响当前正文阅读。</p>
           <ul v-else-if="relatedPosts.length" class="related-list">
-            <li v-for="related in relatedPosts" :key="related.slug"><RouterLink :to="{ name: 'blog-post', params: { slug: related.slug } }" class="related-link"><span class="related-date">{{ formatDate(related.created_at) }}</span><h3>{{ related.title }}</h3><p v-if="related.summary">{{ related.summary }}</p></RouterLink></li>
+            <li v-for="related in relatedPosts" :key="related.slug"><RouterLink :to="{ name: 'blog-post', params: { slug: related.slug } }" class="related-link"><span class="related-date">{{ formatDate(related.created_at) }}</span><h3>{{ related.title }}</h3><p class="related-reason">{{ relatedReasons.get(related.slug) }}</p><p v-if="related.summary">{{ related.summary }}</p></RouterLink></li>
           </ul>
           <p v-else class="related-state">{{ articleTags(post.tags).size ? '最近 12 篇中暂无其他同标签文章。' : '本文尚无标签，暂不推荐同主题文章。' }}</p>
       </section>
@@ -942,6 +985,7 @@ const readMinutes = computed(() => {
 .related-list { display: grid; gap: 12px; margin-top: 24px; list-style: none; }
 .related-link { display: block; padding: 12px 16px; border: 1px solid var(--blog-line); border-radius: 10px; }
 .related-link h3 { margin: 3px 0; font-size: 1rem; color: var(--blog-ink-strong); overflow-wrap: anywhere; }
+.related-link .related-reason { display: block; margin: 3px 0; color: var(--blog-ink-muted); font-size: .8rem; }
 .related-link p { color: var(--blog-ink-muted); font-size: .88rem; display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 @media (max-width: 560px) {
   .pn-nav { flex-direction: column; }

@@ -25,6 +25,8 @@ export interface HomeActivityWallFilter {
   author: 'all' | 'tangwz' | 'lixq'
   /** Local publication month (`YYYY-MM`) within the bounded loaded items. */
   month?: string
+  /** Exact local publication day, intersected with all other controls. */
+  day?: string
   /** Literal search within displayed titles/excerpts only, never the full source payload. */
   query?: string
 }
@@ -137,6 +139,21 @@ function monthKey(timestamp: number): string | null {
     : null
 }
 
+/** Local day keys share the month control's timezone, including extended years. */
+export function homeActivityWallDay(timestamp: number): string | null {
+  const month = monthKey(timestamp)
+  return month === null ? null : `${month}-${String(new Date(timestamp).getDate()).padStart(2, '0')}`
+}
+
+function validDay(value: unknown): value is string {
+  if (typeof value !== 'string' || !/^\d{4,}-(0[1-9]|1[0-2])-([0-2]\d|3[01])$/u.test(value)) return false
+  const [year, month, day] = value.split('-').map(Number)
+  const date = new Date(0)
+  date.setFullYear(year!, month! - 1, day!)
+  date.setHours(12, 0, 0, 0)
+  return homeActivityWallDay(date.getTime()) === value
+}
+
 /** Distinct local publication months represented by the already-loaded items. */
 export function homeActivityWallMonths(items: readonly HomeActivityItem[]): string[] {
   return Array.isArray(items)
@@ -155,10 +172,37 @@ export function filterHomeActivityWall(
   if (!validKind || !validAuthor || (filter.query !== undefined && typeof filter.query !== 'string')
     || (filter.month !== undefined && (typeof filter.month !== 'string' || !/^\d{4,}-(0[1-9]|1[0-2])$/u.test(filter.month)))) return []
   if (/[\ud800-\udfff]/u.test(filter.query ?? '')) return []
+  if (filter.day !== undefined && !validDay(filter.day)) return []
   const query = searchText(filter.query ?? '')
   return items.filter(item => (filter.kind === 'all' || item.kind === (filter.kind === 'posts' ? 'post' : 'moment'))
     && (filter.author === 'all' || item.author === filter.author)
     && (filter.month === undefined || monthKey(item.createdAt) === filter.month)
+    && (filter.day === undefined || homeActivityWallDay(item.createdAt) === filter.day)
     && (!query || (item.kind === 'post' && searchText(item.title).includes(query))
       || (!item.placeholder && searchText(item.text).includes(query))))
+}
+
+/** Replacement counts: retain every constraint except the facet being explored.
+ * Call only with buildHomeActivityWall's bounded, identity-deduplicated display items.
+ * Equal excerpts across different public identities are not evidence of duplicate records.
+ */
+export function homeActivityWallFacets(items: readonly HomeActivityItem[], filter: HomeActivityWallFilter) {
+  const count = (replacement: Partial<HomeActivityWallFilter>) => filterHomeActivityWall(items, { ...filter, ...replacement }).length
+  const days = new Map<string, { value: string; count: number; posts: number; moments: number; timestamp: number }>()
+  for (const item of filterHomeActivityWall(items, { ...filter, day: undefined })) {
+    const value = homeActivityWallDay(item.createdAt)
+    if (value === null) continue
+    let day = days.get(value)
+    if (!day) {
+      day = { value, count: 0, posts: 0, moments: 0, timestamp: item.createdAt }
+      days.set(value, day)
+    }
+    day.count += 1
+    day[item.kind === 'post' ? 'posts' : 'moments'] += 1
+  }
+  return {
+    kinds: { all: count({ kind: 'all' }), posts: count({ kind: 'posts' }), moments: count({ kind: 'moments' }) },
+    authors: { all: count({ author: 'all' }), tangwz: count({ author: 'tangwz' }), lixq: count({ author: 'lixq' }) },
+    days: [...days.values()].sort((a, b) => b.timestamp - a.timestamp).map(({ timestamp: _timestamp, ...day }) => day),
+  }
 }

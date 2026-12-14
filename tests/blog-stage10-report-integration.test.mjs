@@ -33,6 +33,8 @@ function harness() {
     vue: { ...vue, onMounted: noop, onUnmounted: callback => unmounts.push(callback) },
     'vue-router': { useRoute: () => route, useRouter: () => ({ replace: noop, resolve: () => ({ query: {} }) }), onBeforeRouteLeave: noop },
     '@/lib/blog-collections': collections,
+    '@/lib/blog-collections-minimal': collections,
+    '@/lib/blog-collection-browser': collections,
     '@/lib/blog-search-suggestions': { suggestLoadedBlogFilters },
     '@/lib/api': { fetchPosts: () => assert.fail('report disclosure must not fetch posts') },
     '@/config': { blogConfig: {}, coupleConfig: { names: [] } },

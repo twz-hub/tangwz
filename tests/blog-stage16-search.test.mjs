@@ -42,6 +42,8 @@ function harness(posts, snapshot) {
     },
     '@/config': { blogConfig: { since: '2020-01-01' }, coupleConfig: { names: ['Tangwz', 'Lixq'] } },
     '@/lib/blog-collections': blogCollections,
+    '@/lib/blog-collections-minimal': blogCollections,
+    '@/lib/blog-collection-browser': blogCollections,
     '@/lib/blog-search-suggestions': { suggestLoadedBlogFilters },
     '@/lib/blog-archive': { ...blogArchive, matchesBlogArchiveFilter: () => false },
     '@/lib/api': { fetchPosts: async () => ({ posts: [], hasMore: false }) },

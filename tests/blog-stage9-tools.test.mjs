@@ -35,6 +35,7 @@ function harness(loader) {
     'markdown-it/browser': MarkdownIt,
     '@/lib/api': { ApiError: class extends Error {}, fetchPost: async slug => ({ post: { slug, title: slug, tags: '', created_at: 1, content_md: '' }, previous: null, next: null }) },
     '@/lib/markdown-image-size': { applyMarkdownImageDimensions },
+    '@/lib/blog-recommendations': { rankLoadedBlogRecommendations: () => [] },
     '@/lib/blog-paragraph-anchor': { paragraphAnchorId },
     '@/lib/blog-reading-memory': { readReadingMemory: () => ({ record: null, sessionOnly: false }), writeReadingMemory: () => false },
     '@/lib/site-metadata': { articleMetadata: noop, errorMetadata: noop }, '@/lib/seo': { applyMetadata: noop },

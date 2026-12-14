@@ -55,7 +55,7 @@ function mountLibrary(initial = undefined) {
     removeItem(key) { storageCalls.push('removeItem'); return values.delete(key) },
   }
   const helpers = { ...offline }
-  for (const name of ['cleanupExpiredBlogOfflineArticles', 'listBlogOfflineArticles', 'removeBlogOfflineArticle', 'retrieveBlogOfflineArticleWithInventory', 'saveBlogOfflineArticle']) {
+  for (const name of ['cleanupExpiredBlogOfflineArticles', 'listBlogOfflineArticles', 'removeBlogOfflineArticle', 'retrieveBlogOfflineArticleWithInventory', 'saveBlogOfflineArticle', 'inspectBlogOfflineSave', 'planBlogOfflineRemoval', 'applyBlogOfflineRemoval']) {
     helpers[name] = (...args) => { calls.push(name); return offline[name](...args, clock) }
   }
   const document = { activeElement: null, createElement() { throw new Error('cleanup must not download') } }
@@ -727,6 +727,102 @@ test('cancelling clear does not focus a detached control when the panel unmounts
     assert.equal(toggle.focused, 0)
     assert.deepEqual(h.storageCalls, [])
     assert.equal(h.listeners.size, 0)
+  } finally { h.stop() }
+})
+
+test('explicit local comparison checks loaded content and application capacity without writing or claiming server freshness', async () => {
+  const h = mountLibrary()
+  try {
+    h.storageCalls.length = 0
+    h.click('比较当前内容与保存容量'); await vue.nextTick()
+    assert.deepEqual(h.storageCalls, ['getItem'])
+    assert.match(h.text(), /尚无当前文章副本/)
+    assert.match(h.text(), /预计 1 \/ 10 篇/)
+    assert.match(h.text(), /不代表已核实线上最新版本/)
+    h.click('保存当前文章到本机'); await vue.nextTick()
+    assert.doesNotMatch(h.text(), /保存后预计/)
+    h.click('比较当前内容与保存容量'); await vue.nextTick()
+    assert.match(h.text(), /本机副本与当前页面内容一致/)
+    offline.saveBlogOfflineArticle(h.storage, h.origin, { ...fixtureArticle('current', h.now), content_md: 'Different body' }, h.now)
+    h.click('比较当前内容与保存容量'); await vue.nextTick()
+    assert.match(h.text(), /本机副本与当前页面内容不同，可手动更新/)
+    h.clock = h.now + offline.BLOG_OFFLINE_STORAGE_TTL - 86_400_000
+    h.click('比较当前内容与保存容量'); await vue.nextTick()
+    assert.match(h.text(), /三天内到期 1 篇/)
+    h.listeners.get('focus')(); await vue.nextTick()
+    assert.doesNotMatch(h.text(), /保存后预计/)
+  } finally { h.stop() }
+})
+
+test('selected removal is preview-only until confirmation, preserves renewed copies and unselected entries', async () => {
+  const h = mountLibrary()
+  try {
+    for (const slug of ['one', 'two', 'keep']) offline.saveBlogOfflineArticle(h.storage, h.origin, fixtureArticle(slug, h.now), h.now)
+    h.click('刷新本机列表'); await vue.nextTick()
+    const inputs = h.nodes('input')
+    for (const label of ['副本 one', '副本 two']) {
+      const input = inputs.find(node => node.props['aria-label'] === `选择清理副本：${label}`)
+      input.props.onChange({ target: { checked: true } })
+    }
+    await vue.nextTick()
+    const before = h.storage.getItem(offline.BLOG_OFFLINE_STORAGE_KEY)
+    h.storageCalls.length = 0
+    h.click('预览移除所选副本（2）'); await vue.nextTick()
+    assert.deepEqual(h.storageCalls, ['getItem'])
+    assert.equal(h.storage.getItem(offline.BLOG_OFFLINE_STORAGE_KEY), before)
+    assert.match(h.text(), /仅移除以下 2 篇/)
+    const stale = h.button('确认移除所选副本').props.onClick
+    offline.saveBlogOfflineArticle(h.storage, h.origin, { ...fixtureArticle('two', h.now), content_md: '# renewed' }, h.now)
+    h.storageCalls.length = 0
+    h.click('确认移除所选副本'); await vue.nextTick()
+    assert.deepEqual(h.storageCalls, ['getItem', 'setItem'])
+    assert.match(h.text(), /已移除 1 篇；1 篇已变化或不存在/)
+    assert.deepEqual(offline.listBlogOfflineArticles(h.storage, h.origin, h.now).entries.map(e => e.slug).sort(), ['keep', 'two'])
+    h.storageCalls.length = 0
+    stale(); await vue.nextTick()
+    assert.deepEqual(h.storageCalls, [], 'consumed confirmation is bound to its original plan')
+  } finally { h.stop() }
+})
+
+test('cancel, selection changes, refresh and unmount invalidate old selected-cleanup handlers without writes', async () => {
+  for (const action of ['cancel', 'selection', 'refresh', 'unmount']) {
+    const h = mountLibrary()
+    try {
+      h.click('保存当前文章到本机'); await vue.nextTick()
+      const input = h.nodes('input')[0]
+      input.props.onChange({ target: { checked: true } }); await vue.nextTick()
+      h.click('预览移除所选副本（1）'); await vue.nextTick()
+      const stale = h.button('确认移除所选副本').props.onClick
+      h.storageCalls.length = 0
+      if (action === 'cancel') h.click('取消所选清理')
+      if (action === 'selection') input.props.onChange({ target: { checked: false } })
+      if (action === 'refresh') h.click('刷新本机列表')
+      if (action === 'unmount') h.stop()
+      await vue.nextTick()
+      const baseline = [...h.storageCalls]
+      stale(); await vue.nextTick()
+      assert.deepEqual(h.storageCalls, baseline, action)
+      assert.ok(!h.storageCalls.includes('setItem'), action)
+    } finally { h.stop() }
+  }
+})
+
+test('failed selected cleanup keeps preview and all copies for explicit retry', async () => {
+  const h = mountLibrary()
+  try {
+    h.click('保存当前文章到本机'); await vue.nextTick()
+    h.nodes('input')[0].props.onChange({ target: { checked: true } }); await vue.nextTick()
+    h.click('预览移除所选副本（1）'); await vue.nextTick()
+    const before = h.storage.getItem(offline.BLOG_OFFLINE_STORAGE_KEY)
+    h.failWrite = true
+    h.click('确认移除所选副本'); await vue.nextTick()
+    assert.equal(h.storage.getItem(offline.BLOG_OFFLINE_STORAGE_KEY), before)
+    assert.match(h.text(), /操作未完成/)
+    assert.ok(h.button('确认移除所选副本'))
+    h.failWrite = false
+    h.click('确认移除所选副本'); await vue.nextTick()
+    assert.match(h.text(), /已移除 1 篇/)
+    assert.match(h.text(), /本机阅读库为空/)
   } finally { h.stop() }
 })
 

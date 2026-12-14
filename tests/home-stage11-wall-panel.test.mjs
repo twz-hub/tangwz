@@ -89,6 +89,92 @@ function mount(initial = {}, count = 1) {
   }
 }
 
+const localDate = (month, day) => new Date(2026, month - 1, day, 12).getTime()
+const click = async item => { assert.ok(item, 'control is present'); item.props.onClick(); await vue.nextTick() }
+const byAttr = (h, name, value) => h.nodes().find(item => item.props[name] === value)
+
+test('Block69 daily index aggregates both sources and selects a date while preserving month alternatives', async () => {
+  const h = mount({
+    posts: [post('feb-4', 'tangwz', localDate(2, 4)), post('feb-5', 'lixq', localDate(2, 5)), post('jan', 'lixq', localDate(1, 3))],
+    moments: [moment(1, 'lixq', localDate(2, 4)), moment(2, 'tangwz', localDate(2, 5))],
+  })
+  try {
+    assert.match(text(byAttr(h, 'data-activity-day', '2026-02-04')), /文章 1.*动态 1/)
+    await click(byAttr(h, 'data-activity-day', '2026-02-04'))
+    assert.equal(h.cards().length, 2)
+    assert.equal(byAttr(h, 'data-activity-day', '2026-02-04').props['aria-pressed'], true)
+    assert.ok(byAttr(h, 'data-activity-day', '2026-02-05'), 'other matching days remain available')
+    assert.match(text(h.root), /当前结果：文章 1 篇、动态 1 条/)
+    assert.match(text(h.root), /涉及 2 位作者、1 个发布日/)
+    const month = h.searchInputs().find(item => item.props.type === 'month')
+    month.props.onChange({ target: { value: '2026-01' } })
+    await vue.nextTick()
+    assert.equal(h.cards().length, 1, 'an explicit month switch clears only the incompatible day')
+    assert.equal(byAttr(h, 'data-remove-filter', 'day'), undefined)
+    assert.ok(byAttr(h, 'data-remove-filter', 'month'))
+  } finally { h.unmount() }
+})
+
+test('Block69 source and author facets expose contextual counts without replacing fixed snapshot totals', async () => {
+  const h = mount({ posts: [post('feb', 'tangwz', localDate(2, 4))], moments: [moment(1, 'lixq', localDate(2, 4))] })
+  try {
+    await h.select(0, 'posts')
+    await h.select(1, 'lixq')
+    assert.equal(h.cards().length, 0)
+    assert.match(text(byAttr(h, 'data-activity-kind', 'posts')), /匹配 0 条/)
+    assert.match(text(byAttr(h, 'data-activity-kind', 'moments')), /匹配 1 条/)
+    assert.match(text(byAttr(h, 'data-activity-author', 'tangwz')), /匹配 1 条/)
+    assert.equal(h.selects()[1].props.value, 'lixq', 'empty combinations are not silently broadened')
+    await click(byAttr(h, 'data-activity-kind', 'moments'))
+    assert.equal(h.cards().length, 1)
+    assert.equal(h.selects()[0].props.value, 'moments')
+    assert.match(text(h.selects()[0]), /全部类型（本次 2 条）/)
+    await click(byAttr(h, 'data-activity-author', 'tangwz'))
+    assert.equal(h.cards().length, 0)
+    assert.equal(h.selects()[1].props.value, 'tangwz')
+  } finally { h.unmount() }
+})
+
+test('Block69 removable selection summary releases one conflicting constraint without clearing the rest', async () => {
+  const h = mount({ posts: [post('walk', 'tangwz', localDate(2, 4))], moments: [moment(1, 'lixq', localDate(2, 4))] })
+  try {
+    await click(byAttr(h, 'data-activity-day', '2026-02-04'))
+    await h.select(0, 'posts')
+    await h.select(1, 'lixq')
+    await h.select(2, 'oldest')
+    h.searchInputs()[0].props.onInput({ target: { value: 'Title walk' } })
+    await vue.nextTick()
+    assert.equal(h.cards().length, 0)
+    assert.match(text(byAttr(h, 'data-remove-filter', 'query')), /Title walk/)
+    await click(byAttr(h, 'data-remove-filter', 'author'))
+    assert.equal(h.cards().length, 1)
+    assert.deepEqual(h.selects().map(item => item.props.value), ['posts', 'all', 'oldest'])
+    assert.equal(h.searchInputs()[0].props.value, 'Title walk')
+    assert.ok(byAttr(h, 'data-remove-filter', 'day'))
+    await h.clear()
+    assert.equal(h.cards().length, 2)
+    assert.equal(h.nodes().filter(item => item.props['data-remove-filter']).length, 0)
+  } finally { h.unmount() }
+})
+
+test('Block69 day selection survives empty combinations but follows replacement data and resets on empty snapshots', async () => {
+  const h = mount({ posts: [post('day4', 'tangwz', localDate(2, 4))], moments: [] })
+  try {
+    await click(byAttr(h, 'data-activity-day', '2026-02-04'))
+    await h.select(0, 'moments')
+    assert.equal(h.cards().length, 0)
+    assert.ok(byAttr(h, 'data-remove-filter', 'day'), 'a valid day is retained when another filter excludes its records')
+    await h.update({ moments: [moment(1, 'lixq', localDate(2, 4))] })
+    assert.equal(h.cards().length, 1)
+    await h.update({ posts: [], moments: [moment(2, 'lixq', localDate(3, 5))] })
+    assert.equal(byAttr(h, 'data-remove-filter', 'day'), undefined)
+    assert.equal(h.cards().length, 1)
+    await click(byAttr(h, 'data-activity-day', '2026-03-05'))
+    await h.update({ moments: [], postsStatus: 'empty' })
+    assert.equal(h.nodes().filter(item => item.props['data-remove-filter']).length, 0)
+  } finally { h.unmount() }
+})
+
 test('real Vue panel renders bounded semantic cards, safe public destinations and one text excerpt per moment', () => {
   const posts = [post('first'), post('second', 'lixq'), post('third'), post('outside-post')]
   const moments = [moment(1), moment(2, 'tangwz'), moment(3)]

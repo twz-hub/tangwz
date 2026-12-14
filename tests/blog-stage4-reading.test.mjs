@@ -55,6 +55,7 @@ function articleHarness(fetchPost, { failCode = false } = {}) {
     'markdown-it': MarkdownIt,
     '@/lib/api': { ApiError: class ApiError extends Error {}, fetchPost, fetchPosts: async () => ({ posts: [], hasMore: false }) },
     '@/lib/markdown-image-size': { applyMarkdownImageDimensions },
+    '@/lib/blog-recommendations': { rankLoadedBlogRecommendations: () => [] },
     '@/lib/blog-paragraph-anchor': { paragraphAnchorId },
     '@/lib/blog-reading-memory': { readReadingMemory: () => ({ record: null, sessionOnly: false }), writeReadingMemory: () => false },
     '@/lib/site-metadata': { articleMetadata: () => ({}), errorMetadata: () => ({}) },

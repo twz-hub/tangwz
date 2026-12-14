@@ -25,6 +25,7 @@ const quote = { paragraph: 'p-sample', quote: '<选中的文字>', start: 0 }
 function evaluate(code, globals, imports = {}) {
   const module = { exports: {} }
   vm.runInNewContext(code, { ...globals, module, exports: module.exports, require(id) {
+    if (id === '@/lib/blog-recommendations') return { rankLoadedBlogRecommendations: () => [] }
     assert.ok(Object.hasOwn(imports, id), `Unexpected dependency ${id}`)
     return imports[id]
   } })
@@ -300,6 +301,7 @@ function articleHarness({ loadPanel = async () => ({ default: { name: 'Panel' } 
     '@/components/BlogReadingMode.vue': {},
     '@/lib/api': { ApiError: class extends Error {}, fetchPost: async slug => ({ post: { slug, title: slug, tags: '', created_at: 1, content_md: '' }, previous: null, next: null }) },
     '@/lib/markdown-image-size': { applyMarkdownImageDimensions },
+    '@/lib/blog-recommendations': { rankLoadedBlogRecommendations: () => [] },
     '@/lib/blog-paragraph-anchor': { paragraphAnchorId },
     '@/lib/blog-reading-memory': { readReadingMemory: () => ({ record: null, sessionOnly: false }), writeReadingMemory: () => false },
     '@/lib/site-metadata': { articleMetadata: noop, errorMetadata: noop }, '@/lib/seo': { applyMetadata: noop },

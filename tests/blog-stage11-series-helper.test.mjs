@@ -14,8 +14,9 @@ vm.runInNewContext(transpile(helperSource), {
   module: helperModule,
   exports: helperModule.exports,
   require(id) {
-    assert.equal(id, '@/lib/blog-collections')
-    return { parseBlogCollectionTag }
+    if (id === '@/lib/blog-collections') return { parseBlogCollectionTag }
+    if (id === './blog-recommendations.ts') return { rankLoadedBlogRecommendations: () => [] }
+    assert.fail(`Unexpected import ${id}`)
   },
 })
 const { deriveBlogSeries } = helperModule.exports

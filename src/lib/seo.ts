@@ -1,8 +1,8 @@
 import { lixqConfig, tangwzConfig } from '../config.ts'
-import { metadataFields, SITE_ORIGIN, type PageMetadata } from './site-metadata.ts'
+import { articleShareImage, metadataFields, SITE_ORIGIN, type PageMetadata } from './site-metadata.ts'
 
 const STRUCTURED_DATA_ID = 'site-structured-data'
-const ARTICLE_META_FIELDS = ['author', 'article:author', 'article:published_time', 'article:modified_time', 'keywords']
+const OPTIONAL_META_FIELDS = ['author', 'article:author', 'article:published_time', 'article:modified_time', 'keywords', 'og:image', 'og:image:secure_url', 'og:image:type', 'og:image:width', 'og:image:height', 'og:image:alt', 'twitter:image', 'twitter:image:alt']
 const WEBSITE_ID = `${SITE_ORIGIN}/#website`
 
 const PEOPLE = [
@@ -19,6 +19,10 @@ function websiteSchema(): SchemaObject {
     name: 'Tangwz & Lixq',
     url: `${SITE_ORIGIN}/`,
   }
+}
+
+function blogSchema(): SchemaObject {
+  return { '@type': 'Blog', '@id': `${SITE_ORIGIN}/blog#blog`, url: `${SITE_ORIGIN}/blog`, name: 'Blog', isPartOf: websiteSchema() }
 }
 
 function personSchema(name: string): SchemaObject {
@@ -70,12 +74,25 @@ function structuredData(meta: PageMetadata, url: string): SchemaObject | null {
   }
   if (isArticle) {
     data.headline = meta.articleTitle ?? meta.title
-    data.mainEntityOfPage = { '@type': 'WebPage', '@id': `${url}#webpage` }
+    const image = articleShareImage(meta)
+    const imageSchema = image ? {
+      '@type': 'ImageObject', url: image.url, contentUrl: image.url, caption: image.alt,
+      encodingFormat: image.type,
+      ...(image.width && image.height ? { width: image.width, height: image.height } : {}),
+    } : undefined
+    data.mainEntityOfPage = {
+      '@type': 'WebPage', '@id': `${url}#webpage`, url, name: meta.title,
+      isPartOf: blogSchema(), mainEntity: { '@id': `${url}#article` },
+      ...(breadcrumb ? { breadcrumb } : {}),
+      ...(imageSchema ? { primaryImageOfPage: imageSchema } : {}),
+    }
+    if (imageSchema) data.image = imageSchema
     if (meta.author) data.author = personSchema(meta.author)
     if (meta.datePublished) data.datePublished = meta.datePublished
     if (meta.dateModified) data.dateModified = meta.dateModified
     if (meta.keywords?.length) data.keywords = [...meta.keywords]
   } else {
+    if (new URL(url).pathname === '/blog') data.mainEntity = blogSchema()
     const person = PEOPLE.find((entry) => `/${entry.slug}` === new URL(url).pathname)
     if (person) data.mainEntity = personSchema(person.name)
     if (url === `${SITE_ORIGIN}/` || new URL(url).pathname === '/about') {
@@ -104,8 +121,8 @@ export function applyMetadata(meta: PageMetadata): void {
     element.content = content
   }
 
-  for (const name of ARTICLE_META_FIELDS) {
-    const attribute = name.startsWith('article:') ? 'property' : 'name'
+  for (const name of OPTIONAL_META_FIELDS) {
+    const attribute = name.startsWith('article:') || name.startsWith('og:') ? 'property' : 'name'
     if (Object.hasOwn(fields, name)) continue
     document.head.querySelector<HTMLMetaElement>(`meta[${attribute}="${name}"]`)?.remove()
   }

@@ -293,7 +293,7 @@ test('compiled article lazy-loads the shared image viewer and keys opened local 
         return { __esModule: true, default: viewer }
       }
       if (id.endsWith('.vue')) return {}
-      if (id.startsWith('@/lib/')) return {}
+      if (id.startsWith('@/lib/')) return { rankLoadedBlogRecommendations: () => [] }
       assert.fail(`Unexpected import ${id}`)
     },
   })

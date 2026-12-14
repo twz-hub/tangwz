@@ -244,6 +244,18 @@ Ego 在当前 Linux 环境不可用；未启动系统 Edge 或重型 Playwright 
   - 本地范围脚本漏列简报允许的 `src/composables/blogBrowseCache.ts`。补入该精确路径后复查通过，10 个文件在授权范围内，62 个受保护文件未变，Pages 规则 100/100。9 个实现及测试文件指纹与 `git diff --check` 通过。验证日志位于 `output/home-redesign-20261213/{check,postbuild,budget,scope}-block32-final.log`。
   - Ego 不可用，未进行浏览器、真机和 Axe 验收。未合并 main、未部署、未操作生产数据或 Cloudflare。
 
+## Block69：系列、离线、动态与分享（2026-12-14，本地完整检查待跑）
+
+- 基线为已评审通过的 `d642ea7`。已 fetch 并核对 `origin/main` 最新 `695fb4f` 已是当前 HEAD 的祖先，merge 为 Already up to date；alt 独立 CI 提交 `ffa951f` 已包含。不向 main 合并，不部署。
+- 四条实质功能由四个实现代理完成。系列／专栏只用已加载摘要，含可检索、筛选、排序、分段展开的目录、按需只读本机进度及确定性相关推荐；不把打开文章当成读完。推荐仅比较最多 12 篇已加载摘要，返回最多 3 篇，不新增请求。
+- 离线库加入只读内容对照、过期及容量预估、选择副本的二阶段移除；应用序列化上限与浏览器真实 quota 清晰区分。确认操作重新读取存储，保留用户未选、已更新及新加入副本，错误／配额失败不自动删除仍有效快照。
+- 主页活动墙增加本机发布日聚合、联动维度的上下文计数、当前筛选逐项解除及结果作者／来源／日期汇总。仍严格只用原本已加载公开摘要，原有手动加载门和来源身份去重不变。
+- SEO 从实际 Markdown image token 而非原始 Markdown／代码／链接提取候选公开栅格图；安全校验后补 OG/Twitter image、真实尺寸与 alt 及代表图片关联 JSON-LD。canonical、公开作者／日期和 error/draft/private noindex 保留。用户显式展开后才加载本机 1200×630 文字分享卡，可下载 PNG；不读取正文、不载入远程图、不上传。它是客户端显示与导出，不是服务端动态 OG 生成，也不保证不执行 JS 的爬虫能看到。
+- 合并聚焦套件 `output/home-redesign-20261213/block69-focused-final.log`：**124/124**，0 fail/cancel/skip/todo。之前 SEO 单轨含 1 个原 Stage10 构建门控 skip；仅最终构建后启用 `BLOG_STAGE10_BUILD=1` 补验，不据此宣称该项普通运行通过。系列代理报告 67/67，主页代理报告 65/65，离线代理报告 80/80，均为各自定向结果而非 full check。
+- 冷包整改：合集解析／分组保持轻量静态入口，合集目录浏览与相关推荐评分拆至独立模块；BlogList 的头像区可选组件按需加载。离线存储原本只在文章工具动态分支，不在 BlogList 冷闭包，未作无效改动。未改任何预算；新门控要求 BlogList 冷 JS ≤74,500 B（原 76,500 B 上限保留）。fresh build 实测静态闭包 73,956 B；原 Stage4/5/6/10 与 Home 门控 24/24 通过，Block69 三轨测试 29/29、合集兼容定向 56/56、Vue 类型检查均通过。此前未达目标门控失败及修复过程日志保留。
+- `git diff --check` 和 `block69-scope.mjs` 通过：最终冻结范围 47 个路径（含依赖拆分、严格余量断言及兼容夹具）在 B 白名单内，132 个既有保护文件与 8 个额外保护文件指纹不变；不改 Worker／API、路由、依赖或预算。范围脚本与 `validate-block69.sh` 作为最终冻结／构建后核验入口。
+- 最终串行 `npm run check` 退出 0：Node 2314 项／2307 pass／0 fail／0 cancelled／7 显式构建门控 skip／0 todo；Worker／Functions／Vue 类型、生产构建、资源与普通性能预算通过。新构建产物上的 Stage4/5/6/10 与 Home 门控 24/24 通过，BlogList 冷 JS gzip 73,956 B（≤74,500 B，原 76,500 B 上限未改）；Pages 路由规则 100 条、132 项既有与 8 项额外保护指纹及 47 路径冻结范围复核通过。证据 `output/home-redesign-20261213/check-block69-final.log`、`block69-build-gates-final.log`、`block69-postcheck-scope.log`。Ego 当前不可用，未做真实浏览器、下载 PNG 视觉或社交爬虫验收。
+
 ## Block68：从标签微调转向实际流程（2026-12-14）
 
 - **搜索**：列表新增可循环的实际命中导航与键盘工作流（F3／Shift+F3／Enter），历史删除、清空均可撤销；空态恢复只解除冲突筛选，不丢当前关键词或收藏范围，不扩大已加载摘要范围。文章链接携带有效 `find` 字符串；正文以文本节点标记，不拼 HTML 或选择器，不扫描私密数据。上限 100,000 字符／200 个命中；无正文命中时说明列表可能匹配标题／摘要／标签／作者。只在显式点击定位时滚动，不自动覆盖 hash、书签或刷新位置。
