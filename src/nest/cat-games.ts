@@ -1,4 +1,6 @@
 // Entirely local, deterministic rules: dates are explicit inputs; no timers, persistence or scene dependencies.
+import { isGameRecord } from './game-record.ts'
+
 export type CatGameId = 'memory' | 'sequence' | 'memory-challenge'
 export type MemoryPairId = 'cat' | 'yarn' | 'fish' | 'paw' | 'leaf' | 'bell'
 export const MEMORY_PAIRS: ReadonlyArray<Readonly<{ id: MemoryPairId; label: string; path: string }>> = Object.freeze([
@@ -109,7 +111,7 @@ export interface MazeRound {
 function mazeSnapshot(round: MazeRound): MazeRound {
   return Object.freeze({ ...round, treats: Object.freeze([...round.treats]), collected: Object.freeze([...round.collected]) })
 }
-/** Three deterministic targets in the existing room grid; no random source or stored record. */
+/** Three deterministic targets in the existing room grid. The board is never stored. */
 export function createMazeRound(seed = 1): MazeRound {
   if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) throw new RangeError('Maze seed must be a uint32')
   const candidates = Array.from({ length: MAZE_SIZE * MAZE_SIZE }, (_, index) => index)
@@ -133,6 +135,7 @@ export function moveMazeCat(round: MazeRound, direction: 'up' | 'right' | 'down'
     phase: collected.length === round.treats.length ? 'won' : moves >= MAZE_MAX_MOVES ? 'exhausted' : 'playing' })
 }
 
+export const SLIDING_MAX_MOVES = 120
 export interface SlidingRound {
   readonly tiles: readonly number[]
   readonly moves: number
@@ -140,7 +143,7 @@ export interface SlidingRound {
 }
 function slidingSnapshot(tiles: number[], moves: number): SlidingRound {
   return Object.freeze({ tiles: Object.freeze(tiles), moves,
-    phase: tiles.every((tile, index) => tile === (index + 1) % 9) ? 'won' : moves >= 120 ? 'exhausted' : 'playing' })
+    phase: tiles.every((tile, index) => tile === (index + 1) % 9) ? 'won' : moves >= SLIDING_MAX_MOVES ? 'exhausted' : 'playing' })
 }
 /** Shuffle using legal moves only; no unsolvable permutations or random dependency. */
 export function createSlidingRound(seed = 1): SlidingRound {
@@ -300,4 +303,72 @@ export function nextSequenceLevel(round: SequenceRound): SequenceRound {
 /** A wrong answer remains visible until the player explicitly chooses to try again. */
 export function retrySequenceRound(round: SequenceRound): SequenceRound {
   return round.phase === 'incorrect' ? sequenceSnapshot({ ...round, order: [], phase: 'playing' }) : round
+}
+
+// Four-pair history stays with the owner. Each other game stores only its lowest
+// completed-round integer; no board, visit, calendar day, per-level progress or ranking.
+const bestLimits = {
+  'memory-challenge': [MEMORY_CHALLENGE_PAIRS.length, MEMORY_CHALLENGE_MAX_MOVES],
+  sequence: [SEQUENCE_LEVELS.length, SEQUENCE_LEVELS.length * SEQUENCE_MAX_ATTEMPTS],
+  'daily-lights': [1, DAILY_LIGHTS_MAX_MOVES],
+  sliding: [1, SLIDING_MAX_MOVES],
+  maze: [3, MAZE_MAX_MOVES],
+  // Shortest paths for these three boards, checked independently by the solver tests.
+  'yarn-sort': [3 + 8 + 9, YARN_SORT_LEVELS.length * YARN_SORT_MAX_MOVES],
+} as const
+export type PuzzleGameId = keyof typeof bestLimits
+export const PUZZLE_GAMES = Object.freeze(Object.keys(bestLimits) as PuzzleGameId[])
+export function puzzleBestKey(game: PuzzleGameId): string {
+  return `tangwz:nest-puzzle-best:v1:${game}`
+}
+export function isPuzzleScore(game: PuzzleGameId, score: unknown): score is number {
+  if (typeof game !== 'string' || !Object.hasOwn(bestLimits, game) || typeof score !== 'number' || !Number.isSafeInteger(score)) return false
+  const [min, max] = bestLimits[game]
+  return score >= min && score <= max
+}
+export function parsePuzzleBest(game: PuzzleGameId, raw: string | null): number | null {
+  if (typeof raw !== 'string' || raw.length > 3) return null
+  const score = Number(raw)
+  return String(score) === raw && isPuzzleScore(game, score) ? score : null
+}
+
+/** The score is the only evidence for a puzzle badge. Never reconstruct a board or individual level results. */
+const puzzleConditions = {
+  'memory-challenge': { goal: `${MEMORY_CHALLENGE_MAX_MOVES} 次尝试内找齐六对`, rule: '每翻两张算一次，连对次数不影响徽章。' },
+  sequence: { goal: '从第一关连续排对三关，中途不重开', rule: `每关最多提交 ${SEQUENCE_MAX_ATTEMPTS} 次，按三关提交总次数计分。` },
+  'daily-lights': { goal: `${DAILY_LIGHTS_MAX_MOVES} 步内熄灭所有灯`, rule: '须在题目当天完成，最佳成绩跨日期比较。' },
+  sliding: { goal: `${SLIDING_MAX_MOVES} 步内排好 1–8，空格在末尾`, rule: '每移动一个相邻数字算一步。' },
+  maze: { goal: `${MAZE_MAX_MOVES} 步内找齐三个毛线球`, rule: '同一个球只收集一次，撞墙不计步。' },
+  'yarn-sort': { goal: '从第一关连续完成三关归筐，中途不重开', rule: `每关最多 ${YARN_SORT_MAX_MOVES} 步，按三关移动总步数计分。` },
+} satisfies Record<PuzzleGameId, { goal: string; rule: string }>
+
+/** Four-pair best and visitor badge can be cleared independently. The six
+ * puzzle badges are views of existing best scores, with no separate progress. */
+export function deriveGameAchievementWall(
+  owner: { readonly record: unknown; readonly memoryWon: unknown; readonly recordStorageAvailable: boolean },
+  puzzleBests: Readonly<Partial<Record<PuzzleGameId, unknown>>>,
+  unsaved: ReadonlySet<PuzzleGameId>,
+) {
+  const record = owner.record
+  const memoryBest = isGameRecord(record) ? record.memoryBestMoves : null
+  const memory = Object.freeze({
+    id: 'memory' as const,
+    best: memoryBest,
+    earned: owner.memoryWon === true,
+    goal: '一局找齐四对卡片',
+    rule: '每翻两张算一次尝试，不限次数。六对挑战单独计分。',
+    scope: memoryBest === null ? null : owner.recordStorageAvailable === true ? '本机' : '本页（保存未确认）',
+  })
+  const rows = Object.freeze([memory, ...PUZZLE_GAMES.map(id => {
+    // Track key changes on the reactive score map without accepting inherited or accessor values.
+    const score = id in puzzleBests ? Object.getOwnPropertyDescriptor(puzzleBests, id)?.value : undefined
+    const best = isPuzzleScore(id, score) ? score : null
+    const scope = best === null ? null : unsaved.has(id) ? '本弹窗' : '本机'
+    return Object.freeze({ id, best, earned: best !== null, scope, ...puzzleConditions[id] })
+  })])
+  return Object.freeze({
+    memory, rows,
+    bestCount: rows.filter(row => row.best !== null).length,
+    earnedCount: rows.filter(row => row.earned).length,
+  })
 }

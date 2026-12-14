@@ -1,18 +1,25 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, useId } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, useId } from 'vue'
 import { visitorMoods, type VisitorMood, type VisitorReactionResult } from '@/nest/visitor-reaction'
-import { createVisitorWallEntry, visitorWallReactionText, visitorWallText, VISITOR_WALL_CAPACITY, VISITOR_WALL_TEXT_LIMIT, type VisitorWallEntry } from '@/nest/visitor-wall'
+import {
+  createVisitorWallEntry, isVisitorWallFeaturedCard, nextVisitorWallFeature, toggleVisitorWallFavorite, visitorWallFeature, visitorWallReactionText,
+  VISITOR_WALL_CAPACITY, VISITOR_WALL_TEMPLATES,
+  type VisitorWallEntry, type VisitorWallFeature, type VisitorWallFeaturedCard, type VisitorWallTemplate,
+} from '@/nest/visitor-wall'
 
 const props = defineProps<{ available: boolean; react: (mood: VisitorMood) => VisitorReactionResult }>()
 const emit = defineEmits<{ close: [] }>()
 const id = useId()
 const panel = ref<HTMLDialogElement>()
-const text = ref('')
-const mood = ref<VisitorMood>('affectionate')
-const composing = ref(false)
+const feature = shallowRef<VisitorWallFeature | undefined>(visitorWallFeature(new Date()))
+type Preview = Readonly<{ card: VisitorWallTemplate }>
+const selected = shallowRef<Preview>()
+const favorites = shallowRef<readonly VisitorWallFeaturedCard[]>(Object.freeze([]))
+const favorited = computed(() => favorites.value.some(card => card === selected.value?.card))
 const status = ref('')
 const notes = ref<Array<VisitorWallEntry & { id: number }>>([])
-const count = computed(() => Array.from(visitorWallText(text.value)).length)
+const full = computed(() => notes.value.length >= VISITOR_WALL_CAPACITY)
+const greeting = computed(() => visitorMoods.find(option => option.value === selected.value?.card.mood)?.label)
 let nextId = 0
 let closed = false
 let locked = false
@@ -21,14 +28,25 @@ let background: HTMLElement | null = null
 let previousInert = false
 let previousOverflow = ''
 
-function clear(): void {
-  text.value = ''
-  notes.value = []
-  composing.value = false
+let previewRevision = 0
+function showPreview(card?: VisitorWallTemplate): void {
+  // A cleared preview can return to the same card or to no selection at all.
+  previewRevision++
+  selected.value = card ? Object.freeze({ card }) : undefined
   status.value = ''
 }
 
+function reset(): void {
+  showPreview()
+  notes.value = []
+}
+
 function release(): void {
+  // Clearing posted notes is independent of the dialog's private bookmarks.
+  favorites.value = Object.freeze([])
+  feature.value = undefined
+  document.removeEventListener('visibilitychange', visibilityChanged)
+  if (panel.value?.open) panel.value.close()
   if (!locked) return
   locked = false
   document.body.style.overflow = previousOverflow
@@ -39,48 +57,76 @@ function release(): void {
 function close(): void {
   if (closed) return
   closed = true
-  clear()
-  panel.value?.close()
+  reset()
   release()
   emit('close')
 }
 
-function add(): void {
-  if (closed || composing.value) return
-  if (notes.value.length >= VISITOR_WALL_CAPACITY) {
-    status.value = '本机墙已满，请先移除一条或清空；输入仍保留，没有触发猫咪反应。'
-    return
-  }
-  const entry = createVisitorWallEntry(text.value, mood.value, selected => props.available ? props.react(selected) : 'unavailable')
-  if (!entry) {
-    status.value = '请写下一句话，并选择列表中的一种招呼；没有触发猫咪反应。'
-    return
-  }
-  notes.value.push({ ...entry, id: nextId++ })
-  text.value = ''
-  status.value = `已放到本机墙上。${visitorWallReactionText(entry.reaction)}`
+function usable(event: MouseEvent): boolean {
+  return locked && !closed && !!panel.value?.open && !document.hidden && event?.type === 'click' && event.isTrusted === true
 }
 
-function remove(noteId: number): void {
+function select(event: MouseEvent, card: typeof VISITOR_WALL_TEMPLATES[number]): void {
+  if (!usable(event) || !VISITOR_WALL_TEMPLATES.includes(card)) return
+  showPreview(card)
+}
+
+function favoriteClick(preview: Preview) {
+  return (event: MouseEvent) => {
+    if (!usable(event) || !preview || selected.value !== preview) return
+    const next = toggleVisitorWallFavorite(favorites.value, preview.card)
+    if (!next) return
+    favorites.value = next
+    // Keep showing the same card while retiring every action from the old preview.
+    showPreview(preview.card)
+    status.value = `已${favorited.value ? '收藏' : '取消收藏'}「${preview.card.label}」。`
+  }
+}
+
+function favoritePreviewClick(card: VisitorWallFeaturedCard) {
+  const revision = previewRevision
+  return (event: MouseEvent) => {
+    if (!usable(event) || previewRevision !== revision || !isVisitorWallFeaturedCard(card) || !favorites.value.includes(card)) return
+    showPreview(card)
+  }
+}
+
+function featureClick(pick: VisitorWallFeature, action: 'preview' | 'next' | 'switch') {
+  return (event: MouseEvent) => {
+    if (!usable(event) || !pick || feature.value !== pick) return
+    if (action === 'preview') {
+      showPreview(pick.card)
+    } else if (action === 'next' || action === 'switch') {
+      const next = nextVisitorWallFeature(pick, action === 'switch')
+      if (!next) return
+      // Even a full cycle must retire the old preview and its captured actions.
+      feature.value = next
+      showPreview()
+    }
+  }
+}
+
+function postClick(preview: Preview, greet = false) {
+  return (event: MouseEvent) => {
+    if (!usable(event) || !preview || full.value || selected.value !== preview || (greet && !props.available)) return
+    showPreview()
+    const entry = createVisitorWallEntry(preview.card.id, greet ? props.react : undefined)
+    if (!entry || closed || document.hidden) return
+    notes.value.unshift({ ...entry, id: nextId++ })
+    status.value = `「${entry.template.label}」已贴上。${entry.reaction ? visitorWallReactionText(entry.reaction) : ''}`
+  }
+}
+
+function remove(event: MouseEvent, noteId: number): void {
+  if (!usable(event)) return
   notes.value = notes.value.filter(note => note.id !== noteId)
-  status.value = '已从本机墙移除，没有发送或共享。'
-}
-
-function input(event: Event): void {
-  const target = event.target as HTMLTextAreaElement
-  text.value = composing.value ? target.value : visitorWallText(target.value)
-  if (!composing.value) target.value = text.value
-}
-
-function compositionEnd(event: CompositionEvent): void {
-  composing.value = false
-  input(event)
+  status.value = '已取下纸条。'
 }
 
 function keydown(event: KeyboardEvent): void {
   event.stopPropagation()
-  if (composing.value || event.isComposing || event.keyCode === 229) {
-    // Suppress implicit submission and native dialog cancel during IME confirmation.
+  if (event.isComposing || event.keyCode === 229) {
+    // Never turn an IME confirmation keystroke into an implicit dialog action.
     if (event.key === 'Enter' || event.key === 'Escape') event.preventDefault()
     return
   }
@@ -89,7 +135,8 @@ function keydown(event: KeyboardEvent): void {
 
 function cancel(event: Event): void {
   event.preventDefault()
-  if (!composing.value) close()
+  const key = event as Event & { isComposing?: boolean; keyCode?: number }
+  if (!key.isComposing && key.keyCode !== 229) close()
 }
 
 function visibilityChanged(): void {
@@ -98,7 +145,10 @@ function visibilityChanged(): void {
 
 onMounted(() => {
   previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
-  try { panel.value?.showModal() } catch { close(); return }
+  try {
+    panel.value?.showModal()
+    if (!panel.value?.open) { close(); return }
+  } catch { close(); return }
   previousOverflow = document.body.style.overflow
   background = document.getElementById('app')
   if (background) { previousInert = background.inert; background.inert = true }
@@ -109,16 +159,14 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   closed = true
-  clear()
-  document.removeEventListener('visibilitychange', visibilityChanged)
-  panel.value?.close()
+  reset()
   release()
 })
 </script>
 
 <template>
   <Teleport to="body">
-    <dialog ref="panel" class="visitor-wall" data-private-surface :aria-labelledby="`${id}-title`" :aria-describedby="`${id}-privacy`" @keydown="keydown" @cancel="cancel" @close="close">
+    <dialog ref="panel" class="visitor-wall" data-private-surface :aria-labelledby="`${id}-title`" :aria-describedby="`${id}-privacy`" @keydown="keydown" @keyup.stop @cancel="cancel" @close="close">
       <header>
         <h2 :id="`${id}-title`">本次访问的本机留言墙</h2>
         <button type="button" class="close" autofocus aria-label="关闭并清空本机留言墙" @click="close">
@@ -126,35 +174,54 @@ onBeforeUnmount(() => {
         </button>
       </header>
       <div class="wall-content">
-        <p :id="`${id}-privacy`" class="privacy">仅你在本机可见，不会上传、发送给站主或共享给其他访客，不是留言送达。只放在当前弹窗内存中，不会保存；关闭、切到后台或离开即清空全部留言和输入。</p>
-        <p class="capacity">你在这里放的留言：{{ notes.length }} / {{ VISITOR_WALL_CAPACITY }}。没有其他访客的留言。</p>
+        <p :id="`${id}-privacy`" class="privacy">纸条和收藏仅在当前弹窗可见，不会上传、发送给站主或共享给其他访客。关闭、切到后台或离开即清空。</p>
+        <fieldset>
+          <legend>选一张写好的纸条</legend>
+          <div class="templates">
+            <button v-for="card in VISITOR_WALL_TEMPLATES" :key="card.id" type="button" :aria-pressed="selected?.card === card" @click="select($event, card)">{{ card.label }}</button>
+          </div>
+        </fieldset>
+        <fieldset v-if="feature">
+          <legend>{{ feature.holiday ? '节日' : '日常' }}纸条精选</legend>
+          <small>打开时按本地日期推荐，节日纸条全年可选。预览后可以收藏，不占纸条墙的位置。</small>
+          <div class="form-row">
+            <button type="button" :aria-pressed="selected?.card === feature.card" :onClick="featureClick(feature, 'preview')">
+              <span aria-live="polite" aria-atomic="true">预览「{{ feature.card.label }}」</span>
+            </button>
+            <button type="button" :onClick="featureClick(feature, 'next')">换一张</button>
+            <button type="button" :onClick="featureClick(feature, 'switch')">{{ feature.holiday ? '看日常纸条' : '看节日纸条' }}</button>
+          </div>
+        </fieldset>
+        <fieldset v-if="favorites.length">
+          <legend>本次收藏 · {{ favorites.length }} 张</legend>
+          <div class="templates">
+            <button v-for="card in favorites" :key="card.id" type="button" :aria-pressed="selected?.card === card" :onClick="favoritePreviewClick(card)">预览收藏「{{ card.label }}」</button>
+          </div>
+        </fieldset>
+        <div v-if="selected" class="preview">
+          <p class="message">{{ selected.card.text }}</p>
+          <button v-if="isVisitorWallFeaturedCard(selected.card)" type="button" :aria-pressed="favorited" :onClick="favoriteClick(selected)">{{ favorited ? '取消收藏' : '收藏' }}「{{ selected.card.label }}」</button>
+          <div class="form-row end">
+            <button type="button" class="add" :disabled="full" :onClick="postClick(selected)">只贴纸条</button>
+            <button type="button" :disabled="full || !available" :onClick="postClick(selected, true)">贴上并招呼麦麦 · {{ greeting }}</button>
+          </div>
+          <small>{{ available ? '招呼只传递固定情绪。5 秒冷却期间仍可贴纸条，不会自动重试。' : '场景暂不可用，仍可只贴纸条。' }}</small>
+        </div>
+        <p class="result" role="status" aria-live="polite" aria-atomic="true">{{ status }}</p>
+        <div class="form-row">
+          <strong>纸条墙 · {{ notes.length }} / {{ VISITOR_WALL_CAPACITY }}</strong>
+          <button v-if="notes.length" type="button" @click="usable($event) && reset()">清空纸条</button>
+        </div>
+        <p v-if="full">墙已满，取下一张就能贴新的。</p>
         <ol v-if="notes.length" class="notes" aria-label="仅你可见的本机留言">
-          <li v-for="note in notes" :key="note.id">
-            <strong>{{ visitorMoods.find(option => option.value === note.mood)?.label }}</strong>
-            <p class="message">{{ note.text }}</p>
-            <small>{{ visitorWallReactionText(note.reaction) }}</small>
-            <button type="button" :aria-label="`移除第 ${notes.indexOf(note) + 1} 条本机留言`" @click="remove(note.id)">移除</button>
+          <li v-for="(note, index) in notes" :key="note.id">
+            <strong>{{ note.template.label }}</strong>
+            <p class="message">{{ note.template.text }}</p>
+            <small v-if="note.reaction">{{ visitorWallReactionText(note.reaction) }}</small>
+            <button type="button" :aria-label="`取下第 ${index + 1} 张纸条`" @click="remove($event, note.id)">取下</button>
           </li>
         </ol>
-        <p v-else class="empty">这里还是空的。写一句话，留在这次打开的本机墙上。</p>
-        <form @submit.prevent="add">
-          <fieldset>
-            <legend>选一种给麦麦的招呼（只传递招呼类型，不传递文字）</legend>
-            <div class="moods">
-              <button v-for="option in visitorMoods" :key="option.value" type="button" :aria-pressed="mood === option.value" @click="mood = option.value; status = ''">{{ option.label }}</button>
-            </div>
-          </fieldset>
-          <label :for="`${id}-text`">写一句本机留言</label>
-          <textarea :id="`${id}-text`" :value="text" rows="2" autocomplete="off" spellcheck="false" :aria-describedby="`${id}-limit`" @input="input" @compositionstart="composing = true" @compositionend="compositionEnd"></textarea>
-          <small :id="`${id}-limit`">{{ count }} / {{ VISITOR_WALL_TEXT_LIMIT }} 字（按 Unicode 字符计）；最多 {{ VISITOR_WALL_CAPACITY }} 条，满后请自行移除。</small>
-          <p v-if="!available" class="availability">场景暂不可用：仍可放到本机墙上，但不会触发猫咪反应。</p>
-          <div class="form-row end">
-            <button type="button" @click="clear">清空全部留言和输入</button>
-            <button type="submit" class="add" :disabled="composing || !text.trim() || notes.length >= VISITOR_WALL_CAPACITY">放到本机墙上并招呼麦麦</button>
-          </div>
-        </form>
-        <p class="result" role="status" aria-live="polite" aria-atomic="true">{{ status }}</p>
-        <small>猫咪反应沿用至少 5 秒间隔。仅明确接受时才标记已触发；冷却或不可用也会保留本机留言，不会自动重试。</small>
+        <p v-else class="empty">这里还是空的。选好纸条后，点「只贴纸条」就能把它留在墙上。</p>
       </div>
     </dialog>
   </Teleport>
@@ -166,23 +233,25 @@ onBeforeUnmount(() => {
 header { display: flex; align-items: center; gap: 8px; padding: 10px 10px 10px 20px; border-bottom: 1px solid #ffffff26; }
 h2 { margin: 0; font: 500 19px/1.5 'Songti SC', SimSun, serif; }
 button { min-height: 44px; min-width: 44px; max-width: 100%; padding: 8px 10px; border: 1px solid #ffffff40; border-radius: 6px; background: transparent; color: #fff; font: inherit; cursor: pointer; touch-action: manipulation; overflow-wrap: anywhere; }
-button:focus-visible, textarea:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 button:hover { background: #ffffff12; } button:disabled { opacity: .55; cursor: default; }
 .close { display: grid; place-items: center; margin-left: auto; flex: 0 0 44px; border: 0; }
 .wall-content { padding: 16px 20px; font-size: 14px; line-height: 1.65; }
 .privacy { margin: 0 0 12px; color: #e0e8df; }
-.capacity, .empty { color: #d3e0d8; }
-.notes { display: grid; gap: 12px; margin: 12px 0 20px; padding: 0; list-style: none; }
-.notes li { min-width: 0; padding: 12px; border-left: 2px solid #c1d0c7; background: #ffffff08; }
-.notes strong { font-size: 12px; color: #d3e0d8; } .notes button { margin-top: 8px; }
-.message { margin: 6px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.empty { color: #d3e0d8; }
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr)); gap: 16px; margin: 16px 0; padding: 0; list-style: none; }
+.notes li { position: relative; padding: 16px 14px 10px; background: #f4ebd7; color: #253a32; border-radius: 2px 2px 12px; box-shadow: 0 5px 9px #071b1640; }
+.notes li:nth-child(even) { background: #deeadf; }
+.notes li::before { content: ''; position: absolute; top: -5px; left: calc(50% - 22px); width: 44px; height: 12px; background: #dec48bd9; transform: rotate(-4deg); }
+.notes small, .notes button { color: inherit; } .notes button { border: 0; text-decoration: underline; }
+.message { margin: 6px 0; overflow-wrap: anywhere; font: 500 16px/1.6 'Songti SC', SimSun, serif; }
 fieldset { padding: 0; margin: 0 0 16px; border: 0; min-width: 0; } legend { margin-bottom: 8px; }
-.moods { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-.moods button[aria-pressed='true'] { background: #425b4c; border-color: #fff; font-weight: 650; }
-label { display: block; margin-bottom: 6px; }
-textarea { display: block; box-sizing: border-box; width: 100%; min-height: 72px; padding: 10px; border: 1px solid #ffffff55; border-radius: 6px; background: #0c1c18; color: #fff; resize: vertical; font: inherit; }
+.templates { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+button[aria-pressed='true'] { background: #425b4c; border-color: #fff; font-weight: 650; }
+.preview { border-left: 2px solid #dec48b; padding-left: 12px; }
+.preview small { margin-top: 8px; }
 small { display: block; color: #c1d0c7; font-size: 12px; overflow-wrap: anywhere; }
 .form-row { margin-top: 12px; flex-wrap: wrap; gap: 8px; }
-.add { background: #385445; } .result { margin: 10px 0; overflow-wrap: anywhere; } .availability { color: #e3d9c2; }
+.add { background: #385445; } .result { margin: 10px 0; overflow-wrap: anywhere; }
 @media (max-height: 430px) { .wall-content { padding: 10px 16px; } .privacy, fieldset { margin-bottom: 10px; } }
 </style>

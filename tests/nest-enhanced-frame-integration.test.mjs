@@ -71,6 +71,27 @@ test('public visitor/time controls forward only the selected mood or room mode',
   assert.deepEqual(received, [['curious'], ['calm'], ['night']])
 })
 
+test('reduced-motion frames share the scene clock and cannot publish an invented clock after invalidation', t => {
+  const f = fixture(t, 23)
+  f.setReduced(true)
+  const times = []
+  f.enhanced.onCatPresentation = () => times.push(f.enhanced.getFrameDate()?.getHours())
+  f.frame(0)
+  assert.equal(f.enhanced.getFrameDate(), f.enhanced.nest.getFrameDate())
+  assert.deepEqual(times, [23])
+  f.frame(0)
+  assert.deepEqual(times, [23])
+  f.enhanced.clearCatPresentation()
+  assert.equal(f.enhanced.getFrameDate(), undefined)
+  f.setHour(10)
+  f.frame(0)
+  assert.deepEqual(times, [23, undefined, 10])
+  delete f.enhanced.nest.getFrameDate
+  f.frame(0)
+  assert.equal(f.enhanced.getFrameDate(), undefined)
+  assert.equal(times.at(-1), undefined)
+})
+
 test('production enhanced frame consumes furniture/pet once and freezes navigation before applying reactions', t => {
   const f = fixture(t)
   for (let i = 0; i < 1000 && f.nav.getSample().pose !== 'walk'; i++) f.frame()

@@ -41,21 +41,22 @@ const style = (
   key: number, fill: number, ambient: number, patch: number,
   windowStrength: number, patchOpacity: number,
   hemiWindowIntensity: number, keyWindowIntensity: number, fillWindowIntensity: number,
+  hemiIntensity: number, keyIntensity: number, fillIntensity: number,
+  topIntensity: number, warmIntensity: number,
 ): PhaseStyle => ({
   keyColor: new THREE.Color(key), fillColor: new THREE.Color(fill),
   ambientColor: new THREE.Color(ambient), patchColor: new THREE.Color(patch),
-  hemiIntensity: 0.95, keyIntensity: 0.45, fillIntensity: 0.42,
-  topIntensity: 2.6, warmIntensity: 1.95,
+  hemiIntensity, keyIntensity, fillIntensity, topIntensity, warmIntensity,
   hemiWindowIntensity, keyWindowIntensity, fillWindowIntensity,
   windowStrength, patchOpacity,
 })
 
 // Shared immutable targets; lerpColors writes only into the caller's output colors.
 const STYLES: Record<RoomPhase, PhaseStyle> = {
-  dawn: style(0xffd5ac, 0xc8dce5, 0xe5ded1, 0xffd5a3, 0.65, 0.14, 0.43, 0.85, 0.24),
-  day: style(0xfff4e3, 0xc6dfea, 0xdce9e6, 0xffedca, 1, 0.18, 0.65, 1.2, 0.38),
-  dusk: style(0xffc29e, 0xc6c9e3, 0xe0d3cc, 0xffbb92, 0.45, 0.12, 0.3, 0.65, 0.2),
-  night: style(0xbacded, 0xb8cde1, 0xc8d5df, 0xb4c9ef, 0, 0.07, 0.08, 0.16, 0.08),
+  dawn: style(0xffd5ac, 0xc8dce5, 0xe5ded1, 0xffd5a3, 0.65, 0.14, 0.43, 0.85, 0.24, 0.76, 0.39, 0.36, 1.72, 2.12),
+  day: style(0xfff4e3, 0xc6dfea, 0xdce9e6, 0xffedca, 1, 0.18, 0.65, 1.2, 0.38, 0.95, 0.45, 0.42, 2.6, 1.95),
+  dusk: style(0xffc29e, 0xc6c9e3, 0xe0d3cc, 0xffbb92, 0.45, 0.12, 0.3, 0.65, 0.2, 0.8, 0.38, 0.36, 2.05, 2.18),
+  night: style(0xbacded, 0xb8cde1, 0xc8d5df, 0xb4c9ef, 0, 0.07, 0.08, 0.16, 0.08, 0.68, 0.32, 0.3, 1.55, 2.25),
 }
 
 /**

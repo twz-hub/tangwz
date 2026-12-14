@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import * as THREE from 'three'
-import { sampleCatRoutine, sampleCatAftercare, catPresentationWindowScale, sampleCatDailyBehavior } from '../src/nest/cat-routine.ts'
+import { CAT_ROUTINE_SCHEDULE, sampleCatRoutine, sampleCatAftercare, catPresentationWindowScale, sampleCatDailyBehavior } from '../src/nest/cat-routine.ts'
 import { CatNavigationController } from '../src/nest/cat-navigation.ts'
 import { applyCatLocomotion, applyCatMotion, applyCatRoutinePose } from '../src/nest/cat-motion.ts'
 import { buildCat } from '../src/nest/build-cat.ts'
@@ -44,6 +44,30 @@ test('local routine has explicit sleep, wake, play and feeding boundaries', () =
   assert.equal(play.behavior, 'play')
   assert.equal(feed.hold, true)
   assert.equal(wake.hold, false)
+})
+
+test('the frozen display schedule covers every local minute exactly once with the same shared samples', () => {
+  assert.equal(CAT_ROUTINE_SCHEDULE.length, 10)
+  assert.ok(Object.isFrozen(CAT_ROUTINE_SCHEDULE))
+  let boundary = 0
+  const samples = new Map()
+  for (const slot of CAT_ROUTINE_SCHEDULE) {
+    assert.ok(Object.isFrozen(slot))
+    assert.equal(slot.startMinute, boundary)
+    assert.ok(slot.endMinute > slot.startMinute)
+    assert.match(slot.timeLabel, /^\d{2}:\d{2}–\d{2}:\d{2}$/)
+    assert.ok(slot.label)
+    for (let minute = slot.startMinute; minute < slot.endMinute; minute++) {
+      const sample = sampleCatRoutine(at(0, minute))
+      assert.equal(sample.activity, slot.activity)
+      if (!samples.has(slot.activity)) samples.set(slot.activity, sample)
+      assert.equal(sample, samples.get(slot.activity), 'per-frame sampling reuses frozen results')
+      assert.equal(sample.hold, ['sleep', 'feed'].includes(slot.activity))
+    }
+    boundary = slot.endMinute
+  }
+  assert.equal(boundary, 1440)
+  assert.throws(() => { CAT_ROUTINE_SCHEDULE[0].activity = 'play' }, TypeError)
 })
 
 test('visit-local care aftertaste is allowlisted, delayed, bounded and stronger than scheduled cues', () => {

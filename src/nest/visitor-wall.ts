@@ -1,50 +1,104 @@
-import { VISITOR_NOTE_LIMIT, visitorMoods, type VisitorMood, type VisitorReactionResult } from './visitor-reaction.ts'
+import type { VisitorMood, VisitorReactionResult } from './visitor-reaction.ts'
 
-// Deliberately no persistence or scene contract: each dialog owns its own entries.
+// Only the stationery is shared. Each open dialog owns its six spaces.
 export const VISITOR_WALL_CAPACITY = 6
-export const VISITOR_WALL_TEXT_LIMIT = VISITOR_NOTE_LIMIT
+
+function stationery<const T extends { id: string; label: string; mood: VisitorMood; text: string }>(cards: T[]) {
+  return Object.freeze(cards.map(card => Object.freeze(card)))
+}
+
+export const VISITOR_WALL_TEMPLATES = stationery([
+  { id: 'sun', label: '晒太阳', mood: 'calm', text: '窗台最暖的那一块，留给麦麦。' },
+  { id: 'paws', label: '碰个爪', mood: 'affectionate', text: '伸出小爪子，和今天的我击个掌吧。' },
+  { id: 'leaf', label: '听风声', mood: 'curious', text: '麦麦，刚才敲窗的是哪片叶子呀？' },
+  { id: 'yarn', label: '滚球球', mood: 'playful', text: '毛线球滚到脚边啦，换你传给我。' },
+  { id: 'book', label: '陪你读', mood: 'affectionate', text: '你靠着我的手，我慢一点翻书。' },
+  { id: 'moon', label: '道晚安', mood: 'calm', text: '月光铺好小被子了，麦麦晚安。' },
+])
+const daily = stationery([
+  { id: 'rain', label: '数雨滴', mood: 'curious', text: '玻璃上两颗小雨滴，猜猜哪颗先到窗台？' },
+  { id: 'nap', label: '打个盹', mood: 'calm', text: '小毯子给你盖好，醒来再伸个大懒腰。' },
+  { id: 'box', label: '躲猫猫', mood: 'playful', text: '纸箱后面露出一截尾巴，是谁藏在里面呀？' },
+  { id: 'scarf', label: '织围巾', mood: 'affectionate', text: '给你织一条小围巾，留个线头让你玩。' },
+])
+// Fixed Gregorian month/day pairs only. Every holiday stays available all year.
+const holidays = stationery([
+  { id: 'new-year', day: 101, label: '元旦', mood: 'playful', text: '新年第一枚小爪印，盖在日历的第一页。' },
+  { id: 'valentine', day: 214, label: '情人节', mood: 'affectionate', text: '把两枚小爪印拼成一颗心，送给你。' },
+  { id: 'children', day: 601, label: '儿童节', mood: 'playful', text: '今天一起当小朋友，把纸箱搭成一座城堡。' },
+  { id: 'christmas', day: 1225, label: '圣诞节', mood: 'curious', text: '挂在床头的小袜子里，藏着哪颗铃铛？' },
+])
+const featured = Object.freeze([...daily, ...holidays])
+const catalog = [...VISITOR_WALL_TEMPLATES, ...featured]
+export type VisitorWallTemplate = typeof catalog[number]
+export type VisitorWallFeaturedCard = typeof featured[number]
+
+export interface VisitorWallFeature {
+  readonly holiday: boolean
+  readonly card: VisitorWallFeaturedCard
+  readonly other: VisitorWallFeaturedCard
+}
+
+export function isVisitorWallFeaturedCard(card: unknown): card is VisitorWallFeaturedCard {
+  return featured.some(item => item === card)
+}
+
+/** Only the eight original cards may be bookmarked in this dialog. No caller text or IDs. */
+export function toggleVisitorWallFavorite(favorites: readonly VisitorWallFeaturedCard[], card: unknown): readonly VisitorWallFeaturedCard[] | null {
+  if (!isVisitorWallFeaturedCard(card) || !Array.isArray(favorites) || favorites.length > featured.length) return null
+  const next = new Set<VisitorWallFeaturedCard>()
+  for (const existing of favorites) {
+    if (!isVisitorWallFeaturedCard(existing) || next.has(existing)) return null
+    next.add(existing)
+  }
+  if (!next.delete(card)) next.add(card)
+  return Object.freeze([...next])
+}
+
+export function visitorWallFeature(date: Date): VisitorWallFeature {
+  const month = date.getMonth(), day = date.getDate()
+  const festive = holidays.find(card => card.day === (month + 1) * 100 + day)
+  // Count local calendar days, independent of the time of day and DST offsets.
+  const serial = Date.UTC(date.getFullYear(), month, day) / 86_400_000 || 0
+  const regular = daily[((serial % daily.length) + daily.length) % daily.length]!
+  return Object.freeze(festive ? { holiday: true, card: festive, other: regular } : { holiday: false, card: regular, other: holidays[0]! })
+}
+
+export function nextVisitorWallFeature(pick: VisitorWallFeature, switchGroup = false): VisitorWallFeature | null {
+  if (typeof pick?.holiday !== 'boolean' || typeof switchGroup !== 'boolean') return null
+  const deck: readonly VisitorWallFeaturedCard[] = pick.holiday ? holidays : daily
+  const index = deck.indexOf(pick.card)
+  if (index < 0 || !(pick.holiday ? daily : holidays).some(card => card === pick.other)) return null
+  // Remember both positions for this dialog. Returning to the same card still creates a fresh pick.
+  return Object.freeze(switchGroup
+    ? { holiday: !pick.holiday, card: pick.other, other: pick.card }
+    : { holiday: pick.holiday, card: deck[(index + 1) % deck.length]!, other: pick.other })
+}
 
 export interface VisitorWallEntry {
-  text: string
-  mood: VisitorMood
-  reaction: VisitorReactionResult
-}
-
-export function isVisitorWallMood(value: unknown): value is VisitorMood {
-  return visitorMoods.some(option => option.value === value)
-}
-
-export function visitorWallText(value: unknown): string {
-  if (typeof value !== 'string') return ''
-  let result = ''
-  let count = 0
-  // Stop at the limit rather than allocate an array for arbitrarily long pasted input.
-  for (const character of value) {
-    if (count++ === VISITOR_WALL_TEXT_LIMIT) break
-    result += character
-  }
-  return result
+  readonly template: VisitorWallTemplate
+  readonly reaction: VisitorReactionResult | null
 }
 
 export function visitorWallReactionText(result: VisitorReactionResult): string {
-  if (result === 'accepted') return '已触发本机猫咪反应；文字未发送，也未共享。'
-  if (result === 'cooldown') return '麦麦正在休息，没有触发新的反应。可在上次反应 5 秒后，用新的招呼再试；文字未发送。'
-  return '现在无法触发猫咪反应（也可能是场景暂不可用）；文字仍只在本机墙上，未发送。'
+  if (result === 'accepted') return '已触发本机猫咪反应。'
+  if (result === 'cooldown') return '麦麦正在休息，没有触发新的反应。'
+  return '暂时无法触发猫咪反应。'
 }
 
 export function createVisitorWallEntry(
-  text: unknown,
-  mood: unknown,
-  react: (mood: VisitorMood) => VisitorReactionResult,
+  templateId: unknown,
+  react?: (mood: VisitorMood) => VisitorReactionResult,
 ): VisitorWallEntry | null {
-  const boundedText = visitorWallText(text).trim()
-  if (!boundedText || !isVisitorWallMood(mood)) return null
+  const template = catalog.find(card => card.id === templateId)
+  if (!template) return null
+  if (!react) return { template, reaction: null }
   let reaction: VisitorReactionResult = 'unavailable'
   try {
-    const result = react(mood)
+    const result = react(template.mood)
     if (result === 'accepted' || result === 'cooldown') reaction = result
   } catch {
-    // A scene failure must not lose the local text or pretend the cat reacted.
+    // A scene failure must not lose the local sticker or pretend the cat reacted.
   }
-  return { text: boundedText, mood, reaction }
+  return { template, reaction }
 }

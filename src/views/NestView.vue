@@ -26,6 +26,18 @@ import { createVisitorActivityLog, type VisitorActivityLog } from '@/nest/visito
 import { createOfflineWeatherPreviewController, type OfflineWeatherPreviewMode } from '@/nest/offline-weather-preview'
 import type { FurnitureLayoutId } from '@/nest/furniture-editor'
 import { ROOM_AMBIENCES, type RoomAmbienceId } from '@/nest/room-ambience'
+import {
+  isRoomAmbienceFavorite, parseRoomAmbienceFavorites, ROOM_AMBIENCE_FAVORITES_KEY, sampleRoomAmbienceSuggestion,
+  serializeRoomAmbienceFavorites, toggleRoomAmbienceFavorite as toggleFavorite,
+} from '@/nest/room-ambience-favorites'
+import {
+  createRoomAmbienceRotationState, pauseRoomAmbienceRotation, resumeRoomAmbienceRotation,
+  ROOM_AMBIENCE_ROTATION_MINUTES, sampleRoomAmbienceRotation,
+} from '@/nest/room-ambience-rotation'
+import {
+  changeRoutineReminder, createRoutineReminderState, sampleRoutineReminder,
+  type RoutineReminderAction, type RoutineReminderState,
+} from '@/nest/routine-reminder'
 import { broadcast, CAT_NOTES_KEY, houseChannel, isCatAction, noteCatAction, parseCatNotes } from '@/content/nest-station'
 import type { EnhancedNestScene as EnhancedNestSceneType } from '@/nest/enhanced-scene'
 import type { NestInteraction, NestSpot, NestState } from '@/nest/scene'
@@ -72,8 +84,11 @@ const catGrowthVisit = createCatGrowthVisit()
 const catGrowth = shallowRef(catGrowthVisit.getState())
 const catStatus = shallowRef<CatStatusSnapshot>(sampleCatStatus({ available: false }))
 const catPresentation = shallowRef<import('@/nest/cat-routine').CatPresentationSnapshot | null>(null)
+const routineReminder = shallowRef(createRoutineReminderState())
+const routineNotice = ref('')
 const dismissedCatCue = ref<string | null>(null)
 const catCueText = computed(() => {
+  if (routineNotice.value) return routineNotice.value
   const cue = catPresentation.value?.cue
   if (!catPresentation.value?.available || !cue || dismissedCatCue.value === cue) return ''
   return ({ rest: '眯一会儿，尾巴也要休息。', observe: '醒啦，看看窗外有什么。', play: '尾巴准备好了，想轻轻玩一会儿。', feed: '到我的安静饭点了。', pet: '刚才的摸摸，我记在这会儿的好心情里。', 'after-feed': '吃过啦，慢慢梳一梳毛。', 'after-play': '玩够一小会儿，抬头等你再来。' })[cue]
@@ -120,6 +135,8 @@ const featureLoading = ref(false)
 const featureError = ref('')
 let featureGeneration = 0
 let gameSessionToken = 0
+const noActiveGame = () => false
+let isCurrentGame = noActiveGame
 let gameCompletionHandler: (game: unknown, moves?: unknown) => void = () => {}
 const challengeBestMoves = ref<number | null>(null)
 let gameRecordResetHandler: () => void = () => {}
@@ -174,6 +191,16 @@ const toyUnavailable = ref(false)
 const visitorOpen = ref(false)
 const roomTimeMode = ref<RoomTimeMode>('auto')
 const roomAmbience = ref<RoomAmbienceId>('home')
+const roomAmbienceFavorites = shallowRef(parseRoomAmbienceFavorites(safeStorage.get(ROOM_AMBIENCE_FAVORITES_KEY)))
+const roomAmbienceFavoriteNotice = ref('')
+const ambienceRotation = shallowRef(createRoomAmbienceRotationState())
+let actionsSession = 0
+const roomAmbienceSuggestion = shallowRef<ReturnType<typeof sampleRoomAmbienceSuggestion>>(null)
+const roomAmbienceSuggestionOption = computed(() => ROOM_AMBIENCES.find(option => option.id === roomAmbienceSuggestion.value?.ambience))
+const roomAmbienceOptions = computed(() => ROOM_AMBIENCES.map(({ id, label }) => ({
+  id, label, favorite: isRoomAmbienceFavorite(roomAmbienceFavorites.value, id),
+})))
+const roomAmbienceFavoriteOptions = computed(() => roomAmbienceFavorites.value.map(id => roomAmbienceOptions.value.find(option => option.id === id)!))
 const weatherLinked = ref(false)
 const weatherPreview = createOfflineWeatherPreviewController()
 const weatherPreviewMode = ref<OfflineWeatherPreviewMode>('auto')
@@ -195,13 +222,21 @@ const hotspotsAvailable = computed(() => ready.value && inside.value && !busy.va
 const visitorReactionAvailable = computed(() => ready.value && inside.value && !busy.value && !error.value && !state.value.bookOpen && !shelfSwitching.value && !atlasOpen.value && !atlasLoading.value && !stationOpen.value && !visitorPhotosOpen.value)
 const catPresentationVisible = computed(() => visitorReactionAvailable.value && !inputOverlayBlocked.value && !visitorOpen.value)
 watch(catPresentationVisible, visible => {
-  if (!visible) { catPresentation.value = null; scene?.clearCatPresentation?.() }
+  if (!visible) {
+    clearRoomFrame()
+    scene?.clearCatPresentation?.()
+  }
 }, { flush: 'sync' })
 // Keep sound across room camera moves, but never across privacy overlays or exit.
 const audioPaused = computed(() => !ready.value || !inside.value || error.value || state.value.phase === 'leaving'
   || state.value.bookOpen || shelfSwitching.value || atlasOpen.value || atlasLoading.value || stationOpen.value || inputOverlayBlocked.value)
 watch(audioPaused, paused => { if (paused) audioControls.value?.stopMusic() })
-watch(actionsOpen, open => { if (!open) clearLocalPanel() }, { flush: 'sync' })
+watch(actionsOpen, open => {
+  actionsSession++
+  routineNotice.value = ''
+  if (open) updateRoomAmbienceSuggestion()
+  else { clearLocalPanel(); roomAmbienceSuggestion.value = null }
+}, { flush: 'sync' })
 // The receipt belongs to this scene visit, not to the requesting panel session.
 const catInteractionReceiptEligible = computed(() => visitorReactionAvailable.value
   && state.value.phase === 'inside' && !inputOverlayBlocked.value)
@@ -412,6 +447,10 @@ function clearBoard(): void {
 
 function clearLocalPanel(clearActivity = true): void {
   panelToken++
+  actionsSession++
+  ambienceRotation.value = pauseRoomAmbienceRotation()
+  routineNotice.value = ''
+  routineReminder.value = sampleRoutineReminder(routineReminder.value, undefined, false)
   catInteractionSessionToken = -1
   catInteractionSceneGeneration = -1
   catInteractionScene = null
@@ -426,11 +465,21 @@ function clearLocalPanel(clearActivity = true): void {
   diaryLane13Open.value = false
   decorationPlannerOpen.value = false
   clearBoard()
+  reminderHandler = () => {}
+}
+
+function clearRoomFrame(): void {
+  actionsSession++
+  catPresentation.value = null
+  roomAmbienceSuggestion.value = null
+  ambienceRotation.value = pauseRoomAmbienceRotation()
+  routineNotice.value = ''
+  routineReminder.value = sampleRoutineReminder(routineReminder.value, undefined, false)
 }
 
 function pageHidden(): void {
   touchFrames.value = null
-  catPresentation.value = null
+  clearRoomFrame()
   scene?.clearCatPresentation?.()
   catInteractionReceipt.value = null
   actionsOpen.value = false
@@ -450,6 +499,7 @@ function visibilityChanged(): void {
     visitorPhotosOpen.value = false
     gameOpen.value = false
     gameSessionToken++
+    isCurrentGame = noActiveGame
     gameCompletionHandler = () => {}
     gameRecordResetHandler = () => {}
     resumeAfterPhoto = false
@@ -460,11 +510,15 @@ function visibilityChanged(): void {
   }
 }
 
+function updateRoomAmbienceSuggestion(): void {
+  const date = featureAvailable() ? scene?.getFrameDate?.() : undefined
+  roomAmbienceSuggestion.value = date ? sampleRoomAmbienceSuggestion(date) : null
+}
+
 async function toggleActions(): Promise<void> {
   if (inputOverlayBlocked.value) return
   stopMoving()
   actionsOpen.value = !actionsOpen.value
-  if (!actionsOpen.value) clearLocalPanel()
   toyUnavailable.value = false
   if (actionsOpen.value) {
     // Only fetch and mount audio controls after the first explicit menu open.
@@ -785,11 +839,14 @@ async function openFeature(kind: 'photo' | 'photos' | 'wall' | 'game'): Promise<
       if (kind === 'game') {
         const token = ++gameSessionToken
         const gameScene = scene
+        const current = () => scene === gameScene && token === gameSessionToken && gameOpen.value
+          && !disposed && ready.value && !error.value && !document.hidden
+        isCurrentGame = current
         gameCompletionHandler = (game, moves) => {
-          if (scene === gameScene) completeGame(game, moves, token)
+          if (current()) completeGame(game, moves, token)
         }
         gameRecordResetHandler = () => {
-          if (!gameRecordModule || scene !== gameScene || token !== gameSessionToken || !gameOpen.value || disposed || !ready.value || error.value || document.hidden) return
+          if (!gameRecordModule || !current()) return
           gameRecord.value = gameRecordModule.clearGameRecord(gameRecord.value)
           gameRecordStored.value = safeStorage.set(gameRecordModule.GAME_RECORD_KEY, gameRecordModule.serializeGameRecord(gameRecord.value))
         }
@@ -807,6 +864,7 @@ async function closeFeature(): Promise<void> {
   const previousScene = scene
   const generation = featureGeneration
   gameSessionToken++
+  isCurrentGame = noActiveGame
   gameCompletionHandler = () => {}
   gameRecordResetHandler = () => {}
   photoOpen.value = false
@@ -898,14 +956,42 @@ function toggleRoomLightDetail(): void {
   scene.setRoomLightDetail(roomLightDetailEnabled.value)
 }
 
+type ReminderEventHandler = (
+  event: MouseEvent,
+  action: RoutineReminderAction,
+  sample: RoutineReminderState,
+) => void
+
+let reminderHandler: ReminderEventHandler = () => {}
+
+function createReminderHandler(
+  token: number,
+  owner: EnhancedNestSceneType | null,
+  generation: number,
+): ReminderEventHandler {
+  return (event, action, sample) => {
+    if (!owner || disposed || scene !== owner || generation !== sceneGeneration || token !== panelToken
+      || localPanel.value !== 'status' || !acceptsActionClick(event) || sample !== routineReminder.value
+      || !sample.slot || owner.getCatPresentation?.()?.available !== true
+      || sampleRoutineReminder(sample, owner.getFrameDate?.(), true) !== sample) return
+    routineReminder.value = changeRoutineReminder(sample, action)
+    routineNotice.value = ''
+  }
+}
+
 function sampleCatStatusSnapshot(next: NestState = state.value): void {
   const currentScene = scene
+  const presentation = currentScene?.getCatPresentation?.()
+  const routineDate = presentation?.available && featureAvailable() ? currentScene?.getFrameDate?.() : undefined
+  // Opening the panel can precede the first visible minute callback. Seed it silently.
+  if (!routineReminder.value.slot) routineReminder.value = sampleRoutineReminder(routineReminder.value, routineDate, !!routineDate)
   catStatus.value = sampleCatStatus({
     available: !!currentScene && !disposed && !error.value && next.phase === 'inside' && !next.bookOpen,
     behavior: currentScene?.getCatBehavior?.(),
     mood: currentScene?.getCatMood?.(),
-    // The scene deliberately exposes no routine getter; do not infer one.
-    routine: undefined,
+    // Clearing the presentation retains the previous routine until the next frame.
+    routine: presentation?.available ? presentation.routine : undefined,
+    routineDate,
     seasonalTitle: next.catSeasonalActivity?.title,
     care: catGrowth.value.care,
   })
@@ -918,6 +1004,9 @@ function toggleLocalPanel(panel: NonNullable<typeof localPanel.value>): void {
     clearLocalPanel()
     const token = panelToken
     localPanel.value = panel
+    reminderHandler = panel === 'status'
+      ? createReminderHandler(token, scene, sceneGeneration)
+      : () => {}
     if (panel === 'visitor-journey') { visitorJourneyOpen.value = true; void loadJourneyPanel(token) }
     if (panel === 'cat-interactions') {
       catInteractionSessionToken = token
@@ -953,10 +1042,74 @@ function resetCatCollection(): void {
   if (actionsOpen.value && localPanel.value === 'collection' && featureAvailable()) catCollection.value = createCatCollectionState()
 }
 
+function acceptsActionClick(event: MouseEvent): boolean {
+  return actionsOpen.value && featureAvailable() && event instanceof MouseEvent && event.isTrusted
+}
+
+function rotationFrame(date?: Date) {
+  return { date, favorites: roomAmbienceFavorites.value, current: roomAmbience.value, available: featureAvailable() }
+}
+
+function rotationHandler() {
+  const session = actionsSession, owner = scene, generation = sceneGeneration
+  const rotation = ambienceRotation.value, favorites = roomAmbienceFavorites.value
+  return (event: MouseEvent) => {
+    if (!owner || owner !== scene || generation !== sceneGeneration || session !== actionsSession
+      || rotation !== ambienceRotation.value || favorites !== roomAmbienceFavorites.value || !acceptsActionClick(event)) return
+    if (!rotation.paused) {
+      ambienceRotation.value = pauseRoomAmbienceRotation()
+    } else if (owner.getCatPresentation?.()?.available) {
+      ambienceRotation.value = resumeRoomAmbienceRotation(rotationFrame(owner.getFrameDate?.()))
+    }
+    actionsSession++
+  }
+}
+
+function sampleRoomFrame(owner: EnhancedNestSceneType, date: Date | undefined): void {
+  const previous = routineReminder.value
+  const next = sampleRoutineReminder(previous, date, !!date)
+  routineReminder.value = next
+  // Announce only a live transition after the first visible baseline. Night
+  // rest is intentionally quiet; the status panel still exposes the slot.
+  if (!previous.slot || !next.slot) routineNotice.value = ''
+  else if (previous.slotKey !== next.slotKey) {
+    const quiet = next.slot.startMinute >= 1320 || next.slot.startMinute < 360
+    routineNotice.value = !quiet && !next.muted && !next.snoozed && !actionsOpen.value
+      ? `${next.slot.timeLabel} · ${next.slot.label}` : ''
+  }
+  if (ambienceRotation.value.paused) return
+  const step = sampleRoomAmbienceRotation(ambienceRotation.value, rotationFrame(date))
+  // A successful setter can publish another state in the same call stack.
+  ambienceRotation.value = step.state
+  if (step.candidate && owner.setRoomAmbience(step.candidate) && scene === owner
+    && ambienceRotation.value === step.state && featureAvailable()) roomAmbience.value = step.candidate
+}
+
 function changeRoomAmbience(value: RoomAmbienceId, event: MouseEvent): void {
-  if (!visitorReactionAvailable.value || !actionsOpen.value || inputOverlayBlocked.value || document.hidden
-    || !(event instanceof MouseEvent) || !event.isTrusted || !scene || !ROOM_AMBIENCES.some(item => item.id === value)) return
-  if (scene.setRoomAmbience(value)) roomAmbience.value = value
+  if (!acceptsActionClick(event) || !scene || !ROOM_AMBIENCES.some(item => item.id === value)) return
+  if (scene.setRoomAmbience(value)) {
+    ambienceRotation.value = pauseRoomAmbienceRotation()
+    roomAmbience.value = value
+  }
+}
+
+function toggleRoomAmbienceFavorite(value: unknown, event: MouseEvent): void {
+  if (!acceptsActionClick(event)) return
+  const next = toggleFavorite(roomAmbienceFavorites.value, value)
+  if (!next) return
+  ambienceRotation.value = pauseRoomAmbienceRotation()
+  roomAmbienceFavorites.value = next
+  roomAmbienceFavoriteNotice.value = safeStorage.set(ROOM_AMBIENCE_FAVORITES_KEY, serializeRoomAmbienceFavorites(next))
+    ? '' : '浏览器未能保存；收藏仍暂存在本次页面。'
+}
+
+function applyFavoriteAmbience(id: RoomAmbienceId, event: MouseEvent): void {
+  if (roomAmbienceFavorites.value.includes(id)) changeRoomAmbience(id, event)
+}
+
+function changeSuggestedRoomAmbience(event: MouseEvent): void {
+  const suggestion = roomAmbienceSuggestion.value
+  if (suggestion && suggestion.ambience !== roomAmbience.value) changeRoomAmbience(suggestion.ambience, event)
 }
 
 function changeRoomTime(mode: RoomTimeMode): void {
@@ -1030,6 +1183,7 @@ function resize(): void {
 function invalidateFeatures(): void {
   featureGeneration++
   gameSessionToken++
+  isCurrentGame = noActiveGame
   gameCompletionHandler = () => {}
   gameRecordResetHandler = () => {}
   featureLoading.value = false
@@ -1041,7 +1195,7 @@ function invalidateFeatures(): void {
 }
 
 async function initialize(): Promise<void> {
-  catPresentation.value = null
+  clearRoomFrame()
   catInteractionReceipt.value = null
   const generation = ++sceneGeneration
   visitorJourneyOpen.value = false
@@ -1078,7 +1232,8 @@ async function initialize(): Promise<void> {
     const desiredSeasonal = roomFestivalSeasonal.value
     const desiredRoomLightDetail = roomLightDetailEnabled.value
     const desiredWeatherPreview = weatherPreviewMode.value
-    scene = new enhancedModule.EnhancedNestScene(
+    let owner: EnhancedNestSceneType | null = null
+    owner = new enhancedModule.EnhancedNestScene(
       canvasRef.value,
       window.matchMedia('(prefers-reduced-motion: reduce)').matches,
       catModule.buildCat,
@@ -1102,6 +1257,7 @@ async function initialize(): Promise<void> {
         if ((next.phase === 'entering' || next.phase === 'leaving' || next.mode !== 'walk') && (heldKeys.size || joystickPointerId !== null)) stopMoving()
         if (next.phase === 'inside' || next.phase === 'far') settledInside.value = next.phase === 'inside'
         state.value = next
+        if (actionsOpen.value) updateRoomAmbienceSuggestion()
         if (next.roomTimeMode) roomTimeMode.value = next.roomTimeMode
         if (next.roomAmbience) roomAmbience.value = next.roomAmbience
         if (next.roomFestival !== undefined) roomFestival.value = next.roomFestival
@@ -1114,10 +1270,15 @@ async function initialize(): Promise<void> {
       },
       { autoConfig: true, adaptivePerformance: true },
       snapshot => {
-        if (disposed || generation !== sceneGeneration || document.hidden || !catPresentationVisible.value) return
+        if (!owner || scene !== owner || disposed || generation !== sceneGeneration || document.hidden || !catPresentationVisible.value) return
         catPresentation.value = snapshot
+        const date = snapshot.available ? owner.getFrameDate?.() : undefined
+        sampleRoomFrame(owner, date)
+        if (actionsOpen.value) updateRoomAmbienceSuggestion()
+        if (actionsOpen.value && localPanel.value === 'status') sampleCatStatusSnapshot()
       },
     )
+    scene = owner
     if (desiredRoomMode !== 'auto') scene.setRoomTimeMode?.(desiredRoomMode)
     if (desiredAmbience !== 'home') scene.setRoomAmbience?.(desiredAmbience)
     if (desiredWeatherPreview !== 'auto') scene.setRoomWeatherPreview?.(desiredWeatherPreview)
@@ -1251,6 +1412,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   disposed = true
+  clearRoomFrame()
   catInteractionReceipt.value = null
   visitorActivityLog.dispose()
   catGrowthVisit.dispose()
@@ -1334,8 +1496,8 @@ onBeforeUnmount(() => {
       <NestHotspots v-if="hotspotsAvailable" :enabled="hotspotsVisible" :sample="sampleHotspots" @activate="activateHotspot" />
       <aside v-if="catPresentationVisible && catCueText && !actionsOpen" class="cat-rhythm-bubble" data-cat-rhythm-bubble>
         <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M5 11 3 4l6 3h6l6-3-2 7v5c-2 5-12 5-14 0v-5Zm3 2h1m6 0h1m-6 4h4" /></svg>
-        <span><small>麦麦的小心情 · 本次场景创作</small>{{ catCueText }}</span>
-        <button type="button" aria-label="收起麦麦这句心情" @click="dismissedCatCue = catPresentation?.cue ?? null">×</button>
+        <span><small>{{ routineNotice ? '作息时段提醒 · 本次访问' : '麦麦的小心情 · 本次场景创作' }}</small>{{ catCueText }}</span>
+        <button type="button" :aria-label="routineNotice ? '收起作息时段提醒' : '收起麦麦这句心情'" @click="routineNotice ? routineNotice = '' : dismissedCatCue = catPresentation?.cue ?? null">×</button>
       </aside>
       <button v-if="hotspotsAvailable" class="hotspots-toggle" type="button" :aria-pressed="hotspotsEnabled" aria-label="物件热点" @click="hotspotsEnabled = !hotspotsEnabled">
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="8" /><path d="M12 8v8M8 12h8" /></svg>
@@ -1480,9 +1642,36 @@ onBeforeUnmount(() => {
               <span>房间光线 · 仅本次</span>
               <button v-for="option in ([{ value: 'auto', label: '自动' }, { value: 'day', label: '日光' }, { value: 'night', label: '夜灯' }] as const)" :key="option.value" type="button" :aria-pressed="roomTimeMode === option.value" @click="changeRoomTime(option.value)">{{ option.label }}</button>
             </div>
-            <div class="room-time-options" role="group" aria-label="室内氛围（只改变现有灯光）">
+            <div class="room-ambience-favorites" role="group" aria-label="室内氛围（只改变现有灯光）">
               <span>灯光氛围 · 本次访问</span>
-              <button v-for="option in ROOM_AMBIENCES" :key="option.id" type="button" :aria-pressed="roomAmbience === option.id" :disabled="!visitorReactionAvailable" @click="event => changeRoomAmbience(option.id, event)">{{ option.label }}</button>
+              <div v-for="option in roomAmbienceOptions" :key="option.id" class="ambience-option">
+                <button type="button" :aria-pressed="roomAmbience === option.id" :disabled="!visitorReactionAvailable"
+                  @click="event => changeRoomAmbience(option.id, event)">{{ option.label }}</button>
+                <button type="button" class="favorite-toggle" :aria-pressed="option.favorite" :aria-label="`收藏${option.label}`"
+                  :disabled="!visitorReactionAvailable" @click="event => toggleRoomAmbienceFavorite(option.id, event)">
+                  <svg viewBox="0 0 24 24" width="15" height="15" :fill="option.favorite ? 'currentColor' : 'none'" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="m12 2 3.1 6.3 6.9 1-5 4.9 1.2 6.9L12 17.8l-6.2 3.3L7 14.2 2 9.3l6.9-1L12 2z" /></svg>
+                  收藏
+                </button>
+              </div>
+              <div v-if="roomAmbienceFavoriteOptions.length" class="favorite-apply-list" role="group" aria-label="切换已收藏光影">
+                <span>{{ roomAmbienceFavoriteNotice ? '本页收藏' : '本机收藏' }} · 点击切换</span>
+                <button v-for="option in roomAmbienceFavoriteOptions" :key="option.id" type="button"
+                  :aria-pressed="roomAmbience === option.id" :disabled="!visitorReactionAvailable"
+                  @click="event => applyFavoriteAmbience(option.id, event)">{{ option.label }}</button>
+              </div>
+              <p v-if="roomAmbienceFavoriteNotice" class="favorite-notice" role="status">{{ roomAmbienceFavoriteNotice }}</p>
+              <div v-if="roomAmbienceSuggestion && roomAmbienceSuggestionOption" class="room-ambience-suggestion">
+                <span>本地时段建议 · {{ roomAmbienceSuggestion.periodLabel }}（不自动切换）</span>
+                <button type="button" :disabled="!visitorReactionAvailable" :aria-disabled="roomAmbience === roomAmbienceSuggestionOption.id" @click="changeSuggestedRoomAmbience">
+                  {{ roomAmbience === roomAmbienceSuggestionOption.id ? '正在使用' : '试试' }}{{ roomAmbienceSuggestionOption.label }}
+                </button>
+              </div>
+              <div v-if="roomAmbienceFavoriteOptions.length > 1" class="room-ambience-rotation" role="group" aria-label="收藏光影自动轮换">
+                <span>收藏光影 · 每 {{ ROOM_AMBIENCE_ROTATION_MINUTES }} 分钟尝试切换，不追赶错过的时段</span>
+                <button type="button" :disabled="!visitorReactionAvailable" :aria-pressed="!ambienceRotation.paused" :onClick="rotationHandler()">
+                  {{ ambienceRotation.paused ? '开始自动轮换' : '暂停自动轮换' }}
+                </button>
+              </div>
             </div>
             <button type="button" :aria-pressed="weatherLinked && roomTimeMode === 'auto'" :disabled="roomTimeMode !== 'auto'" @click="toggleWeatherLink">季节窗光联动 · 非实时天气</button>
             <NestWeatherPreview class="room-local-feature" :selected="weatherPreviewMode"
@@ -1525,7 +1714,7 @@ onBeforeUnmount(() => {
             </button>
             <button type="button" :disabled="featureLoading" aria-haspopup="dialog" @click="openFeature('game')">
               <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3" y="4" width="7" height="7" rx="1"/><rect x="14" y="4" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
-              <span>麦麦记忆配对</span>
+              <span>麦麦小游戏合集</span>
             </button>
             <button type="button" :aria-expanded="achievementsOpen" aria-controls="nest-achievements" @click="achievementsOpen = !achievementsOpen">
               <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M8 3h8v7a4 4 0 0 1-8 0V3zM8 5H4v3a4 4 0 0 0 4 4m8-7h4v3a4 4 0 0 1-4 4m-4 2v6m-4 0h8"/></svg>
@@ -1544,7 +1733,7 @@ onBeforeUnmount(() => {
             <button type="button" :aria-expanded="actionsOpen && localPanel === 'achievement-wall'" aria-controls="nest-achievement-wall" @click="toggleLocalPanel('achievement-wall')">本机探访徽章</button>
             <div v-if="actionsOpen && localPanel === 'achievement-wall'" id="nest-achievement-wall" class="room-diary"><NestAchievementWall :state="achievements" :storage-available="achievementsStored" /></div>
             <button type="button" :aria-expanded="actionsOpen && localPanel === 'status'" aria-controls="nest-cat-status" @click="toggleLocalPanel('status')">麦麦现在的状态</button>
-            <div v-if="actionsOpen && localPanel === 'status'" id="nest-cat-status" class="room-diary"><NestCatStatus :snapshot="catStatus" /></div>
+            <div v-if="actionsOpen && localPanel === 'status'" id="nest-cat-status" class="room-diary"><NestCatStatus :snapshot="catStatus" :reminder="routineReminder" @reminder="reminderHandler" /></div>
             <button type="button" :aria-expanded="localPanel === 'visitor-journey'" aria-controls="nest-visitor-journey" @click="toggleVisitorJourney">本次相伴小径</button>
             <div v-if="actionsOpen && localPanel === 'visitor-journey' && NestVisitorJourneyComponent" id="nest-visitor-journey" class="room-diary">
               <component :is="NestVisitorJourneyComponent" :state="visitorJourney" :session-token="journeySessionToken" :scene-generation="sceneGeneration" :visible="actionsOpen && visitorReactionAvailable" :disabled="!visitorReactionAvailable" @react="requestJourneyReaction" />
@@ -1573,7 +1762,7 @@ onBeforeUnmount(() => {
             </button>
             <button type="button" :disabled="featureLoading" aria-haspopup="dialog" @click="openFeature('wall')">
               <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M3 3h18v15H8l-5 3V3zM7 7h10M7 11h7"/></svg>
-              <span>本机留言墙</span>
+              <span>本机纸条墙</span>
             </button>
             <button type="button" :disabled="featureLoading" aria-haspopup="dialog" @click="openFeature('photos')">
               <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3" y="5" width="18" height="15" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m4 17 5-4 3 2 3-4 5 5"/></svg>
@@ -1610,7 +1799,7 @@ onBeforeUnmount(() => {
     <NestVisitorNote v-if="visitorOpen" :react="reactToVisitor" :available="visitorReactionAvailable" @close="closeVisitorNote" />
     <NestPhotoMode v-if="photoOpen && NestPhotoMode" :capture="capturePhoto" :available="ready && !error" @close="closeFeature" />
     <NestVisitorPhotos v-if="visitorPhotosOpen && NestVisitorPhotos" :capture="captureVisitorPhoto" :available="ready && !error" @close="closeFeature" />
-    <NestCatGames v-if="gameOpen && NestCatGames" :key="gameSessionToken" :available="ready && !error" :challenge-best-moves="challengeBestMoves" :record="gameRecord" :record-storage-available="gameRecordStored" :memory-won="achievements.memoryWon" @reset-record="gameRecordResetHandler" @completed="gameCompletionHandler" @close="closeFeature" />
+    <NestCatGames v-if="gameOpen && NestCatGames" :key="gameSessionToken" :is-current-game="isCurrentGame" :available="ready && !error" :challenge-best-moves="challengeBestMoves" :record="gameRecord" :record-storage-available="gameRecordStored" :memory-won="achievements.memoryWon" @reset-record="gameRecordResetHandler" @completed="gameCompletionHandler" @close="closeFeature" />
     <NestVisitorWall v-if="wallOpen && NestVisitorWall" :react="reactFromWall" :available="visitorReactionAvailable" @close="closeFeature" />
   </div>
 </template>
@@ -2031,9 +2220,21 @@ onBeforeUnmount(() => {
 .room-time-options > span { grid-column: 1 / -1; padding: 4px; color: #d1ded7; font-size: 12px; }
 .room-time-options button { justify-content: center; padding: 6px 2px; text-align: center; }
 .room-time-options button[aria-pressed='true'] { background: #ffffff24; outline: 1px solid #ffffff80; outline-offset: -2px; }
+.room-ambience-favorites { display: grid; gap: 4px; padding: 6px 4px; border-bottom: 1px solid #ffffff26; }
+.room-ambience-favorites span { color: #d1ded7; font-size: 12px; line-height: 1.5; }
+.ambience-option { display: grid; grid-template-columns: minmax(0, 1fr) 56px; gap: 4px; }
+.room-ambience-favorites button { justify-content: center; min-width: 0; gap: 3px; padding: 4px 2px; font-size: 12px; text-align: center; }
+.room-ambience-favorites button[aria-pressed='true'] { background: #ffffff24; outline: 1px solid #ffffff80; outline-offset: -2px; }
+.favorite-toggle svg { width: 15px; height: 15px; }
+.favorite-apply-list { display: flex; flex-wrap: wrap; gap: 4px; }
+.favorite-apply-list span { flex-basis: 100%; }
+.favorite-apply-list button { flex: 1 1 60px; width: auto; }
+.favorite-notice { margin: 0; color: #ffe1b0; font-size: 12px; line-height: 1.4; }
+.room-ambience-suggestion { display: grid; gap: 3px; padding-top: 5px; border-top: 1px solid #ffffff1c; }
+.room-ambience-suggestion button { color: #fff1cf; background: #c99a4b2e; }
 .actions-panel button:hover, .actions-panel button:focus-visible { background: rgba(237, 243, 240, 0.1); }
 .actions-panel button[aria-pressed='true'] svg { color: #e6ba9d; }
-.room-audio, .room-growth-panel, .room-local-feature, .toy-feedback, .room-diary, .feature-status { grid-column: 1 / -1; min-width: 0; }
+.room-audio, .room-growth-panel, .room-local-feature, .room-ambience-favorites, .toy-feedback, .room-diary, .feature-status { grid-column: 1 / -1; min-width: 0; }
 .seasonal-cat-note { margin: 0; padding: 4px 8px; color: #d1ded7; font-size: 12px; line-height: 1.5; }
 .feature-status { margin: 4px; color: #edf3f0; font-size: 12px; }
 .room-audio { padding: 4px 0; }
