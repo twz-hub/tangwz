@@ -707,6 +707,38 @@ function cancelEditing(): void {
   tripEditor.value = false; placeEditor.value = false; archiveOpen.value = false; archiveContent.value = ''; archivePhotos.value = []; error.value = ''
 }
 watch(() => route.query.view, (value) => { if (value === 'places' || value === 'planner') void changeTab(value) })
+const linkagePlace = computed(() => typeof route.query.place === 'string' ? route.query.place.trim() : '')
+const linkageDate = computed(() => typeof route.query.date === 'string' ? route.query.date.trim() : '')
+const linkageHighlight = computed(() => typeof route.query.highlight === 'string' ? route.query.highlight.trim() : '')
+const linkageDismissed = ref(false)
+const hasLinkageQuery = computed(() => Boolean(linkagePlace.value || linkageDate.value || linkageHighlight.value))
+const linkageSummary = computed(() => {
+  const parts: string[] = []
+  if (linkagePlace.value) parts.push(`地点「${linkagePlace.value}」`)
+  if (linkageDate.value) parts.push(`日期「${linkageDate.value}」`)
+  if (linkageHighlight.value) parts.push(`关键词「${linkageHighlight.value}」`)
+  return parts.join(' · ')
+})
+function isPlaceLinkageMatch(place: { id?: string | number; name?: string; city?: string; visited_on?: string; note?: string }): boolean {
+  if (!hasLinkageQuery.value || linkageDismissed.value) return false
+  const p = linkagePlace.value.toLowerCase()
+  const d = linkageDate.value.toLowerCase()
+  const h = linkageHighlight.value.toLowerCase()
+  const name = (place.name || '').toLowerCase()
+  const city = (place.city || '').toLowerCase()
+  const visitedOn = (place.visited_on || '').toLowerCase()
+  const note = (place.note || '').toLowerCase()
+  const id = String(place.id ?? '').toLowerCase()
+  return Boolean(
+    (p && (city.includes(p) || name.includes(p)))
+    || (d && visitedOn.includes(d))
+    || (h && (id === h || name.includes(h) || city.includes(h) || note.includes(h)))
+  )
+}
+watch([linkagePlace, linkageDate, linkageHighlight], () => {
+  linkageDismissed.value = false
+  if (hasLinkageQuery.value && tab.value !== 'places') void changeTab('places')
+}, { immediate: true })
 onBeforeRouteLeave(() => !working.value && canDiscard())
 const beforeUnload = (event: BeforeUnloadEvent): void => { if (tripDirty.value || placeDirty.value || archiveDirty.value || working.value) { event.preventDefault(); event.returnValue = '' } }
 onMounted(() => { window.addEventListener('beforeunload', beforeUnload); const saved = safeStorage.get('tangwz:couple-token'); if (saved) void login(saved) })
@@ -722,6 +754,10 @@ onBeforeUnmount(() => { alive = false; clearPrivate(); window.removeEventListene
         <div><p class="travel-kicker">{{ authorName('tangwz') }} &amp; {{ authorName('lixq') }}</p><h1>一起出发</h1></div>
         <div class="travel-header-actions"><button v-if="author" class="travel-poster-btn" type="button" :disabled="working" @click="openPoster">足迹海报</button><RouterLink to="/memories">年度回忆册</RouterLink><button v-if="author" class="travel-icon" type="button" aria-label="锁上出行记录" title="锁上出行记录" :disabled="busy || imageBusy" @click="lock"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.lock" /></svg></button></div>
       </header>
+      <div v-if="hasLinkageQuery && !linkageDismissed" class="travel-linkage-banner" role="status" aria-live="polite">
+        <span>跨页联动高亮：{{ linkageSummary }}</span>
+        <button type="button" class="travel-linkage-close" aria-label="关闭跨页联动高亮提示" @click="linkageDismissed = true">关闭</button>
+      </div>
 
       <form v-if="!author" class="travel-unlock" @submit.prevent="login()">
         <div class="travel-unlock-badge" aria-hidden="true"><svg viewBox="0 0 24 24"><path :d="paths.map" /></svg></div>
@@ -802,8 +838,8 @@ onBeforeUnmount(() => { alive = false; clearPrivate(); window.removeEventListene
           <p v-if="loading" class="travel-state" role="status">正在读取足迹…</p>
           <form v-if="placeEditor" class="travel-editor" @submit.prevent="savePlace" @paste="handlePhotoPaste($event, 'place')"><h3>{{ editingPlace ? '编辑这一站' : '记下一站' }}</h3><fieldset :disabled="working"><div class="travel-fields"><label>地点名称<input v-model="placeForm.name" maxlength="120" placeholder="那家小店、海边或一座山" required /></label><label>城市<input v-model="placeForm.city" maxlength="120" required /></label><DatePicker v-model="placeForm.visited_on" label="到访日期" class="field" /></div><label>关于那一天<textarea v-model="placeForm.note" maxlength="12000" rows="6" /></label><div class="travel-photo-editor"><figure v-for="(photo,index) in placeForm.photos" :key="photo.id"><img :src="photo.dataUrl" :alt="photo.caption || `足迹照片 ${index+1}`" /><input v-model="photo.caption" :aria-label="`足迹照片 ${index+1} 注释`" maxlength="240" placeholder="关于这一刻" /><button class="travel-icon" type="button" :aria-label="`移除足迹照片 ${index+1}`" @click="placeForm.photos.splice(index,1)"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.close" /></svg></button></figure></div><label class="travel-upload" :class="{ 'is-drag': dragTarget === 'place' }" @dragover.prevent="dragTarget = 'place'" @dragleave="dragTarget = null" @drop.prevent="handlePhotoDrop($event, 'place')"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.photo" /></svg>夹入照片 {{ placeForm.photos.length }}/4 · 可粘贴或拖拽<input type="file" accept="image/jpeg,image/png,image/webp,image/avif,image/gif" multiple :disabled="working || placeForm.photos.length >= 4" @change="addPhotos($event,'place')" /></label><footer class="travel-form-actions"><button class="travel-link" type="button" @click="cancelEditing">取消编辑</button><button class="travel-primary" type="submit">{{ busy ? '保存中…' : '保存这一站' }}</button></footer></fieldset></form>
           <div v-else class="travel-workspace">
-            <aside class="travel-index" aria-label="旅行足迹"><a v-for="place in filteredPlaces" :key="place.id" :href="`#place-${place.id}`" class="travel-index-item" :class="{ 'is-disabled': working }" :aria-current="place.id === selectedPlace?.id ? 'true' : undefined" :aria-disabled="working ? 'true' : undefined" @click.prevent="!working && openPlace(place)"><span>{{ place.name }}</span><small>{{ place.city }} · {{ place.photo_count }} 张照片</small><time>{{ place.visited_on }}</time></a><p v-if="!filteredPlaces.length && !loading" class="travel-state">{{ hasActivePlaceFilter ? '当前筛选下还没有足迹。' : '这一页还没有足迹。' }}<button v-if="hasActivePlaceFilter" class="travel-link" type="button" @click="resetPlaceFilters">查看全部</button></p><button v-if="placesMore" class="travel-link" type="button" :disabled="working" @click="loadPlaceList(true)">更早的足迹</button></aside>
-            <article v-if="selectedPlace" class="travel-detail"><header class="travel-detail-heading"><div><span class="travel-status is-done">{{ selectedPlace.city }}</span><h3>{{ selectedPlace.name }}</h3><p>{{ selectedPlace.visited_on }} · {{ authorName(selectedPlace.author) }}</p></div><div class="travel-detail-tools"><button v-if="selectedPlace.photos.length" class="travel-link" type="button" :disabled="working" @click="openStoryMode(selectedPlace)">故事模式</button><template v-if="selectedPlace.author === author"><button class="travel-icon" type="button" aria-label="编辑足迹" title="编辑足迹" :disabled="working" @click="editPlace"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.edit" /></svg></button><button class="travel-icon" type="button" aria-label="删除足迹" title="删除足迹" :disabled="working" @click="deleteTarget = 'place'"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.trash" /></svg></button></template></div></header><p class="travel-place-note">{{ selectedPlace.note }}</p><div class="travel-photo-gallery"><figure v-for="(photo,index) in selectedPlace.photos" :key="photo.id"><button type="button" :aria-label="`查看足迹照片 ${index+1}`" @click="lightbox = { images: selectedPlace.photos.map(item => item.dataUrl), index }"><img :src="photo.dataUrl" :alt="photo.caption || `足迹照片 ${index+1}`" /></button><figcaption v-if="photo.caption">{{ photo.caption }}</figcaption></figure></div></article>
+            <aside class="travel-index" aria-label="旅行足迹"><a v-for="place in filteredPlaces" :key="place.id" :href="`#place-${place.id}`" class="travel-index-item" :class="{ 'is-disabled': working, 'is-linkage-highlight': isPlaceLinkageMatch(place) }" :aria-current="place.id === selectedPlace?.id ? 'true' : undefined" :aria-disabled="working ? 'true' : undefined" @click.prevent="!working && openPlace(place)"><span>{{ place.name }}</span><small>{{ place.city }} · {{ place.photo_count }} 张照片</small><time>{{ place.visited_on }}</time></a><p v-if="!filteredPlaces.length && !loading" class="travel-state">{{ hasActivePlaceFilter ? '当前筛选下还没有足迹。' : '这一页还没有足迹。' }}<button v-if="hasActivePlaceFilter" class="travel-link" type="button" @click="resetPlaceFilters">查看全部</button></p><button v-if="placesMore" class="travel-link" type="button" :disabled="working" @click="loadPlaceList(true)">更早的足迹</button></aside>
+            <article v-if="selectedPlace" class="travel-detail" :class="{ 'is-linkage-highlight': isPlaceLinkageMatch(selectedPlace) }"><header class="travel-detail-heading"><div><span class="travel-status is-done">{{ selectedPlace.city }}</span><h3>{{ selectedPlace.name }}</h3><p>{{ selectedPlace.visited_on }} · {{ authorName(selectedPlace.author) }}</p></div><div class="travel-detail-tools"><RouterLink class="travel-link travel-cross-link" :to="{ path: '/yearbook', query: { place: selectedPlace.city || selectedPlace.name, date: selectedPlace.visited_on } }">查看同地/同日年鉴</RouterLink><RouterLink class="travel-link travel-cross-link" :to="{ path: '/guestbook', query: { place: selectedPlace.city || selectedPlace.name, date: selectedPlace.visited_on } }">查看同地留言</RouterLink><button v-if="selectedPlace.photos.length" class="travel-link" type="button" :disabled="working" @click="openStoryMode(selectedPlace)">故事模式</button><template v-if="selectedPlace.author === author"><button class="travel-icon" type="button" aria-label="编辑足迹" title="编辑足迹" :disabled="working" @click="editPlace"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.edit" /></svg></button><button class="travel-icon" type="button" aria-label="删除足迹" title="删除足迹" :disabled="working" @click="deleteTarget = 'place'"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.trash" /></svg></button></template></div></header><p class="travel-place-note">{{ selectedPlace.note }}</p><div class="travel-photo-gallery"><figure v-for="(photo,index) in selectedPlace.photos" :key="photo.id"><button type="button" :aria-label="`查看足迹照片 ${index+1}`" @click="lightbox = { images: selectedPlace.photos.map(item => item.dataUrl), index }"><img :src="photo.dataUrl" :alt="photo.caption || `足迹照片 ${index+1}`" /></button><figcaption v-if="photo.caption">{{ photo.caption }}</figcaption></figure></div></article>
             <div v-else class="travel-empty"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.map" /></svg><h3>把走过的路留在这里</h3><button class="travel-link" type="button" @click="startPlace">记下一个地方</button></div>
           </div>
         </section>
@@ -865,10 +901,55 @@ onBeforeUnmount(() => { alive = false; clearPrivate(); window.removeEventListene
 
 <style scoped>
 .travel-linkage-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   border-radius: 12px;
   gap: 10px;
   padding: 10px 14px;
+  margin-bottom: 12px;
   font-size: 0.875rem;
+  background: rgba(217, 119, 6, 0.12);
+  border: 1px solid rgba(217, 119, 6, 0.45);
+  color: #78350f;
+}
+.travel-linkage-close {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(120, 53, 15, 0.35);
+  background: transparent;
+  color: #78350f;
+  cursor: pointer;
+}
+.is-linkage-highlight {
+  outline: 2px solid #d97706;
+  outline-offset: 2px;
+  background: rgba(251, 191, 36, 0.12);
+}
+.travel-cross-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 10px;
+}
+.travel-page :deep(button:focus-visible),
+.travel-page :deep(a:focus-visible),
+.travel-page :deep(input:focus-visible),
+.travel-page :deep(select:focus-visible),
+.travel-page :deep(textarea:focus-visible) {
+  outline: 2px solid #b45309;
+  outline-offset: 2px;
+}
+@media (max-width: 640px) {
+  .travel-page :deep(button),
+  .travel-page :deep(.travel-link),
+  .travel-page :deep(.travel-icon),
+  .travel-page :deep(.travel-chip) {
+    min-height: 44px;
+    min-width: 44px;
+  }
 }
 </style>
 

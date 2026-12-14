@@ -1,8 +1,40 @@
 
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import PageNav from '@/components/PageNav.vue'
 import Lightbox from '@/components/Lightbox.vue'
+
+const route = useRoute()
+const linkagePlace = computed(() => typeof route.query.place === 'string' ? route.query.place.trim() : '')
+const linkageDate = computed(() => typeof route.query.date === 'string' ? route.query.date.trim() : '')
+const linkageHighlight = computed(() => typeof route.query.highlight === 'string' ? route.query.highlight.trim() : '')
+const linkageDismissed = ref(false)
+const hasLinkageQuery = computed(() => Boolean(linkagePlace.value || linkageDate.value || linkageHighlight.value))
+const linkageSummary = computed(() => {
+  const parts: string[] = []
+  if (linkagePlace.value) parts.push(`地点「${linkagePlace.value}」`)
+  if (linkageDate.value) parts.push(`日期「${linkageDate.value}」`)
+  if (linkageHighlight.value) parts.push(`关键词「${linkageHighlight.value}」`)
+  return parts.join(' · ')
+})
+function isYearbookLinkageMatch(entry: { key?: string; title?: string; date?: string; content?: string; author?: string }): boolean {
+  if (!hasLinkageQuery.value || linkageDismissed.value) return false
+  const p = linkagePlace.value.toLowerCase()
+  const d = linkageDate.value.toLowerCase()
+  const h = linkageHighlight.value.toLowerCase()
+  const titleText = (entry.title || '').toLowerCase()
+  const contentText = (entry.content || '').toLowerCase()
+  const dateText = (entry.date || '').toLowerCase()
+  const authorText = (entry.author || '').toLowerCase()
+  const keyText = (entry.key || '').toLowerCase()
+  return Boolean(
+    (p && (titleText.includes(p) || contentText.includes(p)))
+    || (d && dateText.includes(d))
+    || (h && (keyText === h || titleText.includes(h) || contentText.includes(h) || authorText.includes(h)))
+  )
+}
+watch([linkagePlace, linkageDate, linkageHighlight], () => { linkageDismissed.value = false })
 
 const YearbookSlideshow = defineAsyncComponent(() => import('@/components/yearbook/asyncPanels').then((m) => m.YearbookSlideshow))
 const YearbookComparePanel = defineAsyncComponent(() => import('@/components/yearbook/asyncPanels').then((m) => m.YearbookComparePanel))
@@ -797,6 +829,10 @@ onBeforeUnmount(() => {
         <div><p class="yearbook-eyebrow">{{ names[0] }} &amp; {{ names[1] }}</p><h1>年度回忆册</h1></div>
         <button v-if="author || authenticating" class="yb-button" type="button" @click="lock()"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.lock" /></svg>{{ authenticating ? '取消解锁' : '锁上回忆册' }}</button>
       </header>
+      <div v-if="hasLinkageQuery && !linkageDismissed" class="yb-linkage-banner" role="status" aria-live="polite">
+        <span>跨页联动高亮：{{ linkageSummary }}</span>
+        <button type="button" class="yb-linkage-close" aria-label="关闭跨页联动高亮提示" @click="linkageDismissed = true">关闭</button>
+      </div>
 
       <form v-if="!author" class="yearbook-unlock glass" @submit.prevent="login()">
         <h2>两个人的这一年</h2>
@@ -864,6 +900,10 @@ onBeforeUnmount(() => {
             </div>
             <button v-if="viewMode === 'timeline'" class="yb-icon-button" type="button" title="清空选择" aria-label="清空选择" :disabled="!selection.size || previewLoading" @click="clearSelection"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.close" /></svg></button>
           </header>
+      <div v-if="hasLinkageQuery && !linkageDismissed" class="yb-linkage-banner" role="status" aria-live="polite">
+        <span>跨页联动高亮：{{ linkageSummary }}</span>
+        <button type="button" class="yb-linkage-close" aria-label="关闭跨页联动高亮提示" @click="linkageDismissed = true">关闭</button>
+      </div>
           <div v-if="anyLoaded" class="yb-filter-bar">
             <YearbookSearchBar
               v-model="searchQuery"
@@ -923,6 +963,10 @@ onBeforeUnmount(() => {
                 </button>
               </div>
             </header>
+      <div v-if="hasLinkageQuery && !linkageDismissed" class="yb-linkage-banner" role="status" aria-live="polite">
+        <span>跨页联动高亮：{{ linkageSummary }}</span>
+        <button type="button" class="yb-linkage-close" aria-label="关闭跨页联动高亮提示" @click="linkageDismissed = true">关闭</button>
+      </div>
             <div class="yb-report-grid">
               <div class="yb-report-stat"><span>回忆总数</span><strong>{{ annualReport.totalEntries }}</strong></div>
               <div class="yb-report-stat"><span>珍藏照片</span><strong>{{ annualReport.totalPhotos }}</strong></div>
@@ -998,9 +1042,13 @@ onBeforeUnmount(() => {
           <div class="yearbook-paper">
             <header class="yearbook-cover"><p class="yb-cover-year">{{ year }}</p><h3>{{ title || `${year} 年度回忆册` }}</h3><p class="yb-cover-names">{{ names[0] }} &amp; {{ names[1] }}</p><small>{{ preview.length }} 段一起走过的时光</small></header>
             <nav class="yb-toc" aria-label="本册目录"><p class="yb-toc-title">本册目录</p><ol class="yb-toc-list"><li v-for="(entry, index) in preview" :key="entry.key"><a :href="`#yb-mem-${index + 1}`"><span class="yb-toc-idx">{{ String(index + 1).padStart(2, '0') }}</span><span class="yb-toc-name">{{ entry.title }}</span><time class="yb-toc-date">{{ entry.date }}</time></a></li></ol></nav>
-            <article v-for="(entry, index) in preview" :id="`yb-mem-${index + 1}`" :key="entry.key" class="yearbook-memory">
+            <article v-for="(entry, index) in preview" :id="`yb-mem-${index + 1}`" :key="entry.key" class="yearbook-memory" :class="{ 'is-linkage-highlight': isYearbookLinkageMatch(entry) }">
               <p class="yearbook-memory-meta"><span class="yb-mem-idx">{{ String(index + 1).padStart(2, '0') }}</span><time>{{ entry.date }}</time><span class="yb-mem-src">{{ yearbookSourceLabels[entry.source] }}</span><span>{{ entry.author }}</span></p>
               <h3>{{ entry.title }}</h3><p v-if="entry.content" class="yearbook-memory-content">{{ entry.content }}</p>
+              <div class="yb-memory-links">
+                <RouterLink class="yb-cross-link" :to="{ path: '/travel', query: { view: 'places', place: entry.title, date: entry.date } }">查看同地足迹</RouterLink>
+                <RouterLink class="yb-cross-link" :to="{ path: '/guestbook', query: { date: entry.date, highlight: entry.title } }">查看同日留言</RouterLink>
+              </div>
               <div v-if="entry.inlinePhotos.length" class="yearbook-memory-photos" :class="{ single: entry.inlinePhotos.length === 1 }"><figure v-for="(photo, pIdx) in entry.inlinePhotos" :key="pIdx"><img :src="photo.dataUrl" :alt="photo.caption || '这一刻'" loading="lazy" /><figcaption v-if="photo.caption">{{ photo.caption }}</figcaption></figure></div>
               <p v-if="entry.omittedPhotos" class="yearbook-omitted">{{ entry.omittedPhotos }} 张远程或不可嵌入的照片未纳入离线册。</p>
             </article>
@@ -1020,6 +1068,63 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.yb-linkage-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  margin-bottom: 14px;
+  border-radius: 12px;
+  background: rgba(217, 119, 6, 0.12);
+  border: 1px solid rgba(217, 119, 6, 0.45);
+  color: #78350f;
+  font-size: 0.875rem;
+}
+.yb-linkage-close {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(120, 53, 15, 0.35);
+  background: transparent;
+  color: #78350f;
+  cursor: pointer;
+}
+.is-linkage-highlight {
+  outline: 2px solid #d97706;
+  outline-offset: 3px;
+  background: rgba(251, 191, 36, 0.12);
+}
+.yb-memory-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 8px;
+}
+.yb-cross-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 10px;
+  font-size: 0.85rem;
+  color: #78350f;
+  text-decoration: underline;
+}
+.yearbook-page :deep(button:focus-visible),
+.yearbook-page :deep(a:focus-visible),
+.yearbook-page :deep(input:focus-visible),
+.yearbook-page :deep(select:focus-visible) {
+  outline: 2px solid #b45309;
+  outline-offset: 2px;
+}
+@media (max-width: 640px) {
+  .yearbook-page :deep(button),
+  .yearbook-page :deep(.yb-button) {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
 .yb-mode-toggle {
   display: inline-flex;
   align-items: center;

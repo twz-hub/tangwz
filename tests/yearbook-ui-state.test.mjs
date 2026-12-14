@@ -53,6 +53,7 @@ function fixture(api = {}) {
         'warm-paper': { key: 'warm-paper', label: '暖暮典藏' },
       },
     },
+    'vue-router': { useRoute: () => ({ query: {} }) },
   }
   vm.runInNewContext(compiled, {
     module, exports: module.exports, AbortController, URL, URLSearchParams, Blob, Date,

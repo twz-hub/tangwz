@@ -243,6 +243,19 @@ const profiles = computed(() => [
 </template>
 
 <style scoped>
+.hub-page :deep(button:focus-visible),
+.hub-page :deep(a:focus-visible),
+.hub-page :deep(input:focus-visible) {
+  outline: 2px solid #a5b4fc;
+  outline-offset: 2px;
+}
+@media (max-width: 640px) {
+  .hub-page :deep(button),
+  .hub-page :deep(a) {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
 .hub-page {
   min-height: 100vh;
   min-height: 100dvh;

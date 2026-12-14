@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onMounted, onUnmounted, ref } from 'vue'
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 
 import BackTop from '@/components/BackTop.vue'
 import EmptyState from '@/components/EmptyState.vue'
@@ -37,6 +38,36 @@ import {
 import { safeStorage } from '@/utils'
 
 const GuestbookHotBoard = defineAsyncComponent(() => import('@/components/guestbook/asyncPanels').then((m) => m.GuestbookHotBoard))
+const route = useRoute()
+const linkagePlace = computed(() => typeof route.query.place === 'string' ? route.query.place.trim() : '')
+const linkageDate = computed(() => typeof route.query.date === 'string' ? route.query.date.trim() : '')
+const linkageHighlight = computed(() => typeof route.query.highlight === 'string' ? route.query.highlight.trim() : '')
+const linkageDismissed = ref(false)
+const hasLinkageQuery = computed(() => Boolean(linkagePlace.value || linkageDate.value || linkageHighlight.value))
+const linkageSummary = computed(() => {
+  const parts: string[] = []
+  if (linkagePlace.value) parts.push(`地点「${linkagePlace.value}」`)
+  if (linkageDate.value) parts.push(`日期「${linkageDate.value}」`)
+  if (linkageHighlight.value) parts.push(`关键词「${linkageHighlight.value}」`)
+  return parts.join(' · ')
+})
+function isGuestbookLinkageMatch(message: { id?: string | number; nickname?: string; content?: string; created_at?: string | number }): boolean {
+  if (!hasLinkageQuery.value || linkageDismissed.value) return false
+  const p = linkagePlace.value.toLowerCase()
+  const d = linkageDate.value.toLowerCase()
+  const h = linkageHighlight.value.toLowerCase()
+  const nick = (message.nickname || '').toLowerCase()
+  const content = (message.content || '').toLowerCase()
+  const created = String(message.created_at || '').toLowerCase()
+  const id = String(message.id ?? '').toLowerCase()
+  return Boolean(
+    (p && content.includes(p))
+    || (d && created.includes(d))
+    || (h && (id === h || nick.includes(h) || content.includes(h)))
+  )
+}
+watch([linkagePlace, linkageDate, linkageHighlight], () => { linkageDismissed.value = false })
+
 const GuestbookModerationPanel = defineAsyncComponent(() => import('@/components/guestbook/asyncPanels').then((m) => m.GuestbookModerationPanel))
 const GuestbookThreadNode = defineAsyncComponent(() => import('@/components/guestbook/asyncPanels').then((m) => m.GuestbookThreadNode))
 const GuestbookStickerPopover = defineAsyncComponent(() => import('@/components/guestbook/asyncPanels').then((m) => m.GuestbookStickerPopover))
@@ -584,6 +615,10 @@ function timeAgo(ts: number): string {
         <h1 class="gb-title">留言板</h1>
         <p class="gb-sub">路过就留句话吧，都会被好好收着</p>
       </header>
+      <div v-if="hasLinkageQuery && !linkageDismissed" class="gb-linkage-banner" role="status" aria-live="polite">
+        <span>跨页联动高亮：{{ linkageSummary }}</span>
+        <button type="button" class="gb-linkage-close" aria-label="关闭跨页联动高亮提示" @click="linkageDismissed = true">关闭</button>
+      </div>
 
       <!-- 发布 -->
       <section class="composer glass enter" style="--d: 0.16s" :aria-busy="posting">
@@ -911,7 +946,7 @@ function timeAgo(ts: number): string {
               :data-message-id="message.id"
               v-reveal
               class="message spotlight is-pinned"
-              :class="{ 'is-fresh': message.id === freshId }"
+              :class="{ 'is-fresh': message.id === freshId, 'is-linkage-highlight': isGuestbookLinkageMatch(message) }"
               :style="{ '--rd': `${(i % 6) * 0.05}s` }"
             >
               <div class="message-head">
@@ -972,6 +1007,8 @@ function timeAgo(ts: number): string {
                 </template>
               </p>
               <div class="message-reactions" role="group" :aria-label="`${message.nickname} 留言的表情回应`">
+                <RouterLink class="gb-cross-link" :to="{ path: '/travel', query: { view: 'places', date: String(message.created_at || '').slice(0, 10), highlight: message.nickname } }">查看同日足迹</RouterLink>
+                <RouterLink class="gb-cross-link" :to="{ path: '/yearbook', query: { date: String(message.created_at || '').slice(0, 10), highlight: message.nickname } }">查看同日年鉴</RouterLink>
                 <button
                   v-for="emoji in REACTION_EMOJIS"
                   :key="emoji"
@@ -1009,7 +1046,7 @@ function timeAgo(ts: number): string {
             :data-message-id="message.id"
             v-reveal
             class="message spotlight"
-            :class="{ 'is-fresh': message.id === freshId }"
+            :class="{ 'is-fresh': message.id === freshId, 'is-linkage-highlight': isGuestbookLinkageMatch(message) }"
             :style="{ '--rd': `${(i % 6) * 0.05}s` }"
           >
             <div class="message-head">
@@ -1069,6 +1106,8 @@ function timeAgo(ts: number): string {
               </template>
             </p>
             <div class="message-reactions" role="group" :aria-label="`${message.nickname} 留言的表情回应`">
+                <RouterLink class="gb-cross-link" :to="{ path: '/travel', query: { view: 'places', date: String(message.created_at || '').slice(0, 10), highlight: message.nickname } }">查看同日足迹</RouterLink>
+                <RouterLink class="gb-cross-link" :to="{ path: '/yearbook', query: { date: String(message.created_at || '').slice(0, 10), highlight: message.nickname } }">查看同日年鉴</RouterLink>
               <button
                 v-for="emoji in REACTION_EMOJIS"
                 :key="emoji"
@@ -1129,7 +1168,13 @@ function timeAgo(ts: number): string {
 .field-heading{font-size:15px}
 .wall-title h2{font-size:17px}
 .heading-meta,.wall-actions,.message-author,.message-meta,.message-reactions,.wall-heading-group,.sticker-picker{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap}
-.hint,.wall-tooltip span,.sticker-label{font-size:11.5px;color:rgba(255,255,255,.6)}
+.hint,.wall-tooltip span,.sticker-label{font-size:11.5px;color:rgba(255,255,255,.82)}
+.gb-linkage-banner{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;border-radius:12px;background:rgba(251,191,36,.16);border:1px solid rgba(251,191,36,.5);color:#fef3c7;font-size:.875rem}
+.gb-linkage-close{min-height:44px;min-width:44px;padding:0 12px;border-radius:8px;border:1px solid rgba(254,243,199,.4);background:transparent;color:#fef3c7;cursor:pointer}
+.is-linkage-highlight{outline:2px solid #fbbf24;outline-offset:2px;background:rgba(251,191,36,.1)}
+.gb-cross-link{display:inline-flex;align-items:center;min-height:44px;padding:0 8px;font-size:12px;color:#fde68a;text-decoration:underline}
+.guestbook-page :deep(button:focus-visible),.guestbook-page :deep(a:focus-visible),.guestbook-page :deep(input:focus-visible),.guestbook-page :deep(textarea:focus-visible){outline:2px solid #fbbf24;outline-offset:2px}
+@media (max-width:640px){.guestbook-page :deep(button),.guestbook-page :deep(.reaction-btn){min-height:44px;min-width:44px}}
 .form-row{display:grid;grid-template-columns:minmax(0,1fr) auto}
 .form-row .field,.search-field,.btn,.icon-btn,.clear-btn,.retry-btn{min-height:44px}
 .field{width:100%;min-width:0;padding:10px 14px;border-radius:12px;border:1px solid rgba(255,255,255,.12);background:rgba(2,6,23,.25);color:var(--text-strong)}

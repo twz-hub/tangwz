@@ -374,6 +374,102 @@ const visibleAlbumPhotos = computed<AlbumPhoto[]>(() =>
   filterAlbumPhotos(allAlbumPhotos.value, albumAuthorFilter.value),
 )
 
+interface StoryFrame {
+  id: string
+  title: string
+  date: string
+  caption: string
+  src?: string
+}
+
+const storyFrames = computed<StoryFrame[]>(() => {
+  const photos = visibleAlbumPhotos.value
+  if (photos.length > 0) {
+    return photos.map((p, idx) => ({
+      id: `${p.momentId}-${idx}`,
+      title: `${p.author} 的瞬间 #${idx + 1}`,
+      date: formatAlbumDate(p.createdAt),
+      caption: p.content || '记录下这一刻的温柔风景',
+      src: p.src,
+    }))
+  }
+  return [
+    {
+      id: 'story-anniversary',
+      title: '故事的起点',
+      date: anniversaryText.value,
+      caption: `从 ${anniversaryText.value} 开始，一起走过 ${daysTogether.value} 天`,
+    },
+    {
+      id: 'story-cycle',
+      title: `第 ${hundredDayCycle.value.cycleIndex} 个百日周期`,
+      date: `第 ${hundredDayCycle.value.daysInCycle} / 100 天`,
+      caption: `距离第 ${hundredDayCycle.value.nextMilestone} 天还有 ${hundredDayCycle.value.daysRemaining} 天`,
+    },
+    {
+      id: 'story-next',
+      title: `下一个里程碑 · 第 ${milestone.value.next} 天`,
+      date: milestone.value.dateText,
+      caption: `还有 ${milestone.value.daysRemaining} 天，继续收集我们的日常`,
+    },
+  ]
+})
+
+const storyIndex = ref(0)
+const activeMilestoneIndex = ref(0)
+const storyAutoPlay = ref(false)
+const prefersReducedMotion =
+  typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+    ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    : false
+
+const currentStoryFrame = computed<StoryFrame>(
+  () => storyFrames.value[storyIndex.value % Math.max(1, storyFrames.value.length)] ?? storyFrames.value[0]!,
+)
+
+function prevStoryFrame(): void {
+  const len = storyFrames.value.length
+  if (len <= 0) return
+  storyIndex.value = (storyIndex.value - 1 + len) % len
+}
+
+function nextStoryFrame(): void {
+  const len = storyFrames.value.length
+  if (len <= 0) return
+  storyIndex.value = (storyIndex.value + 1) % len
+}
+
+function toggleStoryAutoPlay(): void {
+  if (prefersReducedMotion) {
+    storyAutoPlay.value = false
+    return
+  }
+  storyAutoPlay.value = !storyAutoPlay.value
+}
+
+usePausableInterval(() => {
+  if (storyAutoPlay.value && !prefersReducedMotion && storyFrames.value.length > 1) {
+    nextStoryFrame()
+  }
+}, 4500)
+
+const storyMilestones = computed(() => [
+  { id: 'ms-start', label: '相遇纪念日', date: anniversaryText.value, countdownKey: 'anniversary' },
+  { id: 'ms-hundred', label: `第 ${hundredDayCycle.value.nextMilestone} 天`, date: `还有 ${hundredDayCycle.value.daysRemaining} 天`, countdownKey: 'hundred' },
+  { id: 'ms-milestone', label: `第 ${milestone.value.next} 天里程碑`, date: milestone.value.dateText, countdownKey: 'anniversary' },
+])
+
+function selectMilestoneNode(index: number, countdownKey?: string): void {
+  activeMilestoneIndex.value = index
+  const len = storyFrames.value.length
+  if (len > 0) {
+    storyIndex.value = index % len
+  }
+  if (countdownKey && linkedCountdowns.value.some((item) => item.key === countdownKey)) {
+    selectedCountdownKey.value = countdownKey
+  }
+}
+
 function openAlbumLightbox(index: number): void {
   const photos = visibleAlbumPhotos.value
   if (!photos.length) return
@@ -691,6 +787,47 @@ function timeAgo(ts: number): string {
             </button>
           </div>
         </header>
+
+        <div class="story-mode-panel" aria-label="相册故事模式与里程碑时间线">
+          <div class="story-mode-head">
+            <div>
+              <h3 class="story-mode-title">{{ currentStoryFrame.title }}</h3>
+              <p class="story-mode-date">{{ currentStoryFrame.date }}</p>
+            </div>
+            <div class="story-mode-controls">
+              <button type="button" class="story-btn" aria-label="上一张故事帧" @click="prevStoryFrame">
+                上一张
+              </button>
+              <button
+                type="button"
+                class="story-btn"
+                :aria-pressed="storyAutoPlay"
+                :disabled="prefersReducedMotion"
+                @click="toggleStoryAutoPlay"
+              >
+                {{ storyAutoPlay ? '暂停自动轮播' : '开启自动轮播' }}
+              </button>
+              <button type="button" class="story-btn" aria-label="下一张故事帧" @click="nextStoryFrame">
+                下一张
+              </button>
+            </div>
+          </div>
+          <p class="story-mode-caption">{{ currentStoryFrame.caption }}</p>
+          <div class="story-timeline" role="list" aria-label="里程碑时间线">
+            <button
+              v-for="(node, idx) in storyMilestones"
+              :key="node.id"
+              type="button"
+              class="story-timeline-node"
+              :class="{ active: activeMilestoneIndex === idx }"
+              :aria-current="activeMilestoneIndex === idx ? 'step' : undefined"
+              @click="selectMilestoneNode(idx, node.countdownKey)"
+            >
+              <span class="story-timeline-label">{{ node.label }}</span>
+              <span class="story-timeline-date">{{ node.date }}</span>
+            </button>
+          </div>
+        </div>
 
         <p v-if="momentsLoading" class="empty" role="status">相册加载中…</p>
         <EmptyState v-else-if="allAlbumPhotos.length === 0" text="还没有照片，去管理台发一条带图动态吧" />
@@ -1102,5 +1239,91 @@ function timeAgo(ts: number): string {
   .date-row { flex-wrap: wrap; }
   .date-count { width: 100%; }
   .album-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+}
+.story-mode-panel {
+  margin-bottom: 16px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.04);
+  display: grid;
+  gap: 10px;
+}
+
+.story-mode-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.story-mode-title {
+  margin: 0;
+  font-size: 15px;
+  color: var(--text-strong);
+}
+
+.story-mode-date,
+.story-mode-caption {
+  margin: 2px 0 0;
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.74);
+}
+
+.story-mode-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.story-btn {
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-strong);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.story-btn[aria-pressed='true'] {
+  border-color: rgba(244, 114, 182, 0.55);
+  background: rgba(244, 114, 182, 0.18);
+}
+
+.story-timeline {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.story-timeline-node {
+  flex: 1 1 140px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text-strong);
+  text-align: left;
+  display: grid;
+  gap: 2px;
+  cursor: pointer;
+}
+
+.story-timeline-node.active {
+  border-color: rgba(244, 114, 182, 0.65);
+  background: rgba(244, 114, 182, 0.14);
+}
+
+.story-timeline-label {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.story-timeline-date {
+  font-size: 11.5px;
+  opacity: 0.72;
 }
 </style>

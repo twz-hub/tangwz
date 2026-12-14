@@ -2029,7 +2029,9 @@ function authorName(key: string): string {
 .container{width:min(680px,100%);margin:0 auto;flex:1;gap:18px;align-content:start}
 .login{width:min(420px,100%);margin:8vh auto 0;padding:36px 32px;gap:14px;text-align:center}
 .login-title{font-size:24px;color:var(--text-strong)}
-.login-sub,.page-sub,.stat-label,.notify-state,.habit-metrics,.weekly-range,.weekly-sub,.weekly-empty,.weekly-stat-label{font-size:12.5px;color:rgba(255,255,255,.68)}
+.login-sub,.page-sub,.stat-label,.notify-state,.habit-metrics,.weekly-range,.weekly-sub,.weekly-empty,.weekly-stat-label{font-size:12.5px;color:rgba(255,255,255,.82)}
+.todos-page :deep(button:focus-visible),.todos-page :deep(a:focus-visible),.todos-page :deep(input:focus-visible),.todos-page :deep(select:focus-visible),.todos-page :deep(textarea:focus-visible){outline:2px solid #a5b4fc;outline-offset:2px}
+@media (max-width:640px){.todos-page :deep(button),.todos-page :deep(.filter-pill),.todos-page :deep(.notify-btn),.todos-page :deep(.pomo-btn),.todos-page :deep(.mini),.todos-page :deep(.btn){min-height:44px;min-width:44px}}
 .login-sub{margin-bottom:6px}
 .page-sub{margin-top:4px}
 .page-header,.header-actions,.summary-meta,.author-breakdown,.todo-item,.habit-item,.habit-title-row,.habit-metrics,.habit-dots,.summary-controls,.quadrant-item-main,.quadrant-item-meta,.weekly-head,.weekly-actions,.weekly-chips,.weekly-title-group,.group-head,.pomo-bar,.pomo-main,.pomo-actions,.filter-pills,.todo-tags{display:flex;align-items:center}
