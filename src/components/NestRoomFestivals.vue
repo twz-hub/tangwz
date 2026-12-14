@@ -4,11 +4,12 @@ import { ROOM_FESTIVAL_GUIDE, roomFestivalApplicationChecklist, roomFestivalCata
 import type { RoomFestival } from '@/nest/room-festivals'
 
 const id = useId()
-const props = withDefaults(defineProps<{ selected: RoomFestival; disabled?: boolean; visible?: boolean }>(), {
+const props = withDefaults(defineProps<{ selected: RoomFestival; seasonalEnabled?: boolean; disabled?: boolean; visible?: boolean }>(), {
   disabled: false,
   visible: true,
+  seasonalEnabled: false,
 })
-const emit = defineEmits<{ select: [selected: RoomFestival] }>()
+const emit = defineEmits<{ select: [selected: RoomFestival]; seasonal: [enabled: boolean] }>()
 
 const previewId = ref<RoomFestival | null>(null)
 const previewBaseId = ref<RoomFestival | null>(null)
@@ -94,6 +95,13 @@ function cancelPreview(event: MouseEvent): void {
   if (trustedClick(event)) clearPreview()
 }
 
+function onSeasonalChange(event: Event): void {
+  if (event.isTrusted && !disposed && props.visible && !props.disabled && !composing.value && !documentHidden.value
+    && typeof HTMLInputElement !== 'undefined' && event.target instanceof HTMLInputElement) {
+    emit('seasonal', event.target.checked)
+  }
+}
+
 function guardKeyboard(event: KeyboardEvent): void {
   const target = event.target as { closest?: (selectors: string) => unknown } | null
   const nativeSelect = Boolean(target?.closest?.('select'))
@@ -130,11 +138,12 @@ function guardKeyboard(event: KeyboardEvent): void {
     @click.stop @compositionstart.stop="composing = true; clearPreview()" @compositionend.stop="composing = false">
     <div class="festival-copy">
       <h3 :id="`${id}-festival-heading`">房间装饰主题</h3>
-      <p :id="`${id}-festival-copy`">手动选择的小装饰，不代表真实节假日日历。选择按钮仅建立文字预览，应用仍需另一次可信点击确认。</p>
+      <p :id="`${id}-festival-copy`">主题仅切换现有墙饰，不代表真实节假日。手动选主题仍需预览后再次确认；自动模式仅按本地月份轮换春/冬装饰。</p>
+      <label class="festival-seasonal-toggle"><input type="checkbox" :checked="props.seasonalEnabled" :disabled="props.disabled" @change="onSeasonalChange">按本地季节自动切换（2–4 月春季、12–1 月冬季，其余月份无主题；无网络，不是节假日日历）</label>
     </div>
     <details class="festival-catalog festival-checklist" data-room-festival-catalog>
       <summary>主题目录对照 · 当前：{{ roomFestivalGuide(props.selected)?.label }} · 其他主题：{{ otherThemes }}</summary>
-      <p :id="`${id}-catalog-note`">仅对照三种现有主题的固定图案，不按日历自动推荐或切换；展开目录不会预览或应用。</p>
+      <p :id="`${id}-catalog-note`">仅对照三种现有主题的固定图案；展开目录不会预览或应用。自动模式只依本地月份切换，手动模式保留二次确认。</p>
       <p :id="`${id}-catalog-counts`">主题只改变现有装饰的显隐；以下按主题装饰类别和不变项目类别计数，不代表物件数量或已应用。</p>
       <ul aria-label="现有主题与当前选择对照" :aria-describedby="`${id}-catalog-note ${id}-catalog-counts`">
         <li v-for="entry in catalog" :key="entry.guide.id" :data-room-festival-catalog-entry="entry.guide.id">
@@ -210,6 +219,8 @@ function guardKeyboard(event: KeyboardEvent): void {
 <style scoped>
 .room-festivals { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; padding: 10px 0 4px; color: #fff; }
 .festival-copy { min-width: 0; }
+.festival-seasonal-toggle { flex: 1 1 100%; display: flex; align-items: flex-start; gap: 8px; color: #f3f4f6; font-size: 10px; line-height: 1.5; }
+.festival-seasonal-toggle input { margin: 2px 0 0; accent-color: #f3b4a7; }
 .festival-copy h3 { margin: 0; font-size: 13px; font-weight: 600; }
 .festival-copy > p { margin: 5px 0 0; color: #e4e7ec; font-size: 10px; line-height: 1.55; }
 .festival-catalog summary { min-height: 44px; align-content: center; cursor: pointer; }

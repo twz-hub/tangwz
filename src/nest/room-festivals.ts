@@ -3,6 +3,13 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 
 export type RoomFestival = 'none' | 'spring' | 'winter'
 
+/** Authored local-calendar windows, not a lunar calendar or live holiday service. */
+export function seasonalRoomFestival(date: Date): RoomFestival {
+  if (!Number.isFinite(date.getTime())) return 'none'
+  const month = date.getMonth() + 1
+  return month === 12 || month === 1 ? 'winter' : month >= 2 && month <= 4 ? 'spring' : 'none'
+}
+
 export interface RoomFestivals {
   group: THREE.Group
   setSelected(selected: RoomFestival): boolean
@@ -35,6 +42,19 @@ export function createRoomFestivals(): RoomFestivals {
     const center = new THREE.MeshBasicMaterial({ color: centerColor, side: THREE.DoubleSide })
     const bar = new THREE.BoxGeometry(1, 1, 1)
     const petal = new THREE.SphereGeometry(1, 6, 5)
+    const veinShape = new THREE.Shape()
+    veinShape.moveTo(-0.18, 0.16)
+    veinShape.lineTo(0, 0.82)
+    veinShape.lineTo(0.18, 0.16)
+    veinShape.lineTo(0, 0.3)
+    veinShape.closePath()
+    const vein = new THREE.ShapeGeometry(veinShape)
+    const veinPositions = vein.getAttribute('position')
+    for (let vertex = 0; vertex < veinPositions.count; vertex++) {
+      const x = veinPositions.getX(vertex), y = veinPositions.getY(vertex)
+      veinPositions.setZ(vertex, Math.sqrt(1 - x * x - y * y) + 0.02)
+    }
+    veinPositions.needsUpdate = true
     const bead = name === 'spring'
       ? new THREE.SphereGeometry(1, 6, 4)
       : new THREE.SphereGeometry(1, 6, 2).rotateX(Math.PI / 2).rotateZ(Math.PI / 6)
@@ -66,7 +86,14 @@ export function createRoomFestivals(): RoomFestivals {
         // Local +Y is the long axis. Each flower has its own raised pollen dome.
         for (let index = 0; index < 6; index++) {
           const angle = index * Math.PI / 3
-          mesh(petal, material, [x - Math.sin(angle) * 0.092 * size, y + Math.cos(angle) * 0.092 * size, 0], [0.061 * size, 0.108 * size, 0.022 * size], angle)
+          const petalPosition: [number, number, number] = [x - Math.sin(angle) * 0.092 * size, y + Math.cos(angle) * 0.092 * size, 0]
+          const petalScale: [number, number, number] = [0.061 * size, 0.108 * size, 0.022 * size]
+          mesh(petal, material, petalPosition, petalScale, angle)
+          if (size === 1) {
+            // Raised gold chevrons follow the convex petal surface, adding a
+            // visible cut-paper vein without changing the blossom silhouette.
+            mesh(vein, center, petalPosition, [0.061 * size, 0.108 * size, 0.022 * size], angle)
+          }
         }
         mesh(bead, center, [x, y, 0.026 * size], [0.052 * size, 0.052 * size, 0.025 * size])
       }
@@ -80,6 +107,9 @@ export function createRoomFestivals(): RoomFestivals {
       stem([-0.014, -0.259], [0.098, -0.137], 0.01, -0.018, accent)
       blossom(-0.108, -0.075, 0.34)
       blossom(0.098, -0.137, 0.3)
+      // Inlaid midribs sit on the two convex leaves, not on a backing plate.
+      stem([-0.121, -0.14], [-0.025, -0.2], 0.004, 0.019, center)
+      stem([0, -0.26], [0.088, -0.206], 0.004, 0.019, center)
     } else {
       // Three crossed arms form six rays; paired swept branches make each ray
       // read as a crisp snow crystal rather than a plain asterisk.
@@ -104,6 +134,9 @@ export function createRoomFestivals(): RoomFestivals {
           0.009, 0.018, center,
         )
         mesh(bead, center, [-Math.sin(angle) * 0.185, Math.cos(angle) * 0.185, 0.008], [0.018, 0.025, 0.01], angle)
+        // A second tier of inset crystals bridges collar and fork, preserving
+        // the open gaps and the sixfold silhouette of the existing wall motif.
+        mesh(vein, accent, [-Math.sin(angle) * 0.103, Math.cos(angle) * 0.103, 0.024], [0.035, 0.018, 0.006], angle)
       }
       mesh(bead, center, [0, 0, 0.018], [0.034, 0.034, 0.02])
     }
@@ -135,6 +168,7 @@ export function createRoomFestivals(): RoomFestivals {
     // Construction-only shapes are not part of the tracked scene resources.
     bar.dispose()
     petal.dispose()
+    vein.dispose()
     bead.dispose()
   }
 

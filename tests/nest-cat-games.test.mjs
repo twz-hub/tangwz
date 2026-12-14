@@ -2,13 +2,14 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import vm from 'node:vm'
-import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc'
+import { compileScript, compileStyle, compileTemplate, parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
 import * as vue from 'vue'
 import * as games from '../src/nest/cat-games.ts'
+import * as records from '../src/nest/game-record.ts'
 
 function pairs(round) {
-  return games.MEMORY_PAIRS.map(pair => round.cards.flatMap((card, index) => card.pair === pair.id ? [index] : []))
+  return [...new Set(round.cards.map(card => card.pair))].map(pair => round.cards.flatMap((card, index) => card.pair === pair ? [index] : []))
 }
 function won(seed = 1) {
   let round = games.createMemoryRound(seed)
@@ -34,6 +35,137 @@ test('seeded shuffle is deterministic, bounded to four exact pairs and immutable
   }
   assert.ok(arrangements.size > 4)
   for (const seed of [-1, 0x100000000, .5, NaN, Infinity, '1', null, undefined]) assert.throws(() => games.createMemoryRound(seed), RangeError)
+})
+
+test('six-pair challenge is a separate frozen round with a bounded attempt score and capped streak reward', () => {
+  const round = games.createMemoryChallengeRound(23)
+  assert.equal(round.cards.length, 12)
+  assert.equal(round.maxMoves, games.MEMORY_CHALLENGE_MAX_MOVES)
+  assert.equal(round.phase, 'playing')
+  assert.ok(Object.isFrozen(round) && Object.isFrozen(round.cards))
+  for (const pair of pairs(round)) assert.equal(pair.length, 2)
+  let wonRound = round
+  for (const pair of pairs(round)) for (const index of pair) wonRound = games.flipMemoryChallengeCard(wonRound, index)
+  assert.equal(wonRound.phase, 'won')
+  assert.equal(wonRound.moves, 6)
+  assert.equal(wonRound.bestStreak, 6)
+  assert.equal(games.flipMemoryChallengeCard(wonRound, 0), wonRound)
+  let exhausted = games.createMemoryChallengeRound(23)
+  const groups = pairs(exhausted)
+  for (let move = 0; move < games.MEMORY_CHALLENGE_MAX_MOVES; move++) {
+    const firstPair = groups[move % groups.length]
+    const secondPair = groups[(move + 1) % groups.length]
+    exhausted = games.flipMemoryChallengeCard(exhausted, firstPair[0])
+    exhausted = games.flipMemoryChallengeCard(exhausted, secondPair[0])
+    if (move + 1 < games.MEMORY_CHALLENGE_MAX_MOVES) exhausted = games.concealMemoryChallengeMismatch(exhausted)
+  }
+  assert.equal(exhausted.phase, 'exhausted')
+  assert.equal(exhausted.moves, games.MEMORY_CHALLENGE_MAX_MOVES)
+  assert.equal(games.flipMemoryChallengeCard(exhausted, 0), exhausted)
+})
+
+function dailyMaskPress(mask, index) {
+  for (const cell of [index, index - 3, index + 3, ...(index % 3 ? [index - 1] : []), ...(index % 3 < 2 ? [index + 1] : [])]) if (cell >= 0 && cell < 9) mask ^= 1 << cell
+  return mask
+}
+test('daily lights uses browser-local date seed, guarantees a short solution and expires exactly at local midnight', () => {
+  const morning = new Date(2026, 11, 14, 0, 1)
+  const sameDay = new Date(2026, 11, 14, 23, 59)
+  const nextDay = new Date(2026, 11, 15, 0, 0)
+  const round = games.createDailyLightsRound(morning)
+  assert.equal(round.day, '2026-12-14')
+  assert.deepEqual(round, games.createDailyLightsRound(sameDay))
+  assert.notDeepEqual(round, games.createDailyLightsRound(nextDay))
+  assert.ok(Object.isFrozen(round))
+  assert.throws(() => games.dailyGameDay(new Date(NaN)), RangeError)
+  assert.equal(games.dailyGameDay(new Date('2026-12-14T23:30:00-08:00')), '2026-12-15', 'the browser-local calendar day, not the ISO timestamp day, defines the boundary')
+  for (const index of [-1, 9, 1.5, NaN, '1']) assert.equal(games.pressDailyLight(round, index, morning), round)
+  let won = round
+  const presses = []
+  for (let mask = 0; mask < 512; mask++) {
+    let board = 0
+    for (let cell = 0; cell < 9; cell++) if (mask & (1 << cell)) board = dailyMaskPress(board, cell)
+    if (board === round.lights) { for (let cell = 0; cell < 9; cell++) if (mask & (1 << cell)) presses.push(cell); break }
+  }
+  assert.ok(presses.length > 0 && presses.length <= 9, 'seed scrambling is solvable in at most nine moves')
+  for (const index of presses) won = games.pressDailyLight(won, index, sameDay)
+  assert.equal(won.phase, 'won')
+  assert.equal(won.lights, 0)
+  assert.equal(won.moves, presses.length)
+  assert.equal(games.pressDailyLight(won, 0, sameDay), won)
+  const expired = games.pressDailyLight(round, 0, nextDay)
+  assert.equal(expired.phase, 'expired')
+  assert.equal(expired.moves, 0)
+  assert.equal(games.pressDailyLight(expired, 0, nextDay), expired)
+  let exhausted = { ...round, lights: 511, moves: games.DAILY_LIGHTS_MAX_MOVES - 1 }
+  exhausted = games.pressDailyLight(exhausted, 4, morning)
+  assert.equal(exhausted.phase, 'exhausted')
+  assert.equal(exhausted.moves, games.DAILY_LIGHTS_MAX_MOVES)
+  assert.equal(games.pressDailyLight(exhausted, 4, morning), exhausted)
+})
+
+test('daily Vue game keeps same-date best in the panel only, resets on date boundary, and never emits canonical completion', async () => {
+  const c = component({ today: '2026-12-14T12:00:00' })
+  await c.selectGame('daily-lights')
+  assert.match(c.text(), /开始每日熄灯/)
+  assert.equal(c.dailyCells().length, 0)
+  await c.start()
+  const cells = () => c.dailyCells()
+  assert.equal(cells().length, 9)
+  assert.match(c.text(), /今日本机匿名榜：\s*暂无胜局/)
+  const day = new Date(2026, 11, 14, 12)
+  const initial = games.createDailyLightsRound(day)
+  assert.equal(cells().filter(cell => cell.props['aria-pressed'] === true).length, initial.lights.toString(2).split('1').length - 1)
+  const winningMoves = []
+  for (let mask = 0; mask < 512; mask++) {
+    let board = 0
+    for (let index = 0; index < 9; index++) if (mask & (1 << index)) board = dailyMaskPress(board, index)
+    if (board === initial.lights) { for (let index = 0; index < 9; index++) if (mask & (1 << index)) winningMoves.push(index); break }
+  }
+  for (const index of winningMoves) await c.click(cells()[index])
+  assert.match(c.text(), /今日熄灯完成/)
+  assert.match(c.text(), new RegExp(`本页最佳 ${winningMoves.length} 步`))
+  assert.deepEqual(c.events, [], 'daily challenge is isolated from canonical completion events')
+  for (let run = 1; run < 7; run++) {
+    await c.start()
+    for (const index of winningMoves) await c.click(cells()[index])
+  }
+  assert.equal((c.text().match(/\d+\. \d+ 步/g) ?? []).length, 5, 'only five local scores are kept')
+  await c.start()
+  assert.equal(cells().filter(cell => cell.props['aria-pressed'] === true).length, initial.lights.toString(2).split('1').length - 1, 'restart repeats the daily seed')
+  assert.match(c.text(), new RegExp(`今日本机匿名榜：\\s*1\\. ${winningMoves.length} 步`))
+  assert.equal(c.find(node => node.props['data-daily-reset'] !== undefined).props.disabled, false)
+  await c.click(c.find(node => node.props['data-daily-reset'] !== undefined))
+  assert.ok(c.find(node => node.props['data-daily-reset-confirm'] !== undefined), 'clearing requires a second explicit action')
+  await c.click(c.find(node => node.props['data-daily-reset-cancel'] !== undefined))
+  assert.match(c.text(), new RegExp(`今日本机匿名榜：\\s*1\\. ${winningMoves.length} 步`))
+  await c.click(c.find(node => node.props['data-daily-reset'] !== undefined))
+  await c.click(c.find(node => node.props['data-daily-reset-confirm'] !== undefined))
+  assert.match(c.text(), /今日本机匿名榜：\s*暂无胜局/)
+  c.document.hidden = true
+  c.listeners.get('visibilitychange')()
+  c.document.hidden = false
+  await vue.nextTick()
+  await vue.nextTick()
+  assert.equal(c.dailyCells().length, 0)
+  assert.deepEqual(c.events, [['close']])
+  c.unmount()
+})
+
+test('daily local best and puzzle clear on close or unmount, and stale board callbacks cannot score', async t => {
+  for (const mode of ['close', 'unmount']) await t.test(mode, async () => {
+    const c = component()
+    await c.selectGame('daily-lights'); await c.start()
+    const stale = c.dailyCells()[0].props.onClick
+    if (mode === 'close') c.dialog().close()
+    else c.unmount()
+    stale({}); await vue.nextTick()
+    assert.equal(c.dailyCells().length, 0)
+    if (mode === 'close') assert.match(c.text(), /今日本机匿名榜：\s*暂无胜局/)
+    else assert.equal(c.text().includes('本页今日最佳'), false)
+    assert.deepEqual(c.events, mode === 'close' ? [['close']] : [])
+    c.unmount()
+  })
 })
 
 test('flips ignore invalid/repeated/matched indices, count attempts not cards and never mutate old snapshots', () => {
@@ -90,6 +222,11 @@ function component(settings = {}) {
     focus(options) { calls.push(['focus', options]) }
   }
   const opener = new HTMLElement()
+  class TestDate extends Date {
+    constructor(...args) { super(...(args.length ? args : [settings.today ?? '2026-12-14T12:00:00'])) }
+  }
+  const localValues = new Map()
+  const localStorage = { getItem(key) { return localValues.get(key) ?? null }, setItem(key, value) { if (settings.storageFails) throw new Error('blocked'); localValues.set(key, String(value)) } }
   const document = {
     activeElement: opener, hidden: settings.hidden ?? false,
     body: { style: { overflow: settings.overflow ?? 'auto' } },
@@ -128,10 +265,11 @@ function component(settings = {}) {
   })
   const module = { exports: {} }
   vm.runInNewContext(compiled, {
-    module, exports: module.exports, document, HTMLElement,
+    module, exports: module.exports, document, HTMLElement, Date: TestDate, localStorage,
     require(id) {
       if (id === 'vue') return vue
       if (id === '@/nest/cat-games') return games
+      if (id === '@/nest/game-record') return records
       throw new Error(`Unexpected game dependency: ${id}`)
     },
   })
@@ -139,7 +277,7 @@ function component(settings = {}) {
   let available = settings.available ?? true
   function render(value = available) {
     available = value
-    renderer.render(vue.h(Component, { available, onClose: () => events.push(['close']), onCompleted: (game, moves) => events.push(['completed', game, moves]) }), root)
+    renderer.render(vue.h(Component, { available, ...settings.props, onResetRecord: () => events.push(['resetRecord']), onClose: () => events.push(['close']), onCompleted: (game, moves) => events.push(['completed', game, moves]) }), root)
   }
   function all() {
     const result = []
@@ -151,13 +289,15 @@ function component(settings = {}) {
   const find = predicate => all().find(predicate)
   const dialog = () => find(value => value.type === 'dialog')
   const cards = () => all().filter(value => value.props['data-memory-card'] !== undefined)
+  const dailyCells = () => all().filter(value => value.props['data-daily-cell'] !== undefined)
   const sequenceSteps = () => all().filter(value => value.props['data-sequence-step'] !== undefined)
+  const challengeCards = () => all().filter(value => value.props['data-challenge-card'] !== undefined)
   async function click(value) { assert.ok(value); value.props.onClick?.({}); await vue.nextTick() }
   const start = () => click(find(value => value.props['data-game-start'] !== undefined))
   const selectGame = game => click(find(value => value.props['data-game-select'] === game))
   const flip = index => click(cards()[index])
   const text = () => all().map(value => value.text).join(' ')
-  return { document, opener, calls, events, listeners, render, dialog, cards, sequenceSteps, click, start, selectGame, flip, text, find,
+  return { document, opener, calls, events, listeners, render, dialog, cards, sequenceSteps, challengeCards, dailyCells, click, start, selectGame, flip, text, find,
     unmount() { renderer.render(null, root) } }
 }
 function key(key, extra = {}) {
@@ -168,9 +308,36 @@ async function win(c, seed = 1) {
   for (const pair of pairs(games.createMemoryRound(seed))) for (const index of pair) await c.flip(index)
 }
 
+test('Vue six-pair mode completes within capped attempts, awards round-only streak decor and rejects stale callbacks', async () => {
+  const c = component()
+  await c.selectGame('memory-challenge')
+  assert.equal(c.cards().length, 0)
+  await c.start()
+  assert.equal(c.challengeCards().length, 12)
+  const initial = games.createMemoryChallengeRound(1)
+  const groups = pairs(initial)
+  for (const pair of groups.slice(0, 2)) for (const index of pair) await c.click(c.challengeCards()[index])
+  assert.equal(c.find(node => node.props['data-challenge-reward'] !== undefined).props['data-challenge-reward'], 2)
+  assert.deepEqual(c.events, [], 'matching a partial board does not emit completion')
+  for (const pair of groups.slice(2)) for (const index of pair) await c.click(c.challengeCards()[index])
+  assert.match(c.text(), /六对全部找到/)
+  assert.deepEqual(c.events, [['completed', 'memory-challenge', 6]])
+  const stale = c.challengeCards()[0].props.onClick
+  await c.start()
+  stale({}); await vue.nextTick()
+  assert.match(c.text(), /已配对 0 \/ 6/)
+  assert.equal(c.challengeCards().length, 12)
+  assert.deepEqual(c.events, [['completed', 'memory-challenge', 6]])
+  await c.selectGame('memory')
+  assert.equal(c.challengeCards().length, 0)
+  await c.start(); await win(c, 3)
+  assert.deepEqual(c.events, [['completed', 'memory-challenge', 6], ['completed', 'memory', 4]])
+  c.unmount()
+})
+
 test('sequence routine is immutable, explicitly submitted, and bounded to twenty attempts', () => {
   let round = games.createSequenceRound()
-  assert.deepEqual(round, { order: [], attempts: 0, phase: 'playing' })
+  assert.deepEqual(round, { level: 0, order: [], attempts: 0, phase: 'playing' })
   const first = games.chooseSequenceStep(round, 'wake')
   assert.deepEqual(round.order, [])
   assert.deepEqual(first.order, ['wake'])
@@ -231,6 +398,367 @@ test('actual Vue mount keeps sequence separate, emits one bounded completion and
   assert.deepEqual(c.events, [['completed', 'sequence', 1], ['completed', 'sequence', 1]])
   assert.equal(c.events.some(event => event[1] === 'memory'), false)
   c.unmount()
+})
+
+function control(c, name) { return c.find(value => value.props[`data-sequence-${name}`] !== undefined) }
+function keepsake(c) { return c.find(value => value.props['data-sequence-keepsake'] !== undefined) }
+function nodeText(node) { return [node.text, ...node.children.map(nodeText)].join(' ') }
+async function order(c, steps) {
+  for (const id of steps) await c.click(c.sequenceSteps().find(value => value.props['data-sequence-step'] === id))
+}
+async function solve(c, level = 0) {
+  await order(c, games.SEQUENCE_LEVELS[level].target)
+  await c.click(control(c, 'submit'))
+}
+
+function permutations(items) {
+  return items.length ? items.flatMap((item, index) => permutations(items.filter((_, i) => i !== index)).map(rest => [item, ...rest])) : [[]]
+}
+
+test('each authored level accepts exactly one distinct four-step permutation and explicit next never skips or wraps', () => {
+  const targets = new Set()
+  assert.equal(games.SEQUENCE_LEVELS.length, 3)
+  assert.ok(Object.isFrozen(games.SEQUENCE_LEVELS))
+  for (const [level, challenge] of games.SEQUENCE_LEVELS.entries()) {
+    assert.ok(challenge.name && challenge.hint)
+    assert.ok(Object.isFrozen(challenge) && Object.isFrozen(challenge.target))
+    targets.add(challenge.target.join(','))
+    for (const steps of permutations(games.SEQUENCE_STEPS.map(step => step.id))) {
+      let round = games.createSequenceRound(level)
+      assert.equal(games.nextSequenceLevel(round), round)
+      assert.equal(games.checkSequenceOrder(round), round)
+      for (const step of steps) round = games.chooseSequenceStep(round, step)
+      assert.equal(round.phase, 'playing', 'filling the row cannot auto-submit')
+      const checked = games.checkSequenceOrder(round)
+      assert.equal(checked.phase, steps.join(',') === challenge.target.join(',') ? 'won' : 'incorrect')
+      assert.equal(checked.attempts, 1)
+      assert.equal(checked.level, level)
+      if (checked.phase === 'won' && level < 2) {
+        const next = games.nextSequenceLevel(checked)
+        assert.equal(next.level, level + 1)
+        assert.equal(next.phase, 'playing')
+        assert.deepEqual(next.order, [])
+        assert.equal(next.attempts, 0)
+        assert.equal(games.nextSequenceLevel(next), next)
+      } else assert.equal(games.nextSequenceLevel(checked), checked)
+    }
+  }
+  assert.equal(targets.size, 3)
+  assert.deepEqual(games.SEQUENCE_LEVELS[0].target, games.SEQUENCE_STEPS.map(step => step.id))
+  for (const level of [-1, 3, .5, NaN, Infinity, '0', null]) assert.throws(() => games.createSequenceRound(level), RangeError)
+})
+
+test('keepsakes are distinct frozen paper rewards derived only from a correctly submitted level', () => {
+  assert.equal(games.sequenceKeepsake(null), null)
+  assert.equal(games.SEQUENCE_KEEPSAKES.length, 3)
+  assert.ok(Object.isFrozen(games.SEQUENCE_KEEPSAKES))
+  for (const field of ['id', 'name', 'path', 'note']) {
+    assert.equal(new Set(games.SEQUENCE_KEEPSAKES.map(item => item[field])).size, 3)
+  }
+  for (const [level, challenge] of games.SEQUENCE_LEVELS.entries()) {
+    const empty = games.createSequenceRound(level)
+    assert.equal(games.sequenceKeepsake(empty), null)
+    for (const steps of permutations(games.SEQUENCE_STEPS.map(step => step.id))) {
+      let round = empty
+      for (const step of steps) {
+        round = games.chooseSequenceStep(round, step)
+        assert.equal(games.sequenceKeepsake(round), null, 'even the full correct order is not a reward')
+      }
+      const checked = games.checkSequenceOrder(round)
+      const reward = games.sequenceKeepsake(checked)
+      if (steps.join(',') === challenge.target.join(',')) {
+        assert.equal(reward, games.SEQUENCE_KEEPSAKES[level])
+        assert.ok(Object.isFrozen(reward))
+        assert.throws(() => { reward.name = 'changed' }, TypeError)
+        assert.equal(games.sequenceKeepsake(games.checkSequenceOrder(checked)), reward)
+        if (level < 2) assert.equal(games.sequenceKeepsake(games.nextSequenceLevel(checked)), null)
+      } else {
+        assert.equal(reward, null)
+        assert.equal(games.sequenceKeepsake(games.retrySequenceRound(checked)), null)
+      }
+      assert.equal(games.sequenceKeepsake(round), null, 'old snapshots stay unawarded')
+    }
+    let lastAttempt = { ...empty, attempts: games.SEQUENCE_MAX_ATTEMPTS - 1 }
+    for (const step of [...challenge.target].reverse()) lastAttempt = games.chooseSequenceStep(lastAttempt, step)
+    lastAttempt = games.checkSequenceOrder(lastAttempt)
+    assert.equal(lastAttempt.phase, 'exhausted')
+    assert.equal(games.sequenceKeepsake(lastAttempt), null)
+    assert.equal(games.sequenceKeepsake(games.createSequenceRound(level)), null)
+  }
+})
+
+test('actual Vue earns a different paper keepsake per submit and only explicitly unfolds its local scene', async () => {
+  const c = component()
+  await c.selectGame('sequence'); await c.start()
+  for (let level = 0; level < 3; level++) {
+    assert.equal(keepsake(c), undefined)
+    assert.equal(control(c, 'keepsake-toggle'), undefined)
+    await order(c, games.SEQUENCE_LEVELS[level].target)
+    assert.equal(keepsake(c), undefined, 'full answer cannot award without submit')
+    const submit = control(c, 'submit').props.onClick
+    await c.click(control(c, 'submit'))
+    const reward = keepsake(c)
+    const authored = games.SEQUENCE_KEEPSAKES[level]
+    assert.equal(reward.props['data-sequence-keepsake'], authored.id)
+    assert.match(nodeText(reward), new RegExp(authored.name))
+    assert.match(nodeText(reward), /仅本轮展示，不是物品解锁或成就进度/)
+    const title = c.find(node => node.props.id === reward.props['aria-labelledby'])
+    assert.equal(title.text, authored.name)
+    const boundary = c.find(node => node.props.id === reward.props['aria-describedby'])
+    assert.ok(reward.children.some(child => child.children.includes(boundary)))
+    const art = reward.children.find(node => node.type === 'svg')
+    assert.equal(art.props['aria-hidden'], 'true')
+    assert.equal(art.children[0].props.d, authored.path)
+    const toggle = control(c, 'keepsake-toggle')
+    const note = control(c, 'keepsake-note')
+    assert.equal(toggle.props['aria-expanded'], false)
+    assert.equal(toggle.props['aria-controls'], note.props.id)
+    assert.equal(note.props.hidden, true)
+    assert.equal(note.text, authored.note)
+    await c.click(toggle)
+    assert.equal(control(c, 'keepsake-toggle').props['aria-expanded'], true)
+    assert.equal(control(c, 'keepsake-note').props.hidden, false)
+    submit({}); submit({})
+    await vue.nextTick()
+    assert.equal(control(c, 'keepsake-note').props.hidden, false, 'duplicate submit never re-awards or folds the note')
+    await c.click(control(c, 'keepsake-toggle'))
+    assert.equal(control(c, 'keepsake-note').props.hidden, true)
+    assert.equal(c.events.length, level + 1, 'viewing paper never emits a completion')
+    assert.deepEqual(c.events.at(-1), ['completed', 'sequence', 1])
+    if (level < 2) {
+      const staleToggle = control(c, 'keepsake-toggle').props.onClick
+      await c.click(control(c, 'next'))
+      staleToggle({}); submit({})
+      await vue.nextTick()
+      assert.equal(keepsake(c), undefined)
+    }
+  }
+  assert.equal(control(c, 'next'), undefined)
+  assert.match(c.text(), /本次三关已完成/)
+  assert.equal(c.events.length, 3)
+  c.unmount()
+})
+
+test('actual Vue wrong answers and retry earn nothing, then a later correct submit earns exactly once', async () => {
+  const c = component()
+  await c.selectGame('sequence'); await c.start()
+  await order(c, games.SEQUENCE_LEVELS[1].target)
+  await c.click(control(c, 'submit'))
+  assert.equal(keepsake(c), undefined)
+  assert.deepEqual(c.events, [])
+  const staleSubmit = control(c, 'submit').props.onClick
+  await c.click(control(c, 'retry'))
+  await order(c, games.SEQUENCE_LEVELS[0].target)
+  staleSubmit({})
+  await vue.nextTick()
+  assert.equal(keepsake(c), undefined)
+  await c.click(control(c, 'submit'))
+  assert.equal(keepsake(c).props['data-sequence-keepsake'], 'morning')
+  assert.deepEqual(c.events, [['completed', 'sequence', 2]])
+  c.unmount()
+})
+
+test('actual Vue earned paper and unfolded note clear on every invalidation; old controls cannot reopen later rewards', async t => {
+  for (const mode of ['restart', 'next', 'hide', 'unavailable', 'close', 'unmount', 'game']) {
+    await t.test(mode, async () => {
+      const c = component()
+      await c.selectGame('sequence'); await c.start(); await solve(c)
+      const staleToggle = control(c, 'keepsake-toggle').props.onClick
+      const staleSubmit = control(c, 'submit').props.onClick
+      await c.click(control(c, 'keepsake-toggle'))
+      assert.equal(control(c, 'keepsake-note').props.hidden, false)
+      if (mode === 'restart') await c.start()
+      if (mode === 'next') await c.click(control(c, 'next'))
+      if (mode === 'hide') { c.document.hidden = true; c.listeners.get('visibilitychange')(); c.document.hidden = false }
+      if (mode === 'unavailable') { c.render(false); c.render(true) }
+      if (mode === 'close') c.dialog().close()
+      if (mode === 'unmount') c.unmount()
+      if (mode === 'game') await c.selectGame('memory')
+      staleToggle({}); staleSubmit({})
+      await vue.nextTick()
+      assert.equal(keepsake(c), undefined)
+      assert.equal(control(c, 'keepsake-note'), undefined)
+      assert.equal(c.events.filter(event => event[0] === 'completed').length, 1)
+      if (['restart', 'next', 'game'].includes(mode)) {
+        if (mode === 'game') { await c.selectGame('sequence'); await c.start() }
+        await solve(c, mode === 'next' ? 1 : 0)
+        staleToggle({}); staleSubmit({})
+        await vue.nextTick()
+        assert.equal(control(c, 'keepsake-note').props.hidden, true)
+        assert.equal(c.events.filter(event => event[0] === 'completed').length, 2)
+      }
+      c.unmount()
+    })
+  }
+})
+
+test('actual Vue keepsake unfolding respects IME and hidden-document guards without extra completion', async () => {
+  const c = component()
+  await c.selectGame('sequence'); await c.start(); await solve(c)
+  const toggle = control(c, 'keepsake-toggle').props.onClick
+  c.dialog().props.onCompositionstart(key('compositionstart'))
+  toggle({}); await vue.nextTick()
+  assert.equal(control(c, 'keepsake-note').props.hidden, true)
+  assert.equal(control(c, 'keepsake-toggle').props.disabled, true)
+  c.dialog().props.onCompositionend(key('compositionend'))
+  c.document.hidden = true
+  toggle({}); await vue.nextTick()
+  assert.equal(control(c, 'keepsake-note').props.hidden, true)
+  c.listeners.get('visibilitychange')()
+  toggle({}); await vue.nextTick()
+  assert.equal(keepsake(c), undefined)
+  assert.deepEqual(c.events, [['completed', 'sequence', 1], ['close']])
+  c.unmount()
+})
+
+test('actual Vue plays all three levels with visible hints, explicit next and submit, and no final auto-replay', async () => {
+  const c = component()
+  await c.selectGame('sequence')
+  assert.equal(control(c, 'next'), undefined)
+  await c.start()
+  for (let level = 0; level < 3; level++) {
+    const hint = c.find(value => value.props['data-sequence-level'] !== undefined)
+    assert.equal(hint.props.id, c.find(value => value.props.class === 'sequence-board').props['aria-describedby'].split(' ')[1])
+    assert.match(c.text(), new RegExp(`第 ${level + 1} / 3 关`))
+    assert.ok(c.text().includes(games.SEQUENCE_LEVELS[level].hint))
+    assert.match(c.text(), /已排好 0 \/ 4/)
+    assert.equal(control(c, 'next'), undefined)
+    await order(c, games.SEQUENCE_LEVELS[level].target)
+    assert.equal(c.events.length, level, 'four choices alone never complete a level')
+    await c.click(control(c, 'submit'))
+    assert.deepEqual(c.events, Array.from({ length: level + 1 }, () => ['completed', 'sequence', 1]))
+    assert.match(c.text(), /顺序正确/)
+    assert.match(c.text(), /已排好 4 \/ 4/)
+    await vue.nextTick()
+    assert.match(c.text(), new RegExp(`第 ${level + 1} / 3 关`), 'win must wait at the current level')
+    await c.click(control(c, 'submit'))
+    assert.equal(c.events.length, level + 1)
+    if (level < 2) {
+      const staleNext = control(c, 'next').props.onClick
+      const staleStart = c.find(value => value.props['data-game-start'] !== undefined).props.onClick
+      const staleStep = c.sequenceSteps()[0].props.onClick
+      const staleSubmit = control(c, 'submit').props.onClick
+      await c.click(control(c, 'next'))
+      await c.click(c.sequenceSteps()[0])
+      for (const callback of [staleNext, staleStart, staleStep, staleSubmit]) callback({})
+      await vue.nextTick()
+      assert.match(c.text(), /已排好 1 \/ 4/, 'old callbacks must not restart or fill the new level')
+      await c.start()
+    }
+  }
+  assert.match(c.text(), /本次三关已完成/)
+  assert.equal(control(c, 'next'), undefined)
+  await c.start()
+  assert.match(c.text(), /第 3 \/ 3 关/)
+  assert.match(c.text(), /已排好 0 \/ 4/)
+  assert.equal(c.events.length, 3)
+  await c.selectGame('memory')
+  assert.equal(c.sequenceSteps().length, 0)
+  await c.start()
+  assert.equal(c.cards().length, 8)
+  await win(c)
+  assert.deepEqual(c.events.at(-1), ['completed', 'memory', 4])
+  await c.selectGame('sequence')
+  assert.equal(c.sequenceSteps().length, 0)
+  await c.start()
+  assert.match(c.text(), /第 1 \/ 3 关/)
+  c.unmount()
+})
+
+test('actual Vue later-level retry and exhaustion preserve level, attempts and manual controls', async () => {
+  const c = component()
+  await c.selectGame('sequence'); await c.start(); await solve(c)
+  await c.click(control(c, 'next'))
+  await c.click(c.sequenceSteps()[0])
+  await c.click(control(c, 'undo'))
+  assert.match(c.text(), /已排好 0 \/ 4/)
+  let staleStep, staleSubmit
+  for (let attempt = 1; attempt <= games.SEQUENCE_MAX_ATTEMPTS; attempt++) {
+    await order(c, games.SEQUENCE_LEVELS[0].target)
+    if (attempt === 1) {
+      staleStep = c.sequenceSteps()[0].props.onClick
+      staleSubmit = control(c, 'submit').props.onClick
+    }
+    await c.click(control(c, 'submit'))
+    assert.match(c.text(), /第 2 \/ 3 关/)
+    assert.match(c.text(), new RegExp(`尝试 ${attempt} 次`))
+    assert.equal(control(c, 'next'), undefined)
+    assert.equal(keepsake(c), undefined, 'wrong answers and exhaustion cannot earn paper')
+    assert.deepEqual(c.events, [['completed', 'sequence', 1]])
+    if (attempt < games.SEQUENCE_MAX_ATTEMPTS) {
+      const staleRetry = control(c, 'retry').props.onClick
+      await c.click(control(c, 'retry'))
+      await c.click(c.sequenceSteps()[0])
+      staleStep({}); staleSubmit({}); staleRetry({})
+      await vue.nextTick()
+      assert.match(c.text(), /已排好 1 \/ 4/)
+      await c.click(control(c, 'undo'))
+    }
+  }
+  assert.match(c.text(), /本轮已达到最多/)
+  assert.equal(control(c, 'retry'), undefined)
+  await c.click(control(c, 'submit'))
+  assert.equal(c.events.length, 1)
+  await c.start()
+  assert.match(c.text(), /第 2 \/ 3 关/)
+  assert.match(c.text(), /尝试 0 次/)
+  await solve(c, 1)
+  assert.deepEqual(c.events, [['completed', 'sequence', 1], ['completed', 'sequence', 1]])
+  c.unmount()
+})
+
+test('actual Vue next-level action respects IME and current visibility before any close notification', async () => {
+  const c = component()
+  await c.selectGame('sequence'); await c.start(); await solve(c)
+  const next = control(c, 'next').props.onClick
+  c.dialog().props.onCompositionstart(key('compositionstart'))
+  next({})
+  await vue.nextTick()
+  assert.match(c.text(), /第 1 \/ 3 关/)
+  assert.equal(control(c, 'next').props.disabled, true)
+  c.dialog().props.onCompositionend(key('compositionend'))
+  c.document.hidden = true
+  next({})
+  await vue.nextTick()
+  assert.match(c.text(), /第 1 \/ 3 关/)
+  assert.deepEqual(c.events, [['completed', 'sequence', 1]])
+  c.listeners.get('visibilitychange')()
+  c.unmount()
+})
+
+test('actual Vue progression clears on hide, unavailable, close, unmount and game change; detached next cannot restore it', async t => {
+  for (const mode of ['hide', 'unavailable', 'close', 'unmount', 'game']) {
+    await t.test(mode, async () => {
+      const c = component()
+      await c.selectGame('sequence'); await c.start(); await solve(c)
+      await c.click(control(c, 'next')); await solve(c, 1)
+      const next = control(c, 'next').props.onClick
+      const start = c.find(value => value.props['data-game-start'] !== undefined).props.onClick
+      const submit = control(c, 'submit').props.onClick
+      if (mode === 'hide') { c.document.hidden = true; c.listeners.get('visibilitychange')(); c.document.hidden = false }
+      if (mode === 'unavailable') { c.render(false); c.render(true) }
+      if (mode === 'close') c.dialog().close()
+      if (mode === 'unmount') c.unmount()
+      if (mode === 'game') await c.selectGame('memory')
+      next({}); start({}); submit({})
+      await vue.nextTick()
+      assert.equal(c.sequenceSteps().length, 0)
+      assert.equal(c.cards().length, 0)
+      assert.equal(c.events.filter(event => event[0] === 'completed').length, 2)
+      if (mode === 'game') {
+        await c.selectGame('sequence'); await c.start()
+        assert.match(c.text(), /第 1 \/ 3 关/)
+      }
+      c.unmount()
+      const fresh = component()
+      await fresh.selectGame('sequence')
+      assert.equal(fresh.sequenceSteps().length, 0)
+      await fresh.start()
+      assert.match(fresh.text(), /第 1 \/ 3 关/)
+      assert.deepEqual(fresh.events, [])
+      fresh.unmount()
+    })
+  }
 })
 
 test('actual Vue sequence close and hidden lifecycle clear the round without completion', async () => {
@@ -425,6 +953,121 @@ test('preexisting scroll lock is restored exactly and close never publishes unfi
   c.unmount()
 })
 
+test('correct pairs alone grow immutable round-local streaks; mismatch resets current but retains peak', () => {
+  let round = games.createMemoryRound(19)
+  const groups = pairs(round)
+  assert.equal(round.streak, 0)
+  assert.equal(round.bestStreak, 0)
+  for (const [index, pair] of groups.slice(0, 2).entries()) {
+    const before = round
+    round = games.flipMemoryCard(round, pair[0])
+    assert.equal(round.streak, index)
+    assert.equal(games.flipMemoryCard(round, pair[0]), round)
+    round = games.flipMemoryCard(round, pair[1])
+    assert.equal(round.streak, index + 1)
+    assert.equal(round.bestStreak, index + 1)
+    assert.equal(before.streak, index)
+  }
+  round = games.flipMemoryCard(games.flipMemoryCard(round, groups[2][0]), groups[3][0])
+  assert.equal(round.streak, 0)
+  assert.equal(round.bestStreak, 2)
+  round = games.concealMemoryMismatch(round)
+  assert.equal(round.streak, 0)
+  for (const pair of groups.slice(2)) for (const index of pair) round = games.flipMemoryCard(round, index)
+  assert.equal(round.phase, 'won')
+  assert.equal(round.bestStreak, 2)
+  assert.equal(won().streak, 4)
+  assert.equal(won().bestStreak, 4)
+})
+
+const gameControl = (c, name) => c.find(node => node.props[`data-game-record-${name}`] !== undefined)
+test('round-local progressive paper rewards do not award a badge before a real win', async () => {
+  const c = component()
+  await c.start()
+  const groups = pairs(games.createMemoryRound(1))
+  const reward = () => c.find(node => node.props['data-memory-reward'] !== undefined)
+  for (let index = 0; index < 4; index++) {
+    for (const card of groups[index]) await c.flip(card)
+    if (!index) assert.equal(reward(), undefined)
+    else {
+      assert.equal(reward().props['data-memory-reward'], index + 1)
+      const svg = reward().children.find(node => node.type === 'svg')
+      assert.equal(svg.children.filter(node => node.type === 'path').length, index)
+    }
+    if (index < 3) assert.deepEqual(c.events, [])
+  }
+  assert.deepEqual(c.events, [['completed', 'memory', 4]])
+  assert.match(c.text(), /尚未获得，完整赢一局才记录/, 'the child cannot replace authoritative parent badge state')
+  await c.start()
+  assert.equal(reward(), undefined)
+  assert.match(c.text(), /连续配对 0 对/)
+  c.unmount()
+})
+
+test('best and badge are independent read-only owner props, reset requires fresh explicit confirmation', async () => {
+  const props = { record: records.recordGameWin(records.createGameRecord(), 'memory', 6), memoryWon: false, recordStorageAvailable: true }
+  const c = component({ props })
+  assert.match(c.text(), /6 次尝试/)
+  assert.match(c.text(), /尚未获得/)
+  assert.equal(c.find(node => node.props['data-game-record-fallback'] !== undefined), undefined)
+  await c.click(gameControl(c, 'reset'))
+  const stale = gameControl(c, 'confirm').props.onClick
+  await c.click(gameControl(c, 'cancel'))
+  await c.click(gameControl(c, 'reset'))
+  stale({}); await vue.nextTick()
+  assert.deepEqual(c.events, [])
+  const confirm = gameControl(c, 'confirm').props.onClick
+  await c.click(gameControl(c, 'confirm'))
+  confirm({}); await vue.nextTick()
+  assert.deepEqual(c.events, [['resetRecord']])
+  assert.equal(props.record.memoryBestMoves, 6)
+  props.record = records.createGameRecord(); props.memoryWon = true; props.recordStorageAvailable = false
+  c.render(); await vue.nextTick()
+  assert.match(c.text(), /暂无完整胜局/)
+  assert.match(c.text(), /本机已获得/)
+  assert.match(c.text(), /尚未确认可保存.*保存失败时刷新可能丢失/)
+  assert.equal(gameControl(c, 'reset').props.disabled, true)
+  c.unmount()
+})
+
+test('record reset confirmation expires across round, game, owner, close and visibility changes', async t => {
+  for (const mode of ['restart', 'game', 'owner', 'close', 'hidden', 'unavailable', 'unmount']) await t.test(mode, async () => {
+    const props = { record: records.recordGameWin(records.createGameRecord(), 'memory', 8) }
+    const c = component({ props })
+    await c.click(gameControl(c, 'reset'))
+    const stale = gameControl(c, 'confirm').props.onClick
+    if (mode === 'restart') await c.start()
+    if (mode === 'game') { await c.selectGame('sequence'); await c.selectGame('memory') }
+    if (mode === 'owner') { props.record = records.recordGameWin(props.record, 'memory', 6); c.render() }
+    if (mode === 'close') c.dialog().close()
+    if (mode === 'hidden') { c.document.hidden = true; c.listeners.get('visibilitychange')(); c.document.hidden = false }
+    if (mode === 'unavailable') { c.render(false); c.render(true) }
+    if (mode === 'unmount') c.unmount()
+    await vue.nextTick()
+    if (['restart', 'game', 'owner'].includes(mode)) await c.click(gameControl(c, 'reset'))
+    stale({}); await vue.nextTick()
+    assert.equal(c.events.some(event => event[0] === 'resetRecord'), false)
+    c.unmount()
+  })
+})
+
+test('record confirmation cannot emit during IME or hidden state', async () => {
+  const c = component({ props: { record: records.recordGameWin(records.createGameRecord(), 'memory', 7) } })
+  await c.click(gameControl(c, 'reset'))
+  const confirm = gameControl(c, 'confirm').props.onClick
+  c.dialog().props.onCompositionstart(key('compositionstart'))
+  confirm({}); await vue.nextTick()
+  assert.deepEqual(c.events, [])
+  c.dialog().props.onCompositionend(key('compositionend'))
+  c.document.hidden = true
+  confirm({}); await vue.nextTick()
+  assert.deepEqual(c.events, [])
+  c.document.hidden = false
+  confirm({}); await vue.nextTick()
+  assert.deepEqual(c.events, [['resetRecord']])
+  c.unmount()
+})
+
 test('template compiles with named native controls, live feedback, reduced motion and no external side effects', () => {
   const result = compileTemplate({ source: descriptor.template.content, filename: filename.pathname, id: 'cat-games-test', compilerOptions: { bindingMetadata: script.bindings } })
   assert.deepEqual(result.errors, [])
@@ -432,10 +1075,66 @@ test('template compiles with named native controls, live feedback, reduced motio
   assert.match(source, /@keyup.stop/)
   assert.match(source, /aria-live="polite"/)
   assert.match(source, /prefers-reduced-motion: reduce/)
+  const style = compileStyle({ source: descriptor.styles[0].content, filename: filename.pathname, id: 'cat-games-test', scoped: true })
+  assert.deepEqual(style.errors, [])
+  assert.match(descriptor.styles[0].content, /\.keepsake \{[^}]*border-left: 4px double #fff;/)
+  assert.doesNotMatch(style.code, /@keyframes/)
+  assert.match(style.code, /@media \(prefers-reduced-motion: reduce\)/)
+  assert.match(style.code, /\.card\[data-v-cat-games-test\].*:hover/)
+  assert.match(style.code, /@media \(max-width: 380px\)/)
+  assert.match(style.code, /\.keepsake\[data-v-cat-games-test\] \{ flex-direction: column;/)
   assert.match(source, /<Teleport to="body">/)
   assert.match(source, /完整胜局会在本机徽章中记录是否完成，并在本页临时排行榜留下匿名尝试次数/)
   assert.match(source, /刷新或离页清空排行，不保存牌局/)
   assert.match(source, /关闭、切到后台或离开即清空本轮牌局/)
   const helper = readFileSync(new URL('../src/nest/cat-games.ts', import.meta.url), 'utf8')
   assert.doesNotMatch(source + helper, /localStorage|sessionStorage|fetch\(|sendBeacon|https?:\/\/|setTimeout|setInterval|requestAnimationFrame|Math\.random|AudioContext|Date\.now/)
+})
+
+function solveSliding(tiles) {
+  const key = tiles.join(''), goal = '123456780'
+  const queue = [[tiles, []]], seen = new Set([key])
+  for (let cursor = 0; cursor < queue.length; cursor++) {
+    const [board, path] = queue[cursor]
+    if (board.join('') === goal) return path
+    const blank = board.indexOf(0)
+    for (let i = 0; i < 9; i++) {
+      if (Math.abs(i%3-blank%3)+Math.abs(Math.floor(i/3)-Math.floor(blank/3)) !== 1) continue
+      const next = [...board]; next[blank]=next[i]; next[i]=0
+      const key = next.join('')
+      if (!seen.has(key)) { seen.add(key); queue.push([next, [...path,i]]) }
+    }
+  }
+  assert.fail('unsolvable board')
+}
+test('sliding puzzle is deterministic, solvable, immutable and bounded without row wrapping', () => {
+  for (const seed of [0,1,42]) {
+    let round = games.createSlidingRound(seed)
+    assert.deepEqual(round, games.createSlidingRound(seed))
+    assert.equal(round.phase, 'playing')
+    assert.ok(Object.isFrozen(round.tiles))
+    for (const invalid of [-1,9,NaN,1.5]) assert.equal(games.moveSlidingTile(round, invalid), round)
+    for (const index of solveSliding(round.tiles)) round=games.moveSlidingTile(round,index)
+    assert.equal(round.phase,'won')
+    assert.equal(games.moveSlidingTile(round,7),round)
+  }
+  const edge={ tiles:[1,2,0,3,4,5,6,7,8], moves:0, phase:'playing' }
+  assert.equal(games.moveSlidingTile(edge,3),edge)
+  assert.equal(games.moveSlidingTile({...edge,moves:119},1).phase,'exhausted')
+})
+test('actual sliding UI grows local paper garden only after win and rejects stale callbacks', async () => {
+  const c=component(); await c.selectGame('sliding'); await c.start()
+  const board=()=>c.find(n=>n.props['data-sliding-cell']===0)?.parent.children.filter(n=>n.type==='button')
+  const cells=()=>Array.from({length:9},(_,i)=>c.find(n=>n.props['data-sliding-cell']===i))
+  const tiles=cells().map(n=>Number(n.text)||0)
+  const stale=cells()[0].props.onClick
+  for(const index of solveSliding(tiles)) await c.click(cells()[index])
+  assert.match(c.text(),/拼图完成/)
+  assert.match(c.text(),/游戏纸景 1 \/ 3/)
+  assert.equal(c.events.filter(e=>e[0]==='completed').length,0)
+  await c.start(); stale(); await vue.nextTick()
+  assert.match(c.text(),/已移动 0 \/ 120/)
+  c.document.hidden=true; c.listeners.get('visibilitychange')(); await vue.nextTick()
+  assert.equal(c.events.filter(e=>e[0]==='completed').length,0)
+  c.unmount()
 })

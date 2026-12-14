@@ -13,6 +13,18 @@ const TodosStatsPanel = defineAsyncComponent(() => import('@/components/todos/as
 const TodosCollabPanel = defineAsyncComponent(() => import('@/components/todos/asyncPanels').then((m) => m.TodosCollabPanel))
 import { type TodoCollabMap } from '@/lib/todosCollab'
 import {
+  TODO_ACTIVITY_STORAGE_KEY,
+  TODO_COMMENTS_STORAGE_KEY,
+  addTodoComment,
+  appendTodoActivity,
+  deleteTodoComment,
+  sanitizeTodoActivityLog,
+  sanitizeTodoComments,
+  type TodoActivityEntry,
+  type TodoCollabActor,
+  type TodoComment,
+} from '@/lib/todosCollaboration'
+import {
   QUADRANT_META,
   classifyTodoQuadrant,
   groupTodosByQuadrant,
@@ -302,6 +314,7 @@ const adding = ref(false)
 const toggling = ref<Set<number>>(new Set())
 const actionError = ref('')
 const filterAuthor = ref<'all' | 'tangwz' | 'lixq' | 'shared'>('all')
+const onlyOverdue = ref(false)
 const ASSIGNEES_KEY = 'tangwz:todo-assignees'
 type TodoAssignee = 'tangwz' | 'lixq' | 'shared'
 
@@ -356,6 +369,90 @@ function cycleAssignee(todo: CoupleTodo): void {
     [String(todo.id)]: next,
   }
   safeStorage.set(ASSIGNEES_KEY, JSON.stringify(todoAssignees.value))
+  recordTodoActivity(todo.id, todo.content, 'assignee', `负责人切换为 ${assigneeLabel(next)}`)
+}
+
+const todoComments = ref<Record<string, TodoComment[]>>((() => {
+  try {
+    const raw = safeStorage.get(TODO_COMMENTS_STORAGE_KEY)
+    return raw ? sanitizeTodoComments(JSON.parse(raw)) : {}
+  } catch {
+    return {}
+  }
+})())
+
+const todoActivityLog = ref<TodoActivityEntry[]>((() => {
+  try {
+    const raw = safeStorage.get(TODO_ACTIVITY_STORAGE_KEY)
+    return raw ? sanitizeTodoActivityLog(JSON.parse(raw)) : []
+  } catch {
+    return []
+  }
+})())
+
+const expandedCommentTodoId = ref<number | null>(null)
+const commentDrafts = ref<Record<number, string>>({})
+const commentAuthors = ref<Record<number, TodoCollabActor>>({})
+const showActivityLogPanel = ref(false)
+
+function getTodoComments(todoId: number): TodoComment[] {
+  return todoComments.value[String(todoId)] ?? []
+}
+
+function recordTodoActivity(
+  todoId: number,
+  todoContent: string,
+  type: TodoActivityEntry['type'],
+  detail: string,
+  actor?: TodoCollabActor,
+): void {
+  const activeActor: TodoCollabActor = actor ?? (author.value === 'lixq' ? 'lixq' : 'tangwz')
+  todoActivityLog.value = appendTodoActivity(todoActivityLog.value, {
+    todoId,
+    todoContent,
+    type,
+    actor: activeActor,
+    detail,
+  })
+  safeStorage.set(TODO_ACTIVITY_STORAGE_KEY, JSON.stringify(todoActivityLog.value))
+}
+
+function toggleCommentDrawer(todoId: number): void {
+  expandedCommentTodoId.value = expandedCommentTodoId.value === todoId ? null : todoId
+}
+
+function submitTodoComment(todo: CoupleTodo): void {
+  const text = (commentDrafts.value[todo.id] ?? '').trim()
+  if (!text) return
+  const actor: TodoCollabActor = commentAuthors.value[todo.id] ?? (author.value === 'lixq' ? 'lixq' : 'tangwz')
+  const { next, comment } = addTodoComment(todoComments.value, todo.id, actor, text)
+  if (!comment) return
+  todoComments.value = next
+  safeStorage.set(TODO_COMMENTS_STORAGE_KEY, JSON.stringify(next))
+  commentDrafts.value = { ...commentDrafts.value, [todo.id]: '' }
+  recordTodoActivity(todo.id, todo.content, 'comment-add', `新增评论：${comment.text}`, actor)
+}
+
+function removeTodoComment(todo: CoupleTodo, commentId: string): void {
+  const next = deleteTodoComment(todoComments.value, todo.id, commentId)
+  if (next === todoComments.value) return
+  todoComments.value = next
+  safeStorage.set(TODO_COMMENTS_STORAGE_KEY, JSON.stringify(next))
+  recordTodoActivity(todo.id, todo.content, 'comment-delete', '删除了一条评论')
+}
+
+function clearTodoActivityLog(): void {
+  todoActivityLog.value = []
+  safeStorage.set(TODO_ACTIVITY_STORAGE_KEY, JSON.stringify([]))
+}
+
+function formatCollabTime(ts: number): string {
+  const d = new Date(ts)
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  const hh = String(d.getHours()).padStart(2, '0')
+  const mm = String(d.getMinutes()).padStart(2, '0')
+  return `${m}-${day} ${hh}:${mm}`
 }
 const savedViewMode = safeStorage.get(VIEW_MODE_KEY)
 type TodosViewMode = 'list' | 'quadrant' | 'gantt' | 'reminders' | 'calendar' | 'stats' | 'collab'
@@ -371,6 +468,110 @@ const showWeeklyReport = ref(false)
 const weeklyOffset = ref(0)
 const weeklyCopied = ref(false)
 let weeklyCopyTimer: ReturnType<typeof setTimeout> | null = null
+
+const batchMode = ref(false)
+const selectedTodoIds = ref<number[]>([])
+const batchBusy = ref(false)
+const showRulePanel = ref(false)
+const quickRecurrenceRule = ref<TodoRecurrenceRule>('weekly')
+const quickAdvanceMinutes = ref<number>(15)
+const defaultAdvanceMinutes = ref<number>(0)
+
+function toggleBatchMode(): void {
+  batchMode.value = !batchMode.value
+  if (!batchMode.value) {
+    selectedTodoIds.value = []
+  }
+}
+
+function toggleSelectTodo(id: number): void {
+  if (selectedTodoIds.value.includes(id)) {
+    selectedTodoIds.value = selectedTodoIds.value.filter((item) => item !== id)
+  } else {
+    selectedTodoIds.value = [...selectedTodoIds.value, id]
+  }
+}
+
+function selectAllVisibleTodos(): void {
+  const mineIds = visiblePending.value.filter((t) => isMine(t)).map((t) => t.id)
+  if (mineIds.length > 0 && mineIds.every((id) => selectedTodoIds.value.includes(id))) {
+    selectedTodoIds.value = []
+  } else {
+    selectedTodoIds.value = mineIds
+  }
+}
+
+function clearSelectedTodos(): void {
+  selectedTodoIds.value = []
+}
+
+async function batchCompleteTodos(): Promise<void> {
+  if (batchBusy.value || selectedTodoIds.value.length === 0) return
+  batchBusy.value = true
+  actionError.value = ''
+  try {
+    const targets = [...selectedTodoIds.value]
+    for (const id of targets) {
+      const todo = todos.value.find((t) => t.id === id && !t.done && isMine(t))
+      if (todo) {
+        await toggle(id)
+      }
+    }
+    selectedTodoIds.value = []
+  } finally {
+    batchBusy.value = false
+  }
+}
+
+async function batchDeleteTodos(): Promise<void> {
+  if (batchBusy.value || selectedTodoIds.value.length === 0) return
+  batchBusy.value = true
+  actionError.value = ''
+  try {
+    const targets = [...selectedTodoIds.value]
+    for (const id of targets) {
+      const todo = todos.value.find((t) => t.id === id && isMine(t))
+      if (todo) {
+        await remove(id)
+      }
+    }
+    selectedTodoIds.value = []
+  } finally {
+    batchBusy.value = false
+  }
+}
+
+function applyQuickRuleToSelected(): void {
+  if (selectedTodoIds.value.length === 0) {
+    recurrenceNotice.value = '请先在批量操作中勾选至少一项待办'
+    return
+  }
+  const nextRec = { ...todoRecurrences.value }
+  const nextRem = { ...reminders.value }
+  for (const id of selectedTodoIds.value) {
+    if (quickRecurrenceRule.value === 'none') {
+      delete nextRec[id]
+    } else {
+      nextRec[id] = quickRecurrenceRule.value
+    }
+    const existing = nextRem[String(id)] ?? { priority: 'normal' as const }
+    nextRem[String(id)] = {
+      ...existing,
+      leadMinutes: quickAdvanceMinutes.value,
+    }
+  }
+  todoRecurrences.value = nextRec
+  saveTodoRecurrences(nextRec)
+  reminders.value = nextRem
+  saveReminders()
+  recurrenceNotice.value = `已为 ${selectedTodoIds.value.length} 项待办应用规则：${RECURRENCE_LABELS[quickRecurrenceRule.value]}，提前 ${quickAdvanceMinutes.value} 分钟提醒`
+}
+
+function applyQuickRuleAsDefault(): void {
+  newTodoRecurrence.value = quickRecurrenceRule.value
+  defaultAdvanceMinutes.value = quickAdvanceMinutes.value
+  recurrenceNotice.value = `已设为新建默认规则：${RECURRENCE_LABELS[quickRecurrenceRule.value]}，提前 ${quickAdvanceMinutes.value} 分钟提醒`
+}
 
 const weeklyReport = computed(() =>
   buildWeeklyReport(todos.value, {
@@ -582,8 +783,11 @@ const filteredTodos = computed(() => {
   const byAuthor = filterAuthor.value === 'all'
     ? todos.value
     : todos.value.filter((t) => getTodoAssignee(t) === filterAuthor.value)
-  if (selectedTag.value === 'all') return byAuthor
-  return byAuthor.filter((t) => getTodoTags(t).includes(selectedTag.value))
+  const byTag = selectedTag.value === 'all'
+    ? byAuthor
+    : byAuthor.filter((t) => getTodoTags(t).includes(selectedTag.value))
+  if (!onlyOverdue.value) return byTag
+  return byTag.filter((t) => getDueBadge(t)?.tone === 'overdue')
 })
 const visiblePending = computed(() => {
   const list = filteredTodos.value.filter((t) => !t.done)
@@ -973,6 +1177,7 @@ async function toggle(id: number): Promise<void> {
     if (currentSession !== sessionId) return
     ++listRevision
     todos.value = todos.value.map((item) => item.id === id ? { ...item, done: !todo.done } : item)
+    recordTodoActivity(id, todo.content, 'status', !todo.done ? '标记为已完成' : '恢复为待办')
     const rule = getTodoRecurrence(id)
     if (!todo.done && rule !== 'none') {
       const nextDue = computeNextDueDate(reminders.value[id]?.dueAt, rule, new Date(nowMs.value))
@@ -1146,6 +1351,19 @@ function authorName(key: string): string {
               通知已开启
             </span>
           </div>
+          <div v-if="dueSummary.overdue > 0" class="overdue-banner" role="alert">
+            <span class="overdue-banner-text">
+              有 {{ dueSummary.overdue }} 项待办已逾期，建议优先处理
+            </span>
+            <button
+              class="filter-pill"
+              type="button"
+              :aria-pressed="onlyOverdue"
+              @click="onlyOverdue = !onlyOverdue"
+            >
+              {{ onlyOverdue ? '显示全部' : '仅看逾期' }}
+            </button>
+          </div>
           <div class="summary-controls">
             <div class="filter-pills" role="group" aria-label="按作者筛选">
               <button
@@ -1157,6 +1375,14 @@ function authorName(key: string): string {
                 @click="filterAuthor = opt.key"
               >
                 {{ opt.label }}
+              </button>
+              <button
+                class="filter-pill"
+                type="button"
+                :aria-pressed="onlyOverdue"
+                @click="onlyOverdue = !onlyOverdue"
+              >
+                仅看逾期 ({{ dueSummary.overdue }})
               </button>
             </div>
             <div v-if="allTodoTags.length" class="filter-pills" role="group" aria-label="按标签筛选">
@@ -1252,8 +1478,51 @@ function authorName(key: string): string {
               >
                 周报
               </button>
+              <button
+                class="filter-pill"
+                type="button"
+                :aria-pressed="showActivityLogPanel"
+                @click="showActivityLogPanel = !showActivityLogPanel"
+              >
+                活动日志 ({{ todoActivityLog.length }})
+              </button>
             </div>
           </div>
+        </section>
+
+        <!-- 活动日志面板 -->
+        <section v-if="showActivityLogPanel" class="weekly-report glass enter" style="--d: 0.14s" aria-label="协作活动日志">
+          <div class="weekly-head">
+            <div class="weekly-title-group">
+              <strong class="weekly-title">协作活动日志</strong>
+              <span class="weekly-range">共 {{ todoActivityLog.length }} 条记录</span>
+            </div>
+            <div class="weekly-actions">
+              <button
+                class="filter-pill"
+                type="button"
+                :disabled="todoActivityLog.length === 0"
+                @click="clearTodoActivityLog"
+              >
+                清空日志
+              </button>
+            </div>
+          </div>
+          <p v-if="todoActivityLog.length === 0" class="muted" style="margin: 8px 0 0">暂无协作活动记录</p>
+          <ul v-else style="list-style: none; padding: 0; margin: 10px 0 0; display: grid; gap: 6px; max-height: 220px; overflow-y: auto">
+            <li
+              v-for="act in todoActivityLog"
+              :key="act.id"
+              style="display: flex; justify-content: space-between; gap: 8px; font-size: 0.84rem; padding: 6px 8px; border-radius: 8px; background: rgba(255, 255, 255, 0.04)"
+            >
+              <span>
+                <strong>{{ assigneeLabel(act.actor) }}</strong>
+                · {{ act.detail }}
+                <span class="muted">（{{ act.todoContent }}）</span>
+              </span>
+              <span class="muted" style="white-space: nowrap">{{ formatCollabTime(act.createdAt) }}</span>
+            </li>
+          </ul>
         </section>
 
         <!-- 周报 -->
@@ -1347,6 +1616,67 @@ function authorName(key: string): string {
         <p v-if="actionError" class="error enter" role="alert">{{ actionError }}</p>
 
         <template v-if="viewMode === 'list'">
+          <!-- 批量操作与规则快捷栏 -->
+          <div class="smart-toolbar glass enter" style="--d: 0.2s">
+            <div class="smart-toolbar-actions">
+              <button
+                type="button"
+                class="mini"
+                :class="{ 'is-active': batchMode }"
+                :aria-pressed="batchMode"
+                @click="toggleBatchMode"
+              >
+                {{ batchMode ? '退出批量' : '批量操作' }}
+              </button>
+              <button
+                type="button"
+                class="mini"
+                :class="{ 'is-active': showRulePanel }"
+                :aria-expanded="showRulePanel"
+                @click="showRulePanel = !showRulePanel"
+              >
+                重复/提醒规则
+              </button>
+            </div>
+            <div v-if="batchMode" class="batch-bar" role="region" aria-label="批量操作栏">
+              <span class="batch-count">已选 {{ selectedTodoIds.length }} 项</span>
+              <button type="button" class="mini" @click="selectAllVisibleTodos">
+                {{ visiblePending.filter((t) => isMine(t)).length > 0 && visiblePending.filter((t) => isMine(t)).every((t) => selectedTodoIds.includes(t.id)) ? '取消全选' : '全选' }}
+              </button>
+              <button type="button" class="mini" :disabled="selectedTodoIds.length === 0" @click="clearSelectedTodos">
+                清空选择
+              </button>
+              <button type="button" class="mini is-primary" :disabled="selectedTodoIds.length === 0 || batchBusy" @click="batchCompleteTodos">
+                批量完成 ({{ selectedTodoIds.length }})
+              </button>
+              <button type="button" class="mini is-danger" :disabled="selectedTodoIds.length === 0 || batchBusy" @click="batchDeleteTodos">
+                批量删除 ({{ selectedTodoIds.length }})
+              </button>
+            </div>
+            <div v-if="showRulePanel" class="rule-quick-panel" role="region" aria-label="重复与提醒规则快捷配置">
+              <label class="rule-field">
+                <span>重复周期</span>
+                <select v-model="quickRecurrenceRule" class="field" aria-label="快捷重复周期">
+                  <option value="none">不重复</option>
+                  <option value="daily">每天</option>
+                  <option value="weekly">每周</option>
+                  <option value="monthly">每月</option>
+                </select>
+              </label>
+              <label class="rule-field">
+                <span>提前提醒</span>
+                <select v-model.number="quickAdvanceMinutes" class="field" aria-label="快捷提前提醒">
+                  <option :value="0">不提前</option>
+                  <option :value="15">提前 15 分钟</option>
+                  <option :value="60">提前 1 小时</option>
+                  <option :value="1440">提前 1 天</option>
+                </select>
+              </label>
+              <button type="button" class="mini is-primary" @click="applyQuickRuleToSelected">应用到已选</button>
+              <button type="button" class="mini" @click="applyQuickRuleAsDefault">设为新建默认</button>
+            </div>
+          </div>
+
           <!-- 待完成 -->
           <section class="group glass enter" style="--d: 0.22s">
           <h2 class="group-title">还没做的（{{ visiblePending.length }}）</h2>
@@ -1371,6 +1701,14 @@ function authorName(key: string): string {
                 @drop.prevent="onDrop(todo.id)"
                 @dragend="onDragEnd"
               >
+                <input
+                  v-if="batchMode && isMine(todo)"
+                  type="checkbox"
+                  class="batch-checkbox"
+                  :checked="selectedTodoIds.includes(todo.id)"
+                  :aria-label="`选择待办：${todo.content}`"
+                  @change="toggleSelectTodo(todo.id)"
+                />
                 <button
                   v-if="isMine(todo)"
                   class="check"
@@ -1453,6 +1791,15 @@ function authorName(key: string): string {
                 >
                   {{ editingReminderId === todo.id ? '收起' : '提醒' }}
                 </button>
+                <button
+                  class="mini"
+                  type="button"
+                  :aria-expanded="expandedCommentTodoId === todo.id"
+                  :aria-label="`协作评论：${todo.content}`"
+                  @click="toggleCommentDrawer(todo.id)"
+                >
+                  评论 ({{ getTodoComments(todo.id).length }})
+                </button>
                 <span
                   v-if="getTodoRecurrence(todo.id) !== 'none'"
                   class="recurrence-badge"
@@ -1518,6 +1865,57 @@ function authorName(key: string): string {
                   清除
                 </button>
               </form>
+              <div
+                v-if="expandedCommentTodoId === todo.id"
+                class="todo-comments-drawer"
+                style="margin-top: 8px; padding-top: 8px; border-top: 1px dashed rgba(255, 255, 255, 0.14); display: grid; gap: 6px"
+              >
+                <ul
+                  v-if="getTodoComments(todo.id).length > 0"
+                  style="list-style: none; padding: 0; margin: 0; display: grid; gap: 4px"
+                >
+                  <li
+                    v-for="c in getTodoComments(todo.id)"
+                    :key="c.id"
+                    style="display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 0.82rem; padding: 4px 8px; border-radius: 6px; background: rgba(255, 255, 255, 0.04)"
+                  >
+                    <span>
+                      <strong>{{ assigneeLabel(c.author) }}</strong>：{{ c.text }}
+                      <span class="muted" style="margin-left: 6px">{{ formatCollabTime(c.createdAt) }}</span>
+                    </span>
+                    <button
+                      class="mini"
+                      type="button"
+                      :aria-label="`删除评论：${c.text}`"
+                      @click="removeTodoComment(todo, c.id)"
+                    >
+                      删除
+                    </button>
+                  </li>
+                </ul>
+                <p v-else class="muted" style="margin: 0; font-size: 0.82rem">暂无协作评论</p>
+                <form class="form-row" @submit.prevent="submitTodoComment(todo)">
+                  <select
+                    :value="commentAuthors[todo.id] ?? (author === 'lixq' ? 'lixq' : 'tangwz')"
+                    class="field is-compact"
+                    aria-label="评论作者"
+                    @change="commentAuthors = { ...commentAuthors, [todo.id]: ($event.target as HTMLSelectElement).value as TodoCollabActor }"
+                  >
+                    <option value="tangwz">Tangwz</option>
+                    <option value="lixq">Lixq</option>
+                    <option value="shared">共同</option>
+                  </select>
+                  <input
+                    :value="commentDrafts[todo.id] ?? ''"
+                    class="field is-compact"
+                    type="text"
+                    placeholder="添加协作评论..."
+                    :aria-label="`添加评论：${todo.content}`"
+                    @input="commentDrafts = { ...commentDrafts, [todo.id]: ($event.target as HTMLInputElement).value }"
+                  />
+                  <button class="btn primary" type="submit">发送</button>
+                </form>
+              </div>
             </li>
           </ul>
         </section>
@@ -1799,12 +2197,51 @@ function authorName(key: string): string {
 </template>
 
 <style scoped>
+.smart-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  padding: 0.75rem 1rem;
+  border-radius: 12px;
+  margin-bottom: 0.9rem;
+}
+
+.smart-toolbar-actions,
+.batch-bar,
+.rule-quick-panel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.batch-count {
+  font-size: 0.85rem;
+  opacity: 0.85;
+  margin-right: 0.25rem;
+}
+
+.rule-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.85rem;
+}
+
+.batch-checkbox {
+  width: 1rem;
+  height: 1rem;
+  accent-color: var(--accent, #e86f8c);
+  cursor: pointer;
+}
 .todos-page{min-height:100dvh;position:relative;z-index:1;display:flex;flex-direction:column;padding:4vh 16px calc(12px + env(safe-area-inset-bottom,0px))}
 .container,.login,.summary,.stat-chip,.todo-item-wrap,.group,.habit-main,.weekly-report,.weekly-breakdowns,.weekly-list,.todo-list,.habit-list,.quadrant-list,.stats-grid,.quadrant-grid,.weekly-stats,.weekly-stat{display:grid}
 .container{width:min(680px,100%);margin:0 auto;flex:1;gap:18px;align-content:start}
 .login{width:min(420px,100%);margin:8vh auto 0;padding:36px 32px;gap:14px;text-align:center}
 .login-title{font-size:24px;color:var(--text-strong)}
-.login-sub,.page-sub,.stat-label,.notify-state,.habit-metrics,.weekly-range,.weekly-sub,.weekly-empty,.weekly-stat-label{font-size:12.5px;color:rgba(255,255,255,.68)}
+.login-sub,.page-sub,.stat-label,.notify-state,.habit-metrics,.weekly-range,.weekly-sub,.weekly-empty,.weekly-stat-label{font-size:12.5px;color:rgba(255,255,255,.82)}
+.todos-page :deep(button:focus-visible),.todos-page :deep(a:focus-visible),.todos-page :deep(input:focus-visible),.todos-page :deep(select:focus-visible),.todos-page :deep(textarea:focus-visible){outline:2px solid #a5b4fc;outline-offset:2px}
+@media (max-width:640px){.todos-page :deep(button),.todos-page :deep(.filter-pill),.todos-page :deep(.notify-btn),.todos-page :deep(.pomo-btn),.todos-page :deep(.mini),.todos-page :deep(.btn){min-height:44px;min-width:44px}}
 .login-sub{margin-bottom:6px}
 .page-sub{margin-top:4px}
 .page-header,.header-actions,.summary-meta,.author-breakdown,.todo-item,.habit-item,.habit-title-row,.habit-metrics,.habit-dots,.summary-controls,.quadrant-item-main,.quadrant-item-meta,.weekly-head,.weekly-actions,.weekly-chips,.weekly-title-group,.group-head,.pomo-bar,.pomo-main,.pomo-actions,.filter-pills,.todo-tags{display:flex;align-items:center}
@@ -1890,5 +2327,7 @@ function authorName(key: string): string {
 .weekly-list{margin:4px 0 0;padding-left:18px;font-size:13px;gap:4px}
 .todo-assignee-btn{cursor:pointer}
 .todo-assignee-btn[data-assignee='shared'],.weekly-copy{border-color:rgba(236,72,153,.42);background:rgba(236,72,153,.14)}
+.overdue-banner{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;border-radius:12px;border:1px solid rgba(244,63,94,.42);background:rgba(244,63,94,.14);color:#fecdd3;font-size:13px;flex-wrap:wrap}
+.overdue-banner-text{font-weight:500}
 @media (max-width:640px){.login{padding:28px 20px}.summary,.composer,.group{padding-inline:16px}.stats-grid,.quadrant-grid{grid-template-columns:minmax(0,1fr)}.todo-item{flex-wrap:wrap}.todo-content{flex-basis:calc(100% - 44px)}.mini{margin-left:auto}}
 </style>

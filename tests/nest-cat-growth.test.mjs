@@ -16,6 +16,88 @@ const fresh = () => ({ version: 1, care: [], memoryWon: false })
 const unlocked = state => growth.catGrowthMilestones(state).filter(item => item.unlocked).map(item => item.id)
 const completed = (kind, revision) => ({ kind, revision })
 
+test('intimacy levels derive strictly from fully satisfied canonical stages and fail closed', () => {
+  const cases = [
+    [fresh(), 0, '慢慢认识', null],
+    [{ ...fresh(), care: ['feed', 'yarn'] }, 0, '慢慢认识', null],
+    [{ ...fresh(), care: ['cat'] }, 1, '初次靠近', null],
+    [{ ...fresh(), care: ['cat', 'feed'] }, 1, '初次靠近', null],
+    [{ ...fresh(), care: ['cat', 'wand'] }, 2, '一起玩过', null],
+    [{ ...fresh(), care: ['cat', 'feed', 'yarn'] }, 3, '安心相伴', 'paper-bow'],
+    [{ ...fresh(), care: ['cat', 'feed'], memoryWon: true }, 3, '安心相伴', 'paper-bow'],
+    [null, 0, '慢慢认识', null],
+    [{ ...fresh(), version: 2, care: ['cat', 'feed', 'wand'] }, 0, '慢慢认识', null],
+    [{ ...fresh(), care: ['cat', 'cat', 'feed', 'wand'] }, 0, '慢慢认识', null],
+    [{ ...fresh(), care: ['cat', 'visitor'], memoryWon: true }, 0, '慢慢认识', null],
+    [{ ...fresh(), care: ['cat', 'feed', 'wand'], memoryWon: 1 }, 0, '慢慢认识', null],
+  ]
+  for (const [state, level, title, cosmetic] of cases) {
+    const before = JSON.stringify(state)
+    const result = growth.catGrowthIntimacy(state)
+    assert.deepEqual(result, { level, title, cosmetic })
+    assert.ok(Object.isFrozen(result))
+    assert.equal(JSON.stringify(state), before)
+  }
+})
+
+test('paper bow is an optional page-panel effect requiring an active trusted action and resets with unlock change', () => {
+  const visit = growth.createCatGrowthVisit()
+  const panel = component(vue.reactive({ state: visit.getState(), active: true }))
+  const click = { isTrusted: true }
+  assert.deepEqual(panel.intimacy.value, { level: 0, title: '慢慢认识', cosmetic: null })
+  panel.toggleBow(click)
+  assert.equal(panel.bowVisible.value, false, 'locked action cannot grant the bow')
+  const accept = visit.beginScene()
+  accept(completed('feed', 1)); accept(completed('wand', 2)); accept(completed('cat', 3))
+  panel.props.state = visit.getState()
+  assert.deepEqual(panel.intimacy.value, { level: 3, title: '安心相伴', cosmetic: 'paper-bow' })
+  panel.toggleBow({ isTrusted: false })
+  assert.equal(panel.bowVisible.value, false, 'synthetic action cannot apply the cosmetic')
+  panel.toggleBow(click)
+  assert.equal(panel.bowVisible.value, true)
+  panel.toggleBow(click)
+  assert.equal(panel.bowVisible.value, false, 'trusted action can remove it')
+  panel.toggleBow(click)
+  assert.equal(panel.bowVisible.value, true)
+  panel.props.state = fresh()
+  assert.equal(panel.bowVisible.value, false, 'losing the canonical unlock resets local selection')
+  panel.toggleBow(click)
+  assert.equal(panel.bowVisible.value, false)
+  const paused = component({ state: visit.getState(), active: false })
+  paused.toggleBow(click)
+  assert.equal(paused.bowVisible.value, false, 'inactive panel cannot equip an accessory')
+  visit.dispose()
+})
+
+test('greet action emits only a trusted level-two request while active, visible and outside IME composition', () => {
+  const panel = component(vue.reactive({ state: fresh(), active: true }))
+  const request = { isTrusted: true }
+  panel.requestGreet(request)
+  assert.deepEqual(panel.events, [], 'locked action does nothing')
+  const accept = growth.createCatGrowthVisit().beginScene()
+  accept(completed('cat', 1)); accept(completed('yarn', 2))
+  panel.props.state = { version: 1, care: ['cat', 'yarn'], memoryWon: false }
+  assert.equal(panel.intimacy.value.level, 2)
+  panel.requestGreet({ isTrusted: false })
+  assert.deepEqual(panel.events, [], 'synthetic click does not emit')
+  panel.requestGreet(request)
+  assert.deepEqual(panel.events, [['greet']], 'trusted click emits a request only')
+  assert.equal(panel.props.state.care.length, 2, 'request never records experience')
+  panel.events.length = 0
+  panel.props.active = false
+  panel.requestGreet(request)
+  panel.props.active = true
+  panel.document.hidden = true
+  panel.requestGreet(request)
+  panel.document.hidden = false
+  panel.startComposition()
+  panel.requestGreet(request)
+  assert.deepEqual(panel.events, [], 'inactive, hidden and composing states are blocked')
+  panel.endComposition()
+  panel.requestGreet(request)
+  assert.deepEqual(panel.events, [['greet']], 'request works after guards clear')
+})
+
 function fullVisit() {
   const visit = growth.createCatGrowthVisit()
   const accept = visit.beginScene()
@@ -406,7 +488,7 @@ test('denied storage and networking do not affect progression and no persistence
       else delete globalThis[name]
     })
   }
-  assert.deepEqual(Object.keys(growth).sort(), ['CAT_GROWTH_CARE', 'catGrowthMilestones', 'catGrowthNextStageGuide', 'catGrowthVisitSummary', 'createCatGrowthVisit'])
+  assert.deepEqual(Object.keys(growth).sort(), ['CAT_GROWTH_CARE', 'catGrowthIntimacy', 'catGrowthMilestones', 'catGrowthNextStageGuide', 'catGrowthVisitSummary', 'createCatGrowthVisit'])
 })
 
 test('phase-one furnishing and cat notes retain their existing serialization and rules', () => {
@@ -432,12 +514,13 @@ const { descriptor } = parse(source)
 const script = compileScript(descriptor, { id: 'cat-growth-test' })
 const compiled = ts.transpileModule(script.content, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
 function component(props) {
-  const module = { exports: {} }
-  const imports = { vue: { ...vue, useId: () => 'cat-growth-test' }, '@/nest/cat-growth': growth }
-  vm.runInNewContext(compiled, { module, exports: module.exports,
+  const module = { exports: {} }, events = []
+  const imports = { vue: { ...vue, useId: () => 'cat-growth-test', onMounted() {}, onBeforeUnmount() {} }, '@/nest/cat-growth': growth }
+  const document = { hidden: false, addEventListener() {}, removeEventListener() {} }
+  vm.runInNewContext(compiled, { module, exports: module.exports, document,
     require(id) { assert.ok(id in imports, id); return imports[id] },
   })
-  return module.exports.default.setup(props, { expose() {} })
+  return { ...module.exports.default.setup(props, { expose() {}, emit: (...args) => events.push(args) }), props, events, document }
 }
 
 const inlineScript = compileScript(descriptor, { id: 'cat-growth-render-test', inlineTemplate: true })
@@ -447,11 +530,13 @@ const inlineCompiled = ts.transpileModule(inlineScript.content, {
 })
 assert.deepEqual(inlineCompiled.diagnostics, [])
 const inlineModule = { exports: {} }
+const componentDocument = { hidden: false, addEventListener() {}, removeEventListener() {} }
 vm.runInNewContext(inlineCompiled.outputText, {
   module: inlineModule,
   exports: inlineModule.exports,
+  document: componentDocument,
   require(id) {
-    if (id === 'vue') return vue
+    if (id === 'vue') return { ...vue, onMounted() {}, onBeforeUnmount() {} }
     if (id === '@/nest/cat-growth') return growth
     assert.fail(`Unexpected cat growth component dependency ${id}`)
   },
@@ -487,6 +572,9 @@ test('compiled Vue template renders read-only condition guidance from visit snap
   const visit = fullVisit()
   const completedSnapshot = visit.getState()
   const completeHtml = await renderToString(vue.createSSRApp(CompiledPanel, { state: completedSnapshot, active: true }))
+  assert.match(completeHtml, /本次熟悉等级 3\/3 · 安心相伴/)
+  assert.match(completeHtml, /面板纸领结/)
+  assert.match(completeHtml, /仅装饰上方插画，不改变场景猫或获得永久装扮/)
   assert.match(completeHtml, /本次体验/)
   assert.equal((completeHtml.match(/data-cat-growth-summary=/g) ?? []).length, 3, 'the visit summary lists pet, play and feed once each')
   assert.match(completeHtml, /data-cat-growth-play="wand"[^>]*>逗猫棒 · 本次已发生/)
@@ -505,6 +593,9 @@ test('compiled Vue template renders read-only condition guidance from visit snap
   const emptyState = emptyVisit.getState()
   const previewHtml = await renderToString(vue.createSSRApp(CompiledPanel, { state: emptyState, active: false }))
   assert.match(previewHtml, /摸摸麦麦 · 还可体验/)
+  assert.match(previewHtml, /本次熟悉等级 0\/3 · 慢慢认识/)
+  assert.match(previewHtml, /面板纸领结 · 3级解锁/)
+  assert.doesNotMatch(previewHtml, /data-growth-bow=/)
   assert.equal((previewHtml.match(/data-cat-growth-summary=/g) ?? []).length, 3)
   for (const kind of ['wand', 'yarn', 'memory']) assert.match(previewHtml, new RegExp(`data-cat-growth-play="${kind}"[^>]*>.*本次未发生`))
   assert.match(previewHtml, /任选一次：体验毛线球、逗猫棒，或完整赢一局翻牌/)
@@ -512,7 +603,7 @@ test('compiled Vue template renders read-only condition guidance from visit snap
   assert.match(previewHtml, /<details class="play-details"><summary>玩耍方式与记录 · 任选一种，不要求赢游戏<\/summary>/)
   assert.match(previewHtml, /本次陪伴：慢慢认识 · 场景暂不可互动，已有体验仍在；恢复后可以继续。/)
   assert.equal((previewHtml.match(/场景暂不可互动，已有体验仍在；恢复后可以继续。/g) ?? []).length, 1, 'paused guidance is announced only once')
-  assert.doesNotMatch(previewHtml, /<button|<input|<progress/)
+  assert.doesNotMatch(previewHtml, /<input|<progress/)
   assert.equal(emptyVisit.getState(), emptyState, 'previewing and opening the compiled panel never record progress')
   assert.equal(visit.getState(), completedSnapshot)
 })
@@ -644,8 +735,8 @@ test('mounted milestone summaries and guide react to parent snapshots without re
   const guide = () => all(root).find(target => 'data-cat-growth-next' in target.props)
   const remaining = id => all(root).find(target => target.props['data-cat-growth-remaining'] === id)
   const assertReadOnly = () => {
-    assert.equal(all(root).some(target => Object.keys(target.props).some(key => /^on[A-Z]/.test(key))), false)
-    assert.equal(all(root).some(target => ['button', 'input', 'progress'].includes(target.type)), false)
+    assert.equal(all(root).some(target => Object.keys(target.props).some(key => /^on[A-Z]/.test(key) && !(key === 'onClick' && (target.props['data-growth-bow-toggle'] !== undefined || target.props['data-growth-greet'] !== undefined) || (key === 'onCompositionstart' || key === 'onCompositionend') && target.props['data-growth-greet'] !== undefined))), false)
+    assert.equal(all(root).some(target => ['input', 'progress'].includes(target.type)), false)
   }
   app.mount(root)
   assert.match(text(guide()), /下一阶段：初次靠近/)
@@ -655,7 +746,7 @@ test('mounted milestone summaries and guide react to parent snapshots without re
   guide().props.open = true
   await vue.nextTick()
   assert.equal(visit.getState(), snapshot)
-  assert.equal(all(guide()).some(target => Object.keys(target.props).some(key => /^on[A-Z]/.test(key))), false)
+  assert.equal(all(guide()).some(target => Object.keys(target.props).some(key => /^on[A-Z]/.test(key) && !(key === 'onClick' && (target.props['data-growth-bow-toggle'] !== undefined || target.props['data-growth-greet'] !== undefined) || (key === 'onCompositionstart' || key === 'onCompositionend') && target.props['data-growth-greet'] !== undefined))), false)
 
   accept(completed('cat', 1))
   props.state = visit.getState()
@@ -704,6 +795,51 @@ test('mounted milestone summaries and guide react to parent snapshots without re
   assertReadOnly()
   app.unmount()
   assert.equal(visit.getState(), done, 'view teardown does not dispose the parent controller')
+})
+
+test('growth stair meters render exact canonical condition segments for all snapshots without simulating a time history', async () => {
+  const { node, renderer } = createGrowthRenderer()
+  const props = vue.reactive({ state: fresh(), active: true })
+  const root = node('root'), app = renderer.createApp({ render: () => vue.h(CompiledPanel, props) })
+  const all = target => [target, ...target.children.flatMap(all)]
+  app.mount(root)
+  try {
+    for (let mask = 0; mask < 32; mask++) {
+      const state = Object.freeze({ version: 1,
+        care: Object.freeze(growth.CAT_GROWTH_CARE.filter((_, index) => mask & (1 << index))), memoryWon: !!(mask & 16) })
+      props.state = state
+      for (const active of [true, false]) {
+        props.active = active
+        await vue.nextTick()
+        const meters = all(root).filter(target => target.props['data-growth-meter'])
+        const stages = growth.catGrowthMilestones(state)
+        assert.deepEqual(meters.map(target => target.props['data-growth-meter']), stages.map(stage => stage.id))
+        meters.forEach((meter, index) => {
+          const stage = stages[index]
+          assert.equal(meter.props.role, 'meter')
+          assert.equal(meter.props['aria-valuenow'], stage.satisfiedConditions.length)
+          assert.equal(meter.props['aria-valuemax'], stage.conditions.length)
+          const steps = all(meter).filter(target => target.props['data-meter-condition'])
+          assert.deepEqual(steps.map(step => [step.props['data-meter-condition'], step.props['data-met']]),
+            stage.conditions.map(condition => [condition.id, condition.completed]))
+          steps.forEach((step, i) => {
+            assert.equal(step.props.title, `${stage.conditions[i].label}：${stage.conditions[i].completed ? '本次已体验' : '本次尚未体验'}`)
+            assert.equal(all(step).find(target => target.type === 'path').props.d,
+              stage.conditions[i].completed ? 'm3 8 3 3 7-7' : 'M4 8h8')
+          })
+        })
+        assert.equal(all(root).some(target => Object.keys(target.props).some(key => /^on[A-Z]/.test(key) && !(key === 'onClick' && (target.props['data-growth-bow-toggle'] !== undefined || target.props['data-growth-greet'] !== undefined) || (key === 'onCompositionstart' || key === 'onCompositionend') && target.props['data-growth-greet'] !== undefined))), false)
+        assert.equal(props.state, state)
+      }
+    }
+    props.state = null
+    await vue.nextTick()
+    assert.ok(all(root).filter(target => target.props['data-growth-meter']).every(meter => meter.props['aria-valuenow'] === 0))
+  } finally { app.unmount() }
+  assert.match(source, /不是时间曲线或真实亲密度测量/)
+  assert.match(descriptor.styles[0].content, /stage-meter-step\.is-met/)
+  assert.match(descriptor.styles[0].content, /border: 1px dashed/)
+  assert.doesNotMatch(source, /Date\(|Date\.now|setTimeout|setInterval|localStorage|sessionStorage|fetch\(/)
 })
 
 test('next-stage counts partition unique requirements across all 32 snapshots, not play alternatives', () => {
@@ -806,8 +942,8 @@ test('mounted next-stage counts react across 32 combinations, malformed snapshot
           assert.match(content, /本次阶段已全部体验.*三个阶段已全部体验，没有待补条件.*无需重复互动或补玩游戏/)
           assert.doesNotMatch(content, /下一阶段|已满足|还余|还可体验/)
         }
-        assert.equal(all(root).some(target => ['button', 'input', 'progress'].includes(target.type)), false)
-        assert.equal(all(root).some(target => Object.keys(target.props).some(key => /^on[A-Z]/.test(key))), false)
+        assert.equal(all(root).some(target => ['input', 'progress'].includes(target.type)), false)
+        assert.equal(all(root).some(target => Object.keys(target.props).some(key => /^on[A-Z]/.test(key) && !(key === 'onClick' && (target.props['data-growth-bow-toggle'] !== undefined || target.props['data-growth-greet'] !== undefined) || (key === 'onCompositionstart' || key === 'onCompositionend') && target.props['data-growth-greet'] !== undefined))), false)
         assert.equal(JSON.stringify(state), before, 'rendering, pausing and resuming are read-only')
       }
     }
@@ -892,7 +1028,7 @@ test('mounted all-stage comparisons stay compact and reactive, fail closed and n
           const visualState = all(comparison).find(target => 'data-stage-state' in target.props)
           assert.equal(visualState.props['data-stage-state'], expectedStatus)
           assert.equal(text(visualState), { done: '已体验', next: '下一阶段', later: '后续阶段' }[expectedStatus])
-          const artwork = all(comparison).filter(target => target.type === 'svg')
+          const artwork = all(comparison).filter(target => target.props['data-stage-art'])
           assert.equal(artwork.length, 1)
           assert.equal(artwork[0].props['aria-hidden'], 'true')
           assert.equal(artwork[0].props.focusable, 'false')
@@ -936,8 +1072,8 @@ test('mounted all-stage comparisons stay compact and reactive, fail closed and n
             assert.ok(!app._instance.subTree.component.emitted, 'browsing has no component events')
           }
         }
-        assert.equal(all(root).some(target => Object.keys(target.props).some(key => /^on[A-Z]/.test(key))), false)
-        assert.equal(all(root).some(target => ['button', 'input', 'progress'].includes(target.type)), false)
+        assert.equal(all(root).some(target => Object.keys(target.props).some(key => /^on[A-Z]/.test(key) && !(key === 'onClick' && (target.props['data-growth-bow-toggle'] !== undefined || target.props['data-growth-greet'] !== undefined) || (key === 'onCompositionstart' || key === 'onCompositionend') && target.props['data-growth-greet'] !== undefined))), false)
+        assert.equal(all(root).some(target => ['input', 'progress'].includes(target.type)), false)
         assert.match(text(root), /毛线球、逗猫棒、完整翻牌胜局任选一种.*不要求赢游戏/)
       }
     }
@@ -1009,7 +1145,7 @@ test('mounted compact stage counts reset with the parent visit and browsing neve
         const label = unlocked ? '已体验' : id === growth.catGrowthNextStageGuide(props.state).stage?.id ? '下一阶段' : '后续阶段'
         return `${title} · ${label} · 已满足 ${count}/${index + 1} 项条件 · 逐项对照（体验顺序不限）`
       }))
-    assert.equal(all(root).some(target => Object.keys(target.props).some(key => /^on[A-Z]/.test(key))), false)
+    assert.equal(all(root).some(target => Object.keys(target.props).some(key => /^on[A-Z]/.test(key) && !(key === 'onClick' && (target.props['data-growth-bow-toggle'] !== undefined || target.props['data-growth-greet'] !== undefined) || (key === 'onCompositionstart' || key === 'onCompositionend') && target.props['data-growth-greet'] !== undefined))), false)
     assert.ok(!app._instance.subTree.component.emitted)
   }
   try {
@@ -1109,7 +1245,7 @@ test('mounted next-stage summary keeps the title and canonical remaining count a
           assert.equal(props.state, state)
           assert.equal(JSON.stringify(state), before)
           assert.ok(!app._instance.subTree.component.emitted, 'native disclosure must not emit progress or requests')
-          assert.equal(all(root).some(target => Object.keys(target.props).some(key => /^on[A-Z]/.test(key))), false)
+          assert.equal(all(root).some(target => Object.keys(target.props).some(key => /^on[A-Z]/.test(key) && !(key === 'onClick' && (target.props['data-growth-bow-toggle'] !== undefined || target.props['data-growth-greet'] !== undefined) || (key === 'onCompositionstart' || key === 'onCompositionend') && target.props['data-growth-greet'] !== undefined))), false)
         }
       }
     }
@@ -1132,7 +1268,7 @@ test('mounted next-stage summary restores inactive guidance and resets only with
   const assertSummary = expected => {
     assert.equal(text(guide().children.find(target => target.type === 'summary')), expected)
     assert.ok(!app._instance.subTree.component.emitted)
-    assert.equal(all(root).some(target => Object.keys(target.props).some(key => /^on[A-Z]/.test(key))), false)
+    assert.equal(all(root).some(target => Object.keys(target.props).some(key => /^on[A-Z]/.test(key) && !(key === 'onClick' && (target.props['data-growth-bow-toggle'] !== undefined || target.props['data-growth-greet'] !== undefined) || (key === 'onCompositionstart' || key === 'onCompositionend') && target.props['data-growth-greet'] !== undefined))), false)
   }
   app.mount(root)
   try {
@@ -1217,7 +1353,7 @@ test('mounted next-stage satisfied counts cover canonical stages, invalid state,
       assert.equal(props.state, state)
       assert.equal(JSON.stringify(state), before)
       assert.ok(!app._instance.subTree.component.emitted, 'browsing the native disclosure emits nothing')
-      assert.equal(all(root).some(target => Object.keys(target.props).some(key => /^on[A-Z]/.test(key))), false)
+      assert.equal(all(root).some(target => Object.keys(target.props).some(key => /^on[A-Z]/.test(key) && !(key === 'onClick' && (target.props['data-growth-bow-toggle'] !== undefined || target.props['data-growth-greet'] !== undefined) || (key === 'onCompositionstart' || key === 'onCompositionend') && target.props['data-growth-greet'] !== undefined))), false)
     }
 
     const optionalPlay = Object.freeze({ version: 1, care: Object.freeze(['cat', 'wand', 'yarn']), memoryWon: true })
@@ -1319,8 +1455,8 @@ test('mounted stage overview follows parent snapshots and active guidance withou
   const overview = () => all(root).find(target => 'data-cat-growth-stage-overview' in target.props)
   const remaining = id => all(root).find(target => target.props['data-cat-growth-remaining'] === id)
   const assertReadOnly = () => {
-    assert.equal(all(root).some(target => Object.keys(target.props).some(key => /^on[A-Z]/.test(key))), false)
-    assert.equal(all(root).some(target => ['button', 'input', 'progress'].includes(target.type)), false)
+    assert.equal(all(root).some(target => Object.keys(target.props).some(key => /^on[A-Z]/.test(key) && !(key === 'onClick' && (target.props['data-growth-bow-toggle'] !== undefined || target.props['data-growth-greet'] !== undefined) || (key === 'onCompositionstart' || key === 'onCompositionend') && target.props['data-growth-greet'] !== undefined))), false)
+    assert.equal(all(root).some(target => ['input', 'progress'].includes(target.type)), false)
     assert.ok(!app._instance.subTree.component.emitted)
   }
   const assertOverview = count => {
@@ -1473,7 +1609,7 @@ test('all three illustrated settings remain decorative, fixed and reactive only 
           disclosure.props.open = !disclosure.props.open
         }
         assert.equal(JSON.stringify(state), before)
-        assert.equal(all(root).some(target => Object.keys(target.props).some(key => /^on[A-Z]/.test(key))), false)
+        assert.equal(all(root).some(target => Object.keys(target.props).some(key => /^on[A-Z]/.test(key) && !(key === 'onClick' && (target.props['data-growth-bow-toggle'] !== undefined || target.props['data-growth-greet'] !== undefined) || (key === 'onCompositionstart' || key === 'onCompositionend') && target.props['data-growth-greet'] !== undefined))), false)
         assert.ok(!app._instance.subTree.component.emitted)
       }
     }
@@ -1520,7 +1656,109 @@ test('layered stage styling preserves depth, distinct silhouettes and a shrinkab
   assert.equal(rule('.stage-setting', '(forced-colors: active)').opacity, '1')
   assert.equal(rule('.stage-state', '(forced-colors: active)')['border-color'], 'currentColor')
   assert.doesNotMatch(style.content, /url\(|animation\s*:|transition\s*:|@keyframes/, 'depth uses no downloaded asset, timer or motion')
-  assert.doesNotMatch(descriptor.scriptSetup.content, /\bref\(|watch\(|onMounted|defineEmits|setTimeout|requestAnimationFrame/, 'no new local controller or completion mechanism')
+  assert.match(descriptor.scriptSetup.content, /watch\(\(\) => intimacy\.value\.cosmetic/)
+  assert.match(descriptor.scriptSetup.content, /event\.isTrusted && props\.active && intimacy\.value\.cosmetic/)
+  assert.match(descriptor.scriptSetup.content, /document\.hidden/)
+  assert.match(descriptor.scriptSetup.content, /composing\.value/)
+  assert.doesNotMatch(descriptor.scriptSetup.content, /setTimeout|requestAnimationFrame/, 'the panel adds no timer or animation loop')
+  assert.match(descriptor.template.content, /data-growth-greet[\s\S]*@click="requestGreet"/)
+})
+
+test('visit feedback card follows canonical milestones without inventing progress or required actions', async () => {
+  const { node, renderer } = createGrowthRenderer()
+  const props = vue.shallowReactive({ state: fresh(), active: true })
+  const root = node('root'), app = renderer.createApp({ render: () => vue.h(CompiledPanel, props) })
+  const all = target => [target, ...target.children.flatMap(all)]
+  const text = target => target.text + target.children.map(text).join('')
+  const feedback = () => all(root).find(target => 'data-growth-feedback' in target.props)
+  app.mount(root)
+  try {
+    const visit = growth.createCatGrowthVisit(), accept = visit.beginScene()
+    const cases = [
+      [fresh(), 'hello', '刚刚认识', '从轻轻摸摸开始就好', '01', ['next', 'later', 'later']],
+      [{ ...fresh(), care: ['cat'] }, 'playmate', '麦麦记住了这次靠近', '任选一种方式一起玩', '02', ['done', 'next', 'later']],
+      [{ ...fresh(), care: ['cat', 'wand'] }, 'companion', '你们已经一起玩过', '不必再赢游戏', '03', ['done', 'done', 'next']],
+      [{ ...fresh(), care: ['cat', 'yarn', 'feed'], memoryWon: true }, 'complete', '这一程已经安心相伴', '不必继续收集或重复互动', '✓', ['done', 'done', 'done']],
+      [null, 'hello', '刚刚认识', '从轻轻摸摸开始就好', '01', ['next', 'later', 'later']],
+    ]
+    for (const [state, id, title, message, marker, statuses] of cases) {
+      props.state = state
+      await vue.nextTick()
+      const card = feedback()
+      assert.equal(card.props['data-growth-feedback'], id)
+      assert.equal(card.props['aria-label'], title)
+      assert.match(text(card), new RegExp(title))
+      assert.match(text(card), new RegExp(message))
+      assert.match(text(card), new RegExp(marker === '✓' ? '✓' : marker))
+      assert.deepEqual(all(root).filter(target => 'data-stage-status' in target.props).map(target => target.props['data-stage-status']), statuses)
+      assert.equal(all(card).filter(target => target.type === 'svg').length, 1)
+      assert.equal(all(card).filter(target => ['button', 'input', 'progress', 'meter'].includes(target.type)).length, 0)
+      assert.equal(all(card).some(target => Object.keys(target.props).some(key => /^on[A-Z]/.test(key) && !(key === 'onClick' && (target.props['data-growth-bow-toggle'] !== undefined || target.props['data-growth-greet'] !== undefined) || (key === 'onCompositionstart' || key === 'onCompositionend') && target.props['data-growth-greet'] !== undefined))), false)
+    }
+    for (let mask = 0; mask < 32; mask++) {
+      const state = Object.freeze({ version: 1, care: Object.freeze(growth.CAT_GROWTH_CARE.filter((_, index) => mask & (1 << index))), memoryWon: !!(mask & 16) })
+      const before = JSON.stringify(state)
+      props.state = state
+      await vue.nextTick()
+      const stage = growth.catGrowthNextStageGuide(state).stage
+      assert.equal(feedback().props['data-growth-feedback'], stage?.id ?? 'complete', 'feedback follows canonical missing stage, including out-of-order care and optional play')
+      assert.equal(JSON.stringify(state), before)
+    }
+    assert.equal(accept(completed('cat', 1)), true)
+    props.state = visit.getState()
+    await vue.nextTick()
+    assert.equal(feedback().props['data-growth-feedback'], 'playmate')
+    assert.equal(visit.getState().care.length, 1, 'rendering feedback cannot record extra conditions')
+    props.active = false
+    await vue.nextTick()
+    assert.match(text(all(root).find(target => target.props.role === 'status')), /恢复后可以继续/)
+    assert.equal(feedback().props['data-growth-feedback'], 'playmate', 'pause status does not fabricate or erase growth feedback')
+    const html = await renderToString(vue.createSSRApp(CompiledPanel, { state: props.state }))
+    assert.match(html, /data-growth-feedback="playmate"/)
+    assert.doesNotMatch(html, /<img|<canvas|<progress|<meter|<animate|<image/)
+  } finally { app.unmount() }
+})
+
+test('illustrated experience stamps follow all canonical conditions including out-of-order care and resets', async () => {
+  const { node, renderer } = createGrowthRenderer()
+  const props = vue.shallowReactive({ state: fresh(), active: true })
+  const root = node('root'), app = renderer.createApp({ render: () => vue.h(CompiledPanel, props) })
+  const all = target => [target, ...target.children.flatMap(all)]
+  const text = target => target.text + target.children.map(text).join('')
+  const art = new Map()
+  app.mount(root)
+  try {
+    const states = Array.from({ length: 32 }, (_, mask) => Object.freeze({ version: 1,
+      care: Object.freeze(growth.CAT_GROWTH_CARE.filter((_, index) => mask & (1 << index))), memoryWon: !!(mask & 16) }))
+    for (const state of [...states, null, { ...fresh(), care: ['cat', 'cat'] }, fresh()]) {
+      const before = JSON.stringify(state)
+      props.state = state
+      for (const active of [true, false]) {
+        props.active = active
+        await vue.nextTick()
+        const stamps = all(root).filter(target => 'data-experience-stamp' in target.props)
+        const conditions = growth.catGrowthVisitSummary(state).conditions
+        assert.equal(stamps.length, 3)
+        stamps.forEach((stamp, index) => {
+          const condition = conditions[index]
+          assert.equal(stamp.props['data-experience-stamp'], condition.id)
+          assert.equal(stamp.props['data-experienced'], condition.completed)
+          assert.equal(stamp.props.class.includes('is-experienced'), condition.completed)
+          assert.equal(text(stamp), `${condition.label}${condition.completed ? '本次已体验' : '还可体验'}`)
+          const svg = stamp.children.find(target => target.type === 'svg')
+          assert.equal(svg.props['aria-hidden'], 'true')
+          assert.equal(svg.props.stroke, 'currentColor')
+          const path = svg.children[0].props.d
+          if (art.has(condition.id)) assert.equal(path, art.get(condition.id))
+          else art.set(condition.id, path)
+          assert.equal(all(stamp).some(target => Object.keys(target.props).some(key => /^on[A-Z]/.test(key) && !(key === 'onClick' && (target.props['data-growth-bow-toggle'] !== undefined || target.props['data-growth-greet'] !== undefined) || (key === 'onCompositionstart' || key === 'onCompositionend') && target.props['data-growth-greet'] !== undefined))), false)
+        })
+        assert.equal(JSON.stringify(state), before)
+        assert.ok(!app._instance.subTree.component.emitted)
+      }
+    }
+    assert.equal(new Set(art.values()).size, 3)
+  } finally { app.unmount() }
 })
 
 test('stage styles compile with a shrinkable single column, keyboard focus and no motion in reduced mode', () => {
@@ -1550,5 +1788,6 @@ test('template compiles with semantic milestones, polite status and honest visit
   assert.doesNotMatch(source, /<canvas|<img|data:image|<progress/)
   assert.match(source, /不写入浏览器存储、不上传、不同步/)
   assert.match(source, /刷新或离页后重置/)
-  assert.doesNotMatch(source, /defineEmits|localStorage|sessionStorage|fetch\(|telemetry|v-html|setInterval|setTimeout|<button|<progress/)
+  assert.match(source, /defineEmits<\{ greet: \[\] \}>/)
+  assert.doesNotMatch(source, /localStorage|sessionStorage|fetch\(|telemetry|v-html|setInterval|setTimeout|<progress/)
 })

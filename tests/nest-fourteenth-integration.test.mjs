@@ -24,6 +24,8 @@ import * as objects from '../src/content/nest-objects.ts'
 import * as discoveries from '../src/lib/nest-object-discoveries.ts'
 import * as station from '../src/content/nest-station.ts'
 import * as catCards from '../src/nest/cat-interaction-cards.ts'
+import * as touchControls from '../src/nest/touch-controls.ts'
+import * as visitorJourney from '../src/nest/visitor-journey.ts'
 
 const transpile = source => ts.transpileModule(source.replaceAll('import.meta.env.DEV', 'false'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
@@ -163,12 +165,16 @@ function fixture() {
     '@/nest/offline-weather-preview': weatherPreview,
     '@/nest/decoration-planner': planner,
     '@/nest/furniture-editor': furniture,
+    '@/nest/touch-controls': touchControls,
+    '@/nest/visitor-journey': visitorJourney,
+    '@/components/NestVisitorJourney.vue': { default: {} },
     '@/nest/room-growth': growth,
     '@/nest/accessibility-policy': accessibility,
     '@/nest/visitor-achievements': achievements,
     '@/nest/voice-bubbles': bubbles,
     '@/nest/visitor-leaderboard': rankings,
     '@/nest/visitor-board': board,
+    '@/nest/room-ambience': { ROOM_AMBIENCES: [{ id: 'home', label: 'Home' }, { id: 'reading', label: 'Read' }, { id: 'cinema', label: 'Cinema' }] },
     '@/nest/cat-status': catStatus,
     '@/config': { coupleConfig: { names: ['A', 'B'] } },
     '@/composables/useProfileHome': { useProfileHome: () => ({ homePath: vue.computed(() => '/') }) },
@@ -217,10 +223,14 @@ function fixture() {
       if (Array.isArray(node.children)) node.children.forEach(visit)
     }
     visit(renderView({}, [], {}, vue.proxyRefs(state), {}, {}))
-    return result.find(node => node.type === componentModule.default)
+    return result.find(node => node.type === componentModule.default || node.type === state.NestCatInteractionCards)
   }
   async function syncPanel() {
     await vue.nextTick()
+    const vnode = childVNode()
+    if (vnode?.type.__asyncLoader) {
+      assert.equal(await vnode.type.__asyncLoader(), componentModule.default, 'lazy loader resolves the registered real interaction card')
+    }
     renderer.render(childVNode() ?? null, root)
     await vue.nextTick()
   }

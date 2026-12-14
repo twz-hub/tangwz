@@ -1,8 +1,40 @@
 
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import PageNav from '@/components/PageNav.vue'
 import Lightbox from '@/components/Lightbox.vue'
+
+const route = useRoute()
+const linkagePlace = computed(() => typeof route.query.place === 'string' ? route.query.place.trim() : '')
+const linkageDate = computed(() => typeof route.query.date === 'string' ? route.query.date.trim() : '')
+const linkageHighlight = computed(() => typeof route.query.highlight === 'string' ? route.query.highlight.trim() : '')
+const linkageDismissed = ref(false)
+const hasLinkageQuery = computed(() => Boolean(linkagePlace.value || linkageDate.value || linkageHighlight.value))
+const linkageSummary = computed(() => {
+  const parts: string[] = []
+  if (linkagePlace.value) parts.push(`地点「${linkagePlace.value}」`)
+  if (linkageDate.value) parts.push(`日期「${linkageDate.value}」`)
+  if (linkageHighlight.value) parts.push(`关键词「${linkageHighlight.value}」`)
+  return parts.join(' · ')
+})
+function isYearbookLinkageMatch(entry: { key?: string; title?: string; date?: string; content?: string; author?: string }): boolean {
+  if (!hasLinkageQuery.value || linkageDismissed.value) return false
+  const p = linkagePlace.value.toLowerCase()
+  const d = linkageDate.value.toLowerCase()
+  const h = linkageHighlight.value.toLowerCase()
+  const titleText = (entry.title || '').toLowerCase()
+  const contentText = (entry.content || '').toLowerCase()
+  const dateText = (entry.date || '').toLowerCase()
+  const authorText = (entry.author || '').toLowerCase()
+  const keyText = (entry.key || '').toLowerCase()
+  return Boolean(
+    (p && (titleText.includes(p) || contentText.includes(p)))
+    || (d && dateText.includes(d))
+    || (h && (keyText === h || titleText.includes(h) || contentText.includes(h) || authorText.includes(h)))
+  )
+}
+watch([linkagePlace, linkageDate, linkageHighlight], () => { linkageDismissed.value = false })
 
 const YearbookSlideshow = defineAsyncComponent(() => import('@/components/yearbook/asyncPanels').then((m) => m.YearbookSlideshow))
 const YearbookComparePanel = defineAsyncComponent(() => import('@/components/yearbook/asyncPanels').then((m) => m.YearbookComparePanel))
@@ -16,7 +48,8 @@ import { getJournalEntry, listJournalEntries, type JournalBook, type JournalSumm
 import { useCoupleProfile } from '@/composables/useCoupleProfile'
 import { fetchJson, HttpError, safeStorage } from '@/utils'
 import {
-  buildYearbookHtml, extractYearbookSearchSuggestions, isInlineYearbookPhoto, searchYearbookCandidates,
+  buildYearbookHtml, createDefaultYearbookFilters, extractYearbookSearchSuggestions, filterYearbookTimelineAndWall,
+  hasActiveYearbookFilters, isInlineYearbookPhoto, searchYearbookCandidates,
   sortYearbookRecords, YEARBOOK_SELECTION_LIMIT, yearbookSourceLabels,
   type YearbookRecord, type YearbookSortMode, type YearbookSource,
 } from '@/lib/yearbook'
@@ -72,6 +105,7 @@ const year = ref(new Date().getFullYear())
 const title = ref(`${year.value} 年度回忆册`)
 const sourceFilter = ref<'all' | YearbookSource>('all')
 const monthFilter = ref<'all' | string>('all')
+const onlyWithPhotos = ref(false)
 const searchQuery = ref('')
 const searchSortMode = ref<YearbookSortMode>('date-desc')
 const viewMode = ref<'timeline' | 'album' | 'report' | 'map'>('timeline')
@@ -88,6 +122,21 @@ const printing = ref(false)
 const exportingPoster = ref(false)
 const posterTheme = ref<YearbookPosterTheme>('midnight')
 const posterThemeList = Object.values(POSTER_THEMES)
+const posterPreviewCard = computed(() => {
+  const theme = POSTER_THEMES[posterTheme.value] ?? posterThemeList[0]
+  const keywords = [
+    `${year.value} 年度记忆`,
+    annualReport.value.busiestMonth ? `${annualReport.value.busiestMonth.label}高光` : '四季同行',
+    `${annualReport.value.activeMonths} 个活跃月`,
+  ]
+  const milestoneSummary = `${annualReport.value.totalEntries} 条回忆 · ${annualReport.value.totalPhotos} 张精选照片 · ${annualReport.value.activeMonths} 个活跃月份`
+  return {
+    theme,
+    keywords,
+    featuredPhotos: annualReport.value.totalPhotos,
+    milestoneSummary,
+  }
+})
 const slideshowOpen = ref(false)
 const showPrintStudio = ref(false)
 let alive = true
@@ -206,10 +255,13 @@ const monthTimeline = computed(() => {
 })
 const searchSuggestions = computed(() => extractYearbookSearchSuggestions(candidates.value))
 const filteredCandidates = computed(() => {
-  const bySource = sourceFilter.value === 'all' ? candidates.value : candidates.value.filter((entry) => entry.source === sourceFilter.value)
-  const byMonth = monthFilter.value === 'all' ? bySource : bySource.filter((entry) => entry.date.slice(5, 7) === monthFilter.value)
+  const shared = filterYearbookTimelineAndWall(candidates.value, {
+    source: sourceFilter.value,
+    month: monthFilter.value,
+    onlyWithPhotos: onlyWithPhotos.value,
+  })
   return searchYearbookCandidates(
-    byMonth.map((entry) => ({
+    shared.map((entry) => ({
       ...entry,
       content: entry.moment?.content ?? entry.excerpt,
       sourceLabel: yearbookSourceLabels[entry.source],
@@ -218,6 +270,20 @@ const filteredCandidates = computed(() => {
     { sort: searchSortMode.value },
   )
 })
+
+function resetYearbookFilters(): void {
+  const defaults = createDefaultYearbookFilters()
+  sourceFilter.value = defaults.source
+  monthFilter.value = defaults.month
+  onlyWithPhotos.value = defaults.onlyWithPhotos
+  searchQuery.value = ''
+}
+
+function jumpToAlbumByMonth(date: string): void {
+  const m = date.slice(5, 7)
+  if (m) monthFilter.value = m
+  viewMode.value = 'album'
+}
 
 interface AlbumPhoto {
   id: string
@@ -551,6 +617,39 @@ function selectVisible(): void {
   error.value = capped ? `一本回忆册最多选 ${YEARBOOK_SELECTION_LIMIT} 条，已选满上限。` : ''
 }
 
+function autoSelectHighlights(): void {
+  if (previewLoading.value || loading.value || !candidates.value.length) return
+  const pool = [...candidates.value].sort((a, b) => {
+    if (b.photoCount !== a.photoCount) return b.photoCount - a.photoCount
+    return b.date.localeCompare(a.date)
+  })
+  const next = new Set<string>()
+  const bySource = new Map<string, Candidate[]>()
+  for (const item of pool) {
+    const list = bySource.get(item.source) ?? []
+    list.push(item)
+    bySource.set(item.source, list)
+  }
+  let round = 0
+  while (next.size < YEARBOOK_SELECTION_LIMIT) {
+    let pickedInRound = false
+    for (const list of bySource.values()) {
+      const item = list[round]
+      if (item && !next.has(item.key)) {
+        next.add(item.key)
+        pickedInRound = true
+        if (next.size >= YEARBOOK_SELECTION_LIMIT) break
+      }
+    }
+    if (!pickedInRound) break
+    round++
+  }
+  selection.value = next
+  clearPreview()
+  error.value = ''
+  notice.value = `已自动精选 ${next.size} 条年度亮点`
+}
+
 async function generatePreview(): Promise<void> {
   if (!author.value || !yearValid.value || previewLoading.value || loading.value) return
   const selected = candidates.value.filter((entry) => selection.value.has(entry.key))
@@ -745,6 +844,10 @@ onBeforeUnmount(() => {
         <div><p class="yearbook-eyebrow">{{ names[0] }} &amp; {{ names[1] }}</p><h1>年度回忆册</h1></div>
         <button v-if="author || authenticating" class="yb-button" type="button" @click="lock()"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.lock" /></svg>{{ authenticating ? '取消解锁' : '锁上回忆册' }}</button>
       </header>
+      <div v-if="hasLinkageQuery && !linkageDismissed" class="yb-linkage-banner" role="status" aria-live="polite">
+        <span>跨页联动高亮：{{ linkageSummary }}</span>
+        <button type="button" class="yb-linkage-close" aria-label="关闭跨页联动高亮提示" @click="linkageDismissed = true">关闭</button>
+      </div>
 
       <form v-if="!author" class="yearbook-unlock glass" @submit.prevent="login()">
         <h2>两个人的这一年</h2>
@@ -812,6 +915,10 @@ onBeforeUnmount(() => {
             </div>
             <button v-if="viewMode === 'timeline'" class="yb-icon-button" type="button" title="清空选择" aria-label="清空选择" :disabled="!selection.size || previewLoading" @click="clearSelection"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.close" /></svg></button>
           </header>
+      <div v-if="hasLinkageQuery && !linkageDismissed" class="yb-linkage-banner" role="status" aria-live="polite">
+        <span>跨页联动高亮：{{ linkageSummary }}</span>
+        <button type="button" class="yb-linkage-close" aria-label="关闭跨页联动高亮提示" @click="linkageDismissed = true">关闭</button>
+      </div>
           <div v-if="anyLoaded" class="yb-filter-bar">
             <YearbookSearchBar
               v-model="searchQuery"
@@ -826,16 +933,22 @@ onBeforeUnmount(() => {
             <div v-if="monthTimeline.length > 1" class="yb-chips" role="group" aria-label="月份时间线">
               <button type="button" class="yb-chip" :class="{ active: monthFilter === 'all' }" :aria-pressed="monthFilter === 'all'" @click="monthFilter = 'all'">全部月份 {{ sourceCounts[sourceFilter] }}</button>
               <button v-for="m in monthTimeline" :key="m.month" type="button" class="yb-chip" :class="{ active: monthFilter === m.month }" :aria-pressed="monthFilter === m.month" @click="monthFilter = monthFilter === m.month ? 'all' : m.month">{{ m.label }} {{ m.count }}</button>
+              <button type="button" class="yb-chip" :class="{ active: onlyWithPhotos }" :aria-pressed="onlyWithPhotos" @click="onlyWithPhotos = !onlyWithPhotos">仅看有图</button>
             </div>
             <button class="yb-text-button" type="button" :disabled="!filteredCandidates.length || previewLoading || loading" @click="selectVisible">一键全选当前（最多 {{ YEARBOOK_SELECTION_LIMIT }} 条）</button>
+            <button class="yb-text-button" type="button" :disabled="!candidates.length || previewLoading || loading" @click="autoSelectHighlights">自动精选年度亮点</button>
           </div>
           <p v-if="loading && !candidates.length" class="yb-state" role="status">正在读取回忆…</p>
           <p v-else-if="!anyLoaded" class="yb-state">目录还没有翻开。</p>
           <p v-else-if="!candidates.length" class="yb-state">已读取的目录里还没有这一年的记录。</p>
-          <p v-else-if="!filteredCandidates.length" class="yb-state">{{ searchQuery.trim() ? `没有找到与“${searchQuery.trim()}”相关的记录。` : '当前筛选下还没有这一年的记录。' }}</p>
+          <div v-else-if="!filteredCandidates.length" class="yb-state">
+            <p>{{ searchQuery.trim() ? `没有找到与“${searchQuery.trim()}”相关的记录。` : '当前筛选下还没有这一年的记录。' }}</p>
+            <button v-if="hasActiveYearbookFilters({ source: sourceFilter, month: monthFilter, onlyWithPhotos }) || searchQuery.trim()" type="button" class="yb-text-button" @click="resetYearbookFilters">重置筛选</button>
+          </div>
           <ul v-else-if="viewMode === 'timeline'" class="yearbook-candidates">
             <li v-for="entry in filteredCandidates" :key="entry.key" class="yearbook-candidate" :class="{ 'is-selected': selection.has(entry.key) }" :data-memory-key="entry.key">
               <label><input type="checkbox" :checked="selection.has(entry.key)" :disabled="previewLoading || loading" :aria-label="`选入《${entry.title}》`" @change="select(entry, $event)" /><span class="candidate-copy"><strong>{{ entry.title }}</strong><span class="candidate-meta"><span class="yb-pill">{{ yearbookSourceLabels[entry.source] }}</span><span>{{ authorName(entry.author) }}</span><span v-if="entry.photoCount" class="yb-pill photo">{{ entry.photoCount }} 张照片</span></span><small v-if="entry.excerpt">{{ entry.excerpt }}</small></span><time>{{ entry.date }}</time></label>
+              <button v-if="entry.photoCount > 0" type="button" class="yb-text-button" @click="jumpToAlbumByMonth(entry.date)">定位到照片墙</button>
             </li>
           </ul>
           <section v-else-if="viewMode === 'report'" class="yb-report glass" aria-label="年度报告">
@@ -865,11 +978,29 @@ onBeforeUnmount(() => {
                 </button>
               </div>
             </header>
+      <div v-if="hasLinkageQuery && !linkageDismissed" class="yb-linkage-banner" role="status" aria-live="polite">
+        <span>跨页联动高亮：{{ linkageSummary }}</span>
+        <button type="button" class="yb-linkage-close" aria-label="关闭跨页联动高亮提示" @click="linkageDismissed = true">关闭</button>
+      </div>
             <div class="yb-report-grid">
               <div class="yb-report-stat"><span>回忆总数</span><strong>{{ annualReport.totalEntries }}</strong></div>
               <div class="yb-report-stat"><span>珍藏照片</span><strong>{{ annualReport.totalPhotos }}</strong></div>
               <div class="yb-report-stat"><span>最忙碌月份</span><strong>{{ annualReport.busiestMonth ? `${annualReport.busiestMonth.label} · ${annualReport.busiestMonth.count} 条` : '—' }}</strong></div>
               <div class="yb-report-stat"><span>活跃月份</span><strong>{{ annualReport.activeMonths }} 个月</strong></div>
+            </div>
+            <div
+              class="yb-poster-preview-card"
+              :style="{ '--poster-bg': posterPreviewCard.theme?.bgStops?.[0] || '#0f172a', '--poster-accent': posterPreviewCard.theme?.accentText || '#38bdf8' }"
+              aria-label="年度回顾海报预览卡"
+            >
+              <div class="yb-poster-preview-head">
+                <span class="yb-poster-badge">{{ posterPreviewCard.theme?.label || '主题' }}海报预览</span>
+                <span class="yb-poster-photos">精选照片 {{ posterPreviewCard.featuredPhotos }} 张</span>
+              </div>
+              <p class="yb-poster-milestone">{{ posterPreviewCard.milestoneSummary }}</p>
+              <div class="yb-poster-keywords">
+                <span v-for="kw in posterPreviewCard.keywords" :key="kw" class="yb-poster-keyword"># {{ kw }}</span>
+              </div>
             </div>
             <div class="yb-report-sources">
               <span v-for="src in (['diary', 'daily', 'album', 'moment'] as const)" :key="src" class="yb-pill">
@@ -940,9 +1071,13 @@ onBeforeUnmount(() => {
           <div class="yearbook-paper">
             <header class="yearbook-cover"><p class="yb-cover-year">{{ year }}</p><h3>{{ title || `${year} 年度回忆册` }}</h3><p class="yb-cover-names">{{ names[0] }} &amp; {{ names[1] }}</p><small>{{ preview.length }} 段一起走过的时光</small></header>
             <nav class="yb-toc" aria-label="本册目录"><p class="yb-toc-title">本册目录</p><ol class="yb-toc-list"><li v-for="(entry, index) in preview" :key="entry.key"><a :href="`#yb-mem-${index + 1}`"><span class="yb-toc-idx">{{ String(index + 1).padStart(2, '0') }}</span><span class="yb-toc-name">{{ entry.title }}</span><time class="yb-toc-date">{{ entry.date }}</time></a></li></ol></nav>
-            <article v-for="(entry, index) in preview" :id="`yb-mem-${index + 1}`" :key="entry.key" class="yearbook-memory">
+            <article v-for="(entry, index) in preview" :id="`yb-mem-${index + 1}`" :key="entry.key" class="yearbook-memory" :class="{ 'is-linkage-highlight': isYearbookLinkageMatch(entry) }">
               <p class="yearbook-memory-meta"><span class="yb-mem-idx">{{ String(index + 1).padStart(2, '0') }}</span><time>{{ entry.date }}</time><span class="yb-mem-src">{{ yearbookSourceLabels[entry.source] }}</span><span>{{ entry.author }}</span></p>
               <h3>{{ entry.title }}</h3><p v-if="entry.content" class="yearbook-memory-content">{{ entry.content }}</p>
+              <div class="yb-memory-links">
+                <RouterLink class="yb-cross-link" :to="{ path: '/travel', query: { view: 'places', place: entry.title, date: entry.date } }">查看同地足迹</RouterLink>
+                <RouterLink class="yb-cross-link" :to="{ path: '/guestbook', query: { date: entry.date, highlight: entry.title } }">查看同日留言</RouterLink>
+              </div>
               <div v-if="entry.inlinePhotos.length" class="yearbook-memory-photos" :class="{ single: entry.inlinePhotos.length === 1 }"><figure v-for="(photo, pIdx) in entry.inlinePhotos" :key="pIdx"><img :src="photo.dataUrl" :alt="photo.caption || '这一刻'" loading="lazy" /><figcaption v-if="photo.caption">{{ photo.caption }}</figcaption></figure></div>
               <p v-if="entry.omittedPhotos" class="yearbook-omitted">{{ entry.omittedPhotos }} 张远程或不可嵌入的照片未纳入离线册。</p>
             </article>
@@ -962,6 +1097,63 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.yb-linkage-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  margin-bottom: 14px;
+  border-radius: 12px;
+  background: rgba(217, 119, 6, 0.12);
+  border: 1px solid rgba(217, 119, 6, 0.45);
+  color: #78350f;
+  font-size: 0.875rem;
+}
+.yb-linkage-close {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(120, 53, 15, 0.35);
+  background: transparent;
+  color: #78350f;
+  cursor: pointer;
+}
+.is-linkage-highlight {
+  outline: 2px solid #d97706;
+  outline-offset: 3px;
+  background: rgba(251, 191, 36, 0.12);
+}
+.yb-memory-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 8px;
+}
+.yb-cross-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 10px;
+  font-size: 0.85rem;
+  color: #78350f;
+  text-decoration: underline;
+}
+.yearbook-page :deep(button:focus-visible),
+.yearbook-page :deep(a:focus-visible),
+.yearbook-page :deep(input:focus-visible),
+.yearbook-page :deep(select:focus-visible) {
+  outline: 2px solid #b45309;
+  outline-offset: 2px;
+}
+@media (max-width: 640px) {
+  .yearbook-page :deep(button),
+  .yearbook-page :deep(.yb-button) {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
 .yb-mode-toggle {
   display: inline-flex;
   align-items: center;
@@ -1001,7 +1193,7 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   padding: 0;
-  border-radius: 14px;
+  border-radius: 12px;
   overflow: hidden;
   text-align: left;
   color: inherit;
@@ -1062,7 +1254,7 @@ onBeforeUnmount(() => {
   display: grid;
   gap: 1rem;
   padding: 1.25rem;
-  border-radius: 1rem;
+  border-radius: 12px;
 }
 
 .yb-report-head,
@@ -1091,7 +1283,7 @@ onBeforeUnmount(() => {
   display: grid;
   gap: 0.25rem;
   padding: 0.75rem;
-  border-radius: 0.75rem;
+  border-radius: 12px;
   background: rgba(255, 255, 255, 0.04);
 }
 
@@ -1117,18 +1309,59 @@ onBeforeUnmount(() => {
 @media print {
   .yb-mode-toggle,
   .yb-report-actions,
+  .yb-chips,
+  .yb-linkage-banner,
   .yb-button,
   .yb-icon-button,
   .yearbook-print-frame {
     display: none !important;
   }
   .yb-report,
+  .yb-poster-preview-card,
+  .yb-report-stat,
   .yb-album-card {
     background: #fff !important;
     color: #1f2937 !important;
     box-shadow: none !important;
+    page-break-inside: avoid;
     break-inside: avoid;
   }
+}
+.yb-poster-preview-card {
+  margin-top: 14px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: var(--poster-bg, #0f172a);
+  border: 1px solid color-mix(in srgb, var(--poster-accent, #38bdf8) 40%, transparent);
+  color: #f8fafc;
+}
+.yb-poster-preview-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 0.85rem;
+}
+.yb-poster-badge {
+  font-weight: 600;
+  color: var(--poster-accent, #38bdf8);
+}
+.yb-poster-milestone {
+  margin: 0 0 10px;
+  font-size: 0.92rem;
+  opacity: 0.92;
+}
+.yb-poster-keywords {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.yb-poster-keyword {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  background: rgba(255, 255, 255, 0.12);
 }
 </style>
 

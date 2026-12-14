@@ -36,7 +36,8 @@ const panelBlockers = Object.freeze({
 })
 
 function panel(initialProps = {}, { hidden = false } = {}) {
-  const node = (type, text = '') => ({ type, text, children: [], props: {}, parent: null })
+  // Host elements must stay raw, as browser DOM elements do when held in a Vue template ref.
+  const node = (type, text = '') => vue.markRaw({ type, text, children: [], props: {}, parent: null })
   const root = node('root')
   const renderer = vue.createRenderer({
     createElement: type => node(type),
@@ -81,7 +82,8 @@ function panel(initialProps = {}, { hidden = false } = {}) {
       return imports[name]
     },
   }
-  for (const name of ['fetch', 'XMLHttpRequest', 'WebSocket', 'localStorage', 'sessionStorage', 'indexedDB', 'navigator']) {
+  for (const name of ['fetch', 'XMLHttpRequest', 'WebSocket', 'localStorage', 'sessionStorage', 'indexedDB', 'navigator',
+    'setTimeout', 'setInterval', 'requestAnimationFrame']) {
     Object.defineProperty(context, name, { get() {
       sideEffectCalls.push(name)
       throw new Error(`Unexpected interaction card external API access: ${name}`)
@@ -1801,5 +1803,634 @@ test('request feedback follows trusted dispatch only and is cleared by new selec
     await invalidate()
     assert.equal(feedback(), undefined, 'invalidated request is not replayed')
   }
+  assert.deepEqual(c.sideEffectCalls, [])
+})
+
+const selectionStory = c => c.all().find(node => Object.hasOwn(node.props, 'data-cat-selection-story'))
+const requestFeedback = c => c.all().find(node => Object.hasOwn(node.props, 'data-cat-interaction-request-feedback'))
+const renderedText = (c, node) => c.all(node).map(value => value.text).join(' ')
+
+function assertSelectionStory(c, action) {
+  const story = selectionStory(c)
+  assert.ok(story, 'actual Vue renderer mounts the selected action illustration')
+  assert.equal(story.type, 'figure')
+  assert.equal(story.props['data-cat-selection-story'], action)
+  const card = cards.CAT_INTERACTION_CARDS.find(card => card.id === action)
+  const text = renderedText(c, story)
+  assert.ok(text.includes(`${card.label} · 动作小分镜`))
+  assert.match(text, /仅选卡 · 未请求/)
+  assert.match(text, /固定创作示意，非场景画面/)
+  assert.match(text, /不表示互动正在发生或已完成/)
+  assert.match(text, /真实回执独立显示在上方/)
+  const tiles = c.all(story).filter(node => Object.hasOwn(node.props, 'data-cat-selection-pose'))
+  assert.equal(tiles.length, 3)
+  assert.equal(new Set(tiles.map(tile => tile.children.find(node => node.type === 'span').text)).size, 3)
+  const transforms = new Set()
+  for (const tile of tiles) {
+    const svg = tile.children.find(node => node.type === 'svg')
+    assert.equal(svg.props.viewBox, '0 0 72 64')
+    assert.equal(svg.props['aria-hidden'], 'true')
+    assert.equal(svg.props.focusable, 'false')
+    assert.equal(svg.children.length, 3, 'cat silhouette, pose trail and original gesture are separate visible layers')
+    assert.equal(svg.children[0].props.class, 'pose-cat')
+    assert.equal(svg.children[1].props.class, 'pose-trail')
+    assert.ok(svg.children[1].props.d)
+    const gesture = svg.children[2]
+    assert.equal(gesture.props.d, c.all().find(node => node.props['data-gesture'] === action).children[0].children[0].props.d)
+    transforms.add(gesture.props.transform)
+  }
+  assert.equal(transforms.size, 3, 'each pose has an authored spatial transformation rather than three repeated icons')
+  assert.ok(c.all(story).every(node => !Object.keys(node.props).some(key => key.startsWith('on'))),
+    'still poses have no action, completion or animation callbacks')
+  assert.equal(c.all(story).some(node => ['button', 'input', 'progress'].includes(node.type)), false)
+  assert.deepEqual(c.sideEffectCalls, [])
+  return story
+}
+
+test('local selection mounts three distinct still poses per card, independently of every real receipt', async t => {
+  const c = panel({ receipt: 'pet' })
+  t.after(() => c.app.unmount())
+  assert.equal(selectionStory(c), undefined, 'a real receipt alone never creates a selected-card story')
+  let previous
+  const poseSets = new Set()
+  for (const [index, card] of cards.CAT_INTERACTION_CARDS.entries()) {
+    await c.select(index, click(0))
+    const story = assertSelectionStory(c, card.id)
+    assert.notEqual(story, previous, 'switching cards replaces the old story')
+    previous = story
+    poseSets.add(c.all(story).filter(node => node.type === 'path').map(node => `${node.props.d}|${node.props.transform}`).join(';'))
+    for (const receipt of [null, 'pet', 'wand', 'yarn', '<script>invalid</script>', { id: 'pet' }]) {
+      c.props.receipt = receipt
+      await vue.nextTick()
+      assert.equal(assertSelectionStory(c, card.id), story, 'parent receipt updates cannot advance or replace panel-only poses')
+      assert.equal(requestFeedback(c), undefined)
+      assert.deepEqual(c.events, [])
+      assert.ok(!renderedText(c, story).includes('<script>'))
+    }
+  }
+  assert.equal(poseSets.size, 3, 'each action has its own authored pose sequence')
+})
+
+test('still-pose selection, trusted request and real receipt stay three separate rendered states', async t => {
+  const c = panel({ receipt: 'wand' })
+  t.after(() => c.app.unmount())
+  const receipt = () => c.all().find(node => Object.hasOwn(node.props, 'data-cat-interaction-receipt')).text
+  await c.select(2)
+  assertSelectionStory(c, 'yarn')
+  assert.equal(receipt(), '场景已确认：逗猫棒互动。')
+  const perform = c.perform().props.onClick
+  perform(new TestMouseEvent())
+  await vue.nextTick()
+  assertSelectionStory(c, 'yarn')
+  assert.equal(requestFeedback(c), undefined)
+  const event = click(0)
+  perform(event)
+  perform(click())
+  await vue.nextTick()
+  assert.equal(selectionStory(c), undefined, 'request consumes the local selection story, not a scene interaction')
+  assert.match(renderedText(c, requestFeedback(c)), /请求已发出：毛线球。不代表场景接受或完成/)
+  assert.deepEqual(c.events, [['perform', event, 'yarn', 7, 12]])
+  assert.equal(receipt(), '场景已确认：逗猫棒互动。', 'dispatch cannot overwrite a pre-existing receipt')
+  c.props.receipt = 'yarn'
+  await vue.nextTick()
+  assert.equal(receipt(), '场景已确认：毛线球互动。')
+  assert.equal(selectionStory(c), undefined)
+  await c.select(0)
+  assertSelectionStory(c, 'pet')
+  assert.equal(requestFeedback(c), undefined)
+  assert.equal(receipt(), '场景已确认：毛线球互动。')
+  assert.equal(c.events.length, 1)
+  assert.deepEqual(c.sideEffectCalls, [])
+})
+
+test('recommendation and cancellation change still poses locally; clue play cannot select or advance them', async t => {
+  const c = panel()
+  t.after(() => c.app.unmount())
+  const suggest = () => c.all().find(node => Object.hasOwn(node.props, 'data-cat-interaction-suggest'))
+  suggest().props.onClick(new TestMouseEvent())
+  await vue.nextTick()
+  assert.equal(selectionStory(c), undefined)
+  suggest().props.onClick(click())
+  await vue.nextTick()
+  const original = assertSelectionStory(c, 'pet')
+  await clueNext(c)
+  await clueGuess(c, 'pet')
+  assert.equal(assertSelectionStory(c, 'pet'), original, 'guessing correctly is not performing the illustrated action')
+  suggest().props.onClick(click())
+  await vue.nextTick()
+  assertSelectionStory(c, 'wand')
+  const cancel = c.all().find(node => Object.hasOwn(node.props, 'data-cat-interaction-cancel'))
+  cancel.props.onClick(click())
+  await vue.nextTick()
+  assert.equal(selectionStory(c), undefined)
+  c.all().find(node => node.props['data-cat-interaction-goal'] === 'quiet').props.onClick(click())
+  suggest().props.onClick(click())
+  await vue.nextTick()
+  assertSelectionStory(c, 'pet')
+  c.all().find(node => node.props['data-cat-interaction-goal'] === 'play').props.onClick(click())
+  await vue.nextTick()
+  assert.equal(selectionStory(c), undefined, 'changing the preference removes the old illustration')
+  assert.deepEqual(c.events, [])
+  assert.deepEqual(c.sideEffectCalls, [])
+})
+
+test('IME clears still poses and request feedback without changing selection guards or replaying on recovery', async t => {
+  for (const interrupt of ['composition', 'isComposing', 'keyCode']) {
+    const c = panel({ receipt: 'yarn' })
+    t.after(() => c.app.unmount())
+    for (const state of ['selection', 'request']) {
+      await c.select(1)
+      assertSelectionStory(c, 'wand')
+      if (state === 'request') {
+        c.perform().props.onClick(click())
+        await vue.nextTick()
+        assert.ok(requestFeedback(c))
+      }
+      const eventsBefore = c.events.length
+      if (interrupt === 'composition') c.section().props.onCompositionstart(keyEvent(''))
+      else c.section().props.onKeydown(keyEvent('Enter', interrupt === 'isComposing' ? { isComposing: true } : { keyCode: 229 }))
+      await vue.nextTick()
+      assert.equal(selectionStory(c), undefined)
+      assert.equal(requestFeedback(c), undefined)
+      c.section().props.onCompositionend(keyEvent(''))
+      c.section().props.onFocusout()
+      await vue.nextTick()
+      assert.equal(selectionStory(c), undefined, 'ending composition does not replay the local illustration')
+      assert.equal(requestFeedback(c), undefined, 'ending composition does not replay dispatch feedback')
+      assert.equal(c.events.length, eventsBefore)
+      if (state === 'selection') {
+        assert.equal(c.choices()[1].props['aria-pressed'], true, 'existing panel selection semantics are preserved')
+        assert.equal(c.perform().props.disabled, false)
+      }
+      assert.equal(c.props.receipt, 'yarn', 'IME cleanup never mutates the real receipt prop')
+    }
+    assert.deepEqual(c.sideEffectCalls, [])
+  }
+})
+
+test('selection story clears across hidden disabled session and scene lifecycle, with no automatic recovery', async t => {
+  for (const transition of ['disabled', 'visible', 'documentHidden', 'sessionToken', 'sceneGeneration']) {
+    const c = panel({ receipt: 'pet' })
+    t.after(() => c.app.unmount())
+    await c.select(2)
+    const original = assertSelectionStory(c, 'yarn')
+    const stalePerform = c.perform().props.onClick
+    if (transition === 'documentHidden') await c.visibility(true)
+    else {
+      c.props[transition] = transition === 'disabled' ? true : transition === 'visible' ? false : c.props[transition] + 1
+      await vue.nextTick()
+    }
+    assert.equal(selectionStory(c), undefined)
+    if (transition === 'documentHidden') await c.visibility(false)
+    else if (transition === 'disabled' || transition === 'visible') {
+      c.props[transition] = transition === 'visible'
+      await vue.nextTick()
+    }
+    stalePerform(click())
+    await vue.nextTick()
+    assert.equal(selectionStory(c), undefined)
+    assert.equal(requestFeedback(c), undefined)
+    assertCleared(c)
+    assert.deepEqual(c.events, [])
+    await c.select(0)
+    assert.notEqual(assertSelectionStory(c, 'pet'), original)
+    assert.deepEqual(c.sideEffectCalls, [])
+  }
+})
+
+test('still-pose feedback unmounts without side effects and requires no animation or scheduling API', async () => {
+  const c = panel({ receipt: 'pet' })
+  await c.select(0)
+  assertSelectionStory(c, 'pet')
+  const stale = c.perform().props.onClick
+  c.app.unmount()
+  stale(click())
+  c.props.receipt = 'yarn'
+  await vue.nextTick()
+  assert.equal(selectionStory(c), undefined)
+  assert.equal(c.listeners.size, 0)
+  assert.deepEqual(c.events, [])
+  assert.deepEqual(c.sideEffectCalls, [], 'VM traps network, storage and timer/frame access during all renders and cleanup')
+  const css = descriptor.styles[0].content
+  assert.match(css, /\.pose-strip\s*\{[^}]*grid-template-columns: repeat\(3, minmax\(0, 1fr\)\)/)
+  assert.doesNotMatch(css, /(?:\.selection-story|\.pose-strip|\.pose-tile|\.pose-cat|\.pose-trail)[^{]*\{[^}]*(?:animation|transition):/,
+    'the new feedback is equally static with or without reduced motion')
+})
+
+const paperGame = c => c.all().find(node => Object.hasOwn(node.props, 'data-cat-paper-chase'))
+const paperNode = c => c.all().find(node => Object.hasOwn(node.props, 'data-cat-paper-node'))
+const paperControl = (c, command) => c.all().find(node => Object.hasOwn(node.props, `data-cat-paper-${command}`))
+const paperChoices = c => c.all().filter(node => Object.hasOwn(node.props, 'data-cat-paper-choice'))
+function paperToggle(c, open) {
+  const game = paperGame(c)
+  game.open = open // Real HTMLDetailsElement.open, not merely an attribute in props.
+  game.props.onToggle({ currentTarget: game })
+}
+async function paperClick(c, command, event = click(0)) {
+  paperControl(c, command).props.onClick(event)
+  await vue.nextTick()
+}
+async function paperChoose(c, choice) {
+  paperChoices(c).find(node => node.props['data-cat-paper-choice'] === choice).props.onClick(click(0))
+  await vue.nextTick()
+}
+async function paperStart(c) {
+  paperToggle(c, true)
+  await vue.nextTick()
+  await paperClick(c, 'start')
+  assert.equal(paperNode(c).props['data-cat-paper-node'], 'start')
+}
+function assertPaperQuiet(c) {
+  assert.equal(paperNode(c), undefined)
+  assert.equal(paperControl(c, 'ending'), undefined)
+  assert.equal(paperChoices(c).length, 0)
+}
+
+// Tests below drive the actual compiled Vue template, never a stand-alone controller.
+test('paper chase graph is immutable, bounded, authored and rejects unknown nodes and off-branch choices', () => {
+  assert.equal(Object.keys(cards.CAT_PAPER_CHASE).length, 7)
+  assert.ok(Object.isFrozen(cards.CAT_PAPER_CHASE))
+  const endings = []
+  function walk(id, seen = []) {
+    assert.ok(!seen.includes(id), 'no cycles or unbounded in-round history')
+    const node = cards.getCatPaperChaseNode(id)
+    assert.ok(node && Object.isFrozen(node) && Object.isFrozen(node.choices))
+    assert.ok(seen.length < 3, 'every route ends within three displayed steps')
+    assert.ok(node.story.length < 160)
+    assert.equal(new Set(node.choices.map(choice => choice.id)).size, node.choices.length)
+    if (node.outcome) {
+      assert.equal(node.choices.length, 0)
+      endings.push([id, node.outcome])
+    } else assert.equal(node.choices.length, 2)
+    for (const choice of node.choices) {
+      assert.ok(Object.isFrozen(choice))
+      assert.equal(cards.getCatPaperChaseChoice(id, choice.id), choice)
+      walk(choice.next, [...seen, id])
+    }
+  }
+  walk(cards.CAT_PAPER_CHASE_START)
+  assert.deepEqual(endings, [['porch', 'found'], ['basket', 'empty'], ['cushion', 'found'], ['yarn', 'empty']])
+  for (const invalid of [null, undefined, {}, [], 0, '__proto__', 'constructor', 'toString', '<script>']) {
+    assert.equal(cards.getCatPaperChaseNode(invalid), null)
+    assert.equal(cards.getCatPaperChaseChoice('start', invalid), null)
+  }
+  assert.equal(cards.getCatPaperChaseChoice('start', 'porch'), null)
+  assert.equal(cards.getCatPaperChaseChoice('window', 'cushion'), null)
+})
+
+test('paper chase starts collapsed and opening disclosure is not starting or requesting', async t => {
+  const c = panel({ receipt: 'wand' })
+  t.after(() => c.app.unmount())
+  const game = paperGame(c)
+  assert.equal(game.type, 'details')
+  assert.ok(!game.props.open)
+  assert.equal(game.children[0].type, 'summary')
+  assert.match(game.children[0].text, /纸条寻踪（仅面板）/)
+  assertPaperQuiet(c)
+  await paperClick(c, 'start') // Even a simulated trusted detached/closed control is rejected.
+  assertPaperQuiet(c)
+  paperToggle(c, true)
+  await vue.nextTick()
+  assertPaperQuiet(c)
+  assert.match(c.text(), /与真实互动请求／场景回执独立/)
+  assert.match(c.text(), /不计陪伴、发现或徽章进度/)
+  assert.deepEqual(c.events, [])
+  assert.deepEqual(c.sideEffectCalls, [])
+})
+
+for (const [branch, ending, outcome] of [
+  ['window', 'porch', 'found'], ['window', 'basket', 'empty'],
+  ['shelf', 'cushion', 'found'], ['shelf', 'yarn', 'empty'],
+]) {
+  test(`rendered paper chase route ${branch} → ${ending} gives ${outcome}, restart and exit stay local`, async t => {
+    const c = panel({ receipt: 'pet' })
+    t.after(() => c.app.unmount())
+    await paperStart(c)
+    assert.equal(paperChoices(c).length, 2)
+    assert.match(paperControl(c, 'step').text, /第 1 \/ 3 步 · 非互动进度/)
+    assert.equal(paperControl(c, 'restart'), undefined)
+    await paperChoose(c, branch)
+    assert.equal(paperNode(c).props['data-cat-paper-node'], branch)
+    assert.match(paperControl(c, 'step').text, /第 2 \/ 3 步/)
+    assert.equal(paperChoices(c).length, 2)
+    assert.equal(paperControl(c, 'ending'), undefined)
+    assert.match(paperControl(c, 'story').text, branch === 'window' ? /迎着风/ : /脑袋休息/)
+    await paperChoose(c, ending)
+    assert.equal(paperNode(c).props['data-cat-paper-node'], ending)
+    assert.match(paperControl(c, 'step').text, /第 3 \/ 3 步/)
+    assert.equal(paperChoices(c).length, 0)
+    assert.match(paperControl(c, 'ending').text, outcome === 'found' ? /找到纸条了/ : /这次没找到/)
+    assert.match(paperControl(c, 'ending').text, /不是场景成功或互动完成，也不记录任何进度/)
+    assertCleared(c)
+    assert.equal(c.props.receipt, 'pet')
+    await paperClick(c, 'restart')
+    assert.equal(paperNode(c).props['data-cat-paper-node'], 'start')
+    assert.equal(paperControl(c, 'ending'), undefined)
+    await paperClick(c, 'stop')
+    assertPaperQuiet(c)
+    assert.deepEqual(c.events, [])
+    assert.deepEqual(c.sideEffectCalls, [])
+  })
+}
+
+test('paper chase detached step, terminal, start, exit and restart handlers cannot replay even before render flush', async t => {
+  const c = panel()
+  t.after(() => c.app.unmount())
+  paperToggle(c, true)
+  const start = paperControl(c, 'start').props.onClick
+  start(click())
+  start(click())
+  await vue.nextTick()
+  const rootChoices = paperChoices(c).map(node => node.props.onClick)
+  const rootExit = paperControl(c, 'stop').props.onClick
+  rootChoices[0](click())
+  rootChoices[1](click()) // Same frame old choice cannot jump branches.
+  rootExit(click())
+  await vue.nextTick()
+  assert.equal(paperNode(c).props['data-cat-paper-node'], 'window')
+  const secondChoices = paperChoices(c).map(node => node.props.onClick)
+  await paperChoose(c, 'porch')
+  const restart = paperControl(c, 'restart').props.onClick
+  const terminalExit = paperControl(c, 'stop').props.onClick
+  await paperClick(c, 'restart')
+  const stale = [start, ...rootChoices, rootExit, ...secondChoices, restart, terminalExit]
+  for (const handler of stale) handler(click())
+  await vue.nextTick()
+  assert.equal(paperNode(c).props['data-cat-paper-node'], 'start')
+  await paperChoose(c, 'shelf')
+  await paperChoose(c, 'yarn')
+  for (const handler of stale) handler(click())
+  await vue.nextTick()
+  assert.equal(paperNode(c).props['data-cat-paper-node'], 'yarn')
+  await paperClick(c, 'stop')
+  await paperStart(c)
+  for (const handler of stale) handler(click())
+  await vue.nextTick()
+  assert.equal(paperNode(c).props['data-cat-paper-node'], 'start')
+  assert.deepEqual(c.events, [])
+  assert.deepEqual(c.sideEffectCalls, [])
+})
+
+test('every rendered paper control requires a trusted MouseEvent click and checks live document and disclosure visibility', async t => {
+  const c = panel()
+  t.after(() => c.app.unmount())
+  const invalid = [undefined, null, new Event('click'), new TestMouseEvent(),
+    new TestMouseEvent('keydown', { trusted: true }), { type: 'click', isTrusted: true }]
+  async function reject(handlers, expected) {
+    for (const handler of handlers) for (const event of invalid) handler(event)
+    c.document.hidden = true // No visibilitychange yet: check live document.hidden.
+    for (const handler of handlers) handler(click())
+    c.document.hidden = false
+    const game = paperGame(c)
+    game.open = false // No toggle yet: check the real disclosure property.
+    for (const handler of handlers) handler(click())
+    game.open = true
+    await vue.nextTick()
+    assert.equal(paperNode(c)?.props['data-cat-paper-node'] ?? null, expected)
+  }
+  paperToggle(c, true)
+  await reject([paperControl(c, 'start').props.onClick], null)
+  await paperClick(c, 'start')
+  await reject([...paperChoices(c).map(node => node.props.onClick), paperControl(c, 'stop').props.onClick], 'start')
+  await paperChoose(c, 'window')
+  await reject([...paperChoices(c).map(node => node.props.onClick), paperControl(c, 'stop').props.onClick], 'window')
+  await paperChoose(c, 'porch')
+  await reject([paperControl(c, 'restart').props.onClick, paperControl(c, 'stop').props.onClick], 'porch')
+  await paperClick(c, 'restart', click(0)) // Browser-style keyboard click remains a click.
+  assert.equal(paperNode(c).props['data-cat-paper-node'], 'start')
+  assert.deepEqual(c.events, [])
+})
+
+test('all paper stages clear on disable, hide, session and scene changes with no stale-handler recovery', async t => {
+  for (const stage of ['start', 'window', 'porch', 'basket']) {
+    for (const transition of ['disabled', 'visible', 'documentHidden', 'sessionToken', 'sceneGeneration']) {
+      const c = panel()
+      t.after(() => c.app.unmount())
+      await paperStart(c)
+      if (stage !== 'start') await paperChoose(c, 'window')
+      if (stage === 'porch' || stage === 'basket') await paperChoose(c, stage)
+      const stale = [...paperChoices(c).map(node => node.props.onClick), paperControl(c, 'stop').props.onClick,
+        paperControl(c, 'restart')?.props.onClick].filter(Boolean)
+      if (transition === 'documentHidden') await c.visibility(true)
+      else {
+        c.props[transition] = transition === 'disabled' ? true : transition === 'visible' ? false : c.props[transition] + 1
+        await vue.nextTick()
+      }
+      for (const handler of stale) handler(click())
+      if (transition === 'documentHidden') await c.visibility(false)
+      else if (transition === 'disabled' || transition === 'visible') {
+        c.props[transition] = transition === 'visible'
+        await vue.nextTick()
+      }
+      for (const handler of stale) handler(click())
+      await vue.nextTick()
+      assertPaperQuiet(c)
+      await paperStart(c)
+      for (const handler of stale) handler(click())
+      await vue.nextTick()
+      assert.equal(paperNode(c).props['data-cat-paper-node'], 'start', `${stage}/${transition}`)
+      assert.deepEqual(c.events, [])
+      assert.deepEqual(c.sideEffectCalls, [])
+      c.app.unmount()
+    }
+  }
+})
+
+test('IME composition and keyCode 229 clear the paper chase without clearing direct request selection', async t => {
+  const c = panel()
+  t.after(() => c.app.unmount())
+  await c.select(2)
+  for (const recovery of ['onCompositionend', 'onFocusout']) {
+    await paperStart(c)
+    await paperChoose(c, 'shelf')
+    const stale = paperChoices(c)[0].props.onClick
+    c.section().props.onCompositionstart(keyEvent(''))
+    await vue.nextTick()
+    assertPaperQuiet(c)
+    assert.equal(paperControl(c, 'start').props.disabled, true)
+    await paperClick(c, 'start')
+    assertPaperQuiet(c)
+    c.section().props[recovery](keyEvent(''))
+    await vue.nextTick()
+    assertPaperQuiet(c)
+    await paperStart(c)
+    stale(click())
+    await vue.nextTick()
+    assert.equal(paperNode(c).props['data-cat-paper-node'], 'start')
+    assert.equal(c.choices()[2].props['aria-pressed'], true)
+    await paperClick(c, 'stop')
+  }
+  await paperStart(c)
+  for (const overrides of [{ isComposing: true }, { keyCode: 229 }]) {
+    await paperChoose(c, 'window')
+    const event = keyEvent('Enter', overrides)
+    c.section().props.onKeydown(event)
+    await vue.nextTick()
+    assertPaperQuiet(c)
+    assert.ok(event.stopped && event.prevented)
+    await paperStart(c)
+  }
+  assert.deepEqual(c.events, [])
+  assert.deepEqual(c.sideEffectCalls, [])
+})
+
+test('closing and reopening paper details resets every story stage; detached disclosure events cannot clear a remount', async t => {
+  const c = panel()
+  t.after(() => c.app.unmount())
+  await c.select(1)
+  for (const stage of ['start', 'window', 'basket', 'porch']) {
+    await paperStart(c)
+    if (stage !== 'start') await paperChoose(c, 'window')
+    if (stage === 'basket' || stage === 'porch') await paperChoose(c, stage)
+    const stale = paperControl(c, 'stop').props.onClick
+    paperToggle(c, false)
+    await vue.nextTick()
+    assertPaperQuiet(c)
+    paperToggle(c, true)
+    await vue.nextTick()
+    assertPaperQuiet(c)
+    stale(click())
+    assert.equal(c.choices()[1].props['aria-pressed'], true)
+  }
+  const detached = paperGame(c)
+  await c.visibility(true)
+  await c.visibility(false)
+  await paperStart(c)
+  detached.props.onToggle({ currentTarget: detached })
+  await vue.nextTick()
+  assert.equal(paperNode(c).props['data-cat-paper-node'], 'start')
+  assert.deepEqual(c.events, [])
+})
+
+test('paper play preserves actual card selection, receipt, clue quiz, preference and request flow independently', async t => {
+  const c = panel({ receipt: 'wand' })
+  t.after(() => c.app.unmount())
+  await c.select(2)
+  await clueNext(c)
+  await paperStart(c)
+  await paperChoose(c, 'shelf')
+  await paperChoose(c, 'cushion')
+  assert.equal(c.choices()[2].props['aria-pressed'], true)
+  assertSelectionStory(c, 'yarn')
+  assert.match(clueNode(c, 'feedback').text, /选一个答案试试/)
+  assert.equal(c.props.receipt, 'wand')
+  assert.deepEqual(c.events, [], 'even a found ending emits nothing')
+  const ending = paperControl(c, 'ending').text
+  for (const receipt of ['pet', 'yarn', null]) {
+    c.props.receipt = receipt
+    await vue.nextTick()
+    assert.equal(paperControl(c, 'ending').text, ending)
+  }
+  const event = click()
+  c.perform().props.onClick(event)
+  await vue.nextTick()
+  assert.deepEqual(c.events, [['perform', event, 'yarn', 7, 12]])
+  assert.equal(paperControl(c, 'ending').text, ending)
+  await paperClick(c, 'restart')
+  c.all().find(node => node.props['data-cat-interaction-goal'] === 'quiet').props.onClick(click())
+  await vue.nextTick()
+  c.all().find(node => Object.hasOwn(node.props, 'data-cat-interaction-suggest')).props.onClick(click())
+  await vue.nextTick()
+  await clueGuess(c, 'pet')
+  await paperChoose(c, 'window')
+  await paperChoose(c, 'basket')
+  assert.equal(c.choices()[0].props['aria-pressed'], true)
+  assert.match(clueNode(c, 'feedback').text, /猜对了/)
+  assert.equal(c.events.length, 1)
+  assert.deepEqual(c.sideEffectCalls, [])
+})
+
+test('initially disabled or hidden panels cannot start paper play; unmount invalidates every paper handler', async () => {
+  for (const [props, options] of [[{ disabled: true }, {}], [{ visible: false }, {}], [{}, { hidden: true }]]) {
+    const c = panel(props, options)
+    await vue.nextTick() // onMounted visibility sync must reach the rendered tree first.
+    if (paperGame(c)) {
+      paperToggle(c, true)
+      await paperClick(c, 'start')
+      assertPaperQuiet(c)
+      c.props.disabled = false
+      await vue.nextTick()
+    } else if (options.hidden) await c.visibility(false)
+    else { c.props.visible = true; await vue.nextTick() }
+    await vue.nextTick()
+    assertPaperQuiet(c)
+    await paperStart(c)
+    const handlers = [...paperChoices(c).map(node => node.props.onClick), paperControl(c, 'stop').props.onClick]
+    await paperChoose(c, 'window')
+    await paperChoose(c, 'porch')
+    handlers.push(paperControl(c, 'restart').props.onClick)
+    c.app.unmount()
+    for (const handler of handlers) handler(click())
+    await vue.nextTick()
+    assert.equal(c.listeners.size, 0)
+    assertPaperQuiet(c)
+    assert.deepEqual(c.events, [])
+    assert.deepEqual(c.sideEffectCalls, [])
+  }
+})
+
+test('paper chase instances keep separate local state and accessible rendered choices with no timed animation', async t => {
+  const a = panel()
+  const b = panel()
+  t.after(() => { a.app.unmount(); b.app.unmount() })
+  await paperStart(a)
+  await paperStart(b)
+  await paperChoose(a, 'window')
+  await paperChoose(b, 'shelf')
+  assert.equal(paperNode(a).props['data-cat-paper-node'], 'window')
+  assert.equal(paperNode(b).props['data-cat-paper-node'], 'shelf')
+  for (const c of [a, b]) {
+    const group = c.all(paperNode(c)).find(node => node.props.role === 'group')
+    for (const attr of ['aria-labelledby', 'aria-describedby']) {
+      for (const id of group.props[attr].split(' ')) assert.equal(c.all().filter(node => node.props.id === id).length, 1)
+    }
+    assert.ok(paperChoices(c).every(node => node.props.type === 'button' && !node.props.disabled && node.text.length > 0))
+    assert.deepEqual(c.sideEffectCalls, [])
+  }
+  await paperChoose(a, 'porch')
+  const ending = paperControl(a, 'ending')
+  assert.equal(ending.props.role, 'status')
+  assert.equal(ending.props['aria-live'], 'polite')
+  assert.equal(ending.props['aria-atomic'], 'true')
+  paperToggle(a, false)
+  await vue.nextTick()
+  assertPaperQuiet(a)
+  assert.equal(paperNode(b).props['data-cat-paper-node'], 'shelf')
+  assert.doesNotMatch(descriptor.styles[0].content, /\.paper[^{}]*\{[^}]*(?:animation|transition):/)
+})
+
+
+test('request handoff art uses the dispatched gesture but never turns parent receipts into a completion marker', async t => {
+  const c = panel({ receipt: 'pet' })
+  t.after(() => c.app.unmount())
+  const paths = new Set()
+  for (let i = 0; i < cards.CAT_INTERACTION_CARDS.length; i++) {
+    const card = cards.CAT_INTERACTION_CARDS[i]
+    await c.select(i)
+    assert.equal(requestFeedback(c), undefined)
+    c.perform().props.onClick(click())
+    await vue.nextTick()
+    const feedback = requestFeedback(c)
+    const art = c.all(feedback).find(node => Object.hasOwn(node.props, 'data-cat-request-art'))
+    assert.equal(art.props['data-cat-request-art'], card.id)
+    assert.equal(art.props['aria-hidden'], 'true')
+    assert.equal(art.props.viewBox, '0 0 96 32')
+    paths.add(art.children[0].props.d)
+    const openEnd = art.children.find(node => node.props.class === 'request-open-end')
+    assert.ok(openEnd.props.d)
+    assert.match(c.all(feedback).map(node => node.text).join(' '), /空框仅标示结果未在此确认/)
+    for (const receipt of [card.id, null, 'yarn', 'invalid']) {
+      c.props.receipt = receipt
+      await vue.nextTick()
+      assert.equal(requestFeedback(c), feedback)
+      assert.equal(art.children.find(node => node.props.class === 'request-open-end'), openEnd)
+      assert.equal(art.children[0].props.d, [...paths].at(-1))
+      assert.equal(c.events.length, i + 1)
+    }
+  }
+  assert.equal(paths.size, 3)
+  await c.visibility(true)
+  await c.visibility(false)
+  assert.equal(requestFeedback(c), undefined)
   assert.deepEqual(c.sideEffectCalls, [])
 })

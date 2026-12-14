@@ -4,10 +4,12 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { buildHouse } from './build-house.ts'
 import { gardenTime, millisecondsUntilNextMinute } from './garden-time.ts'
 import { sampleRoomAtmosphere, type RoomAtmosphere } from './room-atmosphere.ts'
+import { isRoomAmbienceId, sampleRoomAmbience, type RoomAmbienceId } from './room-ambience.ts'
 import { ROOM_WEATHER_LABEL, sampleRoomWeather, updateRoomWeather, updateRoomSeasonalProp, type RoomWeatherKind, type RoomWeatherSample } from './room-weather.ts'
 import { sampleRoomWeatherLink } from './room-weather-link.ts'
 import { sampleRoomLightDetail, type RoomLightDetailOut } from './room-light-detail.ts'
 import type { CatSeasonalActivity } from './cat-seasonal-activity.ts'
+import { catPresentationWindowScale, type CatPresentationCue } from './cat-routine.ts'
 import { detectDeviceCapabilities, getRenderPixelRatio, getRenderResourceBudget, selectPreset } from './device-detection.ts'
 import type { DeviceCapabilities } from './types.ts'
 import { buildRoom, type CatFactory } from './build-room.ts'
@@ -17,7 +19,7 @@ import { captureScenePhoto } from './photo-mode.ts'
 import { applyRoomGrowthDecor } from './room-growth-decor.ts'
 import { applyFurnitureLayout, type FurnitureLayoutId } from './furniture-editor.ts'
 import { createCatOutfits, type CatOutfit } from './cat-outfits.ts'
-import { createRoomFestivals, type RoomFestival } from './room-festivals.ts'
+import { createRoomFestivals, seasonalRoomFestival, type RoomFestival } from './room-festivals.ts'
 import { buildRoomDecor } from './build-room-decor.ts'
 import { getShelfBook, type ShelfBookId } from './bookshelf-catalog.ts'
 import { batchStaticMeshes } from './batch-static.ts'
@@ -53,6 +55,10 @@ export interface NestState {
   interaction?: { kind: NestInteraction; revision: number }
   /** Per scene lifetime; never changes visitor-local clocks or the courtyard. */
   roomTimeMode?: RoomTimeMode
+  /** Session-only indoor light presentation, independent of lamp/TV state. */
+  roomAmbience?: RoomAmbienceId
+  roomFestival?: RoomFestival
+  roomFestivalSeasonal?: boolean
   /** Actual visitor-local daylight; independent of manual room light. */
   musicPhase?: 'day' | 'night'
   /** Fixed authored vignette shown only during a safe seasonal idle pose. */
@@ -66,6 +72,16 @@ const TV_CHANNELS = [
 ]
 const HOVER_GLOW = new THREE.Color(0xa8c8bb).multiplyScalar(0.16)
 const WINDOW_PATCH_WARMTH = new THREE.Color(0xffdbb7)
+const WINDOW_CUE_COLORS = {
+  rest: new THREE.Color(0xd7c8b7), pet: new THREE.Color(0xffd5c1),
+  feed: new THREE.Color(0xf5d59e), play: new THREE.Color(0xc7e7dc), observe: new THREE.Color(0xc9dce8),
+} as const
+const WINDOW_CUE_COLOR = new THREE.Color()
+const WINDOW_AMBIENT_COLOR = new THREE.Color()
+const WINDOW_KEY_COLOR = new THREE.Color()
+const WINDOW_FILL_COLOR = new THREE.Color()
+const ROOM_AMBIENCE_TOP_COLOR = new THREE.Color()
+const ROOM_AMBIENCE_WARM_COLOR = new THREE.Color()
 /** 点一下秋千后摆动的时长（秒），振幅在这段时间里衰减到零。 */
 const SWING_DURATION = 4.5
 
@@ -111,10 +127,12 @@ export class NestScene {
   private roomAtmosphere: RoomAtmosphere | undefined
   private roomWeather: RoomWeatherSample | undefined
   private roomTimeMode: RoomTimeMode = 'auto'
+  private roomAmbience: RoomAmbienceId = 'home'
   private weatherLinked = false
   /** Visit-local illustration override; manual choices never drive window light. */
   private weatherPreviewMode: 'auto' | RoomWeatherKind = 'auto'
   private roomLightDetailEnabled = false
+  private catPresentationCue: CatPresentationCue | null = null
   private readonly roomLightDetailSample: RoomLightDetailOut = { windowScale: 1, contactOpacity: 1, warmth: 0 }
   private catSeasonalActivity: CatSeasonalActivity | null = null
   private emittedMusicPhase?: 'day' | 'night'
@@ -125,6 +143,8 @@ export class NestScene {
   private decor: ReturnType<typeof buildRoomDecor>
   private catOutfits: ReturnType<typeof createCatOutfits>
   private roomFestivals: ReturnType<typeof createRoomFestivals>
+  private roomFestivalMode: 'manual' | 'seasonal' = 'manual'
+  private roomFestival: RoomFestival = 'none'
   private hemi = new THREE.HemisphereLight(0xd9e6e5, 0x728078, 1.28)
   private key = new THREE.DirectionalLight(0xffefdc, 2.28)
   private fill = new THREE.DirectionalLight(0xbfdce5, 1.08)
@@ -395,7 +415,7 @@ export class NestScene {
       mode, spot, feedback: this.feedback,
       bookOpen: this.bookOpen, journalSection: this.journalSection, shelfBookId: this.shelfBookId, curtainsOpen: this.curtainsOpen,
       gardenLightsOn: this.gardenLightsOn, lying: this.walk.isLying, interaction: this.interaction,
-      roomTimeMode: this.roomTimeMode, musicPhase: this.emittedMusicPhase,
+      roomTimeMode: this.roomTimeMode, roomAmbience: this.roomAmbience, roomFestival: this.roomFestival, roomFestivalSeasonal: this.roomFestivalMode === 'seasonal', musicPhase: this.emittedMusicPhase,
       catSeasonalActivity: this.catSeasonalActivity,
     })
   }
@@ -446,24 +466,40 @@ export class NestScene {
     const weather = this.roomWeather = sampleRoomWeather(date, this.roomWeather)
     const actualWeatherKind = weather.kind
     const detail = sampleRoomLightDetail(atmosphere, this.view === 'inside' && this.roomLightDetailEnabled, this.roomTimeMode, this.roomLightDetailSample)
+    const cue = this.catPresentationCue
+    const cueColor = cue === 'rest' ? WINDOW_CUE_COLORS.rest
+      : cue === 'pet' || cue === 'after-feed' ? WINDOW_CUE_COLORS.pet
+        : cue === 'feed' ? WINDOW_CUE_COLORS.feed
+          : cue === 'play' || cue === 'after-play' ? WINDOW_CUE_COLORS.play : WINDOW_CUE_COLORS.observe
+    WINDOW_CUE_COLOR.copy(cueColor)
     this.room.contactMaterial.opacity = 0.42 * detail.contactOpacity
+    const presentationScale = this.view === 'inside'
+      ? catPresentationWindowScale(this.catPresentationCue) : 1
     const transmission = (1 - this.curtainProgress)
-      * sampleRoomWeatherLink(weather, this.weatherLinked, this.roomTimeMode) * detail.windowScale
+      * sampleRoomWeatherLink(weather, this.weatherLinked, this.roomTimeMode) * detail.windowScale * presentationScale
+    const ambience = sampleRoomAmbience(this.roomAmbience, this.view === 'inside')
+    if (this.indoorTop?.color) color(this.indoorTop.color, ROOM_AMBIENCE_TOP_COLOR.setHex(ambience.topColor))
+    if (this.decor.roomWarm?.color) color(this.decor.roomWarm.color, ROOM_AMBIENCE_WARM_COLOR.setHex(ambience.warmColor))
     if (this.view === 'inside') {
-      intensity(this.hemi, atmosphere.hemiIntensity + atmosphere.hemiWindowIntensity * transmission)
-      intensity(this.key, atmosphere.keyIntensity + atmosphere.keyWindowIntensity * transmission)
-      intensity(this.fill, atmosphere.fillIntensity + atmosphere.fillWindowIntensity * transmission)
-      intensity(this.indoorTop, atmosphere.topIntensity)
-      intensity(this.decor.roomWarm, atmosphere.warmIntensity)
-      color(this.hemi.color, atmosphere.ambientColor)
-      color(this.key.color, atmosphere.keyColor)
-      color(this.fill.color, atmosphere.fillColor)
+      intensity(this.hemi, atmosphere.hemiIntensity * ambience.domesticScale + atmosphere.hemiWindowIntensity * transmission)
+      intensity(this.key, atmosphere.keyIntensity * ambience.domesticScale + atmosphere.keyWindowIntensity * transmission)
+      intensity(this.fill, atmosphere.fillIntensity * ambience.domesticScale + atmosphere.fillWindowIntensity * transmission)
+      intensity(this.indoorTop, atmosphere.topIntensity * ambience.topScale)
+      intensity(this.decor.roomWarm, atmosphere.warmIntensity * ambience.warmScale)
+      const cueTint = cue && cue !== 'observe' ? transmission : 0
+      WINDOW_AMBIENT_COLOR.copy(atmosphere.ambientColor).lerp(WINDOW_CUE_COLOR, 0.025 * cueTint)
+      WINDOW_KEY_COLOR.copy(atmosphere.keyColor).lerp(WINDOW_CUE_COLOR, 0.08 * cueTint)
+      WINDOW_FILL_COLOR.copy(atmosphere.fillColor).lerp(WINDOW_CUE_COLOR, 0.045 * cueTint)
+      color(this.hemi.color, WINDOW_AMBIENT_COLOR)
+      color(this.key.color, WINDOW_KEY_COLOR)
+      color(this.fill.color, WINDOW_FILL_COLOR)
     } else {
       const day = this.timeOfDay.daylight
       intensity(this.hemi, 0.6 + day * 0.65)
       intensity(this.key, 0.8 + day * 1.8)
       intensity(this.fill, 0.5 + day * 0.5)
       intensity(this.indoorTop, 0)
+      intensity(this.decor.roomWarm, atmosphere.warmIntensity)
       // Restore courtyard colors after leaving a timed indoor atmosphere.
       this.hemi.color.setHex(0xd9e6e5)
       this.fill.color.setHex(0xbfdce5)
@@ -912,7 +948,36 @@ export class NestScene {
   }
 
   setRoomFestival(festival: RoomFestival): void {
-    if (this.disposed || !this.roomFestivals.setSelected(festival)) return
+    if (this.disposed || !['none', 'spring', 'winter'].includes(festival)) return
+    const changed = this.roomFestivals.setSelected(festival)
+    this.roomFestival = festival
+    this.roomFestivalMode = 'manual'
+    this.emitState()
+    if (changed) this.requestRender()
+  }
+
+  /** Trusted local UI chooses only finite existing-light presentation presets. */
+  setRoomAmbience(value: unknown): boolean {
+    if (!isRoomAmbienceId(value) || value === this.roomAmbience || !this.running || this.disposed
+      || document.hidden || this.view !== 'inside' || this.phase !== 'inside' || this.transition || this.bookOpen) return false
+    this.roomAmbience = value
+    this.updateAtmosphere(this.clockDate, 0, true)
+    this.shadowsDirty = true
+    this.emitState()
+    this.requestRender()
+    return true
+  }
+
+  getRoomAmbience(): RoomAmbienceId { return this.roomAmbience }
+
+  setSeasonalRoomFestivals(enabled: boolean): void {
+    if (this.disposed || typeof enabled !== 'boolean') return
+    this.roomFestivalMode = enabled ? 'seasonal' : 'manual'
+    if (enabled) {
+      this.roomFestival = seasonalRoomFestival(this.clockDate)
+      this.roomFestivals.setSelected(this.roomFestival)
+    }
+    this.emitState()
     this.requestRender()
   }
 
@@ -994,6 +1059,16 @@ export class NestScene {
     this.roomLightDetailEnabled = enabled
     this.updateAtmosphere(this.clockDate, 0, true)
     this.requestRender()
+  }
+
+  setCatPresentationCue(cue: CatPresentationCue | null): void {
+    if (this.disposed || (cue !== null && !['rest', 'observe', 'play', 'feed', 'pet', 'after-feed', 'after-play'].includes(cue))) return
+    if (this.catPresentationCue === cue) return
+    this.catPresentationCue = cue
+    if (this.view === 'inside') {
+      this.updateAtmosphere(this.clockDate, 0)
+      this.requestRender()
+    }
   }
 
   getRoomContactShadowScale(): number { return this.roomLightDetailSample.contactOpacity }
@@ -1485,6 +1560,15 @@ export class NestScene {
     this.clockDate = new Date()
     this.timeOfDay = gardenTime(this.clockDate, this.timeOfDay)
     const timeOfDay = this.timeOfDay
+    if (this.roomFestivalMode === 'seasonal') {
+      const festival = seasonalRoomFestival(this.clockDate)
+      if (festival !== this.roomFestival) {
+        this.roomFestival = festival
+        this.roomFestivals.setSelected(festival)
+        this.emitState()
+        this.requestRender()
+      }
+    }
     this.gardenLightLevel = approach(this.gardenLightLevel, this.gardenLightsOn ? timeOfDay.lamps : 0, 12)
     this.house.garden.lights.forEach((light) => {
       light.intensity = Number(light.userData.onIntensity) * this.gardenLightLevel
@@ -1716,6 +1800,7 @@ export class NestScene {
     this.decor.artworks.forEach(({ map }) => textures.add(map))
     Object.values(this.decor.windowPhaseMaps).forEach((texture) => textures.add(texture))
     this.catFurnitureInteractions.length = 0
+    this.catPresentationCue = null
     geometries.forEach((geometry) => geometry.dispose())
     materials.forEach((material) => material.dispose())
     textures.forEach((texture) => texture.dispose())
@@ -1732,6 +1817,7 @@ export class NestScene {
   getView(): View { return this.view }
   getMode(): NestMode { return this.mode }
   getFrameDate(): Date { return this.clockDate }
+  getInteractionRevision(): number { return this.interaction?.revision ?? 0 }
   getFrameInterval(): number { return this.frameInterval }
   isReducedMotion(): boolean { return this.reducedMotion }
 }

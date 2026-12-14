@@ -36,6 +36,12 @@ export interface CatGrowthMilestone {
   readonly satisfiedConditions: readonly CatGrowthCondition[]
   readonly missingConditions: readonly CatGrowthCondition[]
 }
+/** A derived visit level, not XP, a relationship measurement or a saved unlock. */
+export interface CatGrowthIntimacy {
+  readonly level: 0 | 1 | 2 | 3
+  readonly title: string
+  readonly cosmetic: 'paper-bow' | null
+}
 export interface CatGrowthNextStageGuide {
   /** Null only when every existing visit milestone is unlocked. */
   readonly stage: CatGrowthMilestone | null
@@ -109,6 +115,16 @@ export function catGrowthMilestones(state: CatGrowthState): readonly CatGrowthMi
     milestone('playmate', '一起玩过', '摸摸麦麦，并任选毛线球、逗猫棒或完整翻牌胜局中的一种；体验顺序不限。', [pet, play]),
     milestone('companion', '安心相伴', '本次访问里体验摸摸、喂食和一次玩耍。每种体验只需一次。', [pet, play, feed]),
   ])
+}
+
+/** Reuse complete canonical milestones: feed/play before pet never skip a level.
+ * The paper bow decorates only the panel illustration, never the scene cat.
+ */
+export function catGrowthIntimacy(state: CatGrowthState): CatGrowthIntimacy {
+  const stages = catGrowthMilestones(state)
+  const level = stages.filter(stage => stage.unlocked).length as CatGrowthIntimacy['level']
+  return Object.freeze({ level, title: level ? stages[level - 1].title : '慢慢认识',
+    cosmetic: stages[2].unlocked ? 'paper-bow' : null })
 }
 
 /** Read-only next step, using the existing stages and their unique summary conditions.

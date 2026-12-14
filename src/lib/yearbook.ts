@@ -1042,3 +1042,33 @@ export function buildYearbookSearchMonthSummary(
   }
   return [...buckets.values()].sort((a, b) => a.month.localeCompare(b.month))
 }
+
+export interface YearbookSharedFilters {
+  source: 'all' | YearbookSource
+  month: 'all' | string
+  onlyWithPhotos: boolean
+}
+
+export function createDefaultYearbookFilters(): YearbookSharedFilters {
+  return {
+    source: 'all',
+    month: 'all',
+    onlyWithPhotos: false,
+  }
+}
+
+export function hasActiveYearbookFilters(filters: YearbookSharedFilters): boolean {
+  return filters.source !== 'all' || filters.month !== 'all' || filters.onlyWithPhotos
+}
+
+export function filterYearbookTimelineAndWall<T extends { source: YearbookSource; date: string; photoCount: number }>(
+  entries: T[],
+  filters: YearbookSharedFilters,
+): T[] {
+  return entries.filter((entry) => {
+    if (filters.source !== 'all' && entry.source !== filters.source) return false
+    if (filters.month !== 'all' && entry.date.slice(5, 7) !== filters.month) return false
+    if (filters.onlyWithPhotos && entry.photoCount <= 0) return false
+    return true
+  })
+}

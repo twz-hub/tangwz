@@ -3,7 +3,10 @@ import { test } from 'node:test'
 import * as THREE from 'three'
 
 import { buildCat } from '../src/nest/build-cat.ts'
-import { applyCatMotion } from '../src/nest/cat-motion.ts'
+import { applyCatMotion, applyCatLocomotion, applyCatRoutinePose } from '../src/nest/cat-motion.ts'
+import { CatNavigationController } from '../src/nest/cat-navigation.ts'
+import { sampleCatRoutine } from '../src/nest/cat-routine.ts'
+import { installDomStub } from './helpers/dom-stub.mjs'
 import { TrackedResources } from '../src/nest/resource-manager.ts'
 
 function withRig(run) {
@@ -12,7 +15,7 @@ function withRig(run) {
   resources.track(model.group)
   const rig = {
     cat: model.group, catHead: model.head, catTail: model.tail,
-    catEyes: model.eyes, catPaw: model.paw, catEars: model.ears,
+    catEyes: model.eyes, catPaw: model.paw, catEars: model.ears, catRig: model.rig,
   }
   try { run(rig) } finally { resources.dispose() }
 }
@@ -326,5 +329,238 @@ test('actual geometry stays on the floor, tail stays horizontal and placement/or
         }
       }
     }
+  })
+})
+
+const feedRoutine = sampleCatRoutine(new Date(2026, 11, 14, 7))
+const sleepRoutine = sampleCatRoutine(new Date(2026, 11, 14, 23))
+function settled(routine) {
+  return new CatNavigationController(72).update(0.05, { active: true, routine })
+}
+function routineFrame(rig, routine, time, motion = true, baseMotion = motion) {
+  applyCatMotion(rig, time, 0, baseMotion)
+  const navigation = settled(routine)
+  applyCatLocomotion(rig, navigation)
+  applyCatRoutinePose(rig, routine, navigation, time, motion)
+  return pose(rig)
+}
+
+test('settled feeding has two unequal nibbles, a lifted sniff and a genuine rest', () => {
+  withRig(rig => {
+    const sample = time => {
+      routineFrame(rig, feedRoutine, time, true, false)
+      return { pitch: rig.catHead.rotation.x, yaw: rig.catHead.rotation.y, y: rig.catHead.position.y }
+    }
+    const rest = sample(0)
+    near(rest.pitch, 0.15, 'resting feeding pitch')
+    const first = sample(0.48)
+    const second = sample(1.2)
+    near(first.pitch, 0.175, 'first nibble')
+    near(second.pitch, 0.1675, 'softer second nibble')
+    assert.ok(first.y < second.y && second.y < rest.y, 'two distinct downward nibbles')
+    const sniff = sample(3)
+    near(sniff.pitch, 0.13, 'sniff lifts out of nibbling')
+    assert.ok(sniff.y > rest.y + 0.007 && sniff.yaw > 0.05)
+    for (const time of [1.9, 4.2, 4.8]) assert.deepEqual(sample(time), rest, 'separated by rest')
+  })
+})
+
+test('settled sleep tucks and relaxes its head slowly while quieting the awake tail', () => {
+  withRig(rig => {
+    routineFrame(rig, sleepRoutine, 0, true, false)
+    const rest = { y: rig.catHead.position.y, pitch: rig.catHead.rotation.x }
+    near(rest.pitch, 0.12 + 0.04, 'resting tuck preserves locomotion recline')
+    routineFrame(rig, sleepRoutine, 4.5, true, false)
+    near(rig.catHead.position.y, rest.y - 0.004, 'deeper tuck')
+    near(rig.catHead.rotation.x, 0.12 + 0.065, 'slow nod preserves locomotion recline')
+    for (const time of [1, 2, 7, 9]) {
+      applyCatMotion(rig, time, 0, true)
+      const awakeTail = rig.catTail.rotation.y
+      applyCatRoutinePose(rig, sleepRoutine, settled(sleepRoutine), time, true)
+      near(rig.catTail.rotation.y, awakeTail * 0.12, 'quiet horizontal tail')
+      assert.ok(rig.catEyes.every(eye => eye.scale.y >= 0 && eye.scale.y <= 0.06))
+    }
+    routineFrame(rig, sleepRoutine, 8, true, false)
+    assert.equal(rig.catHead.position.y, rest.y)
+    assert.equal(rig.catHead.rotation.x, rest.pitch)
+  })
+})
+
+test('routine overlays reject air, travel, stale activities and unsettled blends without touching a channel', () => {
+  withRig(rig => {
+    for (const routine of [feedRoutine, sleepRoutine]) {
+      const navigation = settled(routine)
+      const invalid = [
+        { ...navigation, support: 'air' },
+        ...['walk', 'jump', 'stretch', 'window-look', routine.activity === 'feed' ? 'lie' : 'sit']
+          .map(pose => ({ ...navigation, pose })),
+        ...[0, 0.5, 0.999, NaN, Infinity].map(poseBlend => ({ ...navigation, poseBlend })),
+        { ...navigation, routineActivity: undefined },
+        { ...navigation, routineActivity: routine.activity === 'feed' ? 'sleep' : 'feed' },
+      ]
+      for (const sample of invalid) {
+        applyCatMotion(rig, 0.7, 0.65, true)
+        const before = pose(rig)
+        applyCatRoutinePose(rig, routine, sample, 3.1, true)
+        assert.deepEqual(pose(rig), before)
+      }
+    }
+    for (const hour of [6, 8]) {
+      const routine = sampleCatRoutine(new Date(2026, 11, 14, hour))
+      applyCatMotion(rig, 0.7, 0.65, true)
+      const before = pose(rig)
+      applyCatRoutinePose(rig, routine, { ...settled(feedRoutine), routineActivity: routine.activity }, 3.1, true)
+      assert.deepEqual(pose(rig), before, 'wake/play acquire no idle extra')
+    }
+  })
+})
+
+test('routine frame replay is absolute, time-independent when static, and clears on waking or disabling', () => {
+  withRig(rig => {
+    const baseline = routineFrame(rig, feedRoutine, 0, false)
+    for (const routine of [sleepRoutine, feedRoutine]) {
+      const expected = routineFrame(rig, routine, 3.1)
+      for (let frame = 0; frame < 120; frame++) {
+        routineFrame(rig, frame % 2 ? sleepRoutine : feedRoutine, frame * 0.37)
+        assert.deepEqual(routineFrame(rig, routine, 3.1), expected, 'no accumulated head/tail transforms')
+      }
+      const frozen = routineFrame(rig, routine, 0, false)
+      for (const time of [-100, 4.5, 1e6, Number.MAX_VALUE, NaN, Infinity]) {
+        routineFrame(rig, routine, 4.5)
+        assert.deepEqual(routineFrame(rig, routine, time, false), frozen)
+      }
+    }
+    assert.deepEqual(routineFrame(rig, feedRoutine, 0, false), baseline, 'switching from sleep clears tuck')
+    applyCatMotion(rig, 0, 0, false)
+    applyCatLocomotion(rig, { ...settled(feedRoutine), routineActivity: undefined, poseBlend: 0 })
+    const disabled = pose(rig)
+    for (const routine of [feedRoutine, sleepRoutine]) {
+      routineFrame(rig, routine, 3.1)
+      applyCatMotion(rig, 0, 0, false)
+      applyCatLocomotion(rig, { ...settled(feedRoutine), routineActivity: undefined, poseBlend: 0 })
+      assert.deepEqual(pose(rig), disabled, 'skipping the overlay leaves no stale channels')
+    }
+  })
+})
+
+test('new routine envelopes wrap continuously with zero boundary velocity and bounded extreme inputs', () => {
+  withRig(rig => {
+    for (const [routine, period, boundaries] of [
+      [feedRoutine, 4.8, [0, 0.3, 0.462, 0.516, 0.84, 1.05, 1.188, 1.234, 1.51, 2.4, 2.775, 3.15, 3.9, 4.8]],
+      [sleepRoutine, 11, [0, 3, 4.05, 4.65, 6, 11]],
+    ]) {
+      const sample = time => routineFrame(rig, routine, time, true, false)
+      const expected = sample(3.1)
+      for (const time of [3.1 - period, 3.1 + period * 10]) {
+        sample(time).forEach((value, index) => near(value, expected[index], 'periodic absolute sample', 1e-12))
+      }
+      for (const boundary of boundaries) {
+        const center = sample(boundary), before = sample(boundary - 1e-5), after = sample(boundary + 1e-5)
+        center.forEach((value, index) => {
+          assert.ok(Math.abs(value - before[index]) / 1e-5 < 0.0002, `smooth entry at ${boundary}`)
+          assert.ok(Math.abs(after[index] - value) / 1e-5 < 0.0002, `smooth exit at ${boundary}`)
+        })
+      }
+      const times = [NaN, Infinity, -Infinity, Number.MAX_VALUE, -Number.MAX_VALUE]
+      for (let frame = 0; frame < 1100; frame++) times.push(frame * 0.01 - 1)
+      for (const time of times) {
+        const values = sample(time)
+        assert.ok(values.every(Number.isFinite))
+        assert.ok(routine.activity === 'sleep'
+          ? rig.catHead.rotation.x >= 0.16 && rig.catHead.rotation.x <= 0.185
+          : rig.catHead.rotation.x >= 0.13 && rig.catHead.rotation.x <= 0.175)
+        assert.ok(Math.abs(rig.catHead.rotation.y) <= 0.07)
+        assert.ok(Math.abs(rig.catHead.position.y - rig.catHead.userData.baseY) <= 0.19)
+        assert.ok(rig.catEyes.every(eye => eye.scale.y >= 0 && eye.scale.y <= 0.8))
+      }
+    }
+  })
+})
+
+test('routine diversity preserves root, support limbs, unowned channels, picking and immutable rig baselines', () => {
+  withRig(rig => {
+    rig.cat.position.set(-0.3, 0.59, 0.06)
+    rig.cat.rotation.set(0.01, -0.7, 0.02)
+    const root = [...rig.cat.position.toArray(), ...rig.cat.rotation.toArray(), ...rig.cat.scale.toArray()]
+    const limbs = [rig.catRig.torso, ...rig.catRig.forelegs, ...rig.catRig.hindlegs]
+    const baselines = limbs.map(part => [...part.userData.basePosition])
+    const channels = [[rig.catHead.position, 'x'], [rig.catHead.position, 'z'],
+      ...rig.catEyes.flatMap(eye => [[eye.scale, 'x'], [eye.scale, 'z']]),
+      ...rig.catEars.map(ear => [ear.rotation, 'y'])]
+    channels.forEach(([object, axis], index) => { object[axis] = index * 0.01 })
+    const unowned = channels.map(([object, axis]) => object[axis])
+    for (const routine of [sleepRoutine, feedRoutine]) {
+      for (let frame = 0; frame < 111; frame++) {
+        applyCatMotion(rig, 0, 0, false)
+        applyCatLocomotion(rig, settled(routine))
+        const limbPose = limbs.flatMap(part => [...part.position.toArray(), ...part.rotation.toArray(), ...part.scale.toArray()])
+        const supportY = new THREE.Box3().setFromObject(rig.cat).min.y
+        applyCatRoutinePose(rig, routine, settled(routine), frame / 10, true)
+        assert.deepEqual(limbs.flatMap(part => [...part.position.toArray(), ...part.rotation.toArray(), ...part.scale.toArray()]), limbPose)
+        assert.deepEqual([...rig.cat.position.toArray(), ...rig.cat.rotation.toArray(), ...rig.cat.scale.toArray()], root)
+        assert.deepEqual(channels.map(([object, axis]) => object[axis]), unowned)
+        assert.deepEqual(limbs.map(part => part.userData.basePosition), baselines)
+        const bounds = new THREE.Box3().setFromObject(rig.cat)
+        near(bounds.min.y, supportY, 'routine head variation does not alter supported geometry height', 1e-6)
+      }
+    }
+    rig.cat.traverse(part => {
+      assert.equal(part.userData.kind, 'cat')
+      assert.equal(part.userData.dynamic, true)
+      assert.equal(part.userData.interactive, true)
+    })
+  })
+})
+
+test('production frame lets pet/toy reactions override a settled sniff or tuck and static recovery never replays it', async t => {
+  const restore = installDomStub()
+  t.after(restore)
+  const { EnhancedNestScene } = await import('../src/nest/enhanced-scene.ts')
+  withRig(rig => {
+    const navigation = new CatNavigationController(72)
+    let date = new Date(2026, 11, 14, 7), mood = null, furniture = null, reduced = false
+    const enhanced = Object.create(EnhancedNestScene.prototype)
+    Object.assign(enhanced, {
+      disposed: false, elapsed: 3, options: {}, config: { enhancedCatAnimation: true }, presetName: 'high',
+      monitor: { update() {}, reset() {} }, catNavigation: navigation,
+      catNavigationSample: navigation.getSample(), catNavigationPrevious: {},
+      catReactionRemaining: 0, catTimer: 0, catBlend: 0,
+      nest: {
+        isReducedMotion: () => reduced, canAnimateCat: () => !reduced,
+        getFrameDate: () => date, getRoom: () => ({ ...rig, group: rig.cat.parent }),
+        invalidateCatShadow() {}, consumeCatInteractionMood() { const value = mood; mood = null; return value },
+        consumeCatFurnitureInteraction() { const value = furniture; furniture = null; return value },
+      }, updateDust() {}, updateMarkers() {},
+    })
+    const group = new THREE.Group()
+    group.add(rig.cat)
+    const frame = () => { applyCatMotion(rig, enhanced.elapsed, mood ? 1 : 0, !reduced); enhanced.update(0.05) }
+    frame()
+    assert.ok(rig.catHead.rotation.y > 0.05 && rig.catHead.rotation.x >= 0.125, 'settled sniff reaches production')
+    furniture = 'yarn'
+    frame()
+    assert.equal(enhanced.getCatBehavior(), 'play')
+    assert.equal(rig.catHead.rotation.y, 0)
+    assert.equal(rig.catHead.rotation.x, 0)
+    date = new Date(2026, 11, 14, 23)
+    mood = 'affectionate'
+    frame()
+    assert.equal(enhanced.getCatBehavior(), 'stretch')
+    assert.equal(rig.catHead.rotation.x, 0, 'pet reaction wins over sleep tuck')
+    assert.ok(rig.catEyes.every(eye => eye.scale.y > 0.06), 'routine closure is skipped during reaction')
+    reduced = true
+    frame()
+    const frozen = pose(rig)
+    for (let i = 0; i < 10; i++) frame()
+    assert.deepEqual(pose(rig), frozen)
+    assert.equal(enhanced.catReactionRemaining, 0)
+    reduced = false
+    frame()
+    assert.equal(enhanced.getCatBehavior(), 'sleep')
+    assert.ok(rig.catHead.rotation.x >= 0.04, 'routine resumes without old interaction')
+    enhanced.config.enhancedCatAnimation = false
+    frame()
+    assert.equal(rig.catHead.rotation.x, 0.12, 'disabled overlay clears tuck but keeps the supported lie pose')
+    assert.equal(rig.catHead.rotation.y, 0)
   })
 })

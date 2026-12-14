@@ -1,6 +1,17 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { sampleRoomAtmosphere } from '../src/nest/room-atmosphere.ts'
+import { ROOM_AMBIENCES, isRoomAmbienceId, sampleRoomAmbience } from '../src/nest/room-ambience.ts'
+
+test('room ambience is a frozen finite allowlist with neutral outdoor fallback', () => {
+  assert.deepEqual(ROOM_AMBIENCES.map(option => option.id), ['home','reading','cinema'])
+  const home=sampleRoomAmbience('home')
+  assert.deepEqual(home,{domesticScale:1,topScale:1,warmScale:1,topColor:0xfff2df,warmColor:0xffead0})
+  for(const bad of [null,'__proto__','constructor',{},['reading']]) { assert.equal(isRoomAmbienceId(bad),false); assert.equal(sampleRoomAmbience(bad),home) }
+  for(const option of ROOM_AMBIENCES) assert.equal(sampleRoomAmbience(option.id,false),home)
+  assert.ok(sampleRoomAmbience('reading').warmScale>1)
+  assert.ok(sampleRoomAmbience('cinema').topScale<sampleRoomAmbience('reading').topScale)
+})
 
 const at = (h, m = 0, s = 0, ms = 0) => new Date(2026, 11, 12, h, m, s, ms)
 const colors = ['keyColor', 'fillColor', 'ambientColor', 'patchColor']

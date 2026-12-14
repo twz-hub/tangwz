@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onMounted, onUnmounted, ref } from 'vue'
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 
 import BackTop from '@/components/BackTop.vue'
 import EmptyState from '@/components/EmptyState.vue'
@@ -14,8 +15,12 @@ import type {
 } from '@/lib/guestbook-hot'
 import {
   applyGuestbookFilters,
+  countUnreadGuestbookReplies,
+  filterFeaturedMessages,
   getRepliesFor,
   groupGuestbookReplies,
+  markAllGuestbookRepliesRead,
+  toggleFeaturedMessage,
   type GuestbookFilterMode,
 } from '@/lib/guestbook-replies'
 import {
@@ -33,6 +38,36 @@ import {
 import { safeStorage } from '@/utils'
 
 const GuestbookHotBoard = defineAsyncComponent(() => import('@/components/guestbook/asyncPanels').then((m) => m.GuestbookHotBoard))
+const route = useRoute()
+const linkagePlace = computed(() => typeof route.query.place === 'string' ? route.query.place.trim() : '')
+const linkageDate = computed(() => typeof route.query.date === 'string' ? route.query.date.trim() : '')
+const linkageHighlight = computed(() => typeof route.query.highlight === 'string' ? route.query.highlight.trim() : '')
+const linkageDismissed = ref(false)
+const hasLinkageQuery = computed(() => Boolean(linkagePlace.value || linkageDate.value || linkageHighlight.value))
+const linkageSummary = computed(() => {
+  const parts: string[] = []
+  if (linkagePlace.value) parts.push(`地点「${linkagePlace.value}」`)
+  if (linkageDate.value) parts.push(`日期「${linkageDate.value}」`)
+  if (linkageHighlight.value) parts.push(`关键词「${linkageHighlight.value}」`)
+  return parts.join(' · ')
+})
+function isGuestbookLinkageMatch(message: { id?: string | number; nickname?: string; content?: string; created_at?: string | number }): boolean {
+  if (!hasLinkageQuery.value || linkageDismissed.value) return false
+  const p = linkagePlace.value.toLowerCase()
+  const d = linkageDate.value.toLowerCase()
+  const h = linkageHighlight.value.toLowerCase()
+  const nick = (message.nickname || '').toLowerCase()
+  const content = (message.content || '').toLowerCase()
+  const created = String(message.created_at || '').toLowerCase()
+  const id = String(message.id ?? '').toLowerCase()
+  return Boolean(
+    (p && content.includes(p))
+    || (d && created.includes(d))
+    || (h && (id === h || nick.includes(h) || content.includes(h)))
+  )
+}
+watch([linkagePlace, linkageDate, linkageHighlight], () => { linkageDismissed.value = false })
+
 const GuestbookModerationPanel = defineAsyncComponent(() => import('@/components/guestbook/asyncPanels').then((m) => m.GuestbookModerationPanel))
 const GuestbookThreadNode = defineAsyncComponent(() => import('@/components/guestbook/asyncPanels').then((m) => m.GuestbookThreadNode))
 const GuestbookStickerPopover = defineAsyncComponent(() => import('@/components/guestbook/asyncPanels').then((m) => m.GuestbookStickerPopover))
@@ -80,7 +115,83 @@ function insertSticker(token: string): void {
 }
 const REACTIONS_KEY = 'tangwz:guestbook-reactions'
 const PINS_KEY = 'tangwz:guestbook-pins'
+const FEATURED_KEY = 'tangwz:guestbook-featured'
+const REPLY_NOTIFY_KEY = 'tangwz:guestbook-reply-notify'
+const REPLY_READ_IDS_KEY = 'tangwz:guestbook-reply-read-ids'
 const EXPANDED_THREADS_KEY = 'tangwz:guestbook-expanded-threads'
+const SEARCH_HISTORY_KEY = 'tangwz:guestbook-search-history'
+const MAX_SEARCH_HISTORY = 6
+
+function loadSearchHistory(): string[] {
+  try {
+    const raw = safeStorage.get(SEARCH_HISTORY_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw) as unknown
+    return Array.isArray(parsed)
+      ? parsed.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).slice(0, MAX_SEARCH_HISTORY)
+      : []
+  } catch {
+    return []
+  }
+}
+
+const searchHistory = ref<string[]>(loadSearchHistory())
+const activeMatchIndex = ref(0)
+
+function saveSearchHistory(items: string[]): void {
+  safeStorage.set(SEARCH_HISTORY_KEY, JSON.stringify(items.slice(0, MAX_SEARCH_HISTORY)))
+}
+
+function recordSearchHistory(term: string): void {
+  const clean = term.trim()
+  if (!clean) return
+  const next = [clean, ...searchHistory.value.filter((x) => x.toLowerCase() !== clean.toLowerCase())].slice(0, MAX_SEARCH_HISTORY)
+  searchHistory.value = next
+  saveSearchHistory(next)
+}
+
+function removeSearchHistoryItem(term: string): void {
+  const next = searchHistory.value.filter((x) => x !== term)
+  searchHistory.value = next
+  saveSearchHistory(next)
+}
+
+function clearSearchHistory(): void {
+  searchHistory.value = []
+  saveSearchHistory([])
+}
+
+function splitSearchHighlight(text: string, query: string): Array<{ text: string; hit: boolean }> {
+  const q = query.trim()
+  if (!q || !text) return [{ text, hit: false }]
+  const lowerText = text.toLowerCase()
+  const lowerQ = q.toLowerCase()
+  const parts: Array<{ text: string; hit: boolean }> = []
+  let cursor = 0
+  while (cursor < text.length) {
+    const idx = lowerText.indexOf(lowerQ, cursor)
+    if (idx === -1) {
+      parts.push({ text: text.slice(cursor), hit: false })
+      break
+    }
+    if (idx > cursor) parts.push({ text: text.slice(cursor, idx), hit: false })
+    parts.push({ text: text.slice(idx, idx + q.length), hit: true })
+    cursor = idx + q.length
+  }
+  return parts
+}
+
+function jumpToNextMatch(): void {
+  if (!filteredMessages.value.length) return
+  const idx = activeMatchIndex.value % filteredMessages.value.length
+  const target = filteredMessages.value[idx]
+  activeMatchIndex.value = (idx + 1) % filteredMessages.value.length
+  if (!target || typeof document === 'undefined') return
+  const el = document.querySelector(`[data-message-id="${target.id}"]`)
+  if (el && typeof el.scrollIntoView === 'function') {
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  }
+}
 
 function loadExpandedThreadIds(): number[] {
   try {
@@ -293,11 +404,69 @@ const filteredMessages = computed(() => {
       repliesFor,
     })
   }
+  if (onlyFeatured.value) {
+    base = filterFeaturedMessages(base, featuredIds.value)
+  }
+  if (activeReactionFilter.value) {
+    const targetEmoji = activeReactionFilter.value
+    base = base.filter((m) => getReaction(m.id, targetEmoji).count > 0)
+  }
   return sortOrder.value === 'newest' ? base : [...base].reverse()
 })
 
-const pinnedMessages = computed(() => filteredMessages.value.filter((m) => isPinned(m.id)))
-const unpinnedMessages = computed(() => filteredMessages.value.filter((m) => !isPinned(m.id)))
+function loadIdList(key: string): number[] {
+  try {
+    const raw = safeStorage.get(key)
+    if (!raw) return []
+    const parsed = JSON.parse(raw) as unknown
+    return Array.isArray(parsed) ? parsed.filter((x): x is number => typeof x === 'number' && Number.isInteger(x) && x > 0) : []
+  } catch {
+    return []
+  }
+}
+
+const featuredIds = ref<number[]>(loadIdList(FEATURED_KEY))
+const onlyFeatured = ref(false)
+const activeReactionFilter = ref<string | null>(null)
+
+function toggleReactionFilter(emoji: string): void {
+  activeReactionFilter.value = activeReactionFilter.value === emoji ? null : emoji
+}
+const isFeatured = (id: number) => featuredIds.value.includes(id)
+function toggleFeatured(id: number): void {
+  featuredIds.value = toggleFeaturedMessage(featuredIds.value, id)
+  safeStorage.set(FEATURED_KEY, JSON.stringify(featuredIds.value))
+}
+
+const replyNotifyEnabled = ref<boolean>(safeStorage.get(REPLY_NOTIFY_KEY) !== '0')
+const readReplyIds = ref<number[]>(loadIdList(REPLY_READ_IDS_KEY))
+const unreadReplyCount = computed(() => countUnreadGuestbookReplies(messages.value, readReplyIds.value, replyNotifyEnabled.value))
+function toggleReplyNotify(): void {
+  replyNotifyEnabled.value = !replyNotifyEnabled.value
+  safeStorage.set(REPLY_NOTIFY_KEY, replyNotifyEnabled.value ? '1' : '0')
+}
+function markRepliesRead(): void {
+  readReplyIds.value = markAllGuestbookRepliesRead(messages.value)
+  safeStorage.set(REPLY_READ_IDS_KEY, JSON.stringify(readReplyIds.value))
+}
+
+const pinnedMessages = computed(() =>
+  filteredMessages.value
+    .filter((m) => isFeatured(m.id) || isPinned(m.id))
+    .sort((a, b) => Number(isFeatured(b.id)) - Number(isFeatured(a.id))),
+)
+const unpinnedMessages = computed(() => filteredMessages.value.filter((m) => !isFeatured(m.id) && !isPinned(m.id)))
+
+const reactionSummary = computed(() => {
+  const counts = REACTION_EMOJIS.map((emoji) => {
+    const count = filteredMessages.value.reduce((sum, m) => sum + getReaction(m.id, emoji).count, 0)
+    return { emoji, count }
+  })
+  const total = counts.reduce((sum, item) => sum + item.count, 0)
+  const sorted = [...counts].sort((a, b) => b.count - a.count)
+  const top = sorted[0] && sorted[0].count > 0 ? sorted[0] : null
+  return { counts, total, top }
+})
 const threadedRootIds = computed(() =>
   filteredMessages.value.filter((m) => repliesFor(m.id).length > 0).map((m) => m.id),
 )
@@ -470,6 +639,10 @@ function timeAgo(ts: number): string {
         <h1 class="gb-title">留言板</h1>
         <p class="gb-sub">路过就留句话吧，都会被好好收着</p>
       </header>
+      <div v-if="hasLinkageQuery && !linkageDismissed" class="gb-linkage-banner" role="status" aria-live="polite">
+        <span>跨页联动高亮：{{ linkageSummary }}</span>
+        <button type="button" class="gb-linkage-close" aria-label="关闭跨页联动高亮提示" @click="linkageDismissed = true">关闭</button>
+      </div>
 
       <!-- 发布 -->
       <section class="composer glass enter" style="--d: 0.16s" :aria-busy="posting">
@@ -651,6 +824,32 @@ function timeAgo(ts: number): string {
               >
                 {{ mode.label }}
               </button>
+              <button
+                class="sort-btn"
+                type="button"
+                :class="{ active: onlyFeatured }"
+                :aria-pressed="onlyFeatured"
+                @click="onlyFeatured = !onlyFeatured"
+              >
+                精选留言 ({{ featuredIds.length }})
+              </button>
+              <button
+                class="sort-btn"
+                type="button"
+                :class="{ active: replyNotifyEnabled }"
+                :aria-pressed="replyNotifyEnabled"
+                @click="toggleReplyNotify"
+              >
+                新回复提醒{{ replyNotifyEnabled ? '：开' : '：关' }}
+              </button>
+              <button
+                v-if="unreadReplyCount > 0"
+                class="sort-btn active"
+                type="button"
+                @click="markRepliesRead"
+              >
+                {{ unreadReplyCount }} 条新回复 · 全部已读
+              </button>
             </template>
             <button
               v-if="wallTab === 'all' && threadedRootIds.length > 0"
@@ -693,11 +892,38 @@ function timeAgo(ts: number): string {
             aria-label="搜索留言"
             placeholder="搜索留言、昵称或回复…"
             title="支持按留言正文、昵称与回复内容实时搜索"
+            @keydown.enter="recordSearchHistory(filterQuery)"
+            @blur="recordSearchHistory(filterQuery)"
           />
           <span v-if="filterQuery.trim()" class="count" role="status" aria-live="polite">
             {{ filteredMessages.length > 0 ? `匹配 ${filteredMessages.length} / ${messages.length} 条` : '无匹配留言' }}
           </span>
+          <button
+            v-if="filterQuery.trim() && filteredMessages.length > 0"
+            class="sort-btn search-jump-btn"
+            type="button"
+            @click="jumpToNextMatch"
+          >
+            下一条匹配
+          </button>
           <button v-if="filterQuery" class="clear-btn" type="button" @click="filterQuery = ''">清除</button>
+        </div>
+        <div v-if="!loading && messages.length > 0 && searchHistory.length > 0" class="wall-search-history" aria-label="最近搜索">
+          <span class="search-history-label">最近搜索：</span>
+          <span v-for="item in searchHistory" :key="item" class="search-history-chip">
+            <button type="button" class="search-history-btn" @click="filterQuery = item; activeMatchIndex = 0">
+              {{ item }}
+            </button>
+            <button
+              type="button"
+              class="search-history-remove"
+              :aria-label="`删除搜索记录 ${item}`"
+              @click="removeSearchHistoryItem(item)"
+            >
+              ×
+            </button>
+          </span>
+          <button type="button" class="clear-btn search-history-clear" @click="clearSearchHistory">清空历史</button>
         </div>
         <div v-if="loading" class="sk-list" role="status" aria-label="留言加载中">
           <div v-for="n in 3" :key="n" class="sk-card">
@@ -732,6 +958,45 @@ function timeAgo(ts: number): string {
           @select-query="filterQuery = filterQuery === $event ? '' : $event"
         />
         <template v-else-if="wallTab === 'all'">
+        <div v-if="filteredMessages.length > 0" class="reaction-summary-bar" aria-label="表情反应统计">
+          <div class="reaction-summary-items">
+            <span class="reaction-summary-title">表情统计 ({{ reactionSummary.total }})</span>
+            <button
+              v-for="item in reactionSummary.counts"
+              :key="`summary-${item.emoji}`"
+              type="button"
+              class="reaction-summary-chip"
+              :class="{
+                'is-top': reactionSummary.top?.emoji === item.emoji,
+                'is-active': activeReactionFilter === item.emoji,
+              }"
+              :aria-pressed="activeReactionFilter === item.emoji"
+              :title="`按 ${item.emoji} 筛选留言`"
+              @click="toggleReactionFilter(item.emoji)"
+            >
+              {{ item.emoji }} {{ item.count }}
+            </button>
+            <button
+              v-if="activeReactionFilter"
+              type="button"
+              class="glass-chip reaction-filter-clear"
+              @click="activeReactionFilter = null"
+            >
+              清除表情筛选
+            </button>
+            <span v-if="reactionSummary.top" class="reaction-summary-hot">
+              最热 {{ reactionSummary.top.emoji }} ({{ reactionSummary.top.count }})
+            </span>
+          </div>
+          <button
+            v-if="threadedRootIds.length > 0"
+            type="button"
+            class="glass-chip thread-toggle-all-btn"
+            @click="toggleAllThreadsExpanded"
+          >
+            {{ allThreadsExpanded ? '一键折叠全部回复' : `一键展开全部回复 (${threadedRootIds.length})` }}
+          </button>
+        </div>
         <div v-if="pinnedMessages.length > 0" class="pinned-section" aria-label="置顶留言">
           <div class="pinned-heading">
             <span class="pin-badge">置顶留言</span>
@@ -741,9 +1006,10 @@ function timeAgo(ts: number): string {
             <li
               v-for="(message, i) in pinnedMessages"
               :key="`pinned-${message.id}`"
+              :data-message-id="message.id"
               v-reveal
               class="message spotlight is-pinned"
-              :class="{ 'is-fresh': message.id === freshId }"
+              :class="{ 'is-fresh': message.id === freshId, 'is-linkage-highlight': isGuestbookLinkageMatch(message) }"
               :style="{ '--rd': `${(i % 6) * 0.05}s` }"
             >
               <div class="message-head">
@@ -751,8 +1017,14 @@ function timeAgo(ts: number): string {
                   <span class="message-avatar" :style="{ background: avatarTone(message.nickname) }" aria-hidden="true">
                     {{ avatarInitial(message.nickname) }}
                   </span>
-                  <span class="message-name">{{ message.nickname }}</span>
-                  <span class="pin-badge">置顶</span>
+                  <span class="message-name">
+                    <template v-for="(seg, sIdx) in splitSearchHighlight(message.nickname, filterQuery)" :key="sIdx">
+                      <mark v-if="seg.hit" class="search-hit">{{ seg.text }}</mark>
+                      <template v-else>{{ seg.text }}</template>
+                    </template>
+                  </span>
+                  <span v-if="isFeatured(message.id)" class="pin-badge featured-pin-badge">精选置顶</span>
+                  <span v-else class="pin-badge">置顶</span>
                 </div>
                 <div class="message-meta">
                   <span class="message-time">{{ timeAgo(message.created_at) }}</span>
@@ -764,6 +1036,15 @@ function timeAgo(ts: number): string {
                     @click="togglePin(message.id)"
                   >
                     取消置顶
+                  </button>
+                  <button
+                    class="pin-btn"
+                    type="button"
+                    :class="{ active: isFeatured(message.id) }"
+                    :aria-pressed="isFeatured(message.id)"
+                    @click="toggleFeatured(message.id)"
+                  >
+                    {{ isFeatured(message.id) ? '已精选' : '精选' }}
                   </button>
                   <button
                     class="reply-btn"
@@ -781,10 +1062,17 @@ function timeAgo(ts: number): string {
                     <span aria-hidden="true">{{ part.sticker.icon }}</span>
                     <span>{{ part.sticker.key }}</span>
                   </span>
-                  <template v-else>{{ part.value }}</template>
+                  <template v-else>
+                    <template v-for="(seg, sIdx) in splitSearchHighlight(part.value, filterQuery)" :key="sIdx">
+                      <mark v-if="seg.hit" class="search-hit">{{ seg.text }}</mark>
+                      <template v-else>{{ seg.text }}</template>
+                    </template>
+                  </template>
                 </template>
               </p>
               <div class="message-reactions" role="group" :aria-label="`${message.nickname} 留言的表情回应`">
+                <RouterLink class="gb-cross-link" :to="{ path: '/travel', query: { view: 'places', date: String(message.created_at || '').slice(0, 10), highlight: message.nickname } }">查看同日足迹</RouterLink>
+                <RouterLink class="gb-cross-link" :to="{ path: '/yearbook', query: { date: String(message.created_at || '').slice(0, 10), highlight: message.nickname } }">查看同日年鉴</RouterLink>
                 <button
                   v-for="emoji in REACTION_EMOJIS"
                   :key="emoji"
@@ -819,9 +1107,10 @@ function timeAgo(ts: number): string {
           <li
             v-for="(message, i) in unpinnedMessages"
             :key="message.id"
+            :data-message-id="message.id"
             v-reveal
             class="message spotlight"
-            :class="{ 'is-fresh': message.id === freshId }"
+            :class="{ 'is-fresh': message.id === freshId, 'is-linkage-highlight': isGuestbookLinkageMatch(message) }"
             :style="{ '--rd': `${(i % 6) * 0.05}s` }"
           >
             <div class="message-head">
@@ -829,7 +1118,12 @@ function timeAgo(ts: number): string {
                 <span class="message-avatar" :style="{ background: avatarTone(message.nickname) }" aria-hidden="true">
                   {{ avatarInitial(message.nickname) }}
                 </span>
-                <span class="message-name">{{ message.nickname }}</span>
+                <span class="message-name">
+                    <template v-for="(seg, sIdx) in splitSearchHighlight(message.nickname, filterQuery)" :key="sIdx">
+                      <mark v-if="seg.hit" class="search-hit">{{ seg.text }}</mark>
+                      <template v-else>{{ seg.text }}</template>
+                    </template>
+                  </span>
               </div>
               <div class="message-meta">
                 <span class="message-time">{{ timeAgo(message.created_at) }}</span>
@@ -841,6 +1135,15 @@ function timeAgo(ts: number): string {
                   @click="togglePin(message.id)"
                 >
                   置顶
+                </button>
+                <button
+                  class="pin-btn"
+                  type="button"
+                  :class="{ active: isFeatured(message.id) }"
+                  :aria-pressed="isFeatured(message.id)"
+                  @click="toggleFeatured(message.id)"
+                >
+                  {{ isFeatured(message.id) ? '已精选' : '精选' }}
                 </button>
                 <button
                   class="reply-btn"
@@ -858,10 +1161,17 @@ function timeAgo(ts: number): string {
                   <span aria-hidden="true">{{ part.sticker.icon }}</span>
                   <span>{{ part.sticker.key }}</span>
                 </span>
-                <template v-else>{{ part.value }}</template>
+                <template v-else>
+                    <template v-for="(seg, sIdx) in splitSearchHighlight(part.value, filterQuery)" :key="sIdx">
+                      <mark v-if="seg.hit" class="search-hit">{{ seg.text }}</mark>
+                      <template v-else>{{ seg.text }}</template>
+                    </template>
+                  </template>
               </template>
             </p>
             <div class="message-reactions" role="group" :aria-label="`${message.nickname} 留言的表情回应`">
+                <RouterLink class="gb-cross-link" :to="{ path: '/travel', query: { view: 'places', date: String(message.created_at || '').slice(0, 10), highlight: message.nickname } }">查看同日足迹</RouterLink>
+                <RouterLink class="gb-cross-link" :to="{ path: '/yearbook', query: { date: String(message.created_at || '').slice(0, 10), highlight: message.nickname } }">查看同日年鉴</RouterLink>
               <button
                 v-for="emoji in REACTION_EMOJIS"
                 :key="emoji"
@@ -922,19 +1232,25 @@ function timeAgo(ts: number): string {
 .field-heading{font-size:15px}
 .wall-title h2{font-size:17px}
 .heading-meta,.wall-actions,.message-author,.message-meta,.message-reactions,.wall-heading-group,.sticker-picker{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap}
-.hint,.wall-tooltip span,.sticker-label{font-size:11.5px;color:rgba(255,255,255,.6)}
+.hint,.wall-tooltip span,.sticker-label{font-size:11.5px;color:rgba(255,255,255,.82)}
+.gb-linkage-banner{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;border-radius:12px;background:rgba(251,191,36,.16);border:1px solid rgba(251,191,36,.5);color:#fef3c7;font-size:.875rem}
+.gb-linkage-close{min-height:44px;min-width:44px;padding:0 12px;border-radius:8px;border:1px solid rgba(254,243,199,.4);background:transparent;color:#fef3c7;cursor:pointer}
+.is-linkage-highlight{outline:2px solid #fbbf24;outline-offset:2px;background:rgba(251,191,36,.1)}
+.gb-cross-link{display:inline-flex;align-items:center;min-height:44px;padding:0 8px;font-size:12px;color:#fde68a;text-decoration:underline}
+.guestbook-page :deep(button:focus-visible),.guestbook-page :deep(a:focus-visible),.guestbook-page :deep(input:focus-visible),.guestbook-page :deep(textarea:focus-visible){outline:2px solid #fbbf24;outline-offset:2px}
+@media (max-width:640px){.guestbook-page :deep(button),.guestbook-page :deep(.reaction-btn){min-height:44px;min-width:44px}}
 .form-row{display:grid;grid-template-columns:minmax(0,1fr) auto}
 .form-row .field,.search-field,.btn,.icon-btn,.clear-btn,.retry-btn{min-height:44px}
 .field{width:100%;min-width:0;padding:10px 14px;border-radius:12px;border:1px solid rgba(255,255,255,.12);background:rgba(2,6,23,.25);color:var(--text-strong)}
 .field::placeholder{color:rgba(255,255,255,.54)}
 .field:focus-visible{outline:2px solid var(--accent);border-color:var(--accent)}
 textarea.field{resize:vertical;line-height:1.7}
-.gb-sensitive-hint{margin:0;padding:8px 12px;border-radius:10px;font-size:12.5px;color:#fde68a;background:rgba(245,158,11,.12);border:1px solid rgba(245,158,11,.28)}
+.gb-sensitive-hint{margin:0;padding:8px 12px;border-radius:8px;font-size:12.5px;color:#fde68a;background:rgba(245,158,11,.12);border:1px solid rgba(245,158,11,.28)}
 .count,.reaction-count,.wall-count,.message-time{font-size:12px;color:rgba(255,255,255,.68);font-variant-numeric:tabular-nums}
 .count.is-warn{color:var(--accent-pink);font-weight:600}
 .btn{padding:9px 20px;border-radius:12px;border:1px solid rgba(255,255,255,.25);background:linear-gradient(145deg,#818cf8,#6366f1 55%,#d946ef);color:#fff;font-weight:600;cursor:pointer}
 .btn:disabled{opacity:.55;cursor:wait}
-.icon-btn,.clear-btn{min-width:44px;padding:0 10px;display:inline-grid;place-items:center;border-radius:10px;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.04);color:var(--text-normal);font-size:12.5px;cursor:pointer}
+.icon-btn,.clear-btn{min-width:44px;padding:0 10px;display:inline-grid;place-items:center;border-radius:8px;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.04);color:var(--text-normal);font-size:12.5px;cursor:pointer}
 .spinning{animation:spin .9s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
 .wall-search,.avatar-wall-grid{display:flex;flex-wrap:wrap;gap:8px}
@@ -961,15 +1277,29 @@ textarea.field{resize:vertical;line-height:1.7}
 .message.is-pinned{border-color:rgba(244,114,182,.28)}
 .message-reactions{margin-top:10px;gap:6px}
 .reaction-btn.is-reacted,.wall-tab.is-active,.sort-btn.active{border-color:rgba(129,140,248,.55);background:rgba(99,102,241,.28);color:#fff}
-.avatar-wall-item{position:relative;padding:3px;border-radius:15px;border:1px solid transparent;background:none;cursor:pointer}
+.avatar-wall-item{position:relative;padding:3px;border-radius:12px;border:1px solid transparent;background:none;cursor:pointer}
 .avatar-wall-item.is-active{border-color:rgba(244,114,182,.7)}
 .wall-squircle{width:40px;height:40px;border-radius:12px;font-size:16px}
-.wall-count{position:absolute;top:-3px;right:-3px;padding:0 5px;border-radius:999px;background:rgba(15,23,42,.9);border:1px solid rgba(255,255,255,.24);font-size:10.5px}
+.wall-count{position:absolute;top:-3px;right:-3px;padding:0 5px;border-radius:999px;background:rgba(15,23,42,.9);border:1px solid rgba(255,255,255,.24);font-size:11px}
 .wall-tooltip{position:absolute;left:50%;bottom:calc(100% + 6px);transform:translateX(-50%);padding:4px 8px;border-radius:8px;background:rgba(15,23,42,.92);font-size:11px;white-space:nowrap;display:grid;pointer-events:none;opacity:0;z-index:10}
 .avatar-wall-item:hover .wall-tooltip,.avatar-wall-item:focus-visible .wall-tooltip{opacity:1}
 .wall-tabs{display:inline-flex;gap:4px;padding:3px;border-radius:999px;background:rgba(255,255,255,.05)}
 .wall-tab{border:0;background:none;color:var(--muted);font:inherit;font-size:12px;padding:4px 10px;border-radius:999px;cursor:pointer}
-.reply-banner{padding:6px 10px;border-radius:10px;background:rgba(99,102,241,.14);font-size:12px}
+.reply-banner{padding:6px 10px;border-radius:8px;background:rgba(99,102,241,.14);font-size:12px}
 .reply-banner-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @media (max-width:560px){.composer,.avatar-wall,.wall{padding-inline:16px}.form-row{gap:8px}}
+.wall-search-history{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:8px}
+.search-history-label{font-size:.8rem;color:var(--text-muted,rgba(255,255,255,.65))}
+.search-history-chip{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.14)}
+.search-history-btn,.search-history-remove{background:none;border:0;color:inherit;cursor:pointer;font-size:.82rem;padding:2px 4px}
+.search-history-remove{opacity:.7}
+.search-history-remove:hover{opacity:1}
+mark.search-hit{background:rgba(251,191,36,.32);color:inherit;padding:0 2px;border-radius:4px}
+.reaction-summary-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin:0 0 14px;padding:10px 14px;border-radius:12px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.1)}
+.reaction-summary-items{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:.84rem}
+.reaction-summary-title{font-weight:600;opacity:.9}
+.reaction-summary-chip{padding:2px 8px;border-radius:999px;background:rgba(255,255,255,.06);font-variant-numeric:tabular-nums}
+.reaction-summary-chip.is-top{background:rgba(251,191,36,.2);border:1px solid rgba(251,191,36,.45)}
+.reaction-summary-hot{font-size:.82rem;color:#fbbf24;font-weight:600}
+.featured-pin-badge{background:linear-gradient(135deg,#f59e0b,#ec4899);color:#fff}
 </style>

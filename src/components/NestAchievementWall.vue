@@ -65,6 +65,72 @@ const icons = {
   'visit-trifecta': 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20m-1 15-4-4 1.4-1.4L11 14.2l5.6-5.6L18 10z',
 } as const
 
+// Fixed catalog artwork, not a progress display: every plate is identical in both views.
+const badgePlates = {
+  'first-pet': {
+    number: '01', caption: '掌印与软垫',
+    engraving: 'M8 74q12-9 28 0m-26 5q11-5 24 0M12 52q-6-10 1-13 6 0 6 9m2 3q2-12 8-10 5 4-2 12m-12 4q8-10 15 0t-15 0M113 46l16-5m-15 11 19 1m-21 6 15 9M24 94q48 10 96 0l-7 8H31z',
+  },
+  'room-explorer': {
+    number: '02', caption: '门廊与小窗',
+    engraving: 'M9 78V33l13-10 13 10v45M15 78V39h14v39m-11-18h2M111 32h23v34h-23zm11 0v34m-11-17h23M107 74h29M38 94h68m-61 7h54M26 86h13m66 0h13',
+  },
+  'memory-winner': {
+    number: '03', caption: '成对的纸牌',
+    engraving: 'm8 36 20-7 10 36-20 7zm8 4 9-3 6 22-9 3zm6 6-3 7 6 3 3-7zm84-11 20 7-10 36-20-7zm4 9 9 3-6 22-9-3zm1 6-3 7 6 3 3-7M38 96l8-5 8 5-8 5zm52 0 8-5 8 5-8 5zM58 96h28',
+  },
+  'first-photo': {
+    number: '04', caption: '取景框外的山',
+    engraving: 'M9 49V28h24M111 28h24v21M9 66v19h24m78 0h24V66M14 75l9-15 12 15m74-6 9-13 13 19M23 39v9m-4-4h8m96-8v10m-5-5h10M36 97l15-9 14 9 15-6 27 6',
+  },
+  'object-collector': {
+    number: '05', caption: '屋里的风物',
+    engraving: 'M9 32h22v13H9zm22 3h4v7h-4M7 49h28M111 27h23v27l-8-7-5 7-10-7zm11 0v17M11 63h22v18H11zm4 14 6-7 8 7M111 67q11-15 23 0m-23 0q1 16 12 15 12-1 11-15m-22 0 20 9m-18-15 17 20M43 99q-5-10 4-15-1 8 5 9 5-5 4-8 10 12-2 16m35-6q1-12 12-8t2 13q-13 5-14-5m2-4 14 8m-11-13 7 15',
+  },
+  'visit-trifecta': {
+    number: '06', caption: '三叶与结带',
+    engraving: 'M31 83Q11 63 17 31m0 14q-12-2-9-13 11 1 9 13m0 15q-13 0-12-12 11-1 12 12m5 14Q9 78 7 66q10-4 15 8m0-16q13-4 10-16-12 1-10 16m8 15q12-6 8-16-11 3-8 16M113 83q20-20 14-52m0 14q12-2 9-13-11 1-9 13m0 15q13 0 12-12-11-1-12 12m-5 14q13 4 15-8-10-4-15 8m0-16q-13-4-10-16 12 1 10 16m-8 15q-12-6-8-16 11 3 8 16M57 96q-14-13-18-2t18 2q14-13 18-2t-18 2m0 0 8 8m-8-8-8 8M82 96h22',
+  },
+} satisfies Record<keyof typeof icons, { number: string; caption: string; engraving: string }>
+
+// Six fixed die-cut outlines; each visual frame remains catalog-specific.
+const badgeFrames = {
+  'first-pet': 'M32 2C48 2 60 14 60 30S48 58 32 58 4 46 4 30 16 2 32 2Z',
+  'room-explorer': 'M5 57V24L32 2l27 22v33H5Z',
+  'memory-winner': 'M12 3h40l9 27-9 27H12L3 30Z',
+  'first-photo': 'M8 3h48v54H8Z M3 12v36m58-36v36',
+  'object-collector': 'M32 1 61 16v28L32 59 3 44V16Z',
+  'visit-trifecta': 'M32 1 42 7l12 1 3 12 6 10-6 10-3 12-12 1-10 6-10-6-12-1-3-12-6-10 6-10L10 8l12-1Z',
+} satisfies Record<keyof typeof icons, string>
+
+// Raised mounts and tool marks are fixed illustrations, never condition counters.
+const badgeReliefs = {
+  'first-pet': {
+    mount: 'M43 31Q37 17 51 18Q54 7 65 15Q77 6 84 17Q100 13 100 29Q111 36 102 48Q111 61 99 68Q101 83 86 83Q78 96 66 87Q51 95 47 82Q32 78 39 64Q29 53 39 43Z',
+    tooling: 'M46 34Q42 24 53 25M58 20q7-5 11 1M96 68q0 10-10 9M51 88q21 8 42-1',
+  },
+  'room-explorer': {
+    mount: 'M39 91V38Q39 9 72 9T105 38v53H39Zm8-5h50V39Q97 17 72 17T47 39v47Z',
+    tooling: 'M35 92h74M41 99h62M43 35h9m40 0h9M42 63h5m50 0h5M72 10v8',
+  },
+  'memory-winner': {
+    mount: 'm39 24 45-12 21 73-45 12Zm7-3 45 4-6 69-45-4Z',
+    tooling: 'm50 27 35 3-5 58-35-3ZM92 37l10 41-11 3M43 98l42 3',
+  },
+  'first-photo': {
+    mount: 'M37 13h63l7 7v77H37V13Zm7 8v62h56V21H44Z',
+    tooling: 'M40 17h57l6 6M44 87h56M96 14v10h10M48 27v8m0-8h8M41 102h65',
+  },
+  'object-collector': {
+    mount: 'M72 8 106 27v59L72 104 38 86V27L72 8Zm0 8L45 31v51l27 14 27-14V31L72 16Z',
+    tooling: 'M39 28l7 4m52 0 7-4M72 9v8m0 79v7M49 35v42l23 13 23-13V35',
+  },
+  'visit-trifecta': {
+    mount: 'M72 8 85 17l16 2 3 16 10 13-9 14-2 17-17 3-14 11-14-11-17-3-2-17-9-14 10-13 3-16 16-2Z',
+    tooling: 'm72 15 11 8 13 1 3 14 8 10-8 12-1 14-14 3-12 9-12-9-14-3-1-14-8-12 8-10 3-14 13-1Z M58 94l-6 11 20-6 20 6-6-11',
+  },
+} satisfies Record<keyof typeof icons, { mount: string; tooling: string }>
+
 function labelForCategory(category: VisitorAchievementCategory): string {
   return category === 'objects' ? '物件互动' : '游戏与拍照'
 }
@@ -126,8 +192,20 @@ onBeforeUnmount(() => {
       <li v-for="badge in visibleEarnedBadges" :key="badge.id" class="badge">
         <div class="badge-copy">
           <div class="badge-heading">
+            <div class="badge-plate" :class="`plate-${badge.id}`" aria-hidden="true">
+              <span class="plate-number">{{ badgePlates[badge.id].number }}</span>
+              <svg class="plate-engraving" viewBox="0 0 144 112" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+                <path :d="badgePlates[badge.id].engraving" />
+              </svg>
+              <svg class="plate-relief" viewBox="0 0 144 112" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" focusable="false">
+                <path class="relief-mount" :d="badgeReliefs[badge.id].mount" fill="currentColor" fill-opacity=".06" fill-rule="evenodd" />
+                <path class="relief-tooling" :d="badgeReliefs[badge.id].tooling" />
+              </svg>
+              <span class="plate-caption">{{ badgePlates[badge.id].caption }}</span>
+            </div>
             <svg class="badge-emblem" viewBox="0 0 64 76" width="72" height="84" fill="currentColor" fill-rule="evenodd" aria-hidden="true" focusable="false">
               <path class="badge-glyph" :d="icons[badge.id]" transform="translate(17 15) scale(1.25)" />
+              <path class="badge-frame" :d="badgeFrames[badge.id]" fill="none" stroke="currentColor" />
               <path class="badge-ribbon" d="m17 51-4 20 10-4 7 6 3-17m14-5 4 20-10-4-7 6-3-17" fill="none" stroke="currentColor" stroke-linejoin="round" />
               <circle class="badge-ring" cx="32" cy="30" r="27" fill="none" stroke="currentColor" />
               <circle class="badge-inset" cx="32" cy="30" r="23" fill="none" stroke="currentColor" />
@@ -161,8 +239,20 @@ onBeforeUnmount(() => {
       <ul v-else class="goals" aria-label="依据本机进度生成的待完成建议" :aria-describedby="`${id}-visible-count`">
         <li v-for="goal in visibleGoals" :key="goal.id" class="goal">
           <div class="badge-heading">
+            <div class="badge-plate" :class="`plate-${goal.id}`" aria-hidden="true">
+              <span class="plate-number">{{ badgePlates[goal.id].number }}</span>
+              <svg class="plate-engraving" viewBox="0 0 144 112" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+                <path :d="badgePlates[goal.id].engraving" />
+              </svg>
+              <svg class="plate-relief" viewBox="0 0 144 112" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" focusable="false">
+                <path class="relief-mount" :d="badgeReliefs[goal.id].mount" fill="currentColor" fill-opacity=".06" fill-rule="evenodd" />
+                <path class="relief-tooling" :d="badgeReliefs[goal.id].tooling" />
+              </svg>
+              <span class="plate-caption">{{ badgePlates[goal.id].caption }}</span>
+            </div>
             <svg class="badge-emblem" viewBox="0 0 64 76" width="72" height="84" fill="currentColor" fill-rule="evenodd" aria-hidden="true" focusable="false">
               <path class="badge-glyph" :d="icons[goal.id]" transform="translate(17 15) scale(1.25)" />
+              <path class="badge-frame" :d="badgeFrames[goal.id]" fill="none" stroke="currentColor" />
               <path class="badge-ribbon" d="m17 51-4 20 10-4 7 6 3-17m14-5 4 20-10-4-7 6-3-17" fill="none" stroke="currentColor" stroke-linejoin="round" />
               <circle class="badge-ring" cx="32" cy="30" r="27" fill="none" stroke="currentColor" />
               <circle class="badge-inset" cx="32" cy="30" r="23" fill="none" stroke="currentColor" />
@@ -196,6 +286,34 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .achievement-wall { min-width: 0; color: #fff; font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; }
+.achievement-wall > h2 { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+.achievement-wall > h2::before, .achievement-wall > h2::after { content: ''; height: 1px; flex: 1; background: linear-gradient(90deg, transparent, #ffffff70); }
+.achievement-wall > h2::after { transform: scaleX(-1); }
+.achievement-wall .badges, .achievement-wall .goals { position: relative; gap: 18px; margin: 22px 0; padding: 18px 14px; border: 1px solid #ffffff35; border-radius: 12px 12px 5px 5px; background: linear-gradient(180deg, #ffffff08, #ffffff02 34%, #0000000b); box-shadow: inset 0 1px 0 #ffffff18, 0 10px 30px #00000013; }
+.badges::before, .goals::before { content: ''; position: absolute; inset: 5px; pointer-events: none; border: 1px solid #ffffff15; border-radius: 8px 8px 3px 3px; }
+.badges::after, .goals::after { content: ''; position: absolute; top: -1px; left: 14px; right: 14px; height: 3px; background: repeating-linear-gradient(90deg, #ffffff48 0 2px, transparent 2px 8px); opacity: .55; }
+.badge, .goal { position: relative; min-width: 0; overflow: hidden; padding: 10px 10px 0; border: 1px solid #ffffff50; border-radius: 16px 16px 6px 6px; }
+.badge::before, .goal::before { content: ''; position: absolute; z-index: 1; top: 0; right: 0; width: 18px; height: 18px; background: linear-gradient(225deg, #ffffff18 0 48%, #ffffff35 49% 52%, transparent 53%); pointer-events: none; }
+.badge::after, .goal::after { content: ''; position: absolute; top: 0; bottom: 0; left: 0; width: 3px; background: linear-gradient(180deg, #ffffff70, #ffffff10 70%, transparent); }
+.badge-plate { position: relative; display: grid; grid-area: exhibit; place-items: center; box-sizing: border-box; width: 100%; min-height: 148px; overflow: hidden; border: 1px solid #ffffff35; border-radius: 5px 5px 18px 5px; color: #fff; background: linear-gradient(145deg, #ffffff0d, #00000013); box-shadow: inset 0 1px 0 #ffffff38, inset 0 -4px 0 #00000020, 0 4px 0 #ffffff0a, 0 7px 10px #00000020; }
+.badge-plate::before, .badge-plate::after { content: ''; position: absolute; left: 8px; right: 8px; height: 1px; background: #ffffff20; }
+.badge-plate::before { top: 7px; }
+.badge-plate::after { bottom: 7px; }
+.plate-number { position: absolute; z-index: 1; top: 9px; left: 11px; color: #ffffffa8; font-size: 10px; font-variant-numeric: tabular-nums; letter-spacing: .18em; }
+.plate-caption { position: absolute; z-index: 1; right: 9px; bottom: 8px; color: #ffffffb8; font-size: 10px; letter-spacing: .12em; writing-mode: vertical-rl; }
+.plate-engraving, .plate-relief { position: absolute; top: 50%; left: 50%; width: min(calc(100% - 12px), 180px); height: 140px; transform: translate(-50%, -50%); pointer-events: none; }
+.plate-engraving { color: #ffffff80; opacity: .9; stroke-width: .8; }
+.plate-relief { color: #ffffffb8; stroke-width: 1; }
+.relief-mount { filter: drop-shadow(0 2px 1px #00000050); }
+.relief-tooling { stroke-width: .7; }
+.goal .relief-mount { stroke-dasharray: 3 2; fill-opacity: 0; }
+.goal .relief-tooling { opacity: .65; }
+.plate-first-pet { background-image: radial-gradient(ellipse at 50% 70%, #ffffff0d, transparent 46%), linear-gradient(145deg, #ffffff0d, #00000013); }
+.plate-room-explorer { background-image: linear-gradient(90deg, #ffffff08 1px, transparent 1px), linear-gradient(145deg, #ffffff0d, #00000013); background-size: 14px 100%, auto; }
+.plate-memory-winner { background-image: repeating-linear-gradient(135deg, #ffffff05 0 1px, transparent 1px 8px), linear-gradient(145deg, #ffffff0d, #00000013); }
+.plate-first-photo { background-image: radial-gradient(ellipse at 50% 55%, #ffffff0b, transparent 45%), linear-gradient(145deg, #ffffff0d, #00000013); }
+.plate-object-collector { background-image: repeating-linear-gradient(90deg, transparent 0 18px, #ffffff08 18px 19px), repeating-linear-gradient(0deg, transparent 0 17px, #ffffff08 17px 18px), linear-gradient(145deg, #ffffff0d, #00000013); }
+.plate-visit-trifecta { background-image: radial-gradient(ellipse at 50% 55%, #ffffff0b, transparent 40%), linear-gradient(145deg, #ffffff0d, #00000013); }
 h2 { margin: 0 0 8px; font-size: 18px; font-weight: 550; }
 .storage, .earned-count, .empty, .local-note, .next-goal { margin: 8px 0; color: #e0e8df; }
 .local-note, .next-goal { font-size: 13px; }
@@ -206,9 +324,14 @@ h2 { margin: 0 0 8px; font-size: 18px; font-weight: 550; }
 .badge, .goal { min-width: 0; padding: 16px 12px 0; border: 1px solid #ffffff50; border-radius: 16px 16px 6px 6px; }
 .badge { background: linear-gradient(160deg, #ffffff10, transparent 65%); box-shadow: inset 0 1px 0 #ffffff30; }
 .goal { border-style: dashed; border-color: #ffffff38; }
-.badge-heading { display: grid; justify-items: center; gap: 8px; padding-bottom: 14px; text-align: center; }
-.badge-heading .badge-emblem { display: block; width: 72px; height: 84px; max-width: 100%; color: #fff; overflow: visible; }
+.badge-heading { display: grid; grid-template-areas: 'exhibit' 'title' 'state'; grid-template-columns: minmax(0, 1fr); justify-items: center; align-items: center; gap: 12px; padding-bottom: 14px; text-align: center; isolation: isolate; }
+.badge-heading h3 { grid-area: title; }
+.badge-heading .badge-state { grid-area: state; }
+.badge-heading .badge-emblem { position: relative; z-index: 1; grid-area: exhibit; align-self: center; display: block; width: 72px; height: 84px; max-width: 100%; color: #fff; overflow: visible; }
 .badge .badge-emblem { filter: drop-shadow(0 3px 4px #00000030); }
+.badge-frame { stroke-width: 1.5; stroke-linejoin: round; }
+.goal .badge-frame { stroke-dasharray: 2 3; }
+.badge-emblem .badge-ring { opacity: .3; }
 .badge-ring { stroke-width: 1.5; }
 .badge-inset { stroke-width: 0.75; opacity: 0.5; }
 .badge .badge-ring { fill: #ffffff0d; }
@@ -239,4 +362,14 @@ h3 { min-width: 0; margin: 0; font-size: 16px; font-weight: 550; line-height: 1.
 button { min-width: 44px; min-height: 44px; max-width: 100%; padding: 8px 12px; border: 1px solid #ffffff50; border-radius: 6px; background: transparent; color: #fff; font: inherit; cursor: pointer; touch-action: manipulation; overflow-wrap: anywhere; }
 button:hover { background: #ffffff12; }
 button:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+@media (forced-colors: active) {
+  .achievement-wall { color: CanvasText; }
+  .achievement-wall .badges, .achievement-wall .goals, .badge, .goal, .badge-plate { background: Canvas; border-color: CanvasText; box-shadow: none; }
+  .badge-plate, .badge-heading .badge-emblem, .plate-engraving, .plate-relief, .plate-number, .plate-caption { color: CanvasText; }
+  .plate-engraving, .badge-emblem .badge-ring, .badge-inset, .goal .badge-inset, .goal .badge-ribbon, .goal .relief-tooling { opacity: 1; }
+  .relief-mount, .badge .badge-emblem { filter: none; }
+  .relief-mount, .badge .badge-ring { fill: none; }
+  .badge .badge-state { color: CanvasText; background: Canvas; border-color: CanvasText; }
+  .goal .badge-state { color: CanvasText; }
+}
 </style>

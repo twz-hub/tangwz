@@ -20,12 +20,15 @@ import * as care from '../src/nest/cat-growth.ts'
 import * as collection from '../src/nest/cat-collection.ts'
 import * as board from '../src/nest/visitor-board.ts'
 import * as games from '../src/nest/cat-games.ts'
+import * as gameRecord from '../src/nest/game-record.ts'
 import * as shop from '../src/nest/decoration-shop.ts'
 import * as catStatus from '../src/nest/cat-status.ts'
 import * as visitorActivity from '../src/nest/visitor-activity.ts'
 import * as weatherPreview from '../src/nest/offline-weather-preview.ts'
 import * as planner from '../src/nest/decoration-planner.ts'
 import * as furniture from '../src/nest/furniture-editor.ts'
+import * as touchControls from '../src/nest/touch-controls.ts'
+import * as visitorJourney from '../src/nest/visitor-journey.ts'
 
 const transpile = source => ts.transpileModule(source.replaceAll('import.meta.env.DEV', 'false'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
@@ -71,6 +74,7 @@ function fixture(t, { storageFails = false, enhancedModule = {} } = {}) {
     vue,
     '@/nest/decoration-shop': shop,
     '@/nest/cat-games': games,
+    '@/nest/game-record': gameRecord,
     '@/nest/cat-status': catStatus,
     '@/nest/room-growth': growth,
     '@/nest/visitor-achievements': achievements,
@@ -82,12 +86,16 @@ function fixture(t, { storageFails = false, enhancedModule = {} } = {}) {
     '@/nest/offline-weather-preview': weatherPreview,
     '@/nest/decoration-planner': planner,
     '@/nest/furniture-editor': furniture,
+    '@/nest/touch-controls': touchControls,
+    '@/nest/visitor-journey': visitorJourney,
+    '@/components/NestVisitorJourney.vue': { default: { name: 'NestVisitorJourney' } },
     '@/nest/visitor-reaction': reaction,
     '@/nest/visitor-greetings': greetings,
     '@/nest/accessibility-policy': accessibility,
     '@/nest/voice-bubbles': bubbles,
     '@/nest/visitor-leaderboard': rankings,
     '@/nest/cat-seasonal-activity': { sampleCatSeasonalActivity: () => ({ title: '', description: '', headTilt: 0, tailSway: 0, earTilt: 0 }) },
+    '@/nest/room-ambience': { ROOM_AMBIENCES: [{ id: 'home', label: 'Home' }, { id: 'reading', label: 'Read' }, { id: 'cinema', label: 'Cinema' }] },
     '@/content/nest-objects': objects, '@/content/nest-station': station,
     '@/lib/nest-object-discoveries': discoveries,
     '@/nest/bookshelf-catalog': { getShelfBook() {} },
@@ -115,7 +123,7 @@ function fixture(t, { storageFails = false, enhancedModule = {} } = {}) {
     return module.exports
   }
   const components = Object.fromEntries(Object.entries(code).map(([name, source]) => [name, load(source.script).default]))
-  for (const [name, component] of Object.entries(components)) shared[`@/components/${name}.vue`] = { default: component }
+  for (const [name, component] of Object.entries(components)) shared[`@/components/${name}.vue`] = { __esModule: true, default: component }
   const scope = vue.effectScope()
   const viewImports = { ...shared, vue: { ...vue,
     onMounted: callback => mounted.push(callback), onBeforeUnmount: callback => unmounted.push(callback),
@@ -185,10 +193,13 @@ function fixture(t, { storageFails = false, enhancedModule = {} } = {}) {
     visit(root); visit(body)
     return result
   }
-  function childVNode(name) { return parentNodes().find(value => value.type === components[name]) }
+  function childVNode(name) { return parentNodes().find(value => value.type === components[name] || value.type === state[name]) }
   async function sync(name) {
     await vue.nextTick()
     const vnode = childVNode(name)
+    if (vnode?.type.__asyncLoader) {
+      assert.equal(await vnode.type.__asyncLoader(), components[name], 'lazy loader resolves the registered real child')
+    }
     renderer.render(vnode && name === 'NestCatGames'
       ? vue.cloneVNode(vnode, { onCompleted: (...args) => events.push(args) })
       : vnode ?? null, root)
@@ -363,7 +374,7 @@ test('real sequence win emits its own id without awarding memory care, badges, r
   assert.deepEqual(f.events, [['sequence', 1], ['memory', 4]])
   assert.equal(f.state.achievements.value.memoryWon, true)
   assert.equal(f.state.leaderboard.value.entries.length, 1)
-  assert.deepEqual(f.writes.map(([key]) => key), [achievements.VISITOR_ACHIEVEMENTS_KEY])
+  assert.deepEqual(f.writes.map(([key]) => key), [achievements.VISITOR_ACHIEVEMENTS_KEY, gameRecord.GAME_RECORD_KEY])
 })
 
 test('game close, hide and unmount clear rounds, native modality and old child handlers', async t => {

@@ -1,0 +1,625 @@
+{
+  "measuredAt": "2026-12-14T04:51:37.911Z",
+  "gzipBytes": {
+    "initialJs": 53348,
+    "initialCss": 3793,
+    "nest": 49994,
+    "three": 159441
+  },
+  "limits": {
+    "initialJs": 90000,
+    "initialCss": 16000,
+    "nest": 60000,
+    "three": 200000
+  },
+  "summary": {
+    "totalJsGzipBytes": 943412,
+    "totalCssGzipBytes": 122173,
+    "assetCounts": {
+      "total": 162,
+      "js": 93,
+      "css": 67,
+      "other": 2
+    },
+    "passed": true,
+    "checks": [
+      {
+        "name": "initialJs",
+        "category": "bundle",
+        "actual": 53348,
+        "limit": 90000,
+        "unit": "bytes",
+        "headroomBytes": 36652,
+        "utilizationPct": 59.3,
+        "passed": true
+      },
+      {
+        "name": "initialCss",
+        "category": "bundle",
+        "actual": 3793,
+        "limit": 16000,
+        "unit": "bytes",
+        "headroomBytes": 12207,
+        "utilizationPct": 23.7,
+        "passed": true
+      },
+      {
+        "name": "nest",
+        "category": "bundle",
+        "actual": 49994,
+        "limit": 60000,
+        "unit": "bytes",
+        "headroomBytes": 10006,
+        "utilizationPct": 83.3,
+        "passed": true
+      },
+      {
+        "name": "three",
+        "category": "bundle",
+        "actual": 159441,
+        "limit": 200000,
+        "unit": "bytes",
+        "headroomBytes": 40559,
+        "utilizationPct": 79.7,
+        "passed": true
+      },
+      {
+        "name": "AboutView.js",
+        "category": "route",
+        "actual": 62282,
+        "limit": 80000,
+        "unit": "bytes",
+        "headroomBytes": 17718,
+        "utilizationPct": 77.9,
+        "passed": true
+      },
+      {
+        "name": "AboutView.css",
+        "category": "route",
+        "actual": 5725,
+        "limit": 13000,
+        "unit": "bytes",
+        "headroomBytes": 7275,
+        "utilizationPct": 44,
+        "passed": true
+      },
+      {
+        "name": "AdminView.js",
+        "category": "route",
+        "actual": 63950,
+        "limit": 85000,
+        "unit": "bytes",
+        "headroomBytes": 21050,
+        "utilizationPct": 75.2,
+        "passed": true
+      },
+      {
+        "name": "AdminView.css",
+        "category": "route",
+        "actual": 6022,
+        "limit": 14000,
+        "unit": "bytes",
+        "headroomBytes": 7978,
+        "utilizationPct": 43,
+        "passed": true
+      },
+      {
+        "name": "BlogListView.js",
+        "category": "route",
+        "actual": 72402,
+        "limit": 90000,
+        "unit": "bytes",
+        "headroomBytes": 17598,
+        "utilizationPct": 80.4,
+        "passed": true
+      },
+      {
+        "name": "BlogListView.css",
+        "category": "route",
+        "actual": 8751,
+        "limit": 15000,
+        "unit": "bytes",
+        "headroomBytes": 6249,
+        "utilizationPct": 58.3,
+        "passed": true
+      },
+      {
+        "name": "BlogPostView.js",
+        "category": "route",
+        "actual": 70397,
+        "limit": 135000,
+        "unit": "bytes",
+        "headroomBytes": 64603,
+        "utilizationPct": 52.1,
+        "passed": true
+      },
+      {
+        "name": "BlogPostView.css",
+        "category": "route",
+        "actual": 8074,
+        "limit": 15000,
+        "unit": "bytes",
+        "headroomBytes": 6926,
+        "utilizationPct": 53.8,
+        "passed": true
+      },
+      {
+        "name": "CoupleAdminView.js",
+        "category": "route",
+        "actual": 69183,
+        "limit": 90000,
+        "unit": "bytes",
+        "headroomBytes": 20817,
+        "utilizationPct": 76.9,
+        "passed": true
+      },
+      {
+        "name": "CoupleAdminView.css",
+        "category": "route",
+        "actual": 8563,
+        "limit": 15000,
+        "unit": "bytes",
+        "headroomBytes": 6437,
+        "utilizationPct": 57.1,
+        "passed": true
+      },
+      {
+        "name": "CoupleView.js",
+        "category": "route",
+        "actual": 69373,
+        "limit": 90000,
+        "unit": "bytes",
+        "headroomBytes": 20627,
+        "utilizationPct": 77.1,
+        "passed": true
+      },
+      {
+        "name": "CoupleView.css",
+        "category": "route",
+        "actual": 8891,
+        "limit": 15000,
+        "unit": "bytes",
+        "headroomBytes": 6109,
+        "utilizationPct": 59.3,
+        "passed": true
+      },
+      {
+        "name": "GuestbookView.js",
+        "category": "route",
+        "actual": 76927,
+        "limit": 85000,
+        "unit": "bytes",
+        "headroomBytes": 8073,
+        "utilizationPct": 90.5,
+        "passed": true
+      },
+      {
+        "name": "GuestbookView.css",
+        "category": "route",
+        "actual": 7108,
+        "limit": 14000,
+        "unit": "bytes",
+        "headroomBytes": 6892,
+        "utilizationPct": 50.8,
+        "passed": true
+      },
+      {
+        "name": "NestView.js",
+        "category": "route",
+        "actual": 268571,
+        "limit": 375000,
+        "unit": "bytes",
+        "headroomBytes": 106429,
+        "utilizationPct": 71.6,
+        "passed": true
+      },
+      {
+        "name": "NestView.css",
+        "category": "route",
+        "actual": 11210,
+        "limit": 20000,
+        "unit": "bytes",
+        "headroomBytes": 8790,
+        "utilizationPct": 56,
+        "passed": true
+      },
+      {
+        "name": "NotFoundView.js",
+        "category": "route",
+        "actual": 26980,
+        "limit": 32000,
+        "unit": "bytes",
+        "headroomBytes": 5020,
+        "utilizationPct": 84.3,
+        "passed": true
+      },
+      {
+        "name": "NotFoundView.css",
+        "category": "route",
+        "actual": 871,
+        "limit": 2000,
+        "unit": "bytes",
+        "headroomBytes": 1129,
+        "utilizationPct": 43.5,
+        "passed": true
+      },
+      {
+        "name": "TodosView.js",
+        "category": "route",
+        "actual": 70909,
+        "limit": 85000,
+        "unit": "bytes",
+        "headroomBytes": 14091,
+        "utilizationPct": 83.4,
+        "passed": true
+      },
+      {
+        "name": "TodosView.css",
+        "category": "route",
+        "actual": 7322,
+        "limit": 14000,
+        "unit": "bytes",
+        "headroomBytes": 6678,
+        "utilizationPct": 52.3,
+        "passed": true
+      },
+      {
+        "name": "TravelView.js",
+        "category": "route",
+        "actual": 78579,
+        "limit": 95000,
+        "unit": "bytes",
+        "headroomBytes": 16421,
+        "utilizationPct": 82.7,
+        "passed": true
+      },
+      {
+        "name": "TravelView.css",
+        "category": "route",
+        "actual": 6218,
+        "limit": 15000,
+        "unit": "bytes",
+        "headroomBytes": 8782,
+        "utilizationPct": 41.5,
+        "passed": true
+      },
+      {
+        "name": "YearbookView.js",
+        "category": "route",
+        "actual": 81076,
+        "limit": 90000,
+        "unit": "bytes",
+        "headroomBytes": 8924,
+        "utilizationPct": 90.1,
+        "passed": true
+      },
+      {
+        "name": "YearbookView.css",
+        "category": "route",
+        "actual": 6748,
+        "limit": 14000,
+        "unit": "bytes",
+        "headroomBytes": 7252,
+        "utilizationPct": 48.2,
+        "passed": true
+      }
+    ]
+  },
+  "initialFiles": {
+    "assets/index-DmubsBOO.js": 27526,
+    "assets/index-BTHw_57u.css": 3793,
+    "assets/_plugin-vue_export-helper-DOl4pRxk.js": 25822
+  },
+  "routes": {
+    "AboutView": {
+      "gzipBytes": {
+        "js": 62282,
+        "css": 5725
+      },
+      "limits": {
+        "js": 80000,
+        "css": 13000
+      },
+      "files": [
+        "assets/AboutView-HIDwjwDX.js",
+        "assets/AboutView--0MacOzK.css",
+        "assets/_plugin-vue_export-helper-DOl4pRxk.js",
+        "assets/index-DmubsBOO.js",
+        "assets/index-BTHw_57u.css",
+        "assets/PageFooter-C1gbDNIu.js",
+        "assets/PageFooter-CibxIi9A.css",
+        "assets/useCoupleProfile-5hkx-XKG.js",
+        "assets/api-B6R_qIRK.js",
+        "assets/utils-DfwAybEf.js",
+        "assets/PageNav-B6PWQMAx.js",
+        "assets/PageNav-CcP923zZ.css",
+        "assets/useSiteSettings-QFGwkFCp.js"
+      ]
+    },
+    "AdminView": {
+      "gzipBytes": {
+        "js": 63950,
+        "css": 6022
+      },
+      "limits": {
+        "js": 85000,
+        "css": 14000
+      },
+      "files": [
+        "assets/AdminView-DEzVtzlA.js",
+        "assets/AdminView-BUzX0HGu.css",
+        "assets/_plugin-vue_export-helper-DOl4pRxk.js",
+        "assets/index-DmubsBOO.js",
+        "assets/index-BTHw_57u.css",
+        "assets/utils-DfwAybEf.js",
+        "assets/api-B6R_qIRK.js",
+        "assets/useCoupleProfile-5hkx-XKG.js",
+        "assets/PageNav-B6PWQMAx.js",
+        "assets/PageNav-CcP923zZ.css",
+        "assets/useSiteSettings-QFGwkFCp.js",
+        "assets/markdown-image-size-DDkTMtsN.js"
+      ]
+    },
+    "BlogListView": {
+      "gzipBytes": {
+        "js": 72402,
+        "css": 8751
+      },
+      "limits": {
+        "js": 90000,
+        "css": 15000
+      },
+      "files": [
+        "assets/BlogListView-SsdlYl89.js",
+        "assets/BlogListView-CoUT8V5j.css",
+        "assets/_plugin-vue_export-helper-DOl4pRxk.js",
+        "assets/index-DmubsBOO.js",
+        "assets/index-BTHw_57u.css",
+        "assets/PageFooter-C1gbDNIu.js",
+        "assets/PageFooter-CibxIi9A.css",
+        "assets/api-B6R_qIRK.js",
+        "assets/utils-DfwAybEf.js",
+        "assets/useCoupleProfile-5hkx-XKG.js",
+        "assets/blog-collections-CLeFBMWR.js",
+        "assets/useSiteSettings-QFGwkFCp.js",
+        "assets/SocialLinks-Dr491Ghl.js",
+        "assets/SocialLinks-B8PLOD8C.css",
+        "assets/EmptyState-BQz3RIdV.js",
+        "assets/EmptyState-Be3fgCBQ.css",
+        "assets/useBlogBookmarks-B3kHFzzd.js",
+        "assets/useBlogBookmarks-TMikgKHy.css",
+        "assets/usePausableInterval-zFyz3Q49.js"
+      ]
+    },
+    "BlogPostView": {
+      "gzipBytes": {
+        "js": 70397,
+        "css": 8074
+      },
+      "limits": {
+        "js": 135000,
+        "css": 15000
+      },
+      "files": [
+        "assets/BlogPostView-CI_0-PMr.js",
+        "assets/BlogPostView-GuWkNYUU.css",
+        "assets/_plugin-vue_export-helper-DOl4pRxk.js",
+        "assets/index-DmubsBOO.js",
+        "assets/index-BTHw_57u.css",
+        "assets/blog-reading-memory-D_5ESRqu.js",
+        "assets/utils-DfwAybEf.js",
+        "assets/api-B6R_qIRK.js",
+        "assets/PageNav-B6PWQMAx.js",
+        "assets/PageNav-CcP923zZ.css",
+        "assets/markdown-image-size-DDkTMtsN.js",
+        "assets/useBlogBookmarks-B3kHFzzd.js",
+        "assets/useBlogBookmarks-TMikgKHy.css"
+      ]
+    },
+    "CoupleAdminView": {
+      "gzipBytes": {
+        "js": 69183,
+        "css": 8563
+      },
+      "limits": {
+        "js": 90000,
+        "css": 15000
+      },
+      "files": [
+        "assets/CoupleAdminView-B8sYzeAt.js",
+        "assets/CoupleAdminView-65HBH1La.css",
+        "assets/_plugin-vue_export-helper-DOl4pRxk.js",
+        "assets/index-DmubsBOO.js",
+        "assets/index-BTHw_57u.css",
+        "assets/BackTop-DEdkTERc.js",
+        "assets/BackTop-CGFwiyua.css",
+        "assets/rolldown-runtime-DK3Fl9T5.js",
+        "assets/Lightbox-Bk8pilD-.js",
+        "assets/Lightbox-DVfAWyEQ.css",
+        "assets/utils-DfwAybEf.js",
+        "assets/DatePicker-D-J0O0SD.js",
+        "assets/DatePicker-BN-GIB-7.css",
+        "assets/api-B6R_qIRK.js",
+        "assets/useCoupleProfile-5hkx-XKG.js",
+        "assets/PageNav-B6PWQMAx.js",
+        "assets/PageNav-CcP923zZ.css",
+        "assets/useSiteSettings-QFGwkFCp.js"
+      ]
+    },
+    "CoupleView": {
+      "gzipBytes": {
+        "js": 69373,
+        "css": 8891
+      },
+      "limits": {
+        "js": 90000,
+        "css": 15000
+      },
+      "files": [
+        "assets/CoupleView-C-9Y03NL.js",
+        "assets/CoupleView-my-ZVJZb.css",
+        "assets/_plugin-vue_export-helper-DOl4pRxk.js",
+        "assets/index-DmubsBOO.js",
+        "assets/index-BTHw_57u.css",
+        "assets/BackTop-DEdkTERc.js",
+        "assets/BackTop-CGFwiyua.css",
+        "assets/rolldown-runtime-DK3Fl9T5.js",
+        "assets/Lightbox-Bk8pilD-.js",
+        "assets/Lightbox-DVfAWyEQ.css",
+        "assets/api-B6R_qIRK.js",
+        "assets/utils-DfwAybEf.js",
+        "assets/useCoupleProfile-5hkx-XKG.js",
+        "assets/PageNav-B6PWQMAx.js",
+        "assets/PageNav-CcP923zZ.css",
+        "assets/useSiteSettings-QFGwkFCp.js",
+        "assets/EmptyState-BQz3RIdV.js",
+        "assets/EmptyState-Be3fgCBQ.css",
+        "assets/usePausableInterval-zFyz3Q49.js"
+      ]
+    },
+    "GuestbookView": {
+      "gzipBytes": {
+        "js": 76927,
+        "css": 7108
+      },
+      "limits": {
+        "js": 85000,
+        "css": 14000
+      },
+      "files": [
+        "assets/GuestbookView-DlUa4zhu.js",
+        "assets/GuestbookView-Ch28LiK2.css",
+        "assets/rolldown-runtime-DK3Fl9T5.js",
+        "assets/_plugin-vue_export-helper-DOl4pRxk.js",
+        "assets/index-DmubsBOO.js",
+        "assets/index-BTHw_57u.css",
+        "assets/BackTop-DEdkTERc.js",
+        "assets/BackTop-CGFwiyua.css",
+        "assets/utils-DfwAybEf.js",
+        "assets/PageFooter-C1gbDNIu.js",
+        "assets/PageFooter-CibxIi9A.css",
+        "assets/api-B6R_qIRK.js",
+        "assets/PageNav-B6PWQMAx.js",
+        "assets/PageNav-CcP923zZ.css",
+        "assets/EmptyState-BQz3RIdV.js",
+        "assets/EmptyState-Be3fgCBQ.css",
+        "assets/usePausableInterval-zFyz3Q49.js"
+      ]
+    },
+    "NestView": {
+      "gzipBytes": {
+        "js": 268571,
+        "css": 11210
+      },
+      "limits": {
+        "js": 375000,
+        "css": 20000
+      },
+      "files": [
+        "assets/NestView-Cd6_WMXe.js",
+        "assets/NestView-D8UzyisL.css",
+        "assets/rolldown-runtime-DK3Fl9T5.js",
+        "assets/_plugin-vue_export-helper-DOl4pRxk.js",
+        "assets/index-DmubsBOO.js",
+        "assets/index-BTHw_57u.css",
+        "assets/utils-DfwAybEf.js",
+        "assets/room-weather-CKL94nk4.js",
+        "assets/three-D-IhUOtC.js",
+        "assets/usePausableInterval-zFyz3Q49.js"
+      ]
+    },
+    "NotFoundView": {
+      "gzipBytes": {
+        "js": 26980,
+        "css": 871
+      },
+      "limits": {
+        "js": 32000,
+        "css": 2000
+      },
+      "files": [
+        "assets/NotFoundView-kL-TiQ9a.js",
+        "assets/NotFoundView-Did6TUYU.css",
+        "assets/_plugin-vue_export-helper-DOl4pRxk.js"
+      ]
+    },
+    "TodosView": {
+      "gzipBytes": {
+        "js": 70909,
+        "css": 7322
+      },
+      "limits": {
+        "js": 85000,
+        "css": 14000
+      },
+      "files": [
+        "assets/TodosView-B4RFpd7z.js",
+        "assets/TodosView-CWvnfWgI.css",
+        "assets/rolldown-runtime-DK3Fl9T5.js",
+        "assets/_plugin-vue_export-helper-DOl4pRxk.js",
+        "assets/index-DmubsBOO.js",
+        "assets/index-BTHw_57u.css",
+        "assets/utils-DfwAybEf.js",
+        "assets/PageFooter-C1gbDNIu.js",
+        "assets/PageFooter-CibxIi9A.css",
+        "assets/api-B6R_qIRK.js",
+        "assets/PageNav-B6PWQMAx.js",
+        "assets/PageNav-CcP923zZ.css",
+        "assets/EmptyState-BQz3RIdV.js",
+        "assets/EmptyState-Be3fgCBQ.css"
+      ]
+    },
+    "TravelView": {
+      "gzipBytes": {
+        "js": 78579,
+        "css": 6218
+      },
+      "limits": {
+        "js": 95000,
+        "css": 15000
+      },
+      "files": [
+        "assets/TravelView-B4x2KUn-.js",
+        "assets/rolldown-runtime-DK3Fl9T5.js",
+        "assets/_plugin-vue_export-helper-DOl4pRxk.js",
+        "assets/index-DmubsBOO.js",
+        "assets/index-BTHw_57u.css",
+        "assets/Lightbox-Bk8pilD-.js",
+        "assets/Lightbox-DVfAWyEQ.css",
+        "assets/utils-DfwAybEf.js",
+        "assets/DatePicker-D-J0O0SD.js",
+        "assets/DatePicker-BN-GIB-7.css",
+        "assets/api-B6R_qIRK.js",
+        "assets/useCoupleProfile-5hkx-XKG.js",
+        "assets/PageNav-B6PWQMAx.js",
+        "assets/PageNav-CcP923zZ.css"
+      ]
+    },
+    "YearbookView": {
+      "gzipBytes": {
+        "js": 81076,
+        "css": 6748
+      },
+      "limits": {
+        "js": 90000,
+        "css": 14000
+      },
+      "files": [
+        "assets/YearbookView-BwVpWs1c.js",
+        "assets/YearbookView-DWXV_Nyd.css",
+        "assets/rolldown-runtime-DK3Fl9T5.js",
+        "assets/_plugin-vue_export-helper-DOl4pRxk.js",
+        "assets/index-DmubsBOO.js",
+        "assets/index-BTHw_57u.css",
+        "assets/Lightbox-Bk8pilD-.js",
+        "assets/Lightbox-DVfAWyEQ.css",
+        "assets/utils-DfwAybEf.js",
+        "assets/api-B6R_qIRK.js",
+        "assets/nest-journal-Csrj_ub3.js",
+        "assets/useCoupleProfile-5hkx-XKG.js",
+        "assets/PageNav-B6PWQMAx.js",
+        "assets/PageNav-CcP923zZ.css"
+      ]
+    }
+  }
+}

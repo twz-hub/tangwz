@@ -286,6 +286,30 @@ test('season animation changes summer/cloud to autumn/leaves with zero texture a
 })
 
 
+test('opted-in seasonal themes follow the real frame calendar and manual selection cancels automation', t => {
+  const { scene, states, setDate } = fixture(t)
+  const visible = name => scene.roomFestivals.group.getObjectByName(`nest-room-festival-${name}`).visible
+  assert.equal(visible('winter'), false)
+  setDate(new Date(2026, 11, 31, 23, 59)); scene.frame(1000)
+  assert.equal(visible('winter'), false, 'default mode never automatically decorates')
+  scene.setSeasonalRoomFestivals(true)
+  assert.equal(visible('winter'), true)
+  assert.equal(states.at(-1).roomFestivalSeasonal, true)
+  setDate(new Date(2027, 1, 1, 0, 0)); scene.frame(1050)
+  assert.equal(visible('spring'), true)
+  assert.equal(visible('winter'), false)
+  scene.setRoomTimeMode('night')
+  assert.equal(visible('spring'), true, 'manual light never rewrites calendar')
+  scene.setRoomFestival('winter')
+  setDate(new Date(2027, 5, 1)); scene.frame(1100)
+  assert.equal(visible('winter'), true, 'explicit theme exits automation')
+  assert.equal(states.at(-1).roomFestivalSeasonal, false)
+  scene.setSeasonalRoomFestivals(true)
+  assert.equal(visible('winter'), false)
+  assert.equal(visible('spring'), false)
+  assert.equal(states.at(-1).roomFestival, 'none')
+})
+
 test('outfits, festival and furniture layout update real scene without changing navigation, time or discovery', t => {
   const { scene, states, date } = fixture(t)
   const obstacles = scene.room.obstacles.map(box => box.clone())
@@ -326,7 +350,9 @@ test('outfits, festival and furniture layout update real scene without changing 
   assert.deepEqual(scene.room.obstacles, obstacles)
   assert.ok(scene.room.cat.position.equals(rootPosition))
   assert.equal(date().getTime(), beforeDate)
-  assert.equal(states.length, beforeStates, 'presentation changes do not invent interaction revisions')
+  assert.equal(states.length, beforeStates + 1, 'festival emits only its applied presentation state')
+  assert.equal(states.at(-1).roomFestival, 'winter')
+  assert.equal(states.at(-1).interaction?.revision, states[beforeStates - 1]?.interaction?.revision, 'presentation changes never invent interaction revisions')
   for (let i = 0; i < 12; i++) {
     scene.setCatOutfit(i % 2 ? 'none' : 'bow')
     scene.setRoomFestival(i % 2 ? 'none' : 'spring')

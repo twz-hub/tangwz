@@ -1,0 +1,12 @@
+{
+  "command": "node --test tests/nest-furniture-editor.test.mjs tests/nest-decoration-planner.test.mjs tests/nest-room-play.test.mjs tests/nest-cat-growth.test.mjs tests/nest-room-festivals.test.mjs tests/nest-room-weather.test.mjs tests/nest-room-weather-link.test.mjs tests/nest-view-input.test.mjs tests/nest-cat-games.test.mjs",
+  "tests": 250,
+  "pass": 250,
+  "fail": 0,
+  "cancelled": 0,
+  "skipped": 0,
+  "todo": 0,
+  "exit": 0,
+  "durationMs": 57071.212068,
+  "evidence": "Observed combined tool execution in session transcript; stdout was not separately redirected."
+}

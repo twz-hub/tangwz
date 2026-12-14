@@ -141,13 +141,25 @@ export function applyCatRoutinePose(
   room: CatMotionRig, routine: CatRoutineSample, navigation: CatNavigationSample,
   t: number, motion: boolean,
 ): void {
-  if (navigation.support === 'air' || navigation.routineActivity !== routine.activity) return
-  if (routine.activity === 'sleep') {
+  if (navigation.support === 'air' || navigation.routineActivity !== routine.activity ||
+    navigation.poseBlend !== 1) return
+  const time = Number.isFinite(t) ? t : 0
+  if (routine.activity === 'sleep' && navigation.pose === 'lie') {
+    // Quiet tail and a slow head tuck, not the awake sway or a whole-root bob.
+    const tuck = motion ? pulse(time, 11, 3, 3, 0.35, 0.2) : 0
+    room.catHead.position.y -= 0.006 + tuck * 0.004
+    room.catHead.rotation.x += 0.04 + tuck * 0.025
+    room.catTail.rotation.y *= 0.12
     for (const eye of room.catEyes) eye.scale.y *= 0.06
-  } else if (routine.activity === 'feed') {
-    const time = Number.isFinite(t) ? t : 0
-    // Small nibble/sniff movement: no imaginary bowl or destination is added.
-    room.catHead.rotation.x += 0.15 + (motion ? wave(time, 4) * 0.025 : 0)
+  } else if (routine.activity === 'feed' && navigation.pose === 'sit') {
+    // Two unequal nibbles, then a sniff and a rest; no bowl or route is invented.
+    const nibble = motion ? pulse(time, 4.8, 0.3, 0.54, 0.3, 0.1)
+      + pulse(time, 4.8, 1.05, 0.46, 0.3, 0.1) * 0.7 : 0
+    const sniff = motion ? pulse(time, 4.8, 2.4, 1.5, 0.25, 0.25) : 0
+    room.catHead.rotation.x += 0.15 + nibble * 0.025 - sniff * 0.02
+    room.catHead.rotation.y += sniff * 0.07
+    room.catHead.position.y += sniff * 0.008 - nibble * 0.004
+    room.catTail.rotation.y *= 0.45
     for (const eye of room.catEyes) eye.scale.y *= 0.8
   }
 }

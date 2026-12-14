@@ -6,7 +6,7 @@ import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
 import * as vue from 'vue'
 import * as THREE from 'three'
-import { createRoomFestivals } from '../src/nest/room-festivals.ts'
+import { createRoomFestivals, seasonalRoomFestival } from '../src/nest/room-festivals.ts'
 import * as festivalGuide from '../src/nest/room-festival-guide.ts'
 import { TrackedResources } from '../src/nest/resource-manager.ts'
 import { batchStaticMeshes } from '../src/nest/batch-static.ts'
@@ -91,6 +91,14 @@ function component(initialSelected = 'none', copies = 1) {
     unmount() { renderer.render(null, root) },
   }
 }
+
+test('local seasonal themes are explicit month windows rather than holiday calendar claims', () => {
+  assert.equal(seasonalRoomFestival(new Date(2026, 0, 15)), 'winter')
+  assert.equal(seasonalRoomFestival(new Date(2026, 1, 15)), 'spring')
+  assert.equal(seasonalRoomFestival(new Date(2026, 4, 15)), 'none')
+  assert.equal(seasonalRoomFestival(new Date(2026, 11, 15)), 'winter')
+  assert.equal(seasonalRoomFestival(new Date(Number.NaN)), 'none')
+})
 
 test('festival motifs are bounded, hidden by default, unlit, noninteractive and isolated from room contents', () => {
   const decor = createRoomFestivals()
@@ -209,6 +217,37 @@ test('spring sprig has three staggered six-petal blooms with individually raised
   resources.dispose()
 })
 
+test('spring main blossom carries six raised gold cut-paper veins inside its original petal silhouette', () => {
+  const decor = createRoomFestivals()
+  const geometry = decor.group.children[0].children[0].geometry
+  const position = geometry.getAttribute('position')
+  const color = geometry.getAttribute('color')
+  const gold = new THREE.Color(0xffd477)
+  const goldCentroids = []
+  const index = geometry.index
+  for (let triangle = 0; triangle < index.count; triangle += 3) {
+    const vertices = [0, 1, 2].map(corner => index.getX(triangle + corner))
+    if (!vertices.every(vertex => Math.abs(color.getX(vertex) - gold.r) < 1e-6 && Math.abs(color.getY(vertex) - gold.g) < 1e-6 && Math.abs(color.getZ(vertex) - gold.b) < 1e-6)) continue
+    const points = vertices.map(vertex => new THREE.Vector3().fromBufferAttribute(position, vertex))
+    goldCentroids.push(points[0].add(points[1]).add(points[2]).multiplyScalar(1 / 3))
+  }
+  assert.ok(goldCentroids.length >= 6, 'six raised vein facets have real colored triangles')
+  for (let petal = 0; petal < 6; petal++) {
+    const angle = petal * Math.PI / 3
+    const center = new THREE.Vector3(-Math.sin(angle) * 0.092, 0.039 + Math.cos(angle) * 0.092, 0)
+    const vein = goldCentroids.filter(point => point.distanceTo(center) < 0.09)
+    assert.ok(vein.length >= 2, `petal ${petal} has multiple gold vein facets on its surface`)
+    assert.ok(vein.some(point => point.z > 0.0215), `petal ${petal} vein rises above the flattened petal surface`)
+  }
+  const bounds = new THREE.Box3().setFromBufferAttribute(position)
+  assert.ok(bounds.min.x > -0.19 && bounds.max.x < 0.19)
+  assert.ok(bounds.min.y > -0.30 && bounds.max.y < 0.25)
+  const resources = new TrackedResources()
+  resources.track(decor.group)
+  assert.deepEqual(resources.getStats(), { geometries: 2, materials: 2, textures: 0 }, 'veins are baked into the existing single mesh')
+  resources.dispose()
+})
+
 test('winter branches are balanced across all six snowflake rays', () => {
   const decor = createRoomFestivals()
   const winter = decor.group.children.find(theme => theme.name.endsWith('winter'))
@@ -281,6 +320,37 @@ test('winter collar and six pointed facets preserve rotational symmetry and open
   resources.dispose()
 })
 
+test('leaf midribs and six inner ice crystals have real raised colored geometry without a new draw', () => {
+  const decor = createRoomFestivals()
+  for (const [theme, color, targets] of [
+    [0, 0xffd477, [[-0.025, -0.2, 0.019], [0.088, -0.206, 0.019]]],
+    [1, 0xa0dafa, Array.from({ length: 6 }, (_, ray) => {
+      const angle = ray * Math.PI / 3
+      return [-Math.sin(angle) * 0.103, Math.cos(angle) * 0.103, 0.024]
+    })],
+  ]) {
+    const group = decor.group.children[theme]
+    assert.equal(group.children.length, 1)
+    const geometry = group.children[0].geometry
+    const positions = geometry.getAttribute('position'), colors = geometry.getAttribute('color')
+    const expectedColor = new THREE.Color(color)
+    for (const target of targets) {
+      const center = new THREE.Vector3(...target)
+      const close = Array.from({ length: positions.count }, (_, index) => index).filter(index =>
+        new THREE.Vector3().fromBufferAttribute(positions, index).distanceTo(center) < (theme === 0 ? 0.045 : 0.035) &&
+        Math.abs(colors.getX(index) - expectedColor.r) < 1e-6 &&
+        Math.abs(colors.getY(index) - expectedColor.g) < 1e-6 &&
+        Math.abs(colors.getZ(index) - expectedColor.b) < 1e-6)
+      assert.ok(close.length >= 4, `raised detail near ${target}`)
+      assert.ok(close.some(index => positions.getZ(index) > (theme === 0 ? 0.012 : 0.023)), 'detail projects in front of the motif')
+    }
+  }
+  const resources = new TrackedResources()
+  resources.track(decor.group)
+  assert.deepEqual(resources.getStats(), { geometries: 2, materials: 2, textures: 0 })
+  resources.dispose()
+})
+
 test('enriched motifs stay deterministic, nondegenerate and within bounded geometry buffers', t => {
   const first = createRoomFestivals()
   const second = createRoomFestivals()
@@ -333,7 +403,7 @@ test('construction shapes and baked clones are disposed once while hidden merged
   }
   const decor = createRoomFestivals()
   const live = decor.group.children.flatMap(theme => [theme.children[0].geometry, theme.children[0].material])
-  assert.equal(disposed.size, 66, '54 baked pieces, six construction geometries and six source materials are released at construction')
+  assert.equal(disposed.size, 82, '68 baked pieces, eight construction geometries and six source materials are released at construction')
   assert.ok([...disposed.values()].every(count => count === 1), 'no shared construction shape is disposed more than once')
   assert.ok(live.every(resource => !disposed.has(resource)), 'returned hidden resources have not been prematurely disposed')
   const temporary = new Set(disposed.keys())
@@ -440,7 +510,9 @@ test('actual Vue component renders accessible native choices and emits selected 
   assert.ok(initial.every(button => button.props['aria-label'].length > 0))
   assert.ok(initial.every(button => button.props.tabindex === undefined && !button.props.disabled), 'native buttons remain in sequential keyboard focus')
   assert.ok(c.all().filter(value => value.type === 'svg').every(value => value.props['aria-hidden'] === 'true'))
-  assert.match(c.all().map(value => value.text).join(' '), /手动选择的小装饰，不代表真实节假日日历/)
+  assert.match(c.all().map(value => value.text).join(' '), /手动选主题仍需预览后再次确认/)
+  assert.match(c.all().map(value => value.text).join(' '), /无网络，不是节假日日历/)
+  assert.ok(c.all().some(value => value.type === 'input' && value.props.type === 'checkbox'))
   const initialChecklist = c.all().find(value => value.props['data-room-festival-checklist'] !== undefined)
   assert.match(initialChecklist.children[0].text, /无装饰 → 无装饰/)
   assert.match(initialChecklist.children[0].text, /主题相同，不执行变更/)
@@ -481,5 +553,6 @@ test('template and controls remain keyboard native, white-SVG, bounded and free 
   assert.match(source, /aria-pressed/)
   assert.match(descriptor.styles[0].content, /min-height: 44px/)
   assert.match(descriptor.styles[0].content, /stroke: #fff/)
-  assert.doesNotMatch(source, /<select|<input|emoji|localStorage|sessionStorage|fetch\(|sendBeacon|https?:\/\/|Date\.now|setInterval|setTimeout/)
+  assert.doesNotMatch(source, /<select|emoji|localStorage|sessionStorage|fetch\(|sendBeacon|https?:\/\/|Date\.now|setInterval|setTimeout/)
+  assert.equal((source.match(/<input\b/g) ?? []).length, 1, 'only the explicit seasonal opt-in adds a native input')
 })

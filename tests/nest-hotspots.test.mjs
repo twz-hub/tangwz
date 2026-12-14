@@ -22,6 +22,8 @@ import * as visitorActivity from '../src/nest/visitor-activity.ts'
 import * as weatherPreview from '../src/nest/offline-weather-preview.ts'
 import * as planner from '../src/nest/decoration-planner.ts'
 import * as furniture from '../src/nest/furniture-editor.ts'
+import * as touchControls from '../src/nest/touch-controls.ts'
+import * as visitorJourney from '../src/nest/visitor-journey.ts'
 
 function compile(path) {
   const { descriptor, errors } = parse(readFileSync(new URL(path, import.meta.url), 'utf8'))
@@ -43,7 +45,7 @@ const lazyViewComponents = [
   'NestCatDiary', 'NestPhotoMode', 'NestVisitorWall', 'NestVisitorPhotos', 'NestCatGames',
   'NestCatOutfits', 'NestRoomFestivals', 'NestAchievements',
   'NestVoiceBubbles', 'NestFurnitureEditor', 'NestVisitorLeaderboard', 'NestCatGrowth', 'NestCatCollection', 'NestVisitorBoard',
-  'NestCatDiaryLane13', 'NestVisitorActivity', 'NestDecorationPlanner', 'NestWeatherPreview',
+  'NestCatDiaryLane13', 'NestVisitorActivity', 'NestDecorationPlanner', 'NestWeatherPreview', 'NestCatInteractionCards', 'NestAchievementWall',
 ]
 
 function fixture(t, code = hotspotCode, initial = {}) {
@@ -65,9 +67,9 @@ function fixture(t, code = hotspotCode, initial = {}) {
     '@/components/NestStation.vue': {},
     '@/components/NestVisitorNote.vue': {},
     '@/components/NestVisitorGreetings.vue': {},
-    '@/components/NestCatInteractionCards.vue': {},
+    '@/components/NestCatInteractionCards.vue': { __esModule: true, default: { name: 'NestCatInteractionCards' } },
     '@/components/NestDecorationShop.vue': {},
-    '@/components/NestAchievementWall.vue': {},
+    '@/components/NestAchievementWall.vue': { __esModule: true, default: { name: 'NestAchievementWall' } },
     '@/components/NestCatStatus.vue': {},
     '@/nest/cat-status': catStatus,
     '@/components/NestRoomGrowth.vue': {},
@@ -86,6 +88,11 @@ function fixture(t, code = hotspotCode, initial = {}) {
     '@/nest/offline-weather-preview': weatherPreview,
     '@/nest/decoration-planner': planner,
     '@/nest/furniture-editor': furniture,
+    '@/nest/room-ambience': { ROOM_AMBIENCES: [{ id: 'home', label: 'Home' }, { id: 'reading', label: 'Read' }, { id: 'cinema', label: 'Cinema' }] },
+    '@/nest/cat-seasonal-activity': { sampleCatSeasonalActivity() {} },
+    '@/nest/touch-controls': touchControls,
+    '@/nest/visitor-journey': visitorJourney,
+    '@/components/NestVisitorJourney.vue': { __esModule: true, default: { name: 'NestVisitorJourney' } },
     '@/composables/useProfileHome': { useProfileHome: () => ({ homePath: vue.ref('/') }) },
     '@/nest/bookshelf-catalog': { getShelfBook: () => null },
     '@/content/nest-objects': objects, '@/content/nest-station': station,
