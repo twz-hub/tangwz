@@ -17,6 +17,71 @@ export interface RoutineReminderState {
 
 export type RoutineReminderAction = 'mute' | 'unmute' | 'snooze' | 'resume' | RoutineReminderAdvance
 
+export const ROUTINE_REMINDER_HISTORY_LIMIT = 5
+export interface RoutineReminderHistoryEntry {
+  readonly key: number
+  readonly dateLabel: string
+  readonly timeLabel: string
+  readonly label: string
+  readonly advanceMinutes: RoutineReminderAdvance
+}
+export type RoutineReminderHistory = readonly RoutineReminderHistoryEntry[]
+
+export function createRoutineReminderHistory(): RoutineReminderHistory {
+  return Object.freeze([])
+}
+
+function normalizeHistoryEntry(value: unknown): RoutineReminderHistoryEntry | null {
+  if (!value || typeof value !== 'object') return null
+  const entry = value as RoutineReminderHistoryEntry
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(entry.dateLabel)
+  const target = CAT_ROUTINE_SCHEDULE.find(slot => slot.timeLabel === entry.timeLabel && slot.label === entry.label)
+  if (!match || !target || !Number.isSafeInteger(entry.key) || !ROUTINE_REMINDER_ADVANCE_OPTIONS.includes(entry.advanceMinutes)) return null
+  const year = Number(match[1]), month = Number(match[2]), day = Number(match[3])
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)
+  const daysInMonth = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1]
+  const dayKey = (year * 12 + month - 1) * 31 + day
+  if (!daysInMonth || day < 1 || day > daysInMonth || entry.key !== dayKey * 1440 + target.startMinute) return null
+  return Object.freeze({
+    key: entry.key,
+    dateLabel: entry.dateLabel,
+    timeLabel: target.timeLabel,
+    label: target.label,
+    advanceMinutes: entry.advanceMinutes,
+  })
+}
+
+/** Reuse the live transition rule: silent baselines can never become history. */
+export function recordRoutineReminder(
+  history: RoutineReminderHistory, previous: RoutineReminderState, date: unknown,
+): RoutineReminderHistory {
+  if (!Array.isArray(history) || previous.muted || previous.snoozed
+    || !CAT_ROUTINE_SCHEDULE.includes(previous.slot!)
+    || !ROUTINE_REMINDER_ADVANCE_OPTIONS.includes(previous.advanceMinutes)) return history
+  const state = sampleRoutineReminder(previous, date, true)
+  if (!routineReminderText(previous, state) || state.notifiedKey === null || !Number.isSafeInteger(state.notifiedKey)) return history
+  const target = state.advanceMinutes
+    ? CAT_ROUTINE_SCHEDULE.find(item => item.startMinute === state.slot!.endMinute)!
+    : state.slot!
+  let year: number, month: number, day: number
+  try {
+    if (!Number.isFinite(Date.prototype.getTime.call(date))) return history
+    year = Date.prototype.getFullYear.call(date)
+    month = Date.prototype.getMonth.call(date) + 1
+    day = Date.prototype.getDate.call(date)
+  } catch { return history }
+  const existing = history.map(normalizeHistoryEntry).filter((entry): entry is RoutineReminderHistoryEntry => !!entry)
+  if (existing.some(entry => entry.key === state.notifiedKey)) return history
+  const entry = Object.freeze({
+    key: state.notifiedKey,
+    dateLabel: `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`,
+    timeLabel: target.timeLabel,
+    label: target.label,
+    advanceMinutes: state.advanceMinutes,
+  })
+  return Object.freeze([entry, ...existing].slice(0, ROUTINE_REMINDER_HISTORY_LIMIT))
+}
+
 export function createRoutineReminderState(): RoutineReminderState {
   return Object.freeze({ muted: false, advanceMinutes: 0, snoozed: false, slotKey: null, notifiedKey: null, weekday: null, slot: null })
 }

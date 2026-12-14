@@ -66,6 +66,16 @@ Shared project backlog. Agents should update this file when an item is completed
 
 ## Nest Cartoon Redesign (2026-12-12, Branch Only)
 
+### 第八十五块 Nest（2026-12-15，本地工程验收完成，交付核验见外部 STATUS）
+- 基于已评审 `54282e9`，本块先 fetch/merge `origin/main`；`3776714` 已是当前基线且 merge 为 Already up to date，未合回 main。总子代理严格两名，续验未新增；仅改 Nest 专属源码/回归、本块 TODO 和交付证据，未改共享配置/预算、Worker/Functions、B lane、生产 TODO、subhub-worker 或错误 `0005_auth_rate_limit.sql`。
+- [x] 作息提醒历史复用 canonical 十段作息与真实场景帧，只记录本次访问真实发出的提醒，倒序最多5条、冻结且不持久化；首帧基线、静音、暂缓、静默时段、无效日期、恢复补发和旧场景回调均不入历史。状态面板用默认收起的原生 details 只读展示。
+- [x] 光影轮换组合收藏复用 home／reading／cinema 收藏顺序，支持最多4组版本化、校验且冻结的本机组合，并通过可信点击显式移除；保存／删除不应用光影、不启动轮换、不改当前场景，safeStorage 失败时保留本页内存状态，生命周期与旧代际回调均失效。
+- [x] 成就分享卡只读展示既有七项游戏徽章摘要、已获数／总数、已有最佳纪录游戏数及临时成绩边界；默认收起、手动展开供截图，不上传、不下载、不复制、不写存储、不新增奖励／进度／完成事件；四对记忆最佳与 memoryWon 保持独立。
+- [x] 八张 authored 精选纸条支持全部视图、固定陪伴／玩耍／祝福／未分组筛选、计数和空态；全部视图可上移／下移，分组视图保留预览、改组和移除，重新收藏默认未分组。分组只在当前弹窗内存，不发纸条、不招呼麦麦、不触发反应、不改六条容量，隐藏／关闭／卸载／IME／旧回调和焦点保护保持。
+- [x] 最终 Nest 聚焦及相邻回归 **207/207**；fresh `npm run check` 退出 0：Node **2,719 项，2,712 通过、0 失败、0 取消、7 项既有构建门控跳过、0 todo**；Worker/Functions 类型、Vue 类型和生产构建通过。fresh build 上七项门控 **24/24** 通过、0 跳过；资源 **194** 项引用／**108** 文件，缺失／孤儿 **0/0**，12 路由及 28 项原预算全过。
+- [x] 同次构建复算首包 JS/CSS gzip **54,232/3,793 B**、Nest 主 chunk **55,408 B**、Three **159,441 B**、Nest 静态路由闭包 JS/CSS **275,727/11,304 B**；用户 57,000 B 上限余 **1,592 B**，原 60,000 B 配置未改。Node gzip 是本地构建估算，不代表线上传输/GPU/FPS。证据 `output/nest-eightyfifth-summary.json`、`output/nest-eightyfifth-performance-budget.json` 及其列出的日志／校验文件。
+- 前一次 fresh check 因时间限制中断且不计通过；本次最终轮退出0，保留本地中间日志。构建保留本机 `%VITE_API_BASE%` 未设置与既有 `visitor-journey` 动静态导入提示，不影响退出码。Ego 不可用，桌面／窄屏／横屏、真实浏览器/WebGL、Axe、实体设备及 GPU/FPS 未验；未部署、未写生产、未迁移、未改 Cloudflare。
+
 ### 第八十四块 Nest（2026-12-15，本地工程验收完成，交付核验见外部 STATUS）
 - 基于已评审 `974275f`，本块先 fetch/merge `origin/main`，`3776714` 已是当前基线且 merge 为 Already up to date；未合回 main。总子代理严格两名，续验未新增；仅改 Nest 专属源码/回归、本块 TODO 和交付证据，未改共享配置、预算、Worker/Functions、B lane、生产 TODO 或错误 `0005_auth_rate_limit.sql`。
 - [x] 作息提醒偏好复用 canonical 十段作息与真实场景帧，增加本次访问的准点／提前 5 分钟／提前 10 分钟选择；保留静音、暂缓与恢复。无计时器、轮询、独立时钟、网络或持久化；22:00–06:00 静默，隐藏、场景不可用／替换、卸载和旧面板回调不能复活旧提醒。

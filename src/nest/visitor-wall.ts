@@ -64,6 +64,19 @@ export function toggleVisitorWallFavorite(favorites: readonly VisitorWallFeature
   return Object.freeze(next)
 }
 
+// These are manual assignments, independent of the daily and holiday decks.
+export const VISITOR_WALL_FAVORITE_GROUPS = Object.freeze([
+  Object.freeze({ id: 'none', label: '未分组' }),
+  Object.freeze({ id: 'company', label: '陪伴' }),
+  Object.freeze({ id: 'play', label: '玩耍' }),
+  Object.freeze({ id: 'wishes', label: '祝福' }),
+] as const)
+export type VisitorWallFavoriteGroup = typeof VISITOR_WALL_FAVORITE_GROUPS[number]
+
+export function isVisitorWallFavoriteGroup(group: unknown): group is VisitorWallFavoriteGroup {
+  return VISITOR_WALL_FAVORITE_GROUPS.some(option => option === group)
+}
+
 export type VisitorWallFavoriteAction = 'up' | 'down' | 'remove'
 
 /** List actions never add a missing card or wrap around at either end. */

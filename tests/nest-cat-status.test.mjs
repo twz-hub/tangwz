@@ -7,7 +7,7 @@ import ts from 'typescript'
 import * as vue from 'vue'
 import { CAT_ROUTINE_WEEKDAYS, CAT_STATUS_UNKNOWN, sampleCatStatus } from '../src/nest/cat-status.ts'
 import * as routine from '../src/nest/cat-routine.ts'
-import { changeRoutineReminder, createRoutineReminderState, sampleRoutineReminder } from '../src/nest/routine-reminder.ts'
+import { changeRoutineReminder, createRoutineReminderHistory, createRoutineReminderState, recordRoutineReminder, sampleRoutineReminder } from '../src/nest/routine-reminder.ts'
 
 const componentFile = new URL('../src/components/NestCatStatus.vue', import.meta.url)
 const componentSource = readFileSync(componentFile, 'utf8')
@@ -22,7 +22,7 @@ class Click {
   constructor(isTrusted = true, type = 'click') { this.isTrusted = isTrusted; this.type = type }
 }
 
-function component(snapshot, reminder) {
+function component(snapshot, reminder, history) {
   const node = (type, text = '') => ({ type, text, children: [], props: {}, parent: null })
   const root = node('root')
   const renderer = vue.createRenderer({
@@ -64,15 +64,48 @@ function component(snapshot, reminder) {
   })
   const current = vue.shallowRef(snapshot)
   const preference = vue.shallowRef(reminder)
+  const recent = vue.shallowRef(history)
   const events = []
   const app = renderer.createApp({ render: () => vue.h(module.exports.default, {
-    snapshot: current.value, reminder: preference.value, onReminder: (...args) => events.push(args),
+    snapshot: current.value, reminder: preference.value, history: recent.value, onReminder: (...args) => events.push(args),
   }) })
   app.mount(root)
   const all = (value = root) => [value, ...value.children.flatMap(child => all(child))]
   return { app, all, document, events, text: () => all().map(value => value.text).join(' '),
-    update(next, model = preference.value) { current.value = next; preference.value = model; return vue.nextTick() } }
+    update(next, model = preference.value, history = recent.value) { current.value = next; preference.value = model; recent.value = history; return vue.nextTick() } }
 }
+
+test('recent reminder history is a collapsed read-only list and follows the visit snapshot', async t => {
+  const at = minute => new Date(2026, 11, 15, 0, minute)
+  const status = sampleCatStatus({ available: true, routineDate: at(599) })
+  const reminder = sampleRoutineReminder(createRoutineReminderState(), at(599), true)
+  const empty = createRoutineReminderHistory()
+  const mounted = component(status, reminder, empty)
+  t.after(() => mounted.app.unmount())
+  const list = () => mounted.all().find(value => 'data-routine-reminder-history' in value.props)
+  assert.equal(list(), undefined)
+  const first = recordRoutineReminder(empty, reminder, at(600))
+  const secondPrevious = changeRoutineReminder(sampleRoutineReminder(reminder, at(940), true), 10)
+  const history = recordRoutineReminder(first, secondPrevious, at(950))
+  await mounted.update(status, reminder, history)
+  const details = list()
+  assert.equal(details.type, 'details')
+  assert.equal(Object.hasOwn(details.props, 'open'), false)
+  const nodes = mounted.all(details)
+  assert.match(nodes.find(value => value.type === 'summary').text, /本次访问近期提醒 · 2 条/)
+  assert.deepEqual(nodes.filter(value => value.type === 'li').map(value =>
+    mounted.all(value).map(child => child.text).join(' ').trim()), [
+    '2026-12-15 · 16:00–18:00 · 醒来整理 提前 10 分钟',
+    '2026-12-15 · 10:00–16:00 · 午间小睡 准点',
+  ])
+  assert.equal(nodes.filter(value => ['button', 'input', 'textarea', 'a', 'img', 'canvas'].includes(value.type)).length, 0)
+  assert.deepEqual(mounted.events, [])
+  await mounted.update(sampleCatStatus({ available: false }), reminder, history)
+  assert.ok(list(), 'past reminders are not a claim that the current scene is available')
+  assert.equal(history.length, 2)
+  await mounted.update(status, reminder, empty)
+  assert.equal(list(), undefined)
+})
 
 test('samples only fixed labels, preserves state honesty and does not infer a missing routine', () => {
   const snapshot = sampleCatStatus({

@@ -422,6 +422,9 @@ test('wall derives frozen rows from validated records and independent badge flag
   owner.memoryWon = true
   const mixed = games.deriveGameAchievementWall(owner, { ...scores, sequence: 4, 'yarn-sort': 20 }, temp)
   assert.equal(mixed.earnedCount, 3)
+  assert.ok(Object.isFrozen(mixed.earnedRows))
+  assert.deepEqual(mixed.earnedRows.map(row => row.id), ['memory', 'sequence', 'yarn-sort'])
+  assert.ok(mixed.earnedRows.every(row => mixed.rows.includes(row)), 'the card reuses the canonical rows')
   assert.equal(mixed.bestCount, 2)
   assert.equal(mixed.memory.best, null)
   assert.equal(mixed.memory.earned, true, 'clearing a score cannot erase the independent badge')
@@ -509,6 +512,139 @@ test('all seven scores use their own units and fixed badges, each backed by a di
   assert.deepEqual(c.events, [])
   assert.equal(badgeHint(c), '已获得全部游戏徽章。')
   c.unmount()
+})
+
+const share = c => c.find(node => node.props['data-game-share'] !== undefined)
+const shareCard = c => c.find(node => node.props['data-game-share-card'] !== undefined)
+async function openShare(c) {
+  await vue.nextTick()
+  const details = share(c), summary = details.children.find(node => node.type === 'summary')
+  assert.equal(details.type, 'details')
+  assert.equal(details.parent, wall(c).parent)
+  assert.ok(!details.open && details.props.open === undefined)
+  assert.match(summary.text, /成就分享卡.*自行截图.*不会上传/)
+  await c.click(summary)
+  assert.equal(details.open, true)
+  const card = shareCard(c)
+  assert.equal(card.parent, details)
+  assert.equal(card.type, 'article')
+  const title = card.children.find(node => node.type === 'h3')
+  assert.ok(title.props.id && card.props['aria-labelledby'] === title.props.id)
+  assert.equal(card.children.find(node => node.type === 'svg').props['aria-hidden'], 'true')
+  return summary
+}
+function checkShare(c, bestCount, badges) {
+  const card = shareCard(c), text = nodeText(card)
+  assert.ok(wallSummary(c).text.includes(`有纪录 ${bestCount} / 7 · 已获徽章 ${badges.length} / 7`))
+  assert.ok(text.includes(`已获 ${badges.length} / 7 枚徽章，${bestCount} 款游戏有最佳纪录。`))
+  const list = card.children.find(node => node.type === 'ul')
+  if (badges.length) {
+    assert.equal(list.props['aria-label'], '已获游戏徽章')
+    const items = list.children.filter(node => node.type === 'li')
+    assert.equal(items.length, badges.length)
+    badges.forEach((badge, index) => assert.ok(nodeText(items[index]).includes(badge)))
+  } else assert.equal(list, undefined)
+  for (const [, , badge] of wallGames) assert.equal(text.includes(badge), badges.includes(badge))
+  assert.equal(text.includes('徽章集齐'), badges.length === wallGames.length)
+  assert.doesNotMatch(text, /次尝试|步数|本局|还差|下一枚|\d{4}-\d\d-\d\d|forged/)
+}
+
+test('local share card follows independent memory records and badges without copying unrelated input', async () => {
+  const props = { record: { version: 1, memoryBestMoves: 4, name: 'forged' }, challengeBestMoves: 6 }
+  const c = component({ props, localValues: new Map([[games.puzzleBestKey('sequence'), 'forged']]) })
+  await openShare(c)
+  checkShare(c, 0, [])
+  assert.match(nodeText(shareCard(c)), /第一枚徽章/)
+  props.record = records.recordGameWin(records.createGameRecord(), 'memory', 9876)
+  c.render(); await vue.nextTick()
+  checkShare(c, 1, [])
+  assert.match(nodeText(shareCard(c)), /已有最佳纪录，尚未获得徽章.*暂留本页/)
+  assert.doesNotMatch(nodeText(shareCard(c)), /9876|第一枚徽章/)
+  props.memoryWon = true
+  props.recordStorageAvailable = true
+  c.render(); await vue.nextTick()
+  checkShare(c, 1, ['记忆搭档'])
+  assert.doesNotMatch(nodeText(shareCard(c)), /暂留本页|尚未获得徽章/)
+  props.record = records.clearGameRecord(props.record)
+  c.render(); await vue.nextTick()
+  checkShare(c, 0, ['记忆搭档'])
+  assert.match(nodeText(shareCard(c)), /已获徽章，暂无最佳纪录/)
+  assert.ok(share(c).open)
+  assert.deepEqual([c.writes, c.events], [[], []])
+  c.unmount()
+})
+
+test('all seven earned names fit the read-only share list even when four-pair best is missing', async () => {
+  const localValues = new Map(wallGames.slice(1).reverse().map(([id, , , , score]) => [games.puzzleBestKey(id), String(score)]))
+  const props = { memoryWon: true, recordStorageAvailable: true }
+  const c = component({ props, localValues })
+  await openShare(c)
+  const names = wallGames.map(([, , badge]) => badge)
+  checkShare(c, 6, names)
+  props.record = records.recordGameWin(records.createGameRecord(), 'memory', 5)
+  c.render(); await vue.nextTick()
+  checkShare(c, 7, names)
+  function checkReadOnly(node) {
+    assert.ok(!['a', 'button', 'input', 'form', 'canvas', 'img'].includes(node.type))
+    assert.ok(!Object.keys(node.props).some(prop => /^on[A-Z]/.test(prop)))
+    node.children.forEach(checkReadOnly)
+  }
+  checkReadOnly(share(c))
+  assert.deepEqual([c.writes, c.events], [[], []])
+  c.unmount()
+})
+
+test('opening and folding the share card leaves the active game, wall disclosure and reset confirmation intact', async () => {
+  const c = component({ props: { record: records.recordGameWin(records.createGameRecord(), 'memory', 6) } })
+  await c.start()
+  const [first, second] = pairs(games.createMemoryRound(1))[0]
+  await c.flip(first)
+  await c.click(gameControl(c, 'reset'))
+  await c.click(wallSummary(c)); await c.click(achievementSummary(c, 'sequence'))
+  const confirm = gameControl(c, 'confirm'), match = c.cards()[second].props.onClick
+  const reads = [...c.reads], hint = badgeHint(c)
+  const summary = await openShare(c)
+  checkShare(c, 1, [])
+  await c.click(summary)
+  assert.equal(share(c).open, false)
+  assert.ok(wall(c).open && achievement(c, 'sequence').open)
+  assert.equal(gameControl(c, 'confirm'), confirm)
+  assert.equal(badgeHint(c), hint)
+  assert.deepEqual([c.reads, c.writes, c.events], [reads, [], []])
+  match({}); await vue.nextTick()
+  assert.match(badgeHint(c), /本局配对 1 \/ 4/)
+  c.unmount()
+})
+
+test('share card marks dialog-only results, tracks successful saves and retires on dialog invalidation', async () => {
+  const settings = { storageFails: true, localValues: new Map([[games.puzzleBestKey('sequence'), '7']]) }
+  const c = component(settings)
+  const stale = await openShare(c)
+  await c.selectGame('memory-challenge'); await c.start(); await winChallenge(c, 1)
+  checkShare(c, 2, ['六对巧手', '日常编排师'])
+  const text = nodeText(shareCard(c))
+  assert.match(text, /六对巧手\s*成绩仅限本弹窗.*日常编排师/)
+  assert.equal(text.match(/成绩仅限本弹窗/g)?.length, 1)
+  await c.selectGame('daily-lights'); await c.start()
+  assert.equal(nodeText(shareCard(c)), text, 'the current board and day are private')
+  c.document.hidden = true; c.listeners.get('visibilitychange')(); c.document.hidden = false
+  await c.click(stale)
+  assert.equal(share(c), undefined)
+  assert.equal(shareCard(c), undefined)
+  assert.deepEqual(c.events, [['completed', 'memory-challenge', 6], ['close']])
+  c.unmount()
+  const reopened = component(settings)
+  await openShare(reopened)
+  checkShare(reopened, 1, ['日常编排师'])
+  await reopened.selectGame('memory-challenge'); await reopened.start(); await winChallenge(reopened, 1)
+  assert.match(nodeText(shareCard(reopened)), /成绩仅限本弹窗/)
+  settings.storageFails = false
+  await reopened.start(); await winChallenge(reopened, 2)
+  checkShare(reopened, 2, ['六对巧手', '日常编排师'])
+  assert.doesNotMatch(nodeText(shareCard(reopened)), /成绩仅限本弹窗/)
+  reopened.render(false); await vue.nextTick()
+  assert.equal(shareCard(reopened), undefined)
+  reopened.unmount()
 })
 
 test('next badge follows earned rows and exposes only the active board progress', async () => {
@@ -1585,6 +1721,7 @@ test('template compiles with named native controls, live feedback, reduced motio
   assert.match(source, /关闭、切到后台或离开即清空本轮牌局/)
   const helper = readFileSync(new URL('../src/nest/cat-games.ts', import.meta.url), 'utf8')
   assert.doesNotMatch(source + helper, /localStorage|sessionStorage|fetch\(|sendBeacon|https?:\/\/|setTimeout|setInterval|requestAnimationFrame|Math\.random|AudioContext|Date\.now/)
+  assert.doesNotMatch(source + helper, /navigator\s*\??\.\s*(?:canShare|share|clipboard)|\bdownload\b|createObjectURL|toDataURL|toBlob/)
 })
 
 // Independent breadth-first search over the authored baskets (bottom to top).

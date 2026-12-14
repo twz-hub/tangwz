@@ -27,7 +27,8 @@ import { createOfflineWeatherPreviewController, type OfflineWeatherPreviewMode }
 import type { FurnitureLayoutId } from '@/nest/furniture-editor'
 import { ROOM_AMBIENCES, type RoomAmbienceId } from '@/nest/room-ambience'
 import {
-  isRoomAmbienceFavorite, parseRoomAmbienceFavorites, ROOM_AMBIENCE_FAVORITES_KEY, sampleRoomAmbienceSuggestion,
+  isRoomAmbienceFavorite, parseRoomAmbienceCombos, parseRoomAmbienceFavorites, ROOM_AMBIENCE_COMBOS_KEY, ROOM_AMBIENCE_COMBOS_LIMIT, ROOM_AMBIENCE_FAVORITES_KEY,
+  sampleRoomAmbienceSuggestion, saveRoomAmbienceCombo, removeRoomAmbienceCombo, serializeRoomAmbienceCombos,
   serializeRoomAmbienceFavorites, toggleRoomAmbienceFavorite as toggleFavorite,
 } from '@/nest/room-ambience-favorites'
 import {
@@ -35,8 +36,9 @@ import {
   changeRotationChoice, ROTATION_DIRECTIONS, ROTATION_INTERVALS, sampleRoomAmbienceRotation, type RotationChoice,
 } from '@/nest/room-ambience-rotation'
 import {
-  changeRoutineReminder, createRoutineReminderState, routineReminderText, sampleRoutineReminder,
-  type RoutineReminderAction, type RoutineReminderState,
+  changeRoutineReminder, createRoutineReminderHistory, createRoutineReminderState, recordRoutineReminder,
+  routineReminderText, sampleRoutineReminder,
+  type RoutineReminderAction, type RoutineReminderHistory, type RoutineReminderState,
 } from '@/nest/routine-reminder'
 import { broadcast, CAT_NOTES_KEY, houseChannel, isCatAction, noteCatAction, parseCatNotes } from '@/content/nest-station'
 import type { EnhancedNestScene as EnhancedNestSceneType } from '@/nest/enhanced-scene'
@@ -85,6 +87,7 @@ const catGrowth = shallowRef(catGrowthVisit.getState())
 const catStatus = shallowRef<CatStatusSnapshot>(sampleCatStatus({ available: false }))
 const catPresentation = shallowRef<import('@/nest/cat-routine').CatPresentationSnapshot | null>(null)
 const routineReminder = shallowRef(createRoutineReminderState())
+const routineReminderHistory = shallowRef<RoutineReminderHistory>(createRoutineReminderHistory())
 const routineNotice = ref('')
 const dismissedCatCue = ref<string | null>(null)
 const catCueText = computed(() => {
@@ -192,6 +195,8 @@ const visitorOpen = ref(false)
 const roomTimeMode = ref<RoomTimeMode>('auto')
 const roomAmbience = ref<RoomAmbienceId>('home')
 const roomAmbienceFavorites = shallowRef(parseRoomAmbienceFavorites(safeStorage.get(ROOM_AMBIENCE_FAVORITES_KEY)))
+const roomAmbienceCombos = shallowRef(parseRoomAmbienceCombos(safeStorage.get(ROOM_AMBIENCE_COMBOS_KEY)))
+const roomAmbienceComboNotice = ref('')
 const roomAmbienceFavoriteNotice = ref('')
 const ambienceRotation = shallowRef(createRoomAmbienceRotationState())
 let actionsSession = 0
@@ -450,6 +455,7 @@ function clearLocalPanel(clearActivity = true): void {
   actionsSession++
   ambienceRotation.value = pauseRoomAmbienceRotation(ambienceRotation.value)
   routineNotice.value = ''
+  roomAmbienceComboNotice.value = ''
   // A normal menu close keeps the live baseline so the very next minute can
   // trigger an alert. Closing the scene or hiding the page clears it separately.
   if (actionsOpen.value || !featureAvailable()) routineReminder.value = sampleRoutineReminder(routineReminder.value, undefined, false)
@@ -474,6 +480,7 @@ function clearRoomFrame(): void {
   actionsSession++
   catPresentation.value = null
   roomAmbienceSuggestion.value = null
+  roomAmbienceComboNotice.value = ''
   ambienceRotation.value = pauseRoomAmbienceRotation(ambienceRotation.value)
   routineNotice.value = ''
   routineReminder.value = sampleRoutineReminder(routineReminder.value, undefined, false)
@@ -1075,8 +1082,10 @@ function sampleRoomFrame(owner: EnhancedNestSceneType, date: Date | undefined): 
   // Only the first frame in a lead window announces it. Quiet hours and
   // recovery baselines are represented by the pure model, not a UI timer.
   const notice = routineReminderText(previous, next)
-  if (notice && !actionsOpen.value) routineNotice.value = notice
-  else if (!next.slot || previous.slotKey !== next.slotKey || previous.notifiedKey !== next.notifiedKey) routineNotice.value = ''
+  if (notice) {
+    routineReminderHistory.value = recordRoutineReminder(routineReminderHistory.value, previous, date)
+    if (!actionsOpen.value) routineNotice.value = notice
+  } else if (!next.slot || previous.slotKey !== next.slotKey || previous.notifiedKey !== next.notifiedKey) routineNotice.value = ''
   if (ambienceRotation.value.paused) return
   const step = sampleRoomAmbienceRotation(ambienceRotation.value, rotationFrame(date))
   // A successful setter can publish another state in the same call stack.
@@ -1105,6 +1114,26 @@ function toggleRoomAmbienceFavorite(value: unknown, event: MouseEvent): void {
 
 function applyFavoriteAmbience(id: RoomAmbienceId, event: MouseEvent): void {
   if (roomAmbienceFavorites.value.includes(id)) changeRoomAmbience(id, event)
+}
+
+function ambienceComboHandler(slot?: number) {
+  const session = actionsSession, owner = scene, generation = sceneGeneration
+  const combos = roomAmbienceCombos.value, favorites = roomAmbienceFavorites.value
+  return (event: MouseEvent & { isComposing?: boolean; keyCode?: number }) => {
+    if (!owner || owner !== scene || generation !== sceneGeneration || session !== actionsSession
+      || combos !== roomAmbienceCombos.value || favorites !== roomAmbienceFavorites.value
+      || !acceptsActionClick(event) || event.type !== 'click' || event.isComposing || event.keyCode === 229) return
+    if (slot === undefined && favorites.length < 2) return
+    const next = slot === undefined ? saveRoomAmbienceCombo(combos, favorites) : removeRoomAmbienceCombo(combos, slot)
+    if (!next || next === combos) {
+      roomAmbienceComboNotice.value = next ? '当前顺序已收藏。' : '组合已满，请先移除一组。'
+      return
+    }
+    roomAmbienceCombos.value = next
+    roomAmbienceComboNotice.value = safeStorage.set(ROOM_AMBIENCE_COMBOS_KEY, serializeRoomAmbienceCombos(next))
+      ? (slot === undefined ? '已保存当前光影组合。' : '已移除光影组合。')
+      : '浏览器未能保存；组合仍暂存在本次页面。'
+  }
 }
 
 function changeSuggestedRoomAmbience(event: MouseEvent): void {
@@ -1659,6 +1688,16 @@ onBeforeUnmount(() => {
                   :aria-pressed="roomAmbience === option.id" :disabled="!visitorReactionAvailable"
                   @click="event => applyFavoriteAmbience(option.id, event)">{{ option.label }}</button>
               </div>
+              <div v-if="roomAmbienceFavoriteOptions.length > 1 || roomAmbienceCombos.length" class="ambience-combos" role="group" aria-label="保存的光影组合">
+                <span>组合收藏 · 只保存顺序，不应用或启动轮换</span>
+                <button type="button" :disabled="!visitorReactionAvailable || roomAmbienceFavorites.length < 2" :onClick="ambienceComboHandler()">保存当前组合</button>
+                <div v-for="combo in roomAmbienceCombos" :key="combo.slot" class="favorite-combo-actions">
+                  <span :id="`nest-ambience-combo-${combo.slot}`">组合 {{ combo.slot + 1 }} · {{ combo.ids.map(id => roomAmbienceOptions.find(option => option.id === id)!.label).join(' → ') }}</span>
+                  <button type="button" :disabled="!visitorReactionAvailable" :aria-describedby="`nest-ambience-combo-${combo.slot}`" :onClick="ambienceComboHandler(combo.slot)">移除组合 {{ combo.slot + 1 }}</button>
+                </div>
+                <small>已保存 {{ roomAmbienceCombos.length }} / {{ ROOM_AMBIENCE_COMBOS_LIMIT }} 组</small>
+                <p v-if="roomAmbienceComboNotice" class="favorite-notice" role="status">{{ roomAmbienceComboNotice }}</p>
+              </div>
               <p v-if="roomAmbienceFavoriteNotice" class="favorite-notice" role="status">{{ roomAmbienceFavoriteNotice }}</p>
               <div v-if="roomAmbienceSuggestion && roomAmbienceSuggestionOption" class="room-ambience-suggestion">
                 <span>本地时段建议 · {{ roomAmbienceSuggestion.periodLabel }}（不自动切换）</span>
@@ -1737,7 +1776,7 @@ onBeforeUnmount(() => {
             <button type="button" :aria-expanded="actionsOpen && localPanel === 'achievement-wall'" aria-controls="nest-achievement-wall" @click="toggleLocalPanel('achievement-wall')">本机探访徽章</button>
             <div v-if="actionsOpen && localPanel === 'achievement-wall'" id="nest-achievement-wall" class="room-diary"><NestAchievementWall :state="achievements" :storage-available="achievementsStored" /></div>
             <button type="button" :aria-expanded="actionsOpen && localPanel === 'status'" aria-controls="nest-cat-status" @click="toggleLocalPanel('status')">麦麦现在的状态</button>
-            <div v-if="actionsOpen && localPanel === 'status'" id="nest-cat-status" class="room-diary"><NestCatStatus :snapshot="catStatus" :reminder="routineReminder" @reminder="reminderHandler" /></div>
+            <div v-if="actionsOpen && localPanel === 'status'" id="nest-cat-status" class="room-diary"><NestCatStatus :snapshot="catStatus" :reminder="routineReminder" :history="routineReminderHistory" @reminder="reminderHandler" /></div>
             <button type="button" :aria-expanded="localPanel === 'visitor-journey'" aria-controls="nest-visitor-journey" @click="toggleVisitorJourney">本次相伴小径</button>
             <div v-if="actionsOpen && localPanel === 'visitor-journey' && NestVisitorJourneyComponent" id="nest-visitor-journey" class="room-diary">
               <component :is="NestVisitorJourneyComponent" :state="visitorJourney" :session-token="journeySessionToken" :scene-generation="sceneGeneration" :visible="actionsOpen && visitorReactionAvailable" :disabled="!visitorReactionAvailable" @react="requestJourneyReaction" />
@@ -2233,6 +2272,10 @@ onBeforeUnmount(() => {
 .favorite-apply-list { display: flex; flex-wrap: wrap; gap: 4px; }
 .favorite-apply-list span { flex-basis: 100%; }
 .favorite-apply-list button { flex: 1 1 60px; width: auto; }
+.ambience-combos { display: grid; gap: 4px; padding-top: 5px; border-top: 1px solid #ffffff1c; }
+.ambience-combos span, .ambience-combos small { color: #d1ded7; font-size: 12px; }
+.favorite-combo-actions { display: flex; flex-wrap: wrap; gap: 4px; }
+.favorite-combo-actions button { flex: 1 1 90px; width: auto; }
 .rotation-options { display: flex; flex-wrap: wrap; gap: 4px; }
 .rotation-options button { flex: 1 1 52px; width: auto; }
 .favorite-notice { margin: 0; color: #ffe1b0; font-size: 12px; line-height: 1.4; }

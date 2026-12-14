@@ -1,0 +1,128 @@
+{
+  "block": 85,
+  "parent": "54282e9d143883f01203303b765eb38481c41920",
+  "originMain": "3776714145ab7b2451e71a8bf6ec2dc9858f3f59",
+  "mergeOriginMain": "Already up to date; origin/main is an ancestor of the feature branch",
+  "implementationAgents": {
+    "total": 2,
+    "additionalAgentsDuringResumption": 0
+  },
+  "features": {
+    "routineReminderHistory": "Read-only canonical scene-frame reminder history for this visit, newest first and capped at five frozen entries; no baseline, mute, snooze, quiet-hour, invalid-date, recovery catch-up or stale-scene entries; no timer, polling, independent clock, network or persistence",
+    "ambienceCombos": "Up to four versioned and validated ordered combinations of existing home/reading/cinema favorites; trusted explicit save/remove only, no lighting application or rotation startup, with safeStorage failure retaining page-memory state",
+    "achievementShareCard": "Manually expanded read-only summary of seven existing game badges, earned/total counts, best-record game count and temporary-score scope; independent four-pair best and memoryWon badge; no upload, download, clipboard, storage, reward, progress field or completion event",
+    "noteFavoriteGroups": "Eight canonical authored featured cards support fixed company/play/wishes/ungrouped filters, counts and empty states; reorder only in all view, preview/regroup/remove in filtered views, re-added cards default to ungrouped; dialog-memory only with original trusted, stale-callback, IME, focus and lifecycle guards"
+  },
+  "validation": {
+    "sourceFingerprints": "output/nest-eightyfifth-delivery-source.sha256",
+    "validatedIndividualFingerprints": true,
+    "focused": {
+      "tests": 207,
+      "pass": 207,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0,
+      "exitCode": 0
+    },
+    "fullCheck": {
+      "tests": 2719,
+      "pass": 2712,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 7,
+      "todo": 0,
+      "exitCode": 0
+    },
+    "freshBuildGates": {
+      "tests": 24,
+      "pass": 24,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0,
+      "coveredPrebuildSkips": 7,
+      "exitCode": 0
+    },
+    "apiFunctionsTypes": {
+      "exitCode": 0
+    },
+    "frontendTypesAndBuild": {
+      "exitCode": 0
+    },
+    "resources": {
+      "references": 194,
+      "files": 108,
+      "missing": 0,
+      "orphans": 0
+    },
+    "budget": {
+      "measuredAt": "2026-12-14T22:26:56.394Z",
+      "routes": 12,
+      "checks": 28,
+      "passed": true,
+      "pagesRules": 100,
+      "pagesRuleLimit": 100
+    },
+    "gzipBytes": {
+      "initialJs": 54232,
+      "initialCss": 3793,
+      "nestChunk": 55408,
+      "threeChunk": 159441,
+      "nestStaticJs": 275727,
+      "nestStaticCss": 11304,
+      "nestChunkUserCeiling": 57000,
+      "nestChunkUserHeadroom": 1592,
+      "configuredNestBudget": 60000
+    },
+    "scope": {
+      "nestSourceAndTestPaths": 14,
+      "previousTodoByteIdentical": true,
+      "previousTodoSha256": "2e4d220f979c3097de2160324a76e46b86cd52c5a5e07eb527020f3bd3f5abfc",
+      "sharedFilesAndBudgetsUnchanged": true,
+      "diffCheckPassed": true
+    }
+  },
+  "scope": [
+    "src/components/NestCatGames.vue",
+    "src/components/NestCatStatus.vue",
+    "src/components/NestVisitorWall.vue",
+    "src/nest/cat-games.ts",
+    "src/nest/room-ambience-favorites.ts",
+    "src/nest/routine-reminder.ts",
+    "src/nest/visitor-wall.ts",
+    "src/views/NestView.vue",
+    "tests/nest-cat-games.test.mjs",
+    "tests/nest-cat-status.test.mjs",
+    "tests/nest-room-ambience-favorites.test.mjs",
+    "tests/nest-routine-reminder.test.mjs",
+    "tests/nest-twelfth-integration.test.mjs",
+    "tests/nest-visitor-wall.test.mjs",
+    "TODO.md",
+    "output/nest-eightyfifth-summary.json",
+    "output/nest-eightyfifth-performance-budget.json",
+    "output/nest-eightyfifth-delivery-source.sha256",
+    "output/nest-eightyfifth-delivery-scope.json"
+  ],
+  "limitations": [
+    "Ego was unavailable; browser layouts, WebGL output, Axe, desktop/narrow/landscape views, device behavior and GPU/FPS remain unverified.",
+    "Node zlib gzip measurements are local build estimates, not actual network transfer or device performance; no exact parent rebuild was performed for difference attribution.",
+    "The local build reported an unset VITE_API_BASE and an existing visitor-journey mixed static/dynamic import diagnostic; neither changed exit status.",
+    "An earlier full-check attempt was stopped by its time limit after Node tests and is not counted as a successful full check; only the final exit-zero run is reported above.",
+    "No deployment, production data write, migration, Cloudflare change, main-branch push or merge to main. No Worker/Functions, B lane, shared budget/configuration or protected historical TODO changes."
+  ],
+  "evidence": [
+    "output/nest-eightyfifth-focused-final.log",
+    "output/nest-eightyfifth-focused-history-combos.log",
+    "output/nest-eightyfifth-check-final.log",
+    "output/nest-eightyfifth-check-final.exit",
+    "output/nest-eightyfifth-build-gates-final.log",
+    "output/nest-eightyfifth-build-gates-final.exit",
+    "output/nest-eightyfifth-typecheck-api.log",
+    "output/nest-eightyfifth-vue-typecheck.log",
+    "output/nest-eightyfifth-performance-budget.json",
+    "output/nest-eightyfifth-performance-budget.log",
+    "output/nest-eightyfifth-delivery-source.sha256",
+    "output/nest-eightyfifth-delivery-scope.json"
+  ]
+}

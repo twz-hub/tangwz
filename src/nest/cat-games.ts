@@ -369,10 +369,11 @@ export function deriveGameAchievementWall(
     const scope = best === null ? null : unsaved.has(id) ? '本弹窗' : '本机'
     return Object.freeze({ id, best, earned: best !== null, scope, ...puzzleConditions[id] })
   })])
+  const earnedRows = Object.freeze(rows.filter(row => row.earned))
   return Object.freeze({
-    memory, rows,
+    memory, rows, earnedRows,
     bestCount: rows.filter(row => row.best !== null).length,
-    earnedCount: rows.filter(row => row.earned).length,
+    earnedCount: earnedRows.length,
   })
 }
 

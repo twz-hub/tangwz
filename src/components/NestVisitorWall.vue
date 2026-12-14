@@ -2,9 +2,10 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId } from 'vue'
 import { visitorMoods, type VisitorMood, type VisitorReactionResult } from '@/nest/visitor-reaction'
 import {
-  createVisitorWallEntry, isVisitorWallFeaturedCard, manageVisitorWallFavorite, nextVisitorWallFeature,
-  toggleVisitorWallFavorite, visitorWallFeature, visitorWallReactionText, VISITOR_WALL_CAPACITY, VISITOR_WALL_TEMPLATES,
-  type VisitorWallEntry, type VisitorWallFavoriteAction, type VisitorWallFeature, type VisitorWallFeaturedCard, type VisitorWallTemplate,
+  createVisitorWallEntry, isVisitorWallFavoriteGroup, isVisitorWallFeaturedCard, manageVisitorWallFavorite, nextVisitorWallFeature,
+  toggleVisitorWallFavorite, visitorWallFeature, visitorWallReactionText, VISITOR_WALL_CAPACITY, VISITOR_WALL_FAVORITE_GROUPS, VISITOR_WALL_TEMPLATES,
+  type VisitorWallEntry, type VisitorWallFavoriteAction, type VisitorWallFavoriteGroup, type VisitorWallFeature,
+  type VisitorWallFeaturedCard, type VisitorWallTemplate,
 } from '@/nest/visitor-wall'
 
 const props = defineProps<{ available: boolean; react: (mood: VisitorMood) => VisitorReactionResult }>()
@@ -14,8 +15,24 @@ const panel = ref<HTMLDialogElement>()
 const feature = shallowRef<VisitorWallFeature | undefined>(visitorWallFeature(new Date()))
 type Preview = Readonly<{ card: VisitorWallTemplate }>
 const selected = shallowRef<Preview>()
-const favorites = shallowRef<readonly VisitorWallFeaturedCard[]>(Object.freeze([]))
+type Favorite = Readonly<{ card: VisitorWallFeaturedCard; group: VisitorWallFavoriteGroup }>
+const favoriteRows = shallowRef<readonly Favorite[]>(Object.freeze([]))
+const favorites = computed(() => Object.freeze(favoriteRows.value.map(row => row.card)))
 const favorited = computed(() => favorites.value.some(card => card === selected.value?.card))
+const favoriteFilter = shallowRef<VisitorWallFavoriteGroup | null>(null)
+const favoriteFilters = Object.freeze([null, ...VISITOR_WALL_FAVORITE_GROUPS])
+function favoritesIn(group: VisitorWallFavoriteGroup | null) {
+  return group ? Object.freeze(favoriteRows.value.filter(row => row.group === group)) : favoriteRows.value
+}
+const visibleFavorites = computed(() => favoritesIn(favoriteFilter.value))
+
+// Keep assignments with the original cards across moves. Removed rows have no history.
+function replaceFavorites(cards: readonly VisitorWallFeaturedCard[]): void {
+  favoriteRows.value = Object.freeze(cards.map(card => favoriteRows.value.find(row => row.card === card)
+    ?? Object.freeze({ card, group: VISITOR_WALL_FAVORITE_GROUPS[0] })))
+  if (!cards.length) favoriteFilter.value = null
+}
+
 const status = ref('')
 const notes = ref<Array<VisitorWallEntry & { id: number }>>([])
 const full = computed(() => notes.value.length >= VISITOR_WALL_CAPACITY)
@@ -43,7 +60,7 @@ function reset(): void {
 
 function release(): void {
   // Clearing posted notes is independent of the dialog's private bookmarks.
-  favorites.value = Object.freeze([])
+  replaceFavorites([])
   feature.value = undefined
   document.removeEventListener('visibilitychange', visibilityChanged)
   if (panel.value?.open) panel.value.close()
@@ -81,45 +98,84 @@ function favoriteClick(preview: Preview) {
     if (!usable(event) || !preview || selected.value !== preview) return
     const next = toggleVisitorWallFavorite(favorites.value, preview.card)
     if (!next) return
-    favorites.value = next
+    replaceFavorites(next)
     // Keep showing the same card while retiring every action from the old preview.
     showPreview(preview.card)
-    status.value = `已${favorited.value ? '收藏' : '取消收藏'}「${preview.card.label}」。`
+    status.value = favorited.value ? `已收藏「${preview.card.label}」，可在「未分组」中查看。` : `已取消收藏「${preview.card.label}」。`
+  }
+}
+
+// Retire old posting and greeting actions even when the preview stays visible.
+function refreshFavoritePreview(): void {
+  const card = selected.value?.card
+  showPreview(favorited.value && !visibleFavorites.value.some(row => row.card === card) ? undefined : card)
+}
+
+function filterFavoritesClick(group: VisitorWallFavoriteGroup | null) {
+  const revision = previewRevision
+  return (event: MouseEvent) => {
+    if (!usable(event) || previewRevision !== revision || !favorites.value.length || group === favoriteFilter.value) return
+    if (group !== null && !isVisitorWallFavoriteGroup(group)) return
+    favoriteFilter.value = group
+    refreshFavoritePreview()
+    status.value = `「${group?.label ?? '全部'}」共 ${visibleFavorites.value.length} 张收藏。`
+  }
+}
+
+function favoriteRowClick(card: VisitorWallFeaturedCard, act: (event: MouseEvent, index: number) => void) {
+  const revision = previewRevision
+  return (event: MouseEvent) => {
+    if (!usable(event) || previewRevision !== revision || !isVisitorWallFeaturedCard(card)) return
+    const index = visibleFavorites.value.findIndex(row => row.card === card)
+    if (index >= 0) act(event, index)
   }
 }
 
 function favoritePreviewClick(card: VisitorWallFeaturedCard) {
+  return favoriteRowClick(card, () => showPreview(card))
+}
+
+// A keyed row can move, leave the current group, or leave its active button disabled.
+function restoreFavoriteFocus(event: MouseEvent, position: number): void {
+  const button = event.currentTarget as HTMLButtonElement | null
+  if (!button || button !== document.activeElement) return
   const revision = previewRevision
-  return (event: MouseEvent) => {
-    if (!usable(event) || previewRevision !== revision || !isVisitorWallFeaturedCard(card) || !favorites.value.includes(card)) return
-    showPreview(card)
-  }
+  void nextTick(() => {
+    if (!usable(event) || previewRevision !== revision) return
+    if (document.activeElement !== button && document.activeElement !== document.body) return
+    if (button.isConnected && !button.disabled) return button.focus()
+    const rows = visibleFavorites.value
+    const target = rows[position] ?? rows.at(-1)
+    const fallback = favoriteFilter.value ? '[data-filter][aria-pressed="true"]' : '.featured'
+    panel.value?.querySelector<HTMLButtonElement>(target ? `[data-favorite="${target.card.id}"]` : fallback)?.focus()
+  })
+}
+
+function groupFavoriteClick(card: VisitorWallFeaturedCard, group: VisitorWallFavoriteGroup) {
+  return favoriteRowClick(card, (event, index) => {
+    const current = visibleFavorites.value[index]!
+    if (!isVisitorWallFavoriteGroup(group) || current.group === group) return
+    favoriteRows.value = Object.freeze(favoriteRows.value.map(row => row === current ? Object.freeze({ card, group }) : row))
+    refreshFavoritePreview()
+    status.value = `已将「${card.label}」移到「${group.label}」。`
+    restoreFavoriteFocus(event, index)
+  })
 }
 
 const favoriteActions = { up: '上移', down: '下移', remove: '移除' } as const
 
 function manageFavoriteClick(card: VisitorWallFeaturedCard, action: VisitorWallFavoriteAction) {
-  const revision = previewRevision
-  return (event: MouseEvent) => {
-    if (!usable(event) || previewRevision !== revision) return
+  return favoriteRowClick(card, (event, index) => {
+    const removing = action === 'remove'
+    if (favoriteFilter.value && !removing) return
     const next = manageVisitorWallFavorite(favorites.value, card, action)
     if (!next) return
-    const removing = action === 'remove'
-    const position = (removing ? favorites.value : next).indexOf(card)
-    favorites.value = next
-    // Retire the old post and greeting handlers even when the preview stays visible.
+    const position = removing ? index : next.indexOf(card)
+    replaceFavorites(next)
     showPreview(removing && selected.value?.card === card ? undefined : selected.value?.card)
     status.value = removing ? `已从收藏中移除「${card.label}」。` : `「${card.label}」已移至第 ${position + 1} 位。`
-
-    // A keyed row can move, disappear, or leave the active button disabled.
-    const button = event.currentTarget as HTMLButtonElement | null
-    if (button && button === document.activeElement) void nextTick(() => {
-      if (!usable(event) || previewRevision !== revision + 1) return
-      if (button.isConnected && !button.disabled) return button.focus()
-      const target = next[position] ?? next.at(-1)
-      panel.value?.querySelector<HTMLButtonElement>(target ? `[data-favorite="${target.id}"]` : '.featured')?.focus()
-    })
-  }
+    restoreFavoriteFocus(event, position)
+  })
 }
 
 function featureClick(pick: VisitorWallFeature, action: 'preview' | 'next' | 'switch') {
@@ -224,20 +280,38 @@ onBeforeUnmount(() => {
         </fieldset>
         <fieldset v-if="favorites.length">
           <legend>本次收藏 · {{ favorites.length }} 张</legend>
-          <ol class="favorites" aria-label="收藏顺序">
-            <li v-for="(card, index) in favorites" :key="card.id">
+          <div class="group-options" role="group" aria-label="按分组查看收藏">
+            <button v-for="group in favoriteFilters" :key="group?.id ?? 'all'" type="button"
+              :data-filter="group?.id ?? 'all'" :aria-pressed="favoriteFilter === group"
+              :onClick="filterFavoritesClick(group)">{{ group?.label ?? '全部' }} {{ favoritesIn(group).length }}</button>
+          </div>
+          <small v-if="favoriteFilter && visibleFavorites.length">回到「全部」可以调整收藏顺序。</small>
+          <ol v-if="visibleFavorites.length" class="favorites" :aria-label="favoriteFilter ? `${favoriteFilter.label}的收藏` : '收藏顺序'">
+            <li v-for="({ card, group }, index) in visibleFavorites" :key="card.id">
               <div class="form-row">
                 <button type="button" :data-favorite="card.id" :aria-pressed="selected?.card === card" :onClick="favoritePreviewClick(card)">预览收藏「{{ card.label }}」</button>
-                <div class="templates">
-                  <button v-for="(label, action) in favoriteActions" :key="action" type="button"
-                    :aria-label="`${label}收藏「${card.label}」`"
-                    :disabled="(action === 'up' && index === 0) || (action === 'down' && index === favorites.length - 1)"
-                    :onClick="manageFavoriteClick(card, action)">{{ label }}</button>
+                <div :class="{ templates: !favoriteFilter }">
+                  <template v-for="(label, action) in favoriteActions" :key="action">
+                    <button v-if="!favoriteFilter || action === 'remove'" type="button"
+                      :aria-label="`${label}收藏「${card.label}」`"
+                      :disabled="(action === 'up' && index === 0) || (action === 'down' && index === favorites.length - 1)"
+                      :onClick="manageFavoriteClick(card, action)">{{ favoriteFilter ? '移除收藏' : label }}</button>
+                  </template>
                 </div>
               </div>
+              <details class="favorite-group">
+                <summary :aria-label="`更改分组 · ${group.label}，收藏「${card.label}」`">更改分组 · {{ group.label }}</summary>
+                <div class="group-options" role="group" :aria-label="`「${card.label}」的分组`">
+                  <button v-for="option in VISITOR_WALL_FAVORITE_GROUPS" :key="option.id" type="button"
+                    :aria-pressed="group === option" :aria-label="`将「${card.label}」移到「${option.label}」`"
+                    :onClick="groupFavoriteClick(card, option)">{{ option.label }}</button>
+                </div>
+              </details>
             </li>
           </ol>
+          <p v-else class="empty">「{{ favoriteFilter?.label }}」还没有收藏。回到「全部」，点「更改分组」即可移入。</p>
         </fieldset>
+        <small v-else>还没有收藏。预览精选纸条后，点「收藏」就能留在这里。</small>
         <div v-if="selected" class="preview">
           <p class="message">{{ selected.card.text }}</p>
           <button v-if="isVisitorWallFeaturedCard(selected.card)" type="button" :aria-pressed="favorited" :onClick="favoriteClick(selected)">{{ favorited ? '取消收藏' : '收藏' }}「{{ selected.card.label }}」</button>
@@ -273,7 +347,7 @@ onBeforeUnmount(() => {
 header { display: flex; align-items: center; gap: 8px; padding: 10px 10px 10px 20px; border-bottom: 1px solid #ffffff26; }
 h2 { margin: 0; font: 500 19px/1.5 'Songti SC', SimSun, serif; }
 button { min-height: 44px; min-width: 44px; max-width: 100%; padding: 8px 10px; border: 1px solid #ffffff40; border-radius: 6px; background: transparent; color: #fff; font: inherit; cursor: pointer; touch-action: manipulation; overflow-wrap: anywhere; }
-button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+button:focus-visible, summary:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 button:hover { background: #ffffff12; } button:disabled { opacity: .55; cursor: default; }
 .close { display: grid; place-items: center; margin-left: auto; flex: 0 0 44px; border: 0; }
 .wall-content { padding: 16px 20px; font-size: 14px; line-height: 1.65; }
@@ -288,7 +362,10 @@ button:hover { background: #ffffff12; } button:disabled { opacity: .55; cursor: 
 fieldset { padding: 0; margin: 0 0 16px; border: 0; min-width: 0; } legend { margin-bottom: 8px; }
 .templates { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .favorites { margin: 0; padding-inline-start: 1.5em; }
-.favorites .form-row > * { flex: 1 1 12em; min-width: 0; }
+.favorites .form-row > .templates, .favorites .form-row > button { flex: 1 1 12em; min-width: 0; }
+.group-options { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+.group-options button { flex: 1 1 auto; }
+.favorite-group summary { width: fit-content; padding-block: 12px; color: #e0e8df; cursor: pointer; overflow-wrap: anywhere; }
 button[aria-pressed='true'] { background: #425b4c; border-color: #fff; font-weight: 650; }
 .preview { border-left: 2px solid #dec48b; padding-left: 12px; }
 .preview small { margin-top: 8px; }
