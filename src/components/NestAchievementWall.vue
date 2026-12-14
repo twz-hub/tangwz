@@ -7,6 +7,8 @@ const props = defineProps<{ state: VisitorAchievementState; storageAvailable: bo
 const id = useId()
 const selectedCategory = ref<'all' | VisitorAchievementCategory>('all')
 const selectedView = ref<'earned' | 'goals'>('earned')
+const pinnedId = ref('')
+const pinnedGoal = computed(() => snapshots.value.find(snapshot => snapshot.id === pinnedId.value))
 const badgeCatalog = visitorAchievementBadges(createVisitorAchievementState())
 const snapshots = computed(() => visitorAchievementSnapshots(props.state))
 const summaries = computed(() => ({
@@ -48,6 +50,7 @@ watch(
     if (!current.includes('1') && previous !== current) {
       selectedView.value = 'earned'
       goalOrder.value = 'catalog'
+      pinnedId.value = ''
     }
   },
 )
@@ -148,6 +151,16 @@ onBeforeUnmount(() => {
       {{ storageAvailable ? '进度保留在此浏览器本机；本图鉴只读，不会上传或更改进度。' : '浏览器存储不可用：进度仅在当前页面内存中保留；本图鉴不会上传或更改进度。' }}
     </p>
     <p class="local-note">徽章与待完成建议只根据现有本机进度生成；本机记录不表示完成时间、访客身份或当前探访证明，也不记录姓名、文字、私密书页或照片内容，不会增加奖励。</p>
+    <section v-if="snapshots.length" class="pinned-goal" data-achievement-pin>
+      <label :for="`${id}-pin`">选择一枚本页关注的徽章</label>
+      <select :id="`${id}-pin`" :value="pinnedId" @change="pinnedId = ($event.target as HTMLSelectElement).value">
+        <option value="">暂不关注</option>
+        <option v-for="item in snapshots" :key="item.id" :value="item.id">{{ item.title }}{{ item.unlocked ? ' · 已获得' : '' }}</option>
+      </select>
+      <p v-if="pinnedGoal" data-pinned-summary><strong>{{ pinnedGoal.title }}</strong> · {{ pinnedGoal.unlocked ? '已获得；无需重复体验。' : pinnedGoal.remainingSummary }}</p>
+      <p v-for="condition in pinnedGoal?.remainingConditions ?? []" :key="condition.id">{{ condition.label }}{{ pinnedGoal?.id === 'room-explorer' ? '（可选）' : '' }}</p>
+      <p>关注只在本面板内保留；切换分类时不丢失。真实完成记录更新后这里自动更新，不会自动发起互动或记账。</p>
+    </section>
     <p class="earned-count" role="status" aria-live="polite" aria-atomic="true">已获得 {{ earnedBadges.length }} 枚徽章。</p>
     <p class="local-note" aria-label="徽章分类进度总览">
       分类进度：物件互动已获得 {{ summaries.objects.earned }}/{{ summaries.objects.total }} 枚，游戏与拍照已获得 {{ summaries.activities.earned }}/{{ summaries.activities.total }} 枚；分类完成不等于全部徽章完成。
@@ -372,4 +385,7 @@ button:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
   .badge .badge-state { color: CanvasText; background: Canvas; border-color: CanvasText; }
   .goal .badge-state { color: CanvasText; }
 }
+.pinned-goal { margin-block: 12px; padding: 12px; border: 1px solid #ffffff40; border-radius: 8px; }
+.pinned-goal select { display: block; max-width: 100%; min-height: 44px; margin-top: 8px; padding: 8px; background: #1b2925; color: white; font: inherit; }
+.pinned-goal p { margin-block: 6px; font-size: 13px; }
 </style>

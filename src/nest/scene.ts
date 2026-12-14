@@ -140,11 +140,13 @@ export class NestScene {
   private visitorReactionAt = -Infinity
   private quality: 'low' | 'medium' | 'high' = 'high'
   private deviceCapabilities: DeviceCapabilities
+  private mobileRenderScale = 1
   private decor: ReturnType<typeof buildRoomDecor>
   private catOutfits: ReturnType<typeof createCatOutfits>
   private roomFestivals: ReturnType<typeof createRoomFestivals>
   private roomFestivalMode: 'manual' | 'seasonal' = 'manual'
   private roomFestival: RoomFestival = 'none'
+  private roomFestivalMotionTime = -1
   private hemi = new THREE.HemisphereLight(0xd9e6e5, 0x728078, 1.28)
   private key = new THREE.DirectionalLight(0xffefdc, 2.28)
   private fill = new THREE.DirectionalLight(0xbfdce5, 1.08)
@@ -429,6 +431,10 @@ export class NestScene {
     this.walkLookPointerId = null
     this.house.group.visible = view === 'far'
     this.room.group.visible = view === 'inside'
+    if (view !== 'inside') {
+      this.roomFestivalMotionTime = -1
+      this.resetRoomFestivalScale()
+    }
     // 全景(overview)时隐藏围墙天花板，只留开放式俯视。walk 时才显示完整封闭房间。
     this.room.enclosure.visible = view === 'inside' && mode === 'walk'
     // Only the enclosed room needs a solid background; the miniature shares the page backdrop.
@@ -952,8 +958,16 @@ export class NestScene {
     const changed = this.roomFestivals.setSelected(festival)
     this.roomFestival = festival
     this.roomFestivalMode = 'manual'
+    if (changed) {
+      this.roomFestivalMotionTime = !this.reducedMotion && this.view === 'inside' && festival !== 'none' ? 0 : -1
+      this.resetRoomFestivalScale()
+      this.requestRender()
+    }
     this.emitState()
-    if (changed) this.requestRender()
+  }
+
+  private resetRoomFestivalScale(): void {
+    for (const theme of this.roomFestivals.group.children) theme.scale.setScalar(1)
   }
 
   /** Trusted local UI chooses only finite existing-light presentation presets. */
@@ -975,7 +989,10 @@ export class NestScene {
     this.roomFestivalMode = enabled ? 'seasonal' : 'manual'
     if (enabled) {
       this.roomFestival = seasonalRoomFestival(this.clockDate)
-      this.roomFestivals.setSelected(this.roomFestival)
+      if (this.roomFestivals.setSelected(this.roomFestival)) {
+        this.roomFestivalMotionTime = !this.reducedMotion && this.view === 'inside' && this.roomFestival !== 'none' ? 0 : -1
+        this.resetRoomFestivalScale()
+      }
     }
     this.emitState()
     this.requestRender()
@@ -1347,12 +1364,23 @@ export class NestScene {
     this.requestRender()
   }
 
+  /** Last-resort mobile fallback after the effect ladder. Never change camera or restore automatically. */
+  degradeMobileRendering(): boolean {
+    if (this.disposed || !this.deviceCapabilities.isMobile || this.mobileRenderScale < 1) return false
+    this.mobileRenderScale = 0.75
+    const size = this.renderer.getSize(new THREE.Vector2())
+    this.renderer.setPixelRatio(this.renderer.getPixelRatio() * this.mobileRenderScale)
+    this.renderer.setSize(size.x, size.y, false)
+    this.requestRender()
+    return true
+  }
+
   resize(width: number, height: number): void {
     if (!width || !height || this.disposed) return
     // Keep device selection consistent with construction; refresh only screen DPR.
     const caps = this.deviceCapabilities ?? detectDeviceCapabilities()
     const pixelRatio = getRenderPixelRatio({ ...caps, devicePixelRatio: window.devicePixelRatio || 1 },
-      width, height, this.renderer.capabilities.maxTextureSize)
+      width, height, this.renderer.capabilities.maxTextureSize) * (this.mobileRenderScale ?? 1)
     this.renderer.setPixelRatio(pixelRatio)
     this.renderer.setSize(width, height, false)
     this.camera.aspect = width / height
@@ -1446,6 +1474,22 @@ export class NestScene {
       this.camera.updateProjectionMatrix()
     }
     const motion = !this.reducedMotion
+    if (this.roomFestivalMotionTime >= 0) {
+      if (!motion || this.view !== 'inside') {
+        this.roomFestivalMotionTime = -1
+        this.resetRoomFestivalScale()
+      } else {
+        this.roomFestivalMotionTime += dt
+        if (this.roomFestivalMotionTime >= 0.36) {
+          this.roomFestivalMotionTime = -1
+          this.resetRoomFestivalScale()
+        } else {
+          const settle = 1 + 0.08 * Math.exp(-10 * this.roomFestivalMotionTime) * Math.sin(20 * this.roomFestivalMotionTime)
+          const selected = this.roomFestival === 'spring' ? 'spring' : 'winter'
+          for (const theme of this.roomFestivals.group.children) theme.scale.setScalar(theme.name.endsWith(selected) ? settle : 1)
+        }
+      }
+    }
     for (const key of ACTIVITY_KEYS) {
       this.activity[key] = Math.max(0, this.activity[key] - dt)
     }
@@ -1743,6 +1787,8 @@ export class NestScene {
 
   private onVisibilityChange = (): void => {
     if (document.hidden) {
+      this.roomFestivalMotionTime = -1
+      this.resetRoomFestivalScale()
       if (this.pendingInteraction === 'yarn') this.pendingInteraction = null
       this.updateCatToys(0)
       this.walk.stop()

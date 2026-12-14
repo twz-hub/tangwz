@@ -310,6 +310,34 @@ test('opted-in seasonal themes follow the real frame calendar and manual selecti
   assert.equal(states.at(-1).roomFestival, 'none')
 })
 
+test('festival application settles the selected wall motif without adding resources or reduced-motion movement', t => {
+  const { scene } = fixture(t, false)
+  scene.setRoomFestival('winter')
+  const winter = scene.roomFestivals.group.getObjectByName('nest-room-festival-winter')
+  const spring = scene.roomFestivals.group.getObjectByName('nest-room-festival-spring')
+  assert.equal(winter.scale.x, 1)
+  assert.equal(spring.scale.x, 1)
+  scene.frame(1000)
+  scene.frame(1050)
+  assert.ok(winter.scale.x > 1.01 && winter.scale.x < 1.1, `winter settles with a bounded overshoot: ${winter.scale.x}`)
+  assert.equal(spring.scale.x, 1)
+  for (let time = 1100; time <= 1400; time += 50) scene.frame(time)
+  assert.equal(winter.scale.x, 1, 'settling returns the shared merged mesh to its authored scale')
+  scene.setRoomFestival('spring')
+  scene.frame(1450)
+  assert.ok(spring.scale.x > 1.01 && spring.scale.x < 1.1)
+  scene.applyView('far')
+  assert.equal(spring.scale.x, 1, 'leaving the room cancels the transient presentation')
+})
+
+test('reduced-motion festival selection remains static', t => {
+  const { scene } = fixture(t, true)
+  scene.setRoomFestival('winter')
+  scene.frame(1000)
+  scene.frame(1050)
+  assert.equal(scene.roomFestivals.group.getObjectByName('nest-room-festival-winter').scale.x, 1)
+})
+
 test('outfits, festival and furniture layout update real scene without changing navigation, time or discovery', t => {
   const { scene, states, date } = fixture(t)
   const obstacles = scene.room.obstacles.map(box => box.clone())

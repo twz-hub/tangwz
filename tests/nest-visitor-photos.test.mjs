@@ -5,7 +5,7 @@ import vm from 'node:vm'
 import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
 import * as vue from 'vue'
-import { prepareVisitorPhoto, VISITOR_PHOTO_CAPACITY, VISITOR_PHOTO_TOTAL_BYTES } from '../src/nest/visitor-photos.ts'
+import { packageVisitorPhotos, readVisitorPhotoPackage, prepareVisitorPhoto, VISITOR_PHOTO_CAPACITY, VISITOR_PHOTO_TOTAL_BYTES, VISITOR_PHOTO_PACKAGE_MAX_BYTES } from '../src/nest/visitor-photos.ts'
 
 function png(width = 100, height = 80, size = 33) {
   const bytes = new Uint8Array(size)
@@ -104,7 +104,7 @@ const { descriptor } = parse(source)
 const script = compileScript(descriptor, { id: 'visitor-photos-test' })
 const compiled = ts.transpileModule(script.content, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
 
-function component({ capture = async () => png(), prepare = async blob => blob, available = true, confirms = true, urlError } = {}) {
+function component({ capture = async () => png(), prepare = async blob => blob, available = true, confirms = true, readPackage = readVisitorPhotoPackage, urlError } = {}) {
   const module = { exports: {} }, events = [], mounted = [], cleanup = [], watchers = [], urls = [], revoked = [], calls = []
   const listeners = new Map()
   const document = {
@@ -118,7 +118,7 @@ function component({ capture = async () => png(), prepare = async blob => blob, 
   const imports = {
     vue: { ...vue, useId: () => 'visitor-photos-test', onMounted: callback => mounted.push(callback), onBeforeUnmount: callback => cleanup.push(callback), watch: (getter, callback, options) => watchers.push({ getter, callback, options }) },
     '@/nest/photo-mode': { photoError: error => `photo error: ${error?.message ?? 'unknown'}` },
-    '@/nest/visitor-photos': { prepareVisitorPhoto: prepare, VISITOR_PHOTO_CAPACITY, VISITOR_PHOTO_TOTAL_BYTES },
+    '@/nest/visitor-photos': { packageVisitorPhotos, readVisitorPhotoPackage: readPackage, prepareVisitorPhoto: prepare, VISITOR_PHOTO_CAPACITY, VISITOR_PHOTO_TOTAL_BYTES },
   }
   const window = { confirm: () => confirms }
   vm.runInNewContext(compiled, {
@@ -390,7 +390,7 @@ test('hidden state is checked before capture and again after each asynchronous b
   }
 })
 
-test('template is accessible, local-only, button-triggered, and has no camera/file/network path', () => {
+test('template is accessible, local-only, button-triggered, and accepts only local photo packages without camera/network access', () => {
   const result = compileTemplate({ source: descriptor.template.content, filename: filename.pathname, id: 'visitor-photos-test', compilerOptions: { bindingMetadata: script.bindings } })
   assert.deepEqual(result.errors, [])
   assert.match(source, /capture: \(\) => Promise<Blob>/)
@@ -401,6 +401,92 @@ test('template is accessible, local-only, button-triggered, and has no camera/fi
   assert.match(source, /role="status"/)
   assert.match(source, /关闭、切到后台或场景失效时会清空/)
   assert.match(source, /不拍摄真实访客人像/)
-  assert.doesNotMatch(source, /<input[^>]+type="file"|getUserMedia|localStorage|sessionStorage|fetch\(|sendBeacon|https?:\/\/|\.click\(\)|html2canvas|domtoimage/)
+  assert.match(source, /<input type="file" accept=".nestphotos"[^\n]*@change="importPackage"/)
+  assert.match(source, /download="nest-room.nestphotos" @click="downloadPackage"/)
+  assert.doesNotMatch(source, /getUserMedia|localStorage|sessionStorage|fetch\(|sendBeacon|https?:\/\/|\.click\(\)|html2canvas|domtoimage/)
   assert.match(source, /<svg/)
+})
+
+
+test('images-only package round trips in order through sequential bounded PNG normalization', async t => {
+  const { bitmaps, canvases } = graphics(t)
+  const pack = packageVisitorPhotos([png(), png(100, 80, 60)])
+  assert.equal(pack.size, 20 + 33 + 60)
+  const photos = await readVisitorPhotoPackage(pack, 2, 0, () => true)
+  assert.deepEqual(bitmaps.map(b => b.blob.size), [33, 60])
+  assert.deepEqual(photos.map(b => b.size), [64, 64])
+  assert.ok(bitmaps.every(b => b.closed === 1))
+  assert.ok(canvases.every(c => !c.width && !c.height))
+})
+
+test('package rejects bad version, lengths, trailing bytes, counts and byte overflow before decoding', async t => {
+  const { bitmaps } = graphics(t)
+  const pack = packageVisitorPhotos([png(), png()])
+  const bytes = new Uint8Array(await pack.arrayBuffer())
+  const invalid = [pack.slice(0, 19), pack.slice(0, -1), new Blob([pack, 'text']), new Blob([new Uint8Array(VISITOR_PHOTO_PACKAGE_MAX_BYTES + 1)])]
+  for (const [offset, value] of [[7, 2], [11, 5], [11, 0], [15, 0], [12, 255]]) {
+    const copy = bytes.slice(); copy[offset] = value; invalid.push(new Blob([copy]))
+  }
+  for (const file of invalid) await assert.rejects(readVisitorPhotoPackage(file, 0, 0, () => true))
+  await assert.rejects(readVisitorPhotoPackage(pack, 3, 0, () => true))
+  await assert.rejects(readVisitorPhotoPackage(pack, 0, VISITOR_PHOTO_TOTAL_BYTES - 65, () => true))
+  assert.throws(() => packageVisitorPhotos([]))
+  assert.throws(() => packageVisitorPhotos(Array(5).fill(png())))
+  assert.equal(bitmaps.length, 0)
+  await assert.rejects(readVisitorPhotoPackage(pack, 0, VISITOR_PHOTO_TOTAL_BYTES - 100, () => true))
+  assert.equal(bitmaps.length, 2)
+  await assert.rejects(readVisitorPhotoPackage(pack, 0, 0, () => bitmaps.length < 3))
+  assert.equal(bitmaps.length, 3, 'cancelled after first decode')
+})
+
+function fileEvent(file, isTrusted = true) { return { isTrusted, currentTarget: { files: [file], value: 'selected' } } }
+
+test('wall exports only on request, invalidates stale downloads, and appends imports without capturing', async t => {
+  graphics(t)
+  let captures = 0
+  const c = component({ capture: async () => { captures++; return png() } })
+  await c.state.capture()
+  c.state.exportPackage({ isTrusted: false })
+  assert.equal(c.urls.length, 1)
+  c.state.exportPackage({ isTrusted: true })
+  const pack = c.urls[1].blob
+  const link = key('click', { isTrusted: true, currentTarget: { getAttribute: () => c.urls[1].url } })
+  c.state.downloadPackage(link)
+  assert.equal(link.prevented, false)
+  const input = fileEvent(pack)
+  await c.state.importPackage(input)
+  assert.equal(input.currentTarget.value, '')
+  assert.equal(c.state.photos.value.length, 2)
+  assert.equal(captures, 1)
+  assert.deepEqual(c.revoked, ['blob:visitor-1'])
+  c.state.downloadPackage(link)
+  assert.equal(link.prevented, true)
+  c.state.exportPackage({ isTrusted: true })
+  c.state.close()
+  assert.deepEqual(c.revoked.sort(), c.urls.map(u => u.url))
+})
+
+test('bad second PNG leaves existing wall intact; late import cannot restore a hidden or closed session', async t => {
+  graphics(t)
+  const bad = packageVisitorPhotos([png(), new Blob([new Uint8Array(33)], { type: 'image/png' })])
+  const c = component()
+  await c.state.capture()
+  await c.state.importPackage(fileEvent(bad))
+  assert.equal(c.state.photos.value.length, 1)
+  assert.equal(c.urls.length, 1)
+  assert.match(c.state.status.value, /导入失败/)
+  for (const stop of ['hidden', 'close', 'unmount', 'unavailable']) {
+    const pending = deferred()
+    const d = component({ readPackage: () => pending.promise })
+    const task = d.state.importPackage(fileEvent(bad))
+    await d.state.capture()
+    if (stop === 'hidden') d.document.hidden = true
+    if (stop === 'close') d.state.close()
+    if (stop === 'unmount') d.cleanup[0]()
+    if (stop === 'unavailable') d.watchers[0].callback(false)
+    pending.resolve([png()])
+    await task
+    assert.equal(d.urls.length, 0)
+    assert.equal(d.state.busy.value, false)
+  }
 })

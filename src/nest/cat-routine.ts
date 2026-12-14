@@ -1,4 +1,5 @@
 import type { CatBehavior, CatMood } from './types.ts'
+import type { RoomWeatherSample } from './room-weather.ts'
 
 export type CatPresentationCue = 'rest' | 'observe' | 'play' | 'feed' | 'pet' | 'after-feed' | 'after-play'
 export type CatCareKind = 'cat' | 'feed' | 'wand' | 'yarn'
@@ -91,6 +92,7 @@ function envelope(progress: number): number {
  */
 export function sampleCatDailyBehavior(
   date: Date, routine: CatRoutineSample, careKind: CatCareKind | null, careAge: number,
+  weather?: Readonly<RoomWeatherSample>,
 ): CatDailyBehaviorSample {
   if (routine.hold) return { behavior: routine.behavior, mood: routine.activity === 'sleep' ? 'sleepy' : 'calm', blend: 0 }
   if (careKind && Number.isFinite(careAge) && careAge >= 10 && careAge < 18) {
@@ -101,8 +103,21 @@ export function sampleCatDailyBehavior(
   const seconds = date.getMinutes() * 60 + date.getSeconds() + date.getMilliseconds() / 1000
   const phase = Number.isFinite(seconds) ? ((seconds % 16) + 16) % 16 : 8
   const play = routine.activity === 'play'
-  const behavior: CatBehavior = phase < 4 ? play ? 'play' : 'lookAround'
+  let behavior: CatBehavior = phase < 4 ? play ? 'play' : 'lookAround'
     : phase < 8 ? play ? 'lookAround' : 'groom' : phase < 12 ? 'idle' : play ? 'groom' : 'stretch'
+  // Only the automatic, same-frame calendar illustration is supplied here, never
+  // manual preview or room-light overrides. Authored rain invites washing and
+  // watching; snow alternates quiet rest and grooming; summer clouds leave a
+  // longer pause; autumn clouds invite a short seated bat at imagined leaves.
+  // These are waking vignettes, not weather-driven sleep, hunger or new routes.
+  const daylight = weather?.cycle?.daylight
+  const linked = Number.isFinite(daylight) && daylight! > 0
+  if (linked && phase >= 4) {
+    if (weather?.kind === 'rain') behavior = phase < 8 ? 'groom' : phase < 12 ? 'idle' : 'lookAround'
+    else if (weather?.kind === 'snow') behavior = phase < 8 ? 'idle' : phase < 12 ? 'groom' : 'stretch'
+    else if (weather?.kind === 'cloud' && weather.season === 'summer') behavior = phase < 12 ? 'idle' : 'stretch'
+    else if (weather?.kind === 'cloud' && weather.season === 'autumn') behavior = phase < 8 ? 'lookAround' : phase < 12 ? 'idle' : 'play'
+  }
   return { behavior, mood: behavior === 'play' ? 'playful' : behavior === 'lookAround' ? 'curious' : 'calm',
     blend: envelope((phase % 4) / 4) * (play ? 0.75 : 0.55) }
 }

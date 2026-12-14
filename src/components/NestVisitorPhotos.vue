@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import { photoError } from '@/nest/photo-mode'
-import { prepareVisitorPhoto, VISITOR_PHOTO_CAPACITY, VISITOR_PHOTO_TOTAL_BYTES } from '@/nest/visitor-photos'
+import { packageVisitorPhotos, readVisitorPhotoPackage, prepareVisitorPhoto, VISITOR_PHOTO_CAPACITY, VISITOR_PHOTO_TOTAL_BYTES } from '@/nest/visitor-photos'
 
 const props = withDefaults(defineProps<{ capture: () => Promise<Blob>; available?: boolean }>(), { available: true })
 const emit = defineEmits<{ close: [] }>()
 const id = useId()
 const panel = ref<HTMLDialogElement>()
 const photos = ref<Array<{ id: number; blob: Blob; url: string }>>([])
+const packageUrl = ref('')
 const busy = ref(false)
 const composing = ref(false)
 const status = ref('点击“拍摄当前场景”添加本次临时合影。')
@@ -20,7 +21,13 @@ let locked = false
 let opener: HTMLElement | null = null
 let previousOverflow = ''
 
+function clearPackage(): void {
+  if (packageUrl.value) URL.revokeObjectURL(packageUrl.value)
+  packageUrl.value = ''
+}
+
 function clearPhotos(): void {
+  clearPackage()
   for (const photo of photos.value) URL.revokeObjectURL(photo.url)
   photos.value = []
 }
@@ -72,6 +79,7 @@ async function capture(): Promise<void> {
       return
     }
     const url = URL.createObjectURL(image)
+    clearPackage()
     photos.value.push({ id: nextPhotoId++, blob: image, url })
     status.value = `已添加本机临时合影 ${photos.value.length} / ${VISITOR_PHOTO_CAPACITY}；没有上传或共享。`
   } catch (error) {
@@ -88,6 +96,7 @@ function remove(photoId: number): void {
   if (!active() || busy.value || composing.value) return
   const index = photos.value.findIndex(photo => photo.id === photoId)
   if (index < 0 || !window.confirm('移除这张本次访问的临时合影？此操作不会影响其他照片。')) return
+  clearPackage()
   const [photo] = photos.value.splice(index, 1)
   if (photo) URL.revokeObjectURL(photo.url)
   status.value = '已移除这张本机临时合影。'
@@ -98,6 +107,51 @@ function reset(): void {
   if (!window.confirm('清空本次访问的全部临时合影？此操作无法撤销。')) return
   clearPhotos()
   status.value = '本次临时合影已全部清空。'
+}
+
+function exportPackage(event: MouseEvent): void {
+  if (!event.isTrusted || !active() || busy.value || composing.value || !photos.value.length) return
+  try {
+    clearPackage()
+    packageUrl.value = URL.createObjectURL(packageVisitorPhotos(photos.value.map(photo => photo.blob)))
+    status.value = '本机合影包已准备。点击下载链接下载；文件仅含照片，不含文字、身份或场景进度。'
+  } catch (error) {
+    status.value = photoError(error)
+  }
+}
+
+function downloadPackage(event: MouseEvent): void {
+  if (!event.isTrusted || !active() || busy.value || composing.value || !packageUrl.value
+    || (event.currentTarget as HTMLAnchorElement).getAttribute('href') !== packageUrl.value) event.preventDefault()
+}
+
+async function importPackage(event: Event): Promise<void> {
+  const input = event.currentTarget as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!event.isTrusted || !file || !active() || busy.value || composing.value) return
+  if (photos.value.length >= VISITOR_PHOTO_CAPACITY) { status.value = '本次最多保留 4 张合影，请先移除一张。'; return }
+  busy.value = true
+  const ownGeneration = ++generation
+  status.value = '正在本机验证合影包…'
+  try {
+    const imported = await readVisitorPhotoPackage(file, photos.value.length, totalBytes.value, () => !disposed && ownGeneration === generation && props.available && !document.hidden)
+    if (!active() || ownGeneration !== generation) return
+    const created: Array<{ id: number; blob: Blob; url: string }> = []
+    try {
+      for (const blob of imported) created.push({ id: nextPhotoId++, blob, url: URL.createObjectURL(blob) })
+    } catch (error) {
+      for (const photo of created) URL.revokeObjectURL(photo.url)
+      throw error
+    }
+    clearPackage()
+    photos.value.push(...created)
+    status.value = `已导入 ${created.length} 张本机临时照片；没有恢复身份、文字或场景进度，也没有上传。`
+  } catch {
+    if (active() && ownGeneration === generation) status.value = '导入失败，请检查合影包格式和剩余空间。原有照片未改变。'
+  } finally {
+    if (!disposed && ownGeneration === generation) busy.value = false
+  }
 }
 
 function keydown(event: KeyboardEvent): void {
@@ -150,7 +204,7 @@ onBeforeUnmount(() => {
         </button>
       </header>
       <div class="photos-content">
-        <p :id="`${id}-privacy`" class="privacy">只拍当前三维场景，不含网页或弹层，也不拍摄真实访客人像。照片仅临时留在本机这个弹窗内，不上传、不发送、不与其他访客共享；关闭、切到后台或场景失效时会清空。</p>
+        <p :id="`${id}-privacy`" class="privacy">只拍当前三维场景，不含网页或弹层，也不拍摄真实访客人像。弹窗内的照片不上传、不发送；关闭、切到后台或场景失效时会清空。</p>
         <p class="capacity">本机临时合影：{{ photos.length }} / {{ VISITOR_PHOTO_CAPACITY }} 张，{{ totalMegabytes }} / 24 MB。</p>
         <p v-if="!available" class="availability">场景暂不可用，合影已清空。</p>
         <ol v-if="photos.length" class="photo-list" aria-label="本机临时合影">
@@ -161,9 +215,18 @@ onBeforeUnmount(() => {
         </ol>
         <p v-else class="empty">还没有合影。按下按钮拍摄当前视角；不会启用摄像头或上传照片。</p>
         <div class="form-row end">
-          <button type="button" :disabled="busy || !available || photos.length >= VISITOR_PHOTO_CAPACITY" @click="capture">{{ busy ? '正在生成…' : photos.length ? '再拍一张当前场景' : '拍摄当前场景' }}</button>
+          <button type="button" :disabled="busy || !available || photos.length >= VISITOR_PHOTO_CAPACITY" @click="capture">{{ photos.length ? '再拍一张当前场景' : '拍摄当前场景' }}</button>
           <button type="button" :disabled="busy || !photos.length" @click="reset">清空本次合影</button>
         </div>
+        <details>
+          <summary>本地分享 · 导入或导出合影包</summary>
+          <p>可将全部照片下载为 .nestphotos 文件，自行转交或下次导入。下载的文件不会随弹窗清空。仅打开可信来源的合影包，导入会追加全部照片，不计入拍照成就。</p>
+          <div class="form-row">
+            <button type="button" :disabled="busy || !photos.length" @click="exportPackage">准备合影包</button>
+            <a v-if="packageUrl && !busy" :href="packageUrl" download="nest-room.nestphotos" @click="downloadPackage">下载合影包</a>
+          </div>
+          <label>导入合影包<input type="file" accept=".nestphotos" :disabled="busy || photos.length >= VISITOR_PHOTO_CAPACITY" @change="importPackage"></label>
+        </details>
         <p class="status" role="status" aria-live="polite" aria-atomic="true">{{ status }}</p>
         <small>最多 4 张、合计 24 MB。关闭弹窗即清空所有临时照片和预览链接。</small>
       </div>
@@ -176,6 +239,7 @@ onBeforeUnmount(() => {
 .visitor-photos::backdrop { background: #081311b3; }
 header { display: flex; align-items: center; gap: 8px; padding: 10px 10px 10px 20px; border-bottom: 1px solid #ffffff26; }
 h2 { margin: 0; font: 500 19px/1.5 'Songti SC', SimSun, serif; }
+details { margin-top: 14px; } summary { cursor: pointer; } a { color: inherit; } input { display: block; max-width: 100%; } label { display: block; margin-top: 10px; }
 button { box-sizing: border-box; display: inline-flex; justify-content: center; align-items: center; min-height: 44px; min-width: 44px; max-width: 100%; padding: 8px 12px; border: 1px solid #ffffff55; border-radius: 6px; background: transparent; color: #fff; font: inherit; cursor: pointer; text-decoration: none; touch-action: manipulation; }
 button:hover { background: #ffffff12; } button:disabled { opacity: .55; cursor: default; }
 button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }

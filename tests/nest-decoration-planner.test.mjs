@@ -84,6 +84,26 @@ test('planner derives only existing catalog/layout/theme state and never owns a 
   assert.equal(planner.decorationThemeLabel('winter'), '冬日')
 })
 
+test('balanced preset is preview-only until a separate trusted adoption and never bypasses decoration unlocks', async () => {
+  const state = { ...all(), selected: ['wall-sprig'] }
+  const option = planner.decorationLayoutCatalog(state, 'original').find(item => item.id === 'balanced')
+  assert.ok(option)
+  assert.equal(option.commitId, 'balanced')
+  assert.deepEqual(option.items.map(item => item.effect), ['moved', 'stored', 'stored'])
+  assert.equal(planner.decorationPlanToggleId({ ...growth.createRoomGrowthState(), selected: [] }, 'keepsake-shelf'), null)
+
+  const control = panel({ state })
+  control.result.selectPreview(click(), 'balanced')
+  assert.equal(control.result.previewLayout.value, 'balanced')
+  assert.deepEqual(control.events, [], 'preview does not change the parent layout')
+  control.result.applyPreview(new TestMouseEvent())
+  assert.deepEqual(control.events, [], 'untrusted adoption is ignored')
+  control.result.applyPreview(click())
+  assert.deepEqual(control.events, [['select-layout', 'balanced']])
+  assert.deepEqual(control.props.state, state, 'layout adoption leaves unlock/progress state untouched')
+  assert.equal(control.props.selectedLayout, 'original', 'parent remains authoritative')
+})
+
 test('current summary derives placement counts and real-interaction thresholds from the existing catalog', () => {
   const state = { version: 1, interactions: ['cat', 'tea', 'curtain', 'art', 'art', 'not-an-interaction'], selected: ['wall-sprig'] }
   const summary = planner.decorationCurrentSummary(state, 'airy')
@@ -166,7 +186,7 @@ test('readonly layout catalog covers every current layout, unlock level and sele
       }
     }
   }
-  assert.equal(combinations, 288, 'includes selected-but-locked inputs and fully stored catalogs across four layouts')
+  assert.equal(combinations, 360, 'includes selected-but-locked inputs and fully stored catalogs across five layouts')
 })
 
 test('candidate effect summaries count only allowlisted wall decorations and are detached read-only results', () => {
@@ -272,7 +292,7 @@ test('catalog adoption conditions match the existing checklist and commit guard 
       }
     }
   }
-  assert.equal(combinations, 2304, '288 state/current combinations × 2 disabled values × 4 candidates')
+  assert.equal(combinations, 3600, '360 state/current combinations × 2 disabled values × 5 candidates')
 })
 
 test('zero moved keepsakes do not imply the candidate layout is current or block existing adoption', () => {
@@ -706,7 +726,7 @@ test('compiled Vue component keeps catalog viewing side-effect-free across live 
       }
     }
   }
-  assert.equal(renderedCombinations, 576, 'all four candidates rendered in every state/current/disabled combination')
+  assert.equal(renderedCombinations, 720, 'all five candidates rendered in every state/current/disabled combination')
   props.disabled = false
   let comparedPairs = 0
   for (const current of editor.FURNITURE_LAYOUTS) {
@@ -724,7 +744,7 @@ test('compiled Vue component keeps catalog viewing side-effect-free across live 
       }
     }
   }
-  assert.equal(comparedPairs, 128, 'four current layouts × four candidates × eight selected-decoration subsets')
+  assert.equal(comparedPairs, 200, 'five current layouts × five candidates × eight selected-decoration subsets')
   props.disabled = true
   await vue.nextTick()
   verifyCatalog()

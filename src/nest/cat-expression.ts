@@ -58,10 +58,13 @@ export function applyCatExpression(
   const gaze = curious && moving ? Math.sin((time % (2 * Math.PI / 1.7)) * 1.7) * 0.22
     : playful && moving ? Math.sin((time % (2 * Math.PI / 3.1)) * 3.1) * 0.12 : 0
   const sparkle = moving && affectionate ? pulse(time, 3.8, 1.2, 0.48) : 0
-  for (const eye of rig.eyes) {
-    eye.scale.set(1 + (sparkle * 0.12 + (playful ? 0.07 : 0) * (1 - blink)), openness, 1)
+  // A paired, staggered wink gives play a readable beat without new rig parts.
+  const wink = moving && playful && !options.reaction ? pulse(time, 4.6, 1.05, 0.42) : 0
+  rig.eyes.forEach((eye, index) => {
+    const winkAmount = index === 0 ? wink * 0.78 : wink * 0.22
+    eye.scale.set(1 + (sparkle * 0.12 + (playful ? 0.07 : 0) * (1 - blink)), openness * (1 - winkAmount), 1)
     eye.rotation.z = gaze + (careAccent && options.careKind === 'feed' ? -0.08 * careAccent : 0)
-  }
+  })
   rig.lids.forEach((lid) => {
     lid.visible = active && openness < 0.22
   })

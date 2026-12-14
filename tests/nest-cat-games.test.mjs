@@ -292,12 +292,13 @@ function component(settings = {}) {
   const dailyCells = () => all().filter(value => value.props['data-daily-cell'] !== undefined)
   const sequenceSteps = () => all().filter(value => value.props['data-sequence-step'] !== undefined)
   const challengeCards = () => all().filter(value => value.props['data-challenge-card'] !== undefined)
+  const yarnBaskets = () => all().filter(value => value.props['data-yarn-basket'] !== undefined)
   async function click(value) { assert.ok(value); value.props.onClick?.({}); await vue.nextTick() }
   const start = () => click(find(value => value.props['data-game-start'] !== undefined))
   const selectGame = game => click(find(value => value.props['data-game-select'] === game))
   const flip = index => click(cards()[index])
   const text = () => all().map(value => value.text).join(' ')
-  return { document, opener, calls, events, listeners, render, dialog, cards, sequenceSteps, challengeCards, dailyCells, click, start, selectGame, flip, text, find,
+  return { document, opener, calls, events, listeners, render, dialog, cards, sequenceSteps, challengeCards, dailyCells, yarnBaskets, click, start, selectGame, flip, text, find,
     unmount() { renderer.render(null, root) } }
 }
 function key(key, extra = {}) {
@@ -1091,6 +1092,71 @@ test('template compiles with named native controls, live feedback, reduced motio
   assert.doesNotMatch(source + helper, /localStorage|sessionStorage|fetch\(|sendBeacon|https?:\/\/|setTimeout|setInterval|requestAnimationFrame|Math\.random|AudioContext|Date\.now/)
 })
 
+// Independent breadth-first search over the authored baskets (bottom to top).
+function solveYarnSort(baskets) {
+  const queue = [[baskets, []]], seen = new Set([JSON.stringify(baskets)])
+  for (const [board, path] of queue) {
+    if (board.every(stack => !stack.length || (stack.length === 3 && new Set(stack).size === 1))) return path
+    if (path.length >= games.YARN_SORT_MAX_MOVES) continue
+    for (const [from, source] of board.entries()) for (const [to, target] of board.entries()) {
+      if (from === to || !source.length || target.length === 3 || (target.length && source.at(-1) !== target.at(-1))) continue
+      const next = board.map(stack => [...stack])
+      next[to].push(next[from].pop())
+      const key = JSON.stringify(next)
+      if (!seen.has(key)) { seen.add(key); queue.push([next, [...path, [from, to]]]) }
+    }
+  }
+  assert.fail(`Unsolvable yarn baskets: ${JSON.stringify(baskets)}`)
+}
+
+test('yarn sorting rejects impossible moves without consuming turns and seals at its move limit', () => {
+  const round = games.createYarnSortRound(2)
+  for (const [from, to] of [[-1, 0], [0, 4], [0.5, 1], [0, 0], [3, 0]]) assert.equal(games.moveYarnBall(round, from, to), round)
+  const mismatch = games.moveYarnBall({ ...round, baskets: [['cat'], ['fish'], [], []] }, 0, 1)
+  assert.equal(mismatch.phase, 'playing')
+  assert.equal(mismatch.moves, 0)
+  const full = games.moveYarnBall({ ...round, baskets: [['cat'], ['yarn', 'yarn', 'yarn'], [], []] }, 0, 1)
+  assert.equal(full.moves, 0)
+  const almost = { ...round, baskets: [['cat', 'cat'], ['yarn', 'yarn', 'yarn'], [], []], moves: games.YARN_SORT_MAX_MOVES - 1 }
+  const exhausted = games.moveYarnBall(almost, 0, 2)
+  assert.equal(exhausted.phase, 'exhausted')
+  assert.equal(exhausted.moves, games.YARN_SORT_MAX_MOVES)
+  assert.equal(games.moveYarnBall(exhausted, 0, 3), exhausted)
+})
+
+test('yarn sorting has three deterministic, frozen, solvable levels with explicit advancement and no wrap', () => {
+  assert.equal(games.YARN_SORT_LEVELS.length, 3)
+  assert.ok(Object.isFrozen(games.YARN_SORT_LEVELS))
+  for (const invalid of [-1, 3, 0.5, '1', null, NaN, Infinity]) assert.throws(() => games.createYarnSortRound(invalid), RangeError)
+  let round = games.createYarnSortRound()
+  for (const [level, puzzle] of games.YARN_SORT_LEVELS.entries()) {
+    assert.deepEqual(round, games.createYarnSortRound(level))
+    assert.equal(round.moves, 0)
+    assert.equal(round.phase, 'playing')
+    assert.equal(round.baskets.length, 4)
+    assert.ok(Object.isFrozen(puzzle) && Object.isFrozen(puzzle.baskets) && puzzle.baskets.every(Object.isFrozen))
+    assert.equal(games.nextYarnSortLevel(round), round)
+    const inventory = round.baskets.flat().sort()
+    const path = solveYarnSort(round.baskets)
+    assert.ok(path.length > 0 && path.length <= games.YARN_SORT_MAX_MOVES)
+    for (const [index, [from, to]] of path.entries()) {
+      assert.equal(round.phase, 'playing')
+      const before = round
+      round = games.moveYarnBall(round, from, to)
+      assert.equal(round.moves, index + 1)
+      assert.ok(Object.isFrozen(round) && Object.isFrozen(round.baskets) && round.baskets.every(Object.isFrozen))
+      assert.deepEqual(round.baskets.flat().sort(), inventory)
+      assert.deepEqual(round.baskets[from], before.baskets[from].slice(0, -1))
+      assert.deepEqual(round.baskets[to], [...before.baskets[to], before.baskets[from].at(-1)])
+    }
+    assert.equal(round.phase, 'won')
+    assert.equal(games.moveYarnBall(round, 0, 3), round)
+    const next = games.nextYarnSortLevel(round)
+    if (level === 2) assert.equal(next, round)
+    round = next
+  }
+})
+
 function solveSliding(tiles) {
   const key = tiles.join(''), goal = '123456780'
   const queue = [[tiles, []]], seen = new Set([key])
@@ -1122,6 +1188,104 @@ test('sliding puzzle is deterministic, solvable, immutable and bounded without r
   assert.equal(games.moveSlidingTile(edge,3),edge)
   assert.equal(games.moveSlidingTile({...edge,moves:119},1).phase,'exhausted')
 })
+test('maze targets are stable distinct cells outside walls and the move cap seals the round', () => {
+  for (const seed of [0, 1, 42]) {
+    const round = games.createMazeRound(seed)
+    assert.deepEqual(round, games.createMazeRound(seed))
+    assert.equal(round.position, games.MAZE_START)
+    assert.equal(round.treats.length, 3)
+    assert.equal(new Set(round.treats).size, 3)
+    assert.ok(round.treats.every(cell => cell >= 0 && cell < 25 && ![2, 7, 12, 17, 20].includes(cell)))
+    assert.ok(Object.isFrozen(round) && Object.isFrozen(round.treats))
+    assert.notEqual(games.moveMazeCat(round, 'up'), round, 'entrance has a valid route north')
+    let wall = { ...round, position: 1 }
+    assert.equal(games.moveMazeCat(wall, 'right'), wall, 'walls are impassable')
+    let edge = { ...round, position: 4 }
+    assert.equal(games.moveMazeCat(edge, 'right'), edge, 'the right edge does not wrap into the next row')
+  }
+  assert.throws(() => games.createMazeRound(-1), RangeError)
+  const grid = games.createMazeRound(1)
+  let round = { ...grid, position: 0 }
+  const trapped = games.moveMazeCat(round, 'up')
+  assert.equal(trapped, round)
+  round = { ...round, moves: games.MAZE_MAX_MOVES - 1 }
+  const edge = games.moveMazeCat(round, 'right')
+  assert.equal(edge.phase, 'exhausted')
+  assert.equal(edge.moves, games.MAZE_MAX_MOVES)
+  const sealed = games.moveMazeCat(edge, 'down')
+  assert.equal(sealed, edge)
+  const repeat = games.moveMazeCat({ ...grid, position: grid.treats[0], collected: [grid.treats[0]], moves: 1, phase: 'playing' }, 'left')
+  assert.equal(repeat.collected.length, 1, 'crossing an already collected treat does not duplicate it')
+})
+
+test('actual Vue yarn sorting requires two basket selections, keeps wins local and rejects stale controls', async () => {
+  const c = component()
+  await c.selectGame('yarn-sort')
+  assert.match(c.text(), /开始归筐/)
+  await c.start()
+  assert.equal(c.yarnBaskets().length, 4)
+  const original = games.createYarnSortRound(0)
+  const path = solveYarnSort(original.baskets)
+  const stale = c.yarnBaskets()[0].props.onClick
+  assert.equal(c.yarnBaskets()[0].props['aria-pressed'], false)
+  await c.click(c.yarnBaskets()[0])
+  assert.equal(c.yarnBaskets()[0].props['aria-pressed'], true)
+  await c.click(c.yarnBaskets()[0])
+  assert.equal(c.yarnBaskets()[0].props['aria-pressed'], false, 'same basket cancels source selection')
+  let current = original
+  for (const [from, to] of path) {
+    current = games.moveYarnBall(current, from, to)
+    await c.click(c.yarnBaskets()[from]); await c.click(c.yarnBaskets()[to])
+  }
+  assert.match(c.text(), /归筐成功/)
+  assert.deepEqual(c.events, [], 'sorting never emits canonical completion')
+  assert.equal(c.find(node => node.props['data-yarn-next'] !== undefined) !== undefined, true)
+  await c.click(c.find(node => node.props['data-yarn-next'] !== undefined))
+  stale({}); await vue.nextTick()
+  assert.match(c.text(), /第 2 \/ 3 关/)
+  assert.equal(c.yarnBaskets()[0].props['aria-pressed'], false)
+  c.document.hidden = true; c.listeners.get('visibilitychange')(); await vue.nextTick()
+  assert.equal(c.yarnBaskets().length, 0)
+  assert.deepEqual(c.events, [['close']])
+  c.unmount()
+})
+
+test('actual maze UI collects visit-local treats, rejects stale moves and avoids canonical progress', async () => {
+  const c = component()
+  await c.selectGame('maze'); await c.start()
+  assert.equal(c.find(node => node.props['data-maze-cell'] !== undefined).parent.children.filter(node => node.props['data-maze-cell'] !== undefined).length, 25)
+  const original = games.createMazeRound(1)
+  const path = []
+  function findPath(position, target, seen = new Set([position])) {
+    if (position === target) return []
+    for (const [direction, delta] of [['left', -1], ['right', 1], ['up', -5], ['down', 5]]) {
+      const next = position + delta
+      if (next < 0 || next >= 25 || ([2, 7, 12, 17].includes(next)) || (Math.abs(delta) === 1 && Math.floor(next / 5) !== Math.floor(position / 5)) || seen.has(next)) continue
+      const result = findPath(next, target, new Set([...seen, next]))
+      if (result) return [direction, ...result]
+    }
+    return null
+  }
+  let pos = original.position
+  for (const target of original.treats) { const route = findPath(pos, target); assert.ok(route); path.push(...route); pos = target }
+  let stale = c.find(node => node.props['data-maze-move'] === 'left').props.onClick
+  let current = original
+  for (const direction of path) {
+    current = games.moveMazeCat(current, direction)
+    const button = c.find(node => node.props['data-maze-move'] === direction)
+    stale = button.props.onClick
+    await c.click(button)
+  }
+  assert.match(c.text(), /找齐毛线球了/)
+  assert.equal(c.events.filter(event => event[0] === 'completed').length, 0)
+  await c.start(); stale(); await vue.nextTick()
+  assert.match(c.text(), /已收集 0 \/ 3 个毛线球/)
+  c.document.hidden = true; c.listeners.get('visibilitychange')(); await vue.nextTick()
+  assert.equal(c.find(node => node.props['data-maze-cell'] !== undefined), undefined)
+  assert.deepEqual(c.events, [['close']])
+  c.unmount()
+})
+
 test('actual sliding UI grows local paper garden only after win and rejects stale callbacks', async () => {
   const c=component(); await c.selectGame('sliding'); await c.start()
   const board=()=>c.find(n=>n.props['data-sliding-cell']===0)?.parent.children.filter(n=>n.type==='button')

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import {
   FURNITURE_LAYOUTS, FURNITURE_SHARE_MAX_LENGTH, createFurnitureShareCode, furnitureShareCommitId,
   isFurnitureLayoutId, sampleFurnitureLayout, previewFurnitureShare, previewFurnitureLocal, commitFurnitureLocal, readFurnitureFavorites, updateFurnitureFavorite,
@@ -8,8 +8,34 @@ import {
 
 const props = defineProps<{ selected: FurnitureLayoutId; disabled?: boolean }>()
 const emit = defineEmits<{ select: [id: FurnitureLayoutId]; reset: [] }>()
+import { createFurnitureHistory, recordFurnitureHistory, furnitureHistoryTarget, stepFurnitureHistory,
+  type FurnitureHistory, type FurnitureHistoryDirection } from '@/nest/furniture-history'
+
 const id = useId()
 const composing = ref(false)
+const history = ref(createFurnitureHistory(props.selected))
+const historyPreview = ref<FurnitureHistoryDirection | null>(null)
+let expectedHistory: FurnitureHistory | null = null
+const historyTarget = computed(() => historyPreview.value ? furnitureHistoryTarget(history.value, historyPreview.value) : null)
+function selectLayout(value: FurnitureLayoutId): void {
+  expectedHistory = recordFurnitureHistory(history.value, value)
+  emit('select', value)
+  void nextTick(() => { expectedHistory = null })
+}
+function previewHistory(direction: FurnitureHistoryDirection, event: MouseEvent): void {
+  if (!trustedShareClick(event)) return
+  clearShare()
+  if (furnitureHistoryTarget(history.value, direction)) historyPreview.value = direction
+}
+function applyHistory(event: MouseEvent): void {
+  if (!trustedShareClick(event) || !historyPreview.value) return
+  const next = stepFurnitureHistory(history.value, historyPreview.value, props.selected)
+  clearShare()
+  if (!next) return
+  expectedHistory = next
+  emit('select', next.current)
+  void nextTick(() => { expectedHistory = null })
+}
 // A composition sketch, not a second source of placement coordinates or a pick target.
 const sketches = FURNITURE_LAYOUTS.map(option => ({ ...option, placements: sampleFurnitureLayout(option.id) }))
 function sketchPoint(position: readonly [number, number, number]): string {
@@ -71,7 +97,7 @@ function applyLocal(event: MouseEvent): void {
   clearShare()
   localNotice.value = result.status === 'applied' ? '已确认；本机记录不会自动应用到下次访问。'
     : result.status === 'stale' ? '当前或本机布局已变化；请重新预演，未执行替换。' : '本机存储不可用，未保存或替换。'
-  if (result.layoutId) emit('select', result.layoutId)
+  if (result.layoutId) selectLayout(result.layoutId)
 }
 
 const shareInput = ref('')
@@ -95,6 +121,7 @@ function clearLocal(): void {
   localNotice.value = ''
 }
 function clearShare(): void {
+  historyPreview.value = null
   favoriteRemoval.value = null
   clearLocal()
   shareInput.value = ''
@@ -121,12 +148,17 @@ function applyShare(event: MouseEvent): void {
   const candidate = furnitureShareCommitId(sharePreview.value, props.selected)
   if (!candidate) return
   clearShare()
-  emit('select', candidate)
+  selectLayout(candidate)
 }
 function visibilityChanged(): void {
-  if (document.hidden) clearShare()
+  if (document.hidden) { clearShare(); history.value = createFurnitureHistory(props.selected); expectedHistory = null }
 }
-watch(() => [props.selected, props.disabled], () => { clearShare(); favoriteRemoval.value = null }, { flush: 'sync' })
+watch(() => [props.selected, props.disabled] as const, ([selected, disabled]) => {
+  history.value = !disabled && !document.hidden && expectedHistory?.current === selected
+    ? expectedHistory : createFurnitureHistory(selected)
+  expectedHistory = null
+  clearShare()
+}, { flush: 'sync' })
 onMounted(() => {
   document.addEventListener('visibilitychange', visibilityChanged)
   visibilityChanged()
@@ -137,7 +169,7 @@ onBeforeUnmount(() => {
 })
 
 function guardKeyboard(event: KeyboardEvent): void {
-  if (event.key === 'Escape' && (shareInput.value || sharePreview.value || localPreview.value)) {
+  if (event.key === 'Escape' && (shareInput.value || sharePreview.value || localPreview.value || historyPreview.value)) {
     clearShare()
     event.preventDefault()
     event.stopPropagation()
@@ -151,13 +183,15 @@ function guardKeyboard(event: KeyboardEvent): void {
 function choose(value: unknown): void {
   if (!props.disabled && !composing.value && isFurnitureLayoutId(value) && value !== props.selected) {
     clearShare()
-    emit('select', value)
+    selectLayout(value)
   }
 }
 function reset(): void {
   if (!props.disabled && !composing.value && props.selected !== 'original') {
     clearShare()
+    expectedHistory = recordFurnitureHistory(history.value, 'original')
     emit('reset')
+    void nextTick(() => { expectedHistory = null })
   }
 }
 </script>
@@ -189,6 +223,18 @@ function reset(): void {
       <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 10a8 8 0 1 1 1 8M4 4v6h6" /></svg>
       恢复原位
     </button>
+    <section class="history" data-furniture-history>
+      <p class="hint">本次编辑历史最多保留8步，仅记录已接受的安全布局；关闭、隐藏或外部更改后清空，不写入本机。</p>
+      <div class="local-layouts">
+        <button type="button" data-layout-undo :disabled="disabled || !history.past.length" @click="event => previewHistory('undo', event)">预演撤销</button>
+        <button type="button" data-layout-redo :disabled="disabled || !history.future.length" @click="event => previewHistory('redo', event)">预演重做</button>
+      </div>
+      <template v-if="historyTarget">
+        <p class="hint" data-history-preview>「{{ layoutLabel(selected) }}」→「{{ layoutLabel(historyTarget) }}」；仅替换已摆放墙饰的位置，尚未采用。</p>
+        <button type="button" data-history-confirm :disabled="disabled" @click="applyHistory">确认{{ historyPreview === 'undo' ? '撤销' : '重做' }}</button>
+        <button type="button" @click="historyPreview = null">取消历史预演</button>
+      </template>
+    </section>
     <details class="share" data-furniture-share @toggle="event => { if (!(event.target as HTMLDetailsElement).open) clearShare() }">
       <summary>分享或导入安全布局</summary>
       <p :id="`${id}-share-hint`" class="hint">分享码仅含版本和布局名，不含照片、坐标、解锁记录；请手动复制。导入先预演，再单独确认替换，不会自动采用。</p>
