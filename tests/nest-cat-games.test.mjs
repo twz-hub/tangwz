@@ -64,6 +64,110 @@ test('six-pair challenge is a separate frozen round with a bounded attempt score
   assert.equal(games.flipMemoryChallengeCard(exhausted, 0), exhausted)
 })
 
+function dailyMaskPress(mask, index) {
+  for (const cell of [index, index - 3, index + 3, ...(index % 3 ? [index - 1] : []), ...(index % 3 < 2 ? [index + 1] : [])]) if (cell >= 0 && cell < 9) mask ^= 1 << cell
+  return mask
+}
+test('daily lights uses browser-local date seed, guarantees a short solution and expires exactly at local midnight', () => {
+  const morning = new Date(2026, 11, 14, 0, 1)
+  const sameDay = new Date(2026, 11, 14, 23, 59)
+  const nextDay = new Date(2026, 11, 15, 0, 0)
+  const round = games.createDailyLightsRound(morning)
+  assert.equal(round.day, '2026-12-14')
+  assert.deepEqual(round, games.createDailyLightsRound(sameDay))
+  assert.notDeepEqual(round, games.createDailyLightsRound(nextDay))
+  assert.ok(Object.isFrozen(round))
+  assert.throws(() => games.dailyGameDay(new Date(NaN)), RangeError)
+  assert.equal(games.dailyGameDay(new Date('2026-12-14T23:30:00-08:00')), '2026-12-15', 'the browser-local calendar day, not the ISO timestamp day, defines the boundary')
+  for (const index of [-1, 9, 1.5, NaN, '1']) assert.equal(games.pressDailyLight(round, index, morning), round)
+  let won = round
+  const presses = []
+  for (let mask = 0; mask < 512; mask++) {
+    let board = 0
+    for (let cell = 0; cell < 9; cell++) if (mask & (1 << cell)) board = dailyMaskPress(board, cell)
+    if (board === round.lights) { for (let cell = 0; cell < 9; cell++) if (mask & (1 << cell)) presses.push(cell); break }
+  }
+  assert.ok(presses.length > 0 && presses.length <= 9, 'seed scrambling is solvable in at most nine moves')
+  for (const index of presses) won = games.pressDailyLight(won, index, sameDay)
+  assert.equal(won.phase, 'won')
+  assert.equal(won.lights, 0)
+  assert.equal(won.moves, presses.length)
+  assert.equal(games.pressDailyLight(won, 0, sameDay), won)
+  const expired = games.pressDailyLight(round, 0, nextDay)
+  assert.equal(expired.phase, 'expired')
+  assert.equal(expired.moves, 0)
+  assert.equal(games.pressDailyLight(expired, 0, nextDay), expired)
+  let exhausted = { ...round, lights: 511, moves: games.DAILY_LIGHTS_MAX_MOVES - 1 }
+  exhausted = games.pressDailyLight(exhausted, 4, morning)
+  assert.equal(exhausted.phase, 'exhausted')
+  assert.equal(exhausted.moves, games.DAILY_LIGHTS_MAX_MOVES)
+  assert.equal(games.pressDailyLight(exhausted, 4, morning), exhausted)
+})
+
+test('daily Vue game keeps same-date best in the panel only, resets on date boundary, and never emits canonical completion', async () => {
+  const c = component({ today: '2026-12-14T12:00:00' })
+  await c.selectGame('daily-lights')
+  assert.match(c.text(), /开始每日熄灯/)
+  assert.equal(c.dailyCells().length, 0)
+  await c.start()
+  const cells = () => c.dailyCells()
+  assert.equal(cells().length, 9)
+  assert.match(c.text(), /今日本机匿名榜：\s*暂无胜局/)
+  const day = new Date(2026, 11, 14, 12)
+  const initial = games.createDailyLightsRound(day)
+  assert.equal(cells().filter(cell => cell.props['aria-pressed'] === true).length, initial.lights.toString(2).split('1').length - 1)
+  const winningMoves = []
+  for (let mask = 0; mask < 512; mask++) {
+    let board = 0
+    for (let index = 0; index < 9; index++) if (mask & (1 << index)) board = dailyMaskPress(board, index)
+    if (board === initial.lights) { for (let index = 0; index < 9; index++) if (mask & (1 << index)) winningMoves.push(index); break }
+  }
+  for (const index of winningMoves) await c.click(cells()[index])
+  assert.match(c.text(), /今日熄灯完成/)
+  assert.match(c.text(), new RegExp(`本页最佳 ${winningMoves.length} 步`))
+  assert.deepEqual(c.events, [], 'daily challenge is isolated from canonical completion events')
+  for (let run = 1; run < 7; run++) {
+    await c.start()
+    for (const index of winningMoves) await c.click(cells()[index])
+  }
+  assert.equal((c.text().match(/\d+\. \d+ 步/g) ?? []).length, 5, 'only five local scores are kept')
+  await c.start()
+  assert.equal(cells().filter(cell => cell.props['aria-pressed'] === true).length, initial.lights.toString(2).split('1').length - 1, 'restart repeats the daily seed')
+  assert.match(c.text(), new RegExp(`今日本机匿名榜：\\s*1\\. ${winningMoves.length} 步`))
+  assert.equal(c.find(node => node.props['data-daily-reset'] !== undefined).props.disabled, false)
+  await c.click(c.find(node => node.props['data-daily-reset'] !== undefined))
+  assert.ok(c.find(node => node.props['data-daily-reset-confirm'] !== undefined), 'clearing requires a second explicit action')
+  await c.click(c.find(node => node.props['data-daily-reset-cancel'] !== undefined))
+  assert.match(c.text(), new RegExp(`今日本机匿名榜：\\s*1\\. ${winningMoves.length} 步`))
+  await c.click(c.find(node => node.props['data-daily-reset'] !== undefined))
+  await c.click(c.find(node => node.props['data-daily-reset-confirm'] !== undefined))
+  assert.match(c.text(), /今日本机匿名榜：\s*暂无胜局/)
+  c.document.hidden = true
+  c.listeners.get('visibilitychange')()
+  c.document.hidden = false
+  await vue.nextTick()
+  await vue.nextTick()
+  assert.equal(c.dailyCells().length, 0)
+  assert.deepEqual(c.events, [['close']])
+  c.unmount()
+})
+
+test('daily local best and puzzle clear on close or unmount, and stale board callbacks cannot score', async t => {
+  for (const mode of ['close', 'unmount']) await t.test(mode, async () => {
+    const c = component()
+    await c.selectGame('daily-lights'); await c.start()
+    const stale = c.dailyCells()[0].props.onClick
+    if (mode === 'close') c.dialog().close()
+    else c.unmount()
+    stale({}); await vue.nextTick()
+    assert.equal(c.dailyCells().length, 0)
+    if (mode === 'close') assert.match(c.text(), /今日本机匿名榜：\s*暂无胜局/)
+    else assert.equal(c.text().includes('本页今日最佳'), false)
+    assert.deepEqual(c.events, mode === 'close' ? [['close']] : [])
+    c.unmount()
+  })
+})
+
 test('flips ignore invalid/repeated/matched indices, count attempts not cards and never mutate old snapshots', () => {
   const empty = games.createMemoryRound(1)
   for (const index of [-1, 8, 100000, .5, NaN, Infinity, '0', null]) assert.equal(games.flipMemoryCard(empty, index), empty)
@@ -118,6 +222,11 @@ function component(settings = {}) {
     focus(options) { calls.push(['focus', options]) }
   }
   const opener = new HTMLElement()
+  class TestDate extends Date {
+    constructor(...args) { super(...(args.length ? args : [settings.today ?? '2026-12-14T12:00:00'])) }
+  }
+  const localValues = new Map()
+  const localStorage = { getItem(key) { return localValues.get(key) ?? null }, setItem(key, value) { if (settings.storageFails) throw new Error('blocked'); localValues.set(key, String(value)) } }
   const document = {
     activeElement: opener, hidden: settings.hidden ?? false,
     body: { style: { overflow: settings.overflow ?? 'auto' } },
@@ -156,7 +265,7 @@ function component(settings = {}) {
   })
   const module = { exports: {} }
   vm.runInNewContext(compiled, {
-    module, exports: module.exports, document, HTMLElement,
+    module, exports: module.exports, document, HTMLElement, Date: TestDate, localStorage,
     require(id) {
       if (id === 'vue') return vue
       if (id === '@/nest/cat-games') return games
@@ -180,6 +289,7 @@ function component(settings = {}) {
   const find = predicate => all().find(predicate)
   const dialog = () => find(value => value.type === 'dialog')
   const cards = () => all().filter(value => value.props['data-memory-card'] !== undefined)
+  const dailyCells = () => all().filter(value => value.props['data-daily-cell'] !== undefined)
   const sequenceSteps = () => all().filter(value => value.props['data-sequence-step'] !== undefined)
   const challengeCards = () => all().filter(value => value.props['data-challenge-card'] !== undefined)
   async function click(value) { assert.ok(value); value.props.onClick?.({}); await vue.nextTick() }
@@ -187,7 +297,7 @@ function component(settings = {}) {
   const selectGame = game => click(find(value => value.props['data-game-select'] === game))
   const flip = index => click(cards()[index])
   const text = () => all().map(value => value.text).join(' ')
-  return { document, opener, calls, events, listeners, render, dialog, cards, sequenceSteps, challengeCards, click, start, selectGame, flip, text, find,
+  return { document, opener, calls, events, listeners, render, dialog, cards, sequenceSteps, challengeCards, dailyCells, click, start, selectGame, flip, text, find,
     unmount() { renderer.render(null, root) } }
 }
 function key(key, extra = {}) {

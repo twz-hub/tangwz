@@ -3,6 +3,13 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 
 export type RoomFestival = 'none' | 'spring' | 'winter'
 
+/** Authored local-calendar windows, not a lunar calendar or live holiday service. */
+export function seasonalRoomFestival(date: Date): RoomFestival {
+  if (!Number.isFinite(date.getTime())) return 'none'
+  const month = date.getMonth() + 1
+  return month === 12 || month === 1 ? 'winter' : month >= 2 && month <= 4 ? 'spring' : 'none'
+}
+
 export interface RoomFestivals {
   group: THREE.Group
   setSelected(selected: RoomFestival): boolean

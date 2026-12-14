@@ -2,7 +2,8 @@
 import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import {
   FURNITURE_LAYOUTS, FURNITURE_SHARE_MAX_LENGTH, createFurnitureShareCode, furnitureShareCommitId,
-  isFurnitureLayoutId, sampleFurnitureLayout, previewFurnitureShare, type FurnitureLayoutId, type FurnitureSharePreview,
+  isFurnitureLayoutId, sampleFurnitureLayout, previewFurnitureShare, previewFurnitureLocal, commitFurnitureLocal,
+  type FurnitureLayoutId, type FurnitureSharePreview, type FurnitureLocalPreview, type FurnitureLocalAction, type FurnitureStorage,
 } from '@/nest/furniture-editor'
 
 const props = defineProps<{ selected: FurnitureLayoutId; disabled?: boolean }>()
@@ -13,6 +14,41 @@ const composing = ref(false)
 const sketches = FURNITURE_LAYOUTS.map(option => ({ ...option, placements: sampleFurnitureLayout(option.id) }))
 function sketchPoint(position: readonly [number, number, number]): string {
   return `translate(${18 + (position[2] + 2.1) / 2.6 * 112} ${43 - (position[1] - 2.1) / .7 * 28})`
+}
+
+const localPreview = ref<FurnitureLocalPreview | null>(null)
+const localNotice = ref('')
+const localActions = [
+  { id: 'save', label: '记住当前布局' }, { id: 'restore', label: '预演本机布局' },
+  { id: 'defaults', label: '预演默认布局' }, { id: 'forget', label: '删除本机布局' },
+] as const
+function storage(): FurnitureStorage | null {
+  try { return window.localStorage } catch { return null }
+}
+const localMessage = computed(() => {
+  const preview = localPreview.value
+  if (!preview) return localNotice.value
+  if (preview.status !== 'ready') return {
+    unavailable: '本机存储不可用；仍可使用本次布局或恢复默认。', empty: '本机尚未记住布局。',
+    invalid: '本机布局损坏或不兼容；可明确覆盖或删除，不会自动采用。', current: '布局相同，无需替换。',
+  }[preview.status]
+  if (preview.action === 'save') return `将用当前「${layoutLabel(preview.currentId)}」替换本机记住的布局；不保存解锁或摆放开关。`
+  if (preview.action === 'forget') return '仅删除本机记住的布局，不改变本次摆位。'
+  return `当前「${layoutLabel(preview.currentId)}」→「${layoutLabel(preview.layoutId)}」；仅替换本次布局，不合并、不改本机记录或解锁。`
+})
+function previewLocal(action: FurnitureLocalAction, event: MouseEvent): void {
+  if (!trustedShareClick(event)) return
+  clearShare()
+  localNotice.value = ''
+  localPreview.value = previewFurnitureLocal(storage(), props.selected, action)
+}
+function applyLocal(event: MouseEvent): void {
+  if (!trustedShareClick(event)) return
+  const result = commitFurnitureLocal(storage(), localPreview.value, props.selected)
+  clearShare()
+  localNotice.value = result.status === 'applied' ? '已确认；本机记录不会自动应用到下次访问。'
+    : result.status === 'stale' ? '当前或本机布局已变化；请重新预演，未执行替换。' : '本机存储不可用，未保存或替换。'
+  if (result.layoutId) emit('select', result.layoutId)
 }
 
 const shareInput = ref('')
@@ -31,13 +67,18 @@ const shareMessage = computed(() => {
   }
 })
 
+function clearLocal(): void {
+  localPreview.value = null
+  localNotice.value = ''
+}
 function clearShare(): void {
+  clearLocal()
   shareInput.value = ''
   sharePreview.value = null
 }
 function startComposition(): void {
   composing.value = true
-  sharePreview.value = null
+  clearShare()
 }
 function editShare(event: Event): void {
   shareInput.value = (event.target as HTMLInputElement).value.slice(0, FURNITURE_SHARE_MAX_LENGTH + 1)
@@ -72,7 +113,7 @@ onBeforeUnmount(() => {
 })
 
 function guardKeyboard(event: KeyboardEvent): void {
-  if (event.key === 'Escape' && (shareInput.value || sharePreview.value)) {
+  if (event.key === 'Escape' && (shareInput.value || sharePreview.value || localPreview.value)) {
     clearShare()
     event.preventDefault()
     event.stopPropagation()
@@ -127,6 +168,14 @@ function reset(): void {
     <details class="share" data-furniture-share @toggle="event => { if (!(event.target as HTMLDetailsElement).open) clearShare() }">
       <summary>分享或导入安全布局</summary>
       <p :id="`${id}-share-hint`" class="hint">分享码仅含版本和布局名，不含照片、坐标、解锁记录；请手动复制。导入先预演，再单独确认替换，不会自动采用。</p>
+      <div class="local-layouts" role="group" aria-label="本机布局记忆和冲突处理">
+        <button v-for="action in localActions" :key="action.id" type="button" :data-local-action="action.id"
+          :disabled="disabled" @click="event => previewLocal(action.id, event)">{{ action.label }}</button>
+      </div>
+      <p class="hint" data-local-layout-status role="status" aria-live="polite" aria-atomic="true">{{ localMessage }}</p>
+      <button v-if="localPreview?.status === 'ready'" type="button" data-local-layout-confirm :disabled="disabled"
+        @click="applyLocal">确认{{ localPreview.action === 'save' ? '记住' : localPreview.action === 'forget' ? '删除' : '采用' }}</button>
+      <button v-if="localPreview" type="button" data-local-layout-cancel @click="clearLocal">取消本机操作</button>
       <label :for="`${id}-export`">当前布局分享码</label>
       <input :id="`${id}-export`" class="field" data-furniture-share-export :value="shareCode" readonly aria-label="当前布局分享码（手动复制）" />
       <label :for="`${id}-import`">粘贴布局分享码</label>
@@ -141,7 +190,7 @@ function reset(): void {
         :disabled="disabled" :aria-describedby="`${id}-share-status`" @click="applyShare">确认替换为「{{ layoutLabel(sharePreview.layoutId) }}」</button>
       <button v-if="shareInput || sharePreview" type="button" data-furniture-share-cancel @click="clearShare">取消导入</button>
     </details>
-    <p class="privacy">本次访问不保存，不上传、不同步；刷新或离页后恢复原位。</p>
+    <p class="privacy">只有明确记住才写入本机；仅保存安全布局名，不上传或同步。恢复、覆盖和删除均需再次确认；默认不自动摆放。</p>
   </section>
 </template>
 
@@ -170,4 +219,6 @@ svg { flex: 0 0 22px; width: 22px; height: 22px; fill: none; stroke: #fff; strok
 .share input { box-sizing: border-box; width: 100%; min-width: 0; min-height: 44px; margin-top: 5px; font-size: 12px; }
 .share .form-row { flex-wrap: wrap; gap: 4px; }
 .share .form-row input { flex-basis: 160px; }
+.local-layouts { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
+.local-layouts button { border-color: #ffffff24; font-size: 11px; }
 </style>

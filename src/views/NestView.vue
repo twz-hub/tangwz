@@ -114,6 +114,7 @@ const wallOpen = ref(false)
 const visitorPhotosOpen = ref(false)
 const catOutfit = ref<'none' | 'bow' | 'scarf'>('none')
 const roomFestival = ref<'none' | 'spring' | 'winter'>('none')
+const roomFestivalSeasonal = ref(false)
 const featureLoading = ref(false)
 const featureError = ref('')
 let featureGeneration = 0
@@ -541,8 +542,24 @@ function selectCatOutfit(value: 'none' | 'bow' | 'scarf'): void {
 
 function selectRoomFestival(value: 'none' | 'spring' | 'winter'): void {
   if (disposed || document.hidden || !actionsOpen.value || !featureAvailable() || !visitorReactionAvailable.value || inputOverlayBlocked.value) return
+  roomFestivalSeasonal.value = false
   roomFestival.value = value
   scene?.setRoomFestival(value)
+}
+
+function greetFromGrowth(): void {
+  if (disposed || document.hidden || !actionsOpen.value || localPanel.value !== 'growth'
+    || !featureAvailable() || !visitorReactionAvailable.value || inputOverlayBlocked.value) return
+  const care = catGrowth.value.care
+  if (!care.includes('cat') || !(care.includes('wand') || care.includes('yarn') || catGrowth.value.memoryWon)) return
+  scene?.reactToVisitor('affectionate')
+}
+
+function setSeasonalRoomFestivals(enabled: boolean): void {
+  if (disposed || document.hidden || !actionsOpen.value || !featureAvailable() || !visitorReactionAvailable.value || inputOverlayBlocked.value) return
+  roomFestivalSeasonal.value = enabled
+  if (scene) scene.setSeasonalRoomFestivals(enabled)
+  else if (enabled) roomFestival.value = 'none'
 }
 
 function selectFurniture(value: FurnitureLayoutId): void {
@@ -1048,6 +1065,8 @@ async function initialize(): Promise<void> {
     if (disposed || generation !== sceneGeneration || !canvasRef.value) return
     const recordCare = catGrowthVisit.beginScene()
     const desiredRoomMode = roomTimeMode.value
+    const desiredFestival = roomFestival.value
+    const desiredSeasonal = roomFestivalSeasonal.value
     const desiredRoomLightDetail = roomLightDetailEnabled.value
     const desiredWeatherPreview = weatherPreviewMode.value
     scene = new enhancedModule.EnhancedNestScene(
@@ -1075,6 +1094,8 @@ async function initialize(): Promise<void> {
         if (next.phase === 'inside' || next.phase === 'far') settledInside.value = next.phase === 'inside'
         state.value = next
         if (next.roomTimeMode) roomTimeMode.value = next.roomTimeMode
+        if (next.roomFestival !== undefined) roomFestival.value = next.roomFestival
+        if (next.roomFestivalSeasonal !== undefined) roomFestivalSeasonal.value = next.roomFestivalSeasonal
         // Seed the new scene's sticky revision before routing real callbacks.
         if (visitorJourneyModule && visitorJourney.value.sceneGeneration < generation) visitorJourney.value = visitorJourneyModule.reduceVisitorJourney(visitorJourney.value, { type: 'scene', sceneGeneration: generation, revision: next.interaction?.revision ?? 0 })
         // Consume sticky revisions even when hidden/ineligible, but never award them then.
@@ -1093,7 +1114,8 @@ async function initialize(): Promise<void> {
     if (desiredRoomLightDetail) scene.setRoomLightDetail(true)
     if (roomGrowth.value.selected.length) scene.setRoomGrowth(roomGrowth.value.selected)
     if (catOutfit.value !== 'none') scene.setCatOutfit(catOutfit.value)
-    if (roomFestival.value !== 'none') scene.setRoomFestival(roomFestival.value)
+    if (desiredSeasonal) scene.setSeasonalRoomFestivals(true)
+    else if (desiredFestival !== 'none') scene.setRoomFestival(desiredFestival)
     if (furnitureLayout.value !== 'original') scene.setFurnitureLayout(furnitureLayout.value)
     resize()
     scene.start()
@@ -1454,7 +1476,7 @@ onBeforeUnmount(() => {
             <p v-if="actionsOpen && state.catSeasonalActivity" class="room-local-feature seasonal-cat-note">{{ state.catSeasonalActivity.title }}：{{ state.catSeasonalActivity.description }} <span>（访客本地季节小动作）</span></p>
             <template v-if="actionsOpen">
               <NestCatOutfits class="room-local-feature" :selected="catOutfit" @select="selectCatOutfit" />
-              <NestRoomFestivals class="room-local-feature" :selected="roomFestival" :disabled="!visitorReactionAvailable" @select="selectRoomFestival" />
+              <NestRoomFestivals class="room-local-feature" :selected="roomFestival" :seasonal-enabled="roomFestivalSeasonal" :disabled="!visitorReactionAvailable" @select="selectRoomFestival" @seasonal="setSeasonalRoomFestivals" />
               <NestFurnitureEditor class="room-local-feature" :selected="furnitureLayout" :disabled="!visitorReactionAvailable" @select="selectFurniture" @reset="selectFurniture('original')" />
               <NestVoiceBubbles class="room-local-feature" :state="voiceBubbles" @dismiss="dismissBubble" @advance="advanceBubble" />
             </template>
@@ -1501,7 +1523,7 @@ onBeforeUnmount(() => {
             </button>
             <div v-if="leaderboardOpen" id="nest-local-ranking" class="room-diary"><NestVisitorLeaderboard :state="leaderboard" @clear="clearLeaderboard" /></div>
             <button type="button" :aria-expanded="actionsOpen && localPanel === 'growth'" aria-controls="nest-cat-care" @click="toggleLocalPanel('growth')">麦麦陪伴手记</button>
-            <div v-if="actionsOpen && localPanel === 'growth'" id="nest-cat-care" class="room-diary"><NestCatGrowth :state="catGrowth" /></div>
+            <div v-if="actionsOpen && localPanel === 'growth'" id="nest-cat-care" class="room-diary"><NestCatGrowth :state="catGrowth" @greet="greetFromGrowth" /></div>
             <button type="button" :aria-expanded="actionsOpen && localPanel === 'shop'" aria-controls="nest-decoration-shop" @click="toggleLocalPanel('shop')">小窝装饰目录</button>
             <div v-if="actionsOpen && localPanel === 'shop'" id="nest-decoration-shop" class="room-diary"><NestDecorationShop :state="roomGrowth" :storage-available="growthStored" :disabled="!visitorReactionAvailable" @toggle="shopToggleHandler" /></div>
             <button type="button" :aria-expanded="actionsOpen && localPanel === 'achievement-wall'" aria-controls="nest-achievement-wall" @click="toggleLocalPanel('achievement-wall')">本机探访徽章</button>

@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
-import { MEMORY_PAIRS, MEMORY_PAIR_COUNT, MEMORY_CHALLENGE_PAIRS, MEMORY_CHALLENGE_MAX_MOVES, SEQUENCE_LEVELS, SEQUENCE_MAX_ATTEMPTS, SEQUENCE_STEPS, sequenceKeepsake, nextSequenceLevel, checkSequenceOrder, chooseSequenceStep, concealMemoryMismatch, createMemoryRound, createMemoryChallengeRound, createSequenceRound, flipMemoryCard, flipMemoryChallengeCard, concealMemoryChallengeMismatch, retrySequenceRound, undoSequenceStep, type CatGameId, type MemoryRound, type MemoryChallengeRound, type SequenceRound, type SequenceStepId } from '@/nest/cat-games'
-
+import { MEMORY_PAIRS, MEMORY_PAIR_COUNT, MEMORY_CHALLENGE_PAIRS, MEMORY_CHALLENGE_MAX_MOVES, SEQUENCE_LEVELS, SEQUENCE_MAX_ATTEMPTS, SEQUENCE_STEPS, sequenceKeepsake, nextSequenceLevel, checkSequenceOrder, chooseSequenceStep, concealMemoryMismatch, createMemoryRound, createMemoryChallengeRound, createSequenceRound, flipMemoryCard, flipMemoryChallengeCard, concealMemoryChallengeMismatch, retrySequenceRound, undoSequenceStep, createDailyLightsRound, dailyGameDay, pressDailyLight, DAILY_LIGHTS_MAX_MOVES, type CatGameId, type MemoryRound, type MemoryChallengeRound, type DailyLightsRound, type SequenceRound, type SequenceStepId } from '@/nest/cat-games'
 import { createGameRecord, isGameRecord, type GameRecord } from '@/nest/game-record'
 
 // Caller owns modal lifecycle and authoritative session-guarded record/achievement writes.
@@ -15,7 +14,14 @@ let resetGeneration = 0
 function cancelRecordReset(): void { confirmingRecordReset.value = false; resetGeneration++ }
 const id = useId()
 const panel = ref<HTMLDialogElement>()
-const gameId = ref<CatGameId>('memory')
+type PanelGameId = CatGameId | 'daily-lights'
+const gameId = ref<PanelGameId>('memory')
+const daily = ref<DailyLightsRound | null>(null)
+const dailyScores = ref<number[]>([])
+const dailyDay = ref<string | null>(null)
+const confirmingDailyReset = ref(false)
+const dailyBest = computed(() => dailyScores.value.length ? { day: dailyDay.value, moves: dailyScores.value[0]! } : null)
+const dailyRules = '每日熄灯：点击一格会翻转自己及上下左右邻格，27 步内全部熄灭即成功，不计时。按浏览器本地日期生成，同一天重开同题；日期改变后下次操作使旧题失效，需手动重开。不是服务器每日赛事。'
 const round = ref<MemoryRound | null>(null)
 const challenge = ref<MemoryChallengeRound | null>(null)
 const challengeBestStreak = computed(() => challenge.value?.bestStreak ?? 0)
@@ -29,6 +35,15 @@ const composing = ref(false)
 // Present the choices out of order; the authored answer never sets button order.
 const sequenceChoices = [SEQUENCE_STEPS[2]!, SEQUENCE_STEPS[0]!, SEQUENCE_STEPS[3]!, SEQUENCE_STEPS[1]!]
 const status = computed(() => {
+  if (gameId.value === 'daily-lights') {
+    const game = daily.value
+    if (!game) return '准备好后点击“开始每日熄灯”。'
+    if (game.phase === 'expired') return '本地日期已变化，这一题已失效；点击重新开始读取今天的题目。'
+    const progress = `还亮着 ${game.lights.toString(2).split('1').length - 1} 格，已走 ${game.moves} / ${DAILY_LIGHTS_MAX_MOVES} 步。`
+    if (game.phase === 'won') return `今日熄灯完成！${progress}${dailyBest.value?.day === game.day ? ` 本页最佳 ${dailyBest.value.moves} 步。` : ''}`
+    if (game.phase === 'exhausted') return `步数已用完，请重新开始今天的题目。${progress}`
+    return `${game.moves ? '继续点按相邻灯格。' : '把九格灯全部熄灭。'}${progress}`
+  }
   if (gameId.value === 'memory-challenge') {
     const game = challenge.value
     if (!game) return '准备好后点击“开始挑战”。六对卡片最多可尝试配对二十四次，不计时。'
@@ -54,7 +69,9 @@ const status = computed(() => {
   if (game.phase === 'mismatch') return `这两张不同，记住它们后点击“盖回两张，继续”。${progress}`
   return `${game.revealed.length ? '再翻一张，找相同的图案。' : '请选择两张卡片。'}${progress}`
 })
-const privacy = computed(() => gameId.value === 'sequence'
+const privacy = computed(() => gameId.value === 'daily-lights'
+  ? '仅本弹窗临时保留最多五条匿名步数，不上传、不落盘或跨设备。清空需二次确认；关闭或后台即清除。与记忆徽章、四对历史最佳及排序成绩完全独立。'
+  : gameId.value === 'sequence'
   ? '仅当前弹窗，不上传。排序不记翻牌徽章或排行；纸签仅本轮展示，不解锁物品、不记成就、不触发场景动作。重玩、下一关、换游戏、关闭、后台或离页即清空。'
   : gameId.value === 'memory-challenge'
     ? '仅本弹窗游玩，不上传。六对挑战及连对纸饰仅本轮展示，不记录记忆徽章、历史最佳或排行榜；重开、换游戏、关闭、后台或离页即清空。'
@@ -73,10 +90,11 @@ function invalidateRound(): void {
   round.value = null
   sequence.value = null
   challenge.value = null
+  daily.value = null
   keepsakeOpen.value = false
   completed = false
 }
-function selectGame(next: CatGameId): void {
+function selectGame(next: PanelGameId): void {
   if (!usable() || gameId.value === next) return
   gameId.value = next
   invalidateRound()
@@ -85,13 +103,44 @@ function start(expectedGeneration = roundGeneration.value): void {
   if (!usable() || expectedGeneration !== roundGeneration.value) return
   const level = sequence.value?.level ?? 0
   invalidateRound()
-  if (gameId.value === 'sequence') sequence.value = createSequenceRound(level)
+  if (gameId.value === 'daily-lights') daily.value = createDailyLightsRound(dailyDate())
+  else if (gameId.value === 'sequence') sequence.value = createSequenceRound(level)
   else if (gameId.value === 'memory-challenge') {
     challenge.value = createMemoryChallengeRound(seed)
     seed = (seed + 1) >>> 0
   } else {
     round.value = createMemoryRound(seed)
     seed = (seed + 1) >>> 0
+  }
+}
+function dailyDate(): Date {
+  const date = new Date()
+  const day = dailyGameDay(date)
+  if (dailyDay.value !== day) {
+    confirmingDailyReset.value = false
+    dailyDay.value = day
+    dailyScores.value = []
+  }
+  return date
+}
+function resetDailyClick(generation: number, confirm = false): () => void {
+  return () => {
+    if (!usable() || gameId.value !== 'daily-lights' || generation !== roundGeneration.value) return
+    dailyDate()
+    if (!confirm) { confirmingDailyReset.value = true; return }
+    if (!confirmingDailyReset.value) return
+    dailyScores.value = []
+    confirmingDailyReset.value = false
+  }
+}
+function dailyClick(index: number, generation: number): () => void {
+  return () => {
+    if (!usable() || gameId.value !== 'daily-lights' || generation !== roundGeneration.value || !daily.value) return
+    const before = daily.value
+    const after = pressDailyLight(before, index, dailyDate())
+    daily.value = after
+    if (after !== before && after.phase === 'won') dailyScores.value = [...dailyScores.value, after.moves].sort((a, b) => a - b).slice(0, 5)
+    // Deliberately no completed event: owner memory/sequence bookkeeping is unrelated.
   }
 }
 function flipChallenge(index: number, expectedGeneration = roundGeneration.value): void {
@@ -203,6 +252,9 @@ function clear(): void {
   ready.value = false
   composing.value = false
   invalidateRound()
+  dailyScores.value = []
+  dailyDay.value = null
+  confirmingDailyReset.value = false
 }
 function close(): void {
   if (closed) return
@@ -254,22 +306,36 @@ onBeforeUnmount(() => {
   <Teleport to="body">
     <dialog ref="panel" class="cat-games" :aria-labelledby="`${id}-title`" :aria-describedby="`${id}-rules`" @close="close" @cancel="cancel" @keydown="keydown" @keyup.stop @pointerdown.stop @pointerup.stop @compositionstart.stop="composing = true" @compositionend.stop="composing = false">
       <header>
-        <h2 :id="`${id}-title`">和麦麦玩 · {{ gameId === 'memory' ? '记忆翻牌' : gameId === 'sequence' ? '日常排序' : '六对挑战' }}</h2>
+        <h2 :id="`${id}-title`">和麦麦玩 · {{ gameId === 'memory' ? '记忆翻牌' : gameId === 'sequence' ? '日常排序' : gameId === 'memory-challenge' ? '六对挑战' : '每日熄灯' }}</h2>
         <button type="button" class="close" autofocus aria-label="关闭游戏并清空本轮" @click="close">
           <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="m6.4 5 5.6 5.6L17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6l5.6-5.6L5 6.4z" /></svg>
         </button>
       </header>
       <div class="game-content">
-        <p :id="`${id}-rules`">{{ gameId === 'memory' ? '翻开两张卡片，找齐四对相同的猫咪小物。不同的卡片会等你确认后再盖回，没有计时或失败惩罚。可用 Tab 选择按钮、Enter 或空格翻牌。' : gameId === 'sequence' ? '三关排序：按提示排列四步并提交。正确后可展开本轮纸签，再手动进入下一关；重玩或下一关清空纸签。无计时，支持 Tab、Enter 或空格。' : '六对挑战：限 24 次翻牌，不限时间。错牌需手动确认盖回；胜局与连对纸饰只在本轮生效，不记原记忆徽章、最佳成绩或排行榜。' }}</p>
+        <p :id="`${id}-rules`">{{ gameId === 'memory' ? '翻开两张卡片，找齐四对相同的猫咪小物。不同的卡片会等你确认后再盖回，没有计时或失败惩罚。可用 Tab 选择按钮、Enter 或空格翻牌。' : gameId === 'sequence' ? '三关排序：按提示排列四步并提交。正确后可展开本轮纸签，再手动进入下一关；重玩或下一关清空纸签。无计时，支持 Tab、Enter 或空格。' : gameId === 'memory-challenge' ? '六对挑战：限 24 次翻牌，不限时间。错牌需手动确认盖回；胜局与连对纸饰只在本轮生效，不记原记忆徽章、最佳成绩或排行榜。' : dailyRules }}</p>
         <div class="game-picker" role="group" aria-label="选择游戏">
           <button type="button" data-game-select="memory" :aria-pressed="gameId === 'memory'" :disabled="!ready || !available || composing" @click="selectGame('memory')">记忆翻牌</button>
           <button type="button" data-game-select="sequence" :aria-pressed="gameId === 'sequence'" :disabled="!ready || !available || composing" @click="selectGame('sequence')">日常排序</button>
           <button type="button" data-game-select="memory-challenge" :aria-pressed="gameId === 'memory-challenge'" :disabled="!ready || !available || composing" @click="selectGame('memory-challenge')">六对挑战</button>
+          <button type="button" data-game-select="daily-lights" :aria-pressed="gameId === 'daily-lights'" :disabled="!ready || !available || composing" @click="selectGame('daily-lights')">每日熄灯</button>
         </div>
         <div class="form-row">
-          <button type="button" data-game-start :disabled="!ready || !available || composing" :onClick="startClick(roundGeneration)">{{ (gameId === 'memory' ? round : gameId === 'memory-challenge' ? challenge : sequence) ? '重新开始（清空本轮）' : (gameId === 'memory' ? '开始翻牌' : gameId === 'sequence' ? '开始排序' : '开始挑战') }}</button>
+          <button type="button" data-game-start :disabled="!ready || !available || composing" :onClick="startClick(roundGeneration)">{{ (gameId === 'memory' ? round : gameId === 'memory-challenge' ? challenge : gameId === 'daily-lights' ? daily : sequence) ? '重新开始（清空本轮）' : (gameId === 'memory' ? '开始翻牌' : gameId === 'sequence' ? '开始排序' : gameId === 'daily-lights' ? '开始每日熄灯' : '开始挑战') }}</button>
         </div>
         <p :id="`${id}-status`" class="status" role="status" aria-live="polite" aria-atomic="true">{{ status }}</p>
+        <section v-if="gameId === 'daily-lights'" class="daily-game" data-daily-record>
+          <p>今日本机匿名榜：<strong>{{ dailyScores.length ? dailyScores.map((score, index) => `${index + 1}. ${score} 步`).join(' · ') : '暂无胜局' }}</strong></p>
+          <small>仅本弹窗临时保留最多五条成绩，不上传或写入本机存储。按浏览器本地日期出题；重玩同题。</small>
+          <div v-if="confirmingDailyReset" class="form-row" role="group" aria-label="确认清空每日熄灯本页榜">
+            <span>清空今日最多五条成绩？</span>
+            <button type="button" data-daily-reset-cancel :disabled="!ready || !available || composing" @click="confirmingDailyReset = false">取消</button>
+            <button type="button" data-daily-reset-confirm :disabled="!ready || !available || composing" :onClick="resetDailyClick(roundGeneration, true)">确认清空</button>
+          </div>
+          <button v-else type="button" data-daily-reset :disabled="!ready || !available || composing || !dailyScores.length" :onClick="resetDailyClick(roundGeneration)">清空本页榜…</button>
+          <div v-if="daily" class="daily-board" role="group" aria-label="每日九格熄灯棋盘" :aria-describedby="`${id}-status`">
+            <button v-for="index in 9" :key="index" type="button" class="daily-cell" :data-daily-cell="index - 1" :aria-label="`第 ${index} 格，${daily.lights & (1 << (index - 1)) ? '亮着' : '已熄灭'}`" :aria-pressed="!!(daily.lights & (1 << (index - 1)))" :disabled="!ready || !available || composing || daily.phase !== 'playing'" :onClick="dailyClick(index - 1, roundGeneration)">{{ daily.lights & (1 << (index - 1)) ? '亮' : '灭' }}</button>
+          </div>
+        </section>
         <section v-if="gameId === 'memory-challenge'" class="game-record" data-challenge-record>
           <p>本页六对挑战最佳：<strong>{{ challengeBestMoves === null ? '尚无完整胜局' : `${challengeBestMoves} 次尝试` }}</strong></p>
           <small>只在当前页面内保留，不计入四对记忆徽章或历史最佳。</small>
@@ -381,6 +447,14 @@ p { margin: 0 0 14px; overflow-wrap: anywhere; }
 .game-record p, .memory-streak p { margin-bottom: 8px; }
 .game-record .form-row { gap: 8px; }
 .memory-streak { margin-bottom: 12px; }
+.daily-game { padding: 12px; margin: 12px 0; border: 1px dashed #ffffff55; border-radius: 6px; }
+.daily-game p { margin-bottom: 6px; }
+.daily-game small { display: block; color: #c1d0c7; }
+.daily-board { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; max-width: 300px; margin: 14px auto 2px; }
+.daily-cell { min-height: 64px; font-size: 16px; }
+.daily-cell[aria-pressed="true"] { background: #385445; border-style: dashed; }
+.daily-cell[aria-pressed="false"] { opacity: .78; }
+@media (max-width: 380px) { .daily-cell { min-height: 54px; } }
 .streak-reward { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; color: #fff; }
 .streak-reward svg { flex: 0 0 96px; }
 .streak-reward small { display: block; color: #c1d0c7; }

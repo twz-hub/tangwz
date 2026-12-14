@@ -1,4 +1,4 @@
-import type { RoomWeatherSample } from './room-weather.ts'
+import { sampleRoomWeatherAccent, type RoomWeatherSample } from './room-weather.ts'
 
 /**
  * Static response to the authored local-month/clock illustration (not a forecast).
@@ -19,7 +19,9 @@ export function sampleRoomWeatherLink(
   const daylight = Math.min(1, cycle.daylight)
   const detail = weather.kind === 'cloud' ? cycle.cloudCover : cycle.precipitation
   if (!Number.isFinite(detail)) return 1
-  const strength = daylight * Math.min(1, Math.max(0, detail))
+  // Shared twilight haze eases the weather contrast toward neutral, without
+  // touching domestic baselines or overriding explicit room day/night.
+  const strength = daylight * Math.min(1, Math.max(0, detail)) * (1 - sampleRoomWeatherAccent(weather))
   switch (weather.kind) {
     case 'rain': return 1 - 0.28 * strength // Diffuse spring light.
     case 'cloud': return 1 - 0.10 * strength // Slightly soften overcast light.

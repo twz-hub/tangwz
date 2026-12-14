@@ -18,7 +18,7 @@ import { captureScenePhoto } from './photo-mode.ts'
 import { applyRoomGrowthDecor } from './room-growth-decor.ts'
 import { applyFurnitureLayout, type FurnitureLayoutId } from './furniture-editor.ts'
 import { createCatOutfits, type CatOutfit } from './cat-outfits.ts'
-import { createRoomFestivals, type RoomFestival } from './room-festivals.ts'
+import { createRoomFestivals, seasonalRoomFestival, type RoomFestival } from './room-festivals.ts'
 import { buildRoomDecor } from './build-room-decor.ts'
 import { getShelfBook, type ShelfBookId } from './bookshelf-catalog.ts'
 import { batchStaticMeshes } from './batch-static.ts'
@@ -54,6 +54,8 @@ export interface NestState {
   interaction?: { kind: NestInteraction; revision: number }
   /** Per scene lifetime; never changes visitor-local clocks or the courtyard. */
   roomTimeMode?: RoomTimeMode
+  roomFestival?: RoomFestival
+  roomFestivalSeasonal?: boolean
   /** Actual visitor-local daylight; independent of manual room light. */
   musicPhase?: 'day' | 'night'
   /** Fixed authored vignette shown only during a safe seasonal idle pose. */
@@ -135,6 +137,8 @@ export class NestScene {
   private decor: ReturnType<typeof buildRoomDecor>
   private catOutfits: ReturnType<typeof createCatOutfits>
   private roomFestivals: ReturnType<typeof createRoomFestivals>
+  private roomFestivalMode: 'manual' | 'seasonal' = 'manual'
+  private roomFestival: RoomFestival = 'none'
   private hemi = new THREE.HemisphereLight(0xd9e6e5, 0x728078, 1.28)
   private key = new THREE.DirectionalLight(0xffefdc, 2.28)
   private fill = new THREE.DirectionalLight(0xbfdce5, 1.08)
@@ -405,7 +409,7 @@ export class NestScene {
       mode, spot, feedback: this.feedback,
       bookOpen: this.bookOpen, journalSection: this.journalSection, shelfBookId: this.shelfBookId, curtainsOpen: this.curtainsOpen,
       gardenLightsOn: this.gardenLightsOn, lying: this.walk.isLying, interaction: this.interaction,
-      roomTimeMode: this.roomTimeMode, musicPhase: this.emittedMusicPhase,
+      roomTimeMode: this.roomTimeMode, roomFestival: this.roomFestival, roomFestivalSeasonal: this.roomFestivalMode === 'seasonal', musicPhase: this.emittedMusicPhase,
       catSeasonalActivity: this.catSeasonalActivity,
     })
   }
@@ -934,7 +938,22 @@ export class NestScene {
   }
 
   setRoomFestival(festival: RoomFestival): void {
-    if (this.disposed || !this.roomFestivals.setSelected(festival)) return
+    if (this.disposed || !['none', 'spring', 'winter'].includes(festival)) return
+    const changed = this.roomFestivals.setSelected(festival)
+    this.roomFestival = festival
+    this.roomFestivalMode = 'manual'
+    this.emitState()
+    if (changed) this.requestRender()
+  }
+
+  setSeasonalRoomFestivals(enabled: boolean): void {
+    if (this.disposed || typeof enabled !== 'boolean') return
+    this.roomFestivalMode = enabled ? 'seasonal' : 'manual'
+    if (enabled) {
+      this.roomFestival = seasonalRoomFestival(this.clockDate)
+      this.roomFestivals.setSelected(this.roomFestival)
+    }
+    this.emitState()
     this.requestRender()
   }
 
@@ -1517,6 +1536,15 @@ export class NestScene {
     this.clockDate = new Date()
     this.timeOfDay = gardenTime(this.clockDate, this.timeOfDay)
     const timeOfDay = this.timeOfDay
+    if (this.roomFestivalMode === 'seasonal') {
+      const festival = seasonalRoomFestival(this.clockDate)
+      if (festival !== this.roomFestival) {
+        this.roomFestival = festival
+        this.roomFestivals.setSelected(festival)
+        this.emitState()
+        this.requestRender()
+      }
+    }
     this.gardenLightLevel = approach(this.gardenLightLevel, this.gardenLightsOn ? timeOfDay.lamps : 0, 12)
     this.house.garden.lights.forEach((light) => {
       light.intensity = Number(light.userData.onIntensity) * this.gardenLightLevel

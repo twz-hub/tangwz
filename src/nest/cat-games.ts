@@ -1,4 +1,4 @@
-// Entirely local, deterministic rules: no clock, timers, persistence or scene dependencies.
+// Entirely local, deterministic rules: dates are explicit inputs; no timers, persistence or scene dependencies.
 export type CatGameId = 'memory' | 'sequence' | 'memory-challenge'
 export type MemoryPairId = 'cat' | 'yarn' | 'fish' | 'paw' | 'leaf' | 'bell'
 export const MEMORY_PAIRS: ReadonlyArray<Readonly<{ id: MemoryPairId; label: string; path: string }>> = Object.freeze([
@@ -93,6 +93,43 @@ export function flipMemoryChallengeCard(round: MemoryChallengeRound, index: numb
 export function concealMemoryChallengeMismatch(round: MemoryChallengeRound): MemoryChallengeRound {
   const next = concealMemoryMismatch(round)
   return next === round ? round : challengeSnapshot({ ...next, maxMoves: round.maxMoves })
+}
+
+export const DAILY_LIGHTS_MAX_MOVES = 27
+export interface DailyLightsRound {
+  readonly day: string
+  readonly lights: number
+  readonly moves: number
+  readonly phase: 'playing' | 'won' | 'exhausted' | 'expired'
+}
+/** Browser-local calendar day, not UTC or a server-verified date. No implicit clock read. */
+export function dailyGameDay(date: Date): string {
+  const year = date.getFullYear()
+  if (!Number.isFinite(date.getTime()) || year < 1 || year > 9999) throw new RangeError('Invalid daily game date')
+  return `${String(year).padStart(4, '0')}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+}
+function toggleLights(lights: number, index: number): number {
+  for (const other of [index, index - 3, index + 3, ...(index % 3 ? [index - 1] : []), ...(index % 3 < 2 ? [index + 1] : [])]) {
+    if (other >= 0 && other < 9) lights ^= 1 << other
+  }
+  return lights
+}
+/** v1 seed is YYYYMMDD; scrambling legal moves from zero guarantees a solvable board. */
+export function createDailyLightsRound(date: Date): DailyLightsRound {
+  const day = dailyGameDay(date)
+  const seed = Number(day.replaceAll('-', ''))
+  const scramble = ((Math.imul(seed ^ (seed >>> 8), 0x45d9f3b) >>> 0) % 511) + 1
+  let lights = 0
+  for (let index = 0; index < 9; index++) if (scramble & (1 << index)) lights = toggleLights(lights, index)
+  return Object.freeze({ day, lights, moves: 0, phase: 'playing' })
+}
+/** Date changes expire the round before any scoring, even when the old board was won. */
+export function pressDailyLight(round: DailyLightsRound, index: number, date: Date): DailyLightsRound {
+  if (dailyGameDay(date) !== round.day) return round.phase === 'expired' ? round : Object.freeze({ ...round, phase: 'expired' })
+  if (round.phase !== 'playing' || !Number.isInteger(index) || index < 0 || index > 8) return round
+  const lights = toggleLights(round.lights, index)
+  const moves = round.moves + 1
+  return Object.freeze({ ...round, lights, moves, phase: lights === 0 ? 'won' : moves === DAILY_LIGHTS_MAX_MOVES ? 'exhausted' : 'playing' })
 }
 
 export type SequenceStepId = 'wake' | 'stretch' | 'wash' | 'rest'

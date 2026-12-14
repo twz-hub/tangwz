@@ -6,7 +6,7 @@ import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
 import * as vue from 'vue'
 import * as THREE from 'three'
-import { createRoomFestivals } from '../src/nest/room-festivals.ts'
+import { createRoomFestivals, seasonalRoomFestival } from '../src/nest/room-festivals.ts'
 import * as festivalGuide from '../src/nest/room-festival-guide.ts'
 import { TrackedResources } from '../src/nest/resource-manager.ts'
 import { batchStaticMeshes } from '../src/nest/batch-static.ts'
@@ -91,6 +91,14 @@ function component(initialSelected = 'none', copies = 1) {
     unmount() { renderer.render(null, root) },
   }
 }
+
+test('local seasonal themes are explicit month windows rather than holiday calendar claims', () => {
+  assert.equal(seasonalRoomFestival(new Date(2026, 0, 15)), 'winter')
+  assert.equal(seasonalRoomFestival(new Date(2026, 1, 15)), 'spring')
+  assert.equal(seasonalRoomFestival(new Date(2026, 4, 15)), 'none')
+  assert.equal(seasonalRoomFestival(new Date(2026, 11, 15)), 'winter')
+  assert.equal(seasonalRoomFestival(new Date(Number.NaN)), 'none')
+})
 
 test('festival motifs are bounded, hidden by default, unlit, noninteractive and isolated from room contents', () => {
   const decor = createRoomFestivals()
@@ -502,7 +510,9 @@ test('actual Vue component renders accessible native choices and emits selected 
   assert.ok(initial.every(button => button.props['aria-label'].length > 0))
   assert.ok(initial.every(button => button.props.tabindex === undefined && !button.props.disabled), 'native buttons remain in sequential keyboard focus')
   assert.ok(c.all().filter(value => value.type === 'svg').every(value => value.props['aria-hidden'] === 'true'))
-  assert.match(c.all().map(value => value.text).join(' '), /手动选择的小装饰，不代表真实节假日日历/)
+  assert.match(c.all().map(value => value.text).join(' '), /手动选主题仍需预览后再次确认/)
+  assert.match(c.all().map(value => value.text).join(' '), /无网络，不是节假日日历/)
+  assert.ok(c.all().some(value => value.type === 'input' && value.props.type === 'checkbox'))
   const initialChecklist = c.all().find(value => value.props['data-room-festival-checklist'] !== undefined)
   assert.match(initialChecklist.children[0].text, /无装饰 → 无装饰/)
   assert.match(initialChecklist.children[0].text, /主题相同，不执行变更/)
@@ -543,5 +553,6 @@ test('template and controls remain keyboard native, white-SVG, bounded and free 
   assert.match(source, /aria-pressed/)
   assert.match(descriptor.styles[0].content, /min-height: 44px/)
   assert.match(descriptor.styles[0].content, /stroke: #fff/)
-  assert.doesNotMatch(source, /<select|<input|emoji|localStorage|sessionStorage|fetch\(|sendBeacon|https?:\/\/|Date\.now|setInterval|setTimeout/)
+  assert.doesNotMatch(source, /<select|emoji|localStorage|sessionStorage|fetch\(|sendBeacon|https?:\/\/|Date\.now|setInterval|setTimeout/)
+  assert.equal((source.match(/<input\b/g) ?? []).length, 1, 'only the explicit seasonal opt-in adds a native input')
 })

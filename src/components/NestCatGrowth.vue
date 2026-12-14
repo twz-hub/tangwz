@@ -1,11 +1,35 @@
 <script setup lang="ts">
-import { computed, useId } from 'vue'
-import { catGrowthMilestones, catGrowthNextStageGuide, catGrowthVisitSummary, type CatGrowthMilestone, type CatGrowthState } from '@/nest/cat-growth'
+import { computed, onMounted, onBeforeUnmount, ref, useId, watch } from 'vue'
+import { catGrowthIntimacy, catGrowthMilestones, catGrowthNextStageGuide, catGrowthVisitSummary, type CatGrowthMilestone, type CatGrowthState } from '@/nest/cat-growth'
 
-// Inline read-only view. The page owns the visit controller and its disposal;
-// opening/closing this panel must not create progress or restart the visit.
+// The page owns care and disposal. Only the optional illustration accessory is local;
+// opening/closing this panel cannot create progress or restart the visit.
 const props = withDefaults(defineProps<{ state: CatGrowthState; active?: boolean }>(), { active: true })
+const emit = defineEmits<{ greet: [] }>()
+const composing = ref(false)
+function startComposition(): void { composing.value = true }
+function endComposition(): void { composing.value = false }
+onMounted(() => {
+  document.addEventListener('compositionstart', startComposition)
+  document.addEventListener('compositionend', endComposition)
+})
+onBeforeUnmount(() => {
+  document.removeEventListener('compositionstart', startComposition)
+  document.removeEventListener('compositionend', endComposition)
+})
+function requestGreet(event: MouseEvent): void {
+  if (!event.isTrusted || !props.active || composing.value || typeof document === 'undefined' || document.hidden
+    || catGrowthIntimacy(props.state).level < 2) return
+  emit('greet') // Request only; the parent must recheck scene availability and canonical care.
+}
 const headingId = useId()
+const intimacy = computed(() => catGrowthIntimacy(props.state))
+const bowSelected = ref(false)
+const bowVisible = computed(() => intimacy.value.cosmetic !== null && bowSelected.value)
+watch(() => intimacy.value.cosmetic, () => { bowSelected.value = false }, { flush: 'sync' })
+function toggleBow(event: MouseEvent): void {
+  if (event.isTrusted && props.active && intimacy.value.cosmetic) bowSelected.value = !bowSelected.value
+}
 const summary = computed(() => catGrowthVisitSummary(props.state))
 const experiencedLabels = computed(() => summary.value.conditions.filter(condition => condition.completed).map(condition => condition.label))
 const milestones = computed(() => catGrowthMilestones(props.state))
@@ -74,6 +98,18 @@ const growthFeedback = computed(() => {
       <span class="feedback-copy"><strong>{{ growthFeedback.title }}</strong><span>{{ growthFeedback.message }}</span></span>
       <span class="feedback-next" aria-hidden="true">{{ growthFeedback.stage === 'hello' ? '01' : growthFeedback.stage === 'playmate' ? '02' : growthFeedback.stage === 'companion' ? '03' : '✓' }}</span>
     </section>
+    <section class="visit-level" data-cat-intimacy :aria-labelledby="`${headingId}-level`">
+      <p :id="`${headingId}-level`" role="status" aria-live="polite" aria-atomic="true">本次熟悉等级 {{ intimacy.level }}/3 · {{ intimacy.title }}</p>
+      <p :id="`${headingId}-unlock`">等级仅由本次访问已完成的阶段派生：1级摸摸；2级摸摸和任选一次玩耍；3级再加喂食，解锁面板纸领结。不是累计经验或真实亲密度，重复互动不升级；刷新或离页重置。</p>
+      <svg class="bow-portrait" viewBox="0 0 32 36" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+        <path d="M6 17 7 5l6 4h6l6-4 1 12q0 10-10 10T6 17ZM11 16v1m10-1v1m-7 4q2 2 4 0" />
+        <path v-if="bowVisible" data-growth-bow d="m16 30-7-3v7l7-4 7 4v-7Z" />
+      </svg>
+      <button type="button" data-growth-bow-toggle :disabled="!active || !intimacy.cosmetic" :aria-pressed="bowVisible" :aria-describedby="`${headingId}-unlock`" @click="toggleBow">{{ !intimacy.cosmetic ? '面板纸领结 · 3级解锁' : bowVisible ? '取下面板纸领结' : '戴上面板纸领结' }}</button>
+      <p :id="`${headingId}-greet`">2级解锁请求入口；点击仅发出动作请求，不表示麦麦已接受或完成，也不记录新体验。</p>
+      <button type="button" data-growth-greet :disabled="!active || composing || intimacy.level < 2" :aria-describedby="`${headingId}-greet`" @compositionstart="startComposition" @compositionend="endComposition" @click="requestGreet">{{ intimacy.level < 2 ? '伸展招呼 · 2级解锁' : '请求麦麦伸展招呼' }}</button>
+      <p>仅装饰上方插画，不改变场景猫或获得永久装扮；选择只在面板打开期间保留，不记录体验。</p>
+    </section>
     <div class="experience-stamps" aria-label="本次相处印记">
       <div v-for="condition in summary.conditions" :key="condition.id" class="experience-stamp" :class="{ 'is-experienced': condition.completed }" :data-experience-stamp="condition.id" :data-experienced="condition.completed">
         <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path :d="experienceArt[condition.id]" /></svg>
@@ -82,7 +118,7 @@ const growthFeedback = computed(() => {
     </div>
     <p :id="`${headingId}-stages`" data-cat-growth-stage-overview>本次阶段概览：已体验 {{ experiencedStageCount }}/{{ milestones.length }} 个阶段；这里只汇总本次访问状态，不新增进度，也不要求按顺序体验。</p>
     <p>只有场景里实际完成的摸摸、喂食、玩耍和完整翻牌胜局会留下体验。每种只需一次，没有倒计时，也不会因为离开而让麦麦难过。</p>
-    <p class="growth-curve-note">成长阶梯按各阶段的条件满足比例展示，不是时间曲线或亲密度；同一种体验只计一次，先喂食或玩耍也会保留，但不会替代摸摸。</p>
+    <p class="growth-curve-note">成长阶梯按各阶段的条件满足比例展示，不是时间曲线或真实亲密度测量；同一种体验只计一次，先喂食或玩耍也会保留，但不会替代摸摸。</p>
     <ol class="stage-rail" aria-label="本次陪伴阶段" :aria-describedby="`${headingId}-stages`">
       <li v-for="row in stageRows" :key="row.item.id" class="stage-card" :class="`stage-card--${row.status}`" :data-cat-growth-milestone="row.item.id" :data-stage-status="row.status">
         <details class="play-details stage-details" :data-cat-growth-comparison="row.item.id" :aria-labelledby="`${headingId}-${row.item.id}-title`">
@@ -161,6 +197,12 @@ const growthFeedback = computed(() => {
 h3 { margin: 0; font-size: 14px; font-weight: 600; }
 p { margin: 8px 0 0; color: #e4e7ec; font-size: 12px; line-height: 1.7; }
 .growth-status { color: #fff; }
+.visit-level { margin: 10px 0; }
+.bow-portrait { width: 48px; height: 54px; vertical-align: middle; }
+.visit-level button { max-width: 100%; min-height: 44px; padding: 8px 12px; border: 1px solid currentColor; border-radius: 8px; background: transparent; color: #fff; font: inherit; white-space: normal; cursor: pointer; }
+.visit-level button:disabled { color: #d5d9e0; cursor: default; border-style: dashed; }
+.visit-level button[aria-pressed=true] { text-decoration: underline; text-underline-offset: 3px; }
+.visit-level button:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
 .growth-feedback { position: relative; display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; align-items: center; gap: 10px; min-width: 0; margin: 10px 0 12px; padding: 10px 12px 14px; overflow: hidden; border: 1px solid rgb(255 255 255 / 24%); border-radius: 14px 14px 8px 8px; background: linear-gradient(118deg, rgb(255 255 255 / 13%), rgb(255 255 255 / 3%) 60%), repeating-linear-gradient(135deg, transparent 0 13px, rgb(255 255 255 / 2%) 13px 14px); box-shadow: inset 0 1px 0 rgb(255 255 255 / 22%), 0 4px 12px rgb(0 0 0 / 13%); }
 .growth-feedback::before { content: ''; position: absolute; inset: 4px; border: 1px solid rgb(255 255 255 / 8%); border-radius: 10px 10px 5px 5px; pointer-events: none; }
 .growth-feedback--playmate { background: linear-gradient(118deg, rgb(255 255 255 / 16%), rgb(255 255 255 / 4%) 60%), repeating-linear-gradient(135deg, transparent 0 13px, rgb(255 255 255 / 2%) 13px 14px); }

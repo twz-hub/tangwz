@@ -1,8 +1,8 @@
 import type { Object3D } from 'three'
 import type { RoomGrowthDecorationId } from './room-growth.ts'
 
-/** Session-only presets for existing upper-wall keepsakes, not movable floor furniture. */
-export type FurnitureLayoutId = 'original' | 'airy' | 'compact'
+/** Safe presets for existing upper-wall keepsakes, not movable floor furniture. */
+export type FurnitureLayoutId = 'original' | 'airy' | 'compact' | 'arch'
 export interface FurnitureEditorState {
   readonly version: 1
   readonly selected: FurnitureLayoutId
@@ -17,6 +17,7 @@ export const FURNITURE_LAYOUTS = Object.freeze([
   Object.freeze({ id: 'original', label: '原来位置', description: '三件墙饰保持原来的间距' }),
   Object.freeze({ id: 'airy', label: '舒展错落', description: '花枝与搁板分列两侧，织旗居中稍低，留出舒展的凹谷轮廓' }),
   Object.freeze({ id: 'compact', label: '紧凑相伴', description: '织旗低起、搁板居中、花枝高收，沿左墙排成紧凑上行的阶梯' }),
+  Object.freeze({ id: 'arch', label: '拱桥留白', description: '搁板居高，花枝与织旗分守两侧，留出低处的安静空白' }),
 ] as const)
 
 function placement(id: RoomGrowthDecorationId, y: number, z: number): FurniturePlacement {
@@ -44,6 +45,11 @@ const LAYOUT_PLACEMENTS: Readonly<Record<FurnitureLayoutId, readonly FurniturePl
     placement('wall-sprig', 2.5, -0.15),
     placement('keepsake-shelf', 2.45, -0.85),
     placement('woven-banner', 2.4, -1.55),
+  ]),
+  arch: Object.freeze([
+    placement('wall-sprig', 2.4, -1.78),
+    placement('keepsake-shelf', 2.56, -0.87),
+    placement('woven-banner', 2.4, 0.1),
   ]),
 })
 
@@ -81,6 +87,63 @@ export function furnitureShareCommitId(preview: FurnitureSharePreview | null, cu
   if (!preview || preview.status !== 'conflict' || preview.currentId !== current
     || !isFurnitureLayoutId(preview.layoutId) || preview.layoutId === current) return null
   return preview.layoutId
+}
+
+/** Opt-in bookmark: one bounded preset code, never unlocks, coordinates or visitor data. */
+export const FURNITURE_SAVE_KEY = 'tangwz:nest-furniture-layout'
+export type FurnitureStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
+export type FurnitureLocalAction = 'save' | 'restore' | 'defaults' | 'forget'
+export type FurnitureLocalPreview =
+  | { readonly status: 'unavailable' | 'empty' | 'invalid' | 'current' }
+  | { readonly status: 'ready'; readonly action: FurnitureLocalAction; readonly currentId: FurnitureLayoutId;
+      readonly stored: string | null; readonly layoutId: FurnitureLayoutId }
+
+/** Read only on explicit request. Defaults remain usable even when storage is blocked. */
+export function previewFurnitureLocal(storage: FurnitureStorage | null, current: FurnitureLayoutId,
+  action: FurnitureLocalAction): FurnitureLocalPreview {
+  if (!isFurnitureLayoutId(current) || !['save', 'restore', 'defaults', 'forget'].includes(action)) return Object.freeze({ status: 'invalid' })
+  try {
+    const stored = action === 'defaults' ? null : storage?.getItem(FURNITURE_SAVE_KEY) ?? null
+    if (action !== 'defaults' && !storage) return Object.freeze({ status: 'unavailable' })
+    let layoutId = current
+    if (action === 'restore') {
+      if (stored === null) return Object.freeze({ status: 'empty' })
+      const parsed = previewFurnitureShare(stored, current)
+      if (!('layoutId' in parsed)) return Object.freeze({ status: 'invalid' })
+      layoutId = parsed.layoutId
+    } else if (action === 'defaults') layoutId = 'original'
+    else if (action === 'forget' && stored === null) return Object.freeze({ status: 'empty' })
+    if ((action === 'restore' || action === 'defaults') && layoutId === current
+      || action === 'save' && stored === createFurnitureShareCode(current)) return Object.freeze({ status: 'current' })
+    return Object.freeze({ status: 'ready', action, currentId: current, stored, layoutId })
+  } catch { return Object.freeze({ status: 'unavailable' }) }
+}
+
+/** Re-read the bookmark and selection before any effect; never merge or auto-save imports.
+ * The synchronous check/write protects sequential tab conflicts, not an atomic cross-tab lock.
+ */
+export function commitFurnitureLocal(storage: FurnitureStorage | null, preview: FurnitureLocalPreview | null,
+  current: FurnitureLayoutId): { status: 'applied' | 'stale' | 'unavailable'; layoutId?: FurnitureLayoutId } {
+  if (!preview || preview.status !== 'ready' || preview.currentId !== current) return { status: 'stale' }
+  try {
+    if (preview.action !== 'defaults') {
+      if (!storage) return { status: 'unavailable' }
+      if (storage.getItem(FURNITURE_SAVE_KEY) !== preview.stored) return { status: 'stale' }
+    }
+    // Re-derive rather than trusting a supplied preview's target or action.
+    let nextId: FurnitureLayoutId | undefined
+    if (preview.action === 'restore') {
+      const fresh = storage ? previewFurnitureLocal(storage, current, 'restore') : { status: 'unavailable' as const }
+      if (fresh.status !== 'ready' || fresh.layoutId !== preview.layoutId) return { status: 'stale' }
+      nextId = fresh.layoutId
+    } else if (preview.action === 'defaults') {
+      if (preview.layoutId !== 'original') return { status: 'stale' }
+      nextId = 'original'
+    }
+    if (preview.action === 'save') storage!.setItem(FURNITURE_SAVE_KEY, createFurnitureShareCode(current)!)
+    else if (preview.action === 'forget') storage!.removeItem(FURNITURE_SAVE_KEY)
+    return nextId ? { status: 'applied', layoutId: nextId } : { status: 'applied' }
+  } catch { return { status: 'unavailable' } }
 }
 
 /** Session selection still accepts only an allowlisted ID, never a share code. */

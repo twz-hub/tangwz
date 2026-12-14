@@ -15,6 +15,7 @@ import { applyCatExpression } from './cat-expression.ts'
 import { sampleCatRoutine, sampleCatAftercare, type CatCareKind, type CatPresentationSnapshot, type CatPresentationCue, type CatRoutineSample } from './cat-routine.ts'
 import { sampleCatSeasonalActivity, type CatSeasonalActivity } from './cat-seasonal-activity.ts'
 import type { ShelfBookId } from './bookshelf-catalog.ts'
+import type { FurnitureLayoutId } from './furniture-editor.ts'
 import { NestScene, type NestInteraction, type NestMode, type NestSpot, type NestState } from './scene.ts'
 import { TrackedResources } from './resource-manager.ts'
 import type { CatBehavior, CatMood, EnhancedSceneConfig } from './types.ts'
@@ -220,9 +221,10 @@ export class EnhancedNestScene {
     return this.nest.playCatToy(kind)
   }
   setRoomGrowth(ids: readonly string[]): void { this.nest.setRoomGrowth(ids) }
-  setFurnitureLayout(layout: 'original' | 'airy' | 'compact'): void { this.nest.setFurnitureLayout(layout) }
+  setFurnitureLayout(layout: FurnitureLayoutId): void { this.nest.setFurnitureLayout(layout) }
   setCatOutfit(outfit: 'none' | 'bow' | 'scarf'): void { this.nest.setCatOutfit(outfit) }
   setRoomFestival(festival: 'none' | 'spring' | 'winter'): void { this.nest.setRoomFestival(festival) }
+  setSeasonalRoomFestivals(enabled: boolean): void { this.nest.setSeasonalRoomFestivals(enabled) }
 
   private syncCatToyAvailability(): void {
     const pose = this.catNavigationSample?.pose

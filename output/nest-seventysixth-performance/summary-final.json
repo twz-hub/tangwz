@@ -1,0 +1,82 @@
+{
+  "checkedAt": "2026-12-14T04:53:05.620Z",
+  "head": "5f9225f13b5e755882ca62c0a13d2dab392a182b",
+  "changedSourceCount": 23,
+  "files": {
+    "src/components/NestCatGames.vue": "d9f5f38ef45b215b8b377f90fcd248f6b0671aaa38638ef43e5da8253b4789a9",
+    "src/components/NestCatGrowth.vue": "37209672c642a7271c8dc0ee61cd3d12761d32ec5c78da094a67ace6d0657b26",
+    "src/components/NestFurnitureEditor.vue": "184d1740e215e0d340f623b8a1c8a1ca09bb93dbd5761ffd488c75ad0cc55df3",
+    "src/components/NestRoomFestivals.vue": "4ccdf3e303df83e76e90d7da6316e7afa30ad8c7129e98274c1c291ae38cf356",
+    "src/nest/cat-games.ts": "2bbf82347dae8e018440531706fd786694d809245c25027833f756e64a206ef8",
+    "src/nest/cat-growth.ts": "88262c43a34d1463b8f40d382c70e9d2bed1cfc4fbe941d03175a8e1e6d966e2",
+    "src/nest/enhanced-scene.ts": "a15ea77d5b971989bf20570efa05eb4e9344e9b7cd73423ade29a05bd9c23ab6",
+    "src/nest/furniture-editor.ts": "8ae8d7a23780ac4c431c07b2f97e909a735c63c0e583a8119be478278e43f748",
+    "src/nest/room-festivals.ts": "f9d55bb41a7ee8c69fadfc59eb131adef705640006261ae6ca16b05ed030b07f",
+    "src/nest/room-weather-link.ts": "820b5899733afbeb10bde8f967aa517cc911db67adf3b4be185178cbe2cbf225",
+    "src/nest/room-weather.ts": "e736104367024e0fd7d17e7f9d1d29fe316c6300efc6803f3b6cf6b03d2154c3",
+    "src/nest/scene.ts": "65b8fa65d4226bd657d1c32c5678f0491c1f0d93d11f6a261bda1fdf2d4c3164",
+    "src/views/NestView.vue": "5ae1c7158d602046b75d3638d9edca08224c78d15f6bb0ce1af812f1adb6a6d1",
+    "tests/nest-cat-games.test.mjs": "fa393cef36b5ebd46abb0078e86d98e5b88342335a15f485e7d0db968fe51c92",
+    "tests/nest-cat-growth.test.mjs": "aaafa1ce6fafc91d4189e0759b20c995aa8424d1ff20c137c0e412262a02ad84",
+    "tests/nest-decoration-planner.test.mjs": "2b10c83a213cef9301205ab04567fffb26ef0f4ec229b876ab6af042e1a821b5",
+    "tests/nest-furniture-editor.test.mjs": "3f6dbc33d6ae82d3afcbad629a8c22eab1dfb07d054b630bf04c56d6affb3f98",
+    "tests/nest-room-festival-guide.test.mjs": "5ff2914eb22f0317331f9d68ddbbb7d91e4673e954f4db56da5c726457df0236",
+    "tests/nest-room-festivals.test.mjs": "b7c655c05873fc1bcd4d1b7e4ab2fa0602786b97b0137d6f4653d621906e1f0e",
+    "tests/nest-room-play.test.mjs": "709d882e5df1a7cdd68db240fea1122bd1e1157cebead037b1cf1f6f987c2e72",
+    "tests/nest-room-weather-link.test.mjs": "7961305add98b133fe0b1ed163c03b61ea548ecb72e5e69e84143112936b490d",
+    "tests/nest-room-weather.test.mjs": "06e201ee969046797ba5d772b6194b36c1a629c515f1a0252943bf7de851510e",
+    "tests/nest-view-input.test.mjs": "592a70257b6a3632cfcbe9a45bceb45d489506a10abf8c7804082d9c12b5ba00"
+  },
+  "unchangedOutsideCount": 617,
+  "previousTodoSectionsByteIdentical": true,
+  "fullCheck": {
+    "exit": 0,
+    "tests": 2354,
+    "pass": 2347,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 7,
+    "todo": 0
+  },
+  "focused": {
+    "combined": {
+      "tests": 250,
+      "pass": 250,
+      "fail": 0,
+      "skipped": 0
+    },
+    "festivalGuide": {
+      "tests": 42,
+      "pass": 42,
+      "fail": 0,
+      "skipped": 0
+    }
+  },
+  "firstFullCheck": {
+    "exit": 1,
+    "tests": 2354,
+    "pass": 2344,
+    "fail": 3,
+    "cancelled": 0,
+    "skipped": 7,
+    "reason": "Stale festival manual-only wording assertions; retained check-first-failed.log"
+  },
+  "gzipBytes": {
+    "initialJs": 53348,
+    "initialCss": 3793,
+    "nest": 49994,
+    "three": 159441
+  },
+  "limits": {
+    "initialJs": 90000,
+    "initialCss": 16000,
+    "nest": 60000,
+    "three": 200000
+  },
+  "nestRemainingBytes": 10006,
+  "budgetModified": false,
+  "egoAvailable": false,
+  "browserAndDeviceAcceptance": "not run",
+  "productionOperations": false,
+  "mergedBackToMain": false
+}

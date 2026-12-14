@@ -72,6 +72,18 @@ export function sampleRoomWeather(date: Date, out?: RoomWeatherSample): RoomWeat
   return result
 }
 
+/** Subtle authored twilight haze, not observed weather. Endpoints stay neutral so
+ * explicit room day/night wins; only existing cloud tint/window light consume it. */
+export function sampleRoomWeatherAccent(
+  sample: Readonly<RoomWeatherSample>, daylight = sample.cycle?.daylight,
+): number {
+  const light = bounded(daylight, 0)
+  const detail = bounded(sample.kind === 'cloud' ? sample.cycle?.cloudCover : sample.cycle?.precipitation, 0)
+  const warmth = sample.kind === 'cloud' ? (sample.season === 'autumn' ? 0.2 : 0.1)
+    : sample.kind === 'rain' ? 0.06 : sample.kind === 'snow' ? 0.04 : 0
+  return 4 * light * (1 - light) * detail * warmth
+}
+
 export interface RoomWeather {
   group: THREE.Group
   clouds: THREE.Mesh<THREE.ShapeGeometry, THREE.MeshBasicMaterial>
@@ -180,7 +192,7 @@ export function updateRoomWeather(
   weather.clouds.scale.set(1 + spread * 0.025 + gust * 0.16, 1 - spread * 0.018 - gust * 0.1, 1)
   weather.clouds.rotation.z = Math.sin(time * 0.05) * 0.012 + gust * 0.035
   weather.clouds.material.color.lerpColors(CLOUD_NIGHT, CLOUD_DAY, light)
-    .lerp(CLOUD_TWILIGHT, 4 * light * (1 - light) * 0.28)
+    .lerp(CLOUD_TWILIGHT, 4 * light * (1 - light) * 0.28 + sampleRoomWeatherAccent(sample, light))
   weather.clouds.material.opacity = (sample.kind === 'rain' ? 0.34 : 0.24)
     * (0.55 + light * 0.45) * (0.65 + cover * 0.35)
   weather.precipitation.visible = sample.kind !== 'cloud' || leaves

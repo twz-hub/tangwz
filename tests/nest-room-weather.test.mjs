@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import * as THREE from 'three'
 import { getLocalRoomSeason } from '../src/nest/room-atmosphere.ts'
 import {
-  ROOM_WEATHER_LABEL, sampleRoomWeather, sampleRoomWeatherCycle, createRoomWeather, updateRoomWeather,
+  ROOM_WEATHER_LABEL, sampleRoomWeather, sampleRoomWeatherCycle, sampleRoomWeatherAccent, createRoomWeather, updateRoomWeather,
   createRoomSeasonalProp, updateRoomSeasonalProp,
 } from '../src/nest/room-weather.ts'
 import { TrackedResources } from '../src/nest/resource-manager.ts'
@@ -601,6 +601,71 @@ test('absolute weather poses do not accumulate and switching season removes old 
   updateRoomWeather(weather, sample(1), 0, false)
   assert.equal(weather.precipitation.visible, true)
   dispose(weather.group)
+})
+
+test('combined twilight accent uses the chosen illustration, local daylight and autumn warmth', () => {
+  const twilight = month => sampleRoomWeather(new Date(2026, month - 1, 15, 17))
+  const autumn = twilight(9), summer = twilight(6), spring = twilight(3), winter = twilight(1)
+  const envelope = 4 * autumn.cycle.daylight * (1 - autumn.cycle.daylight)
+  assert.equal(sampleRoomWeatherAccent(autumn), envelope * autumn.cycle.cloudCover * 0.2)
+  assert.equal(sampleRoomWeatherAccent(summer), envelope * summer.cycle.cloudCover * 0.1)
+  assert.equal(sampleRoomWeatherAccent(spring), envelope * spring.cycle.precipitation * 0.06)
+  assert.equal(sampleRoomWeatherAccent(winter), envelope * winter.cycle.precipitation * 0.04)
+  assert.equal(sampleRoomWeatherAccent(sample(9)), 0, 'full daylight has no twilight accent')
+  assert.equal(sampleRoomWeatherAccent(sampleRoomWeather(new Date(2026, 8, 15, 23))), 0)
+  for (const kind of ['rain', 'snow']) {
+    const manual = { ...autumn, kind }
+    assert.equal(sampleRoomWeatherAccent(manual), sampleRoomWeatherAccent({ ...manual, season: 'winter' }),
+      'manual rain/snow does not inherit autumn cloud warmth')
+  }
+  const fixed = Object.freeze({ ...autumn, cycle: Object.freeze({ ...autumn.cycle, daylight: 0.5, cloudCover: 1 }) })
+  assert.equal(sampleRoomWeatherAccent(fixed), 0.2)
+  for (const daylight of [0, 1, NaN, Infinity, -1, 2]) assert.equal(sampleRoomWeatherAccent(fixed, daylight), 0)
+  for (const cloudCover of [undefined, NaN, Infinity, -1]) {
+    assert.equal(sampleRoomWeatherAccent({ ...fixed, cycle: { ...fixed.cycle, cloudCover } }), 0)
+  }
+  assert.equal(sampleRoomWeatherAccent({ ...fixed, cycle: undefined }), 0)
+})
+
+test('twilight accent really tints existing clouds without animating or uploading a quiet pose', () => {
+  const weather = createRoomWeather(), resources = new TrackedResources()
+  resources.track(weather.group)
+  try {
+    const sample = sampleRoomWeather(new Date(2026, 8, 15, 17))
+    const attribute = weather.precipitation.geometry.getAttribute('position')
+    const cloudAttribute = weather.clouds.geometry.getAttribute('position')
+    const cloudVersion = cloudAttribute.version
+    updateRoomWeather(weather, sample, 7, false)
+    const quiet = pose(weather), version = attribute.version
+    const light = sample.cycle.daylight
+    const base = new THREE.Color(0x9aafcb).lerp(new THREE.Color(0xdde7ea), light)
+    const twilight = new THREE.Color(0xe3bfae)
+    const expected = base.clone().lerp(twilight,
+      4 * light * (1 - light) * 0.28 + 4 * light * (1 - light) * sample.cycle.cloudCover * 0.2)
+    assert.ok(weather.clouds.material.color.equals(expected))
+    assert.ok(!expected.equals(base.clone().lerp(twilight, 4 * light * (1 - light) * 0.28)),
+      'visible material differs from the pre-accent twilight tint')
+    sample.cycle.cloudCover = 0
+    assert.equal(updateRoomWeather(weather, sample, 1e6, false), true)
+    assert.ok(weather.clouds.material.color.equals(base.clone().lerp(twilight, 4 * light * (1 - light) * 0.28)))
+    assert.deepEqual(pose(weather), quiet)
+    assert.equal(attribute.version, version, 'only existing materials change as the local clock/detail changes')
+    for (const manualLight of [0, 1]) {
+      updateRoomWeather(weather, sample, 1e6, false, manualLight)
+      assert.ok(weather.clouds.material.color.equals(new THREE.Color(manualLight ? 0xdde7ea : 0x9aafcb)),
+        'explicit scene day/night overrides twilight tint completely')
+    }
+    sample.cycle.cloudCover = 0.8
+    updateRoomWeather(weather, sample, 7, true)
+    updateRoomWeather(weather, sample, 9e4, true)
+    updateRoomWeather(weather, sample, 7, false)
+    assert.deepEqual(pose(weather), quiet, 'resuming then reducing motion leaves no accumulated accent state')
+    assert.equal(cloudAttribute.version, cloudVersion)
+    assert.equal(updateRoomWeather(weather, sample, 8e4, false), false)
+    assert.deepEqual(resources.getStats(), { geometries: 2, materials: 2, textures: 0 })
+    assert.equal(weather.group.children.length, 2)
+    assert.equal(attribute.array.byteLength, 768)
+  } finally { resources.dispose() }
 })
 
 test('seasonal sprig changes color and silhouette in place without adding obstacles or pick targets', () => {

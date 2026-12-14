@@ -123,6 +123,10 @@ test('scene initialization defers both implementations and retains replacement, 
         calls.push('construct')
       }
       resize(width, height) { calls.push(['resize', width, height]) }
+      setRoomFestival() {}
+      setSeasonalRoomFestivals() {}
+      setFurnitureLayout() {}
+      setCatOutfit() {}
       start() { calls.push('start') }
     },
   } })
@@ -153,6 +157,10 @@ test('scene replacement retains chosen room light mode across synchronous constr
       callback({ phase: 'far', mode: 'overview', bookOpen: false, roomTimeMode: 'auto' })
     }
     setRoomTimeMode(mode) { calls.push(mode); onState({ phase: 'far', mode: 'overview', bookOpen: false, roomTimeMode: mode }) }
+    setRoomFestival() {}
+    setSeasonalRoomFestivals() {}
+    setFurnitureLayout() {}
+    setCatOutfit() {}
     resize() {}
     start() {}
   } } })
@@ -175,6 +183,10 @@ test('scene replacement restores the visit-local indoor light detail toggle afte
       callback({ phase: 'far', mode: 'overview', bookOpen: false, roomTimeMode: 'auto' })
     }
     setRoomLightDetail(enabled) { calls.push(enabled) }
+    setRoomFestival() {}
+    setSeasonalRoomFestivals() {}
+    setFurnitureLayout() {}
+    setCatOutfit() {}
     resize() {}
     start() {}
   } } })
@@ -672,6 +684,7 @@ test('outfit and festival choices are visit-local scene controls and survive sce
   const { state, writes } = view({ enhancedModule: { EnhancedNestScene: class {
     setCatOutfit(value) { rebuilt.push(['outfit', value]) }
     setRoomFestival(value) { rebuilt.push(['festival', value]) }
+    setSeasonalRoomFestivals(value) { rebuilt.push(['seasonal', value]) }
     resize() {}
     start() {}
   } } })
@@ -680,6 +693,7 @@ test('outfit and festival choices are visit-local scene controls and survive sce
   state.scene = {
     setCatOutfit: value => calls.push(['outfit', value]),
     setRoomFestival: value => calls.push(['festival', value]),
+    setSeasonalRoomFestivals: value => calls.push(['seasonal', value]),
   }
   state.selectCatOutfit('bow')
   state.selectRoomFestival('winter')
@@ -690,7 +704,12 @@ test('outfit and festival choices are visit-local scene controls and survive sce
   state.scene = null
   state.canvasRef.value = {}
   await state.initialize()
-  assert.deepEqual(rebuilt, [['outfit', 'bow'], ['festival', 'winter']])
+  state.ready.value = true; state.settledInside.value = true; state.actionsOpen.value = true
+  state.setSeasonalRoomFestivals(true)
+  assert.deepEqual(rebuilt, [['outfit', 'bow'], ['festival', 'winter'], ['seasonal', true]])
+  assert.equal(state.roomFestivalSeasonal.value, true)
+  assert.deepEqual(calls, [['outfit', 'bow'], ['festival', 'winter']])
+  assert.deepEqual(writes, [], 'automatic selection remains visit-local and never persists')
 })
 
 

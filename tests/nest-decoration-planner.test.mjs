@@ -166,7 +166,7 @@ test('readonly layout catalog covers every current layout, unlock level and sele
       }
     }
   }
-  assert.equal(combinations, 216, 'includes selected-but-locked inputs and fully stored catalogs')
+  assert.equal(combinations, 288, 'includes selected-but-locked inputs and fully stored catalogs across four layouts')
 })
 
 test('candidate effect summaries count only allowlisted wall decorations and are detached read-only results', () => {
@@ -208,7 +208,7 @@ test('layout catalog keeps existing unknown-current fallback and cannot become a
     const fresh = planner.decorationLayoutCatalog(all(), current)
     assert.equal(fresh[0].label, editor.FURNITURE_LAYOUTS[0].label)
     assert.equal(fresh[0].changedCount, 0)
-    assert.equal(fresh[0].items.length, 3)
+    assert.equal(fresh[0].items.length, growth.ROOM_GROWTH_DECORATIONS.length)
     assert.equal(fresh[0].items[0].effect, 'unchanged')
     assert.equal(fresh[0].items[0].afterLabel, '左墙 · Y 2.48 / Z -1.72')
   }
@@ -272,7 +272,7 @@ test('catalog adoption conditions match the existing checklist and commit guard 
       }
     }
   }
-  assert.equal(combinations, 1296, '216 state/current combinations × 2 disabled values × 3 candidates')
+  assert.equal(combinations, 2304, '288 state/current combinations × 2 disabled values × 4 candidates')
 })
 
 test('zero moved keepsakes do not imply the candidate layout is current or block existing adoption', () => {
@@ -541,7 +541,7 @@ test('compiled Vue component keeps catalog viewing side-effect-free across live 
       assert.equal(miniature.props['aria-hidden'], 'true')
       assert.equal(miniature.props.viewBox, '0 0 150 50')
       const ornaments = descendants(miniature).filter(child => child.type === 'g')
-      assert.equal(ornaments.length, 3)
+      assert.equal(ornaments.length, growth.ROOM_GROWTH_DECORATIONS.length)
       editor.sampleFurnitureLayout(option.id).forEach((pose, poseIndex) => {
         const ornament = ornaments[poseIndex]
         assert.equal(ornament.props.transform, `translate(${18 + ((pose.position[2] + 2.1) / 2.6) * 112} ${43 - ((pose.position[1] - 2.1) / .7) * 28})`)
@@ -682,9 +682,9 @@ test('compiled Vue component keeps catalog viewing side-effect-free across live 
   const summary = allNodes().find(value => value.props['data-current-decoration-summary'] !== undefined)
   assert.ok(summary, 'current inventory is available before any preview is selected')
   assert.equal(summary.props.open, undefined, 'the detailed catalog is compact by default')
-  assert.match(summary.children[0].text, /共 3 件 · 已摆放 1 · 已收起 1 · 未解锁 1/)
+  assert.equal(summary.children[0].text, `当前墙饰：共 ${growth.ROOM_GROWTH_DECORATIONS.length} 件 · 已摆放 1 · 已收起 1 · 未解锁 1`)
   assert.match(textContent(), /当前安全布局：原来位置；本次采用只会比较 1 件已摆放墙饰的位置，已收起 1 件、未解锁 1 件均不自动摆放。/)
-  assert.equal(allNodes().filter(value => value.props['data-current-decoration']).length, 3)
+  assert.equal(allNodes().filter(value => value.props['data-current-decoration']).length, growth.ROOM_GROWTH_DECORATIONS.length)
   assert.match(textContent(), /真实物件互动 4\/2 种，已满足/)
   assert.match(textContent(), /真实物件互动 4\/4 种，已满足/)
   assert.match(textContent(), /真实物件互动 4\/6 种，未满足/)
@@ -706,7 +706,7 @@ test('compiled Vue component keeps catalog viewing side-effect-free across live 
       }
     }
   }
-  assert.equal(renderedCombinations, 432, 'all three candidates rendered in every state/current/disabled combination')
+  assert.equal(renderedCombinations, 576, 'all four candidates rendered in every state/current/disabled combination')
   props.disabled = false
   let comparedPairs = 0
   for (const current of editor.FURNITURE_LAYOUTS) {
@@ -724,7 +724,7 @@ test('compiled Vue component keeps catalog viewing side-effect-free across live 
       }
     }
   }
-  assert.equal(comparedPairs, 72)
+  assert.equal(comparedPairs, 128, 'four current layouts × four candidates × eight selected-decoration subsets')
   props.disabled = true
   await vue.nextTick()
   verifyCatalog()
