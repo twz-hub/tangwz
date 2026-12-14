@@ -469,6 +469,110 @@ const weeklyOffset = ref(0)
 const weeklyCopied = ref(false)
 let weeklyCopyTimer: ReturnType<typeof setTimeout> | null = null
 
+const batchMode = ref(false)
+const selectedTodoIds = ref<number[]>([])
+const batchBusy = ref(false)
+const showRulePanel = ref(false)
+const quickRecurrenceRule = ref<TodoRecurrenceRule>('weekly')
+const quickAdvanceMinutes = ref<number>(15)
+const defaultAdvanceMinutes = ref<number>(0)
+
+function toggleBatchMode(): void {
+  batchMode.value = !batchMode.value
+  if (!batchMode.value) {
+    selectedTodoIds.value = []
+  }
+}
+
+function toggleSelectTodo(id: number): void {
+  if (selectedTodoIds.value.includes(id)) {
+    selectedTodoIds.value = selectedTodoIds.value.filter((item) => item !== id)
+  } else {
+    selectedTodoIds.value = [...selectedTodoIds.value, id]
+  }
+}
+
+function selectAllVisibleTodos(): void {
+  const mineIds = visiblePending.value.filter((t) => isMine(t)).map((t) => t.id)
+  if (mineIds.length > 0 && mineIds.every((id) => selectedTodoIds.value.includes(id))) {
+    selectedTodoIds.value = []
+  } else {
+    selectedTodoIds.value = mineIds
+  }
+}
+
+function clearSelectedTodos(): void {
+  selectedTodoIds.value = []
+}
+
+async function batchCompleteTodos(): Promise<void> {
+  if (batchBusy.value || selectedTodoIds.value.length === 0) return
+  batchBusy.value = true
+  actionError.value = ''
+  try {
+    const targets = [...selectedTodoIds.value]
+    for (const id of targets) {
+      const todo = todos.value.find((t) => t.id === id && !t.done && isMine(t))
+      if (todo) {
+        await toggle(id)
+      }
+    }
+    selectedTodoIds.value = []
+  } finally {
+    batchBusy.value = false
+  }
+}
+
+async function batchDeleteTodos(): Promise<void> {
+  if (batchBusy.value || selectedTodoIds.value.length === 0) return
+  batchBusy.value = true
+  actionError.value = ''
+  try {
+    const targets = [...selectedTodoIds.value]
+    for (const id of targets) {
+      const todo = todos.value.find((t) => t.id === id && isMine(t))
+      if (todo) {
+        await remove(id)
+      }
+    }
+    selectedTodoIds.value = []
+  } finally {
+    batchBusy.value = false
+  }
+}
+
+function applyQuickRuleToSelected(): void {
+  if (selectedTodoIds.value.length === 0) {
+    recurrenceNotice.value = '请先在批量操作中勾选至少一项待办'
+    return
+  }
+  const nextRec = { ...todoRecurrences.value }
+  const nextRem = { ...reminders.value }
+  for (const id of selectedTodoIds.value) {
+    if (quickRecurrenceRule.value === 'none') {
+      delete nextRec[id]
+    } else {
+      nextRec[id] = quickRecurrenceRule.value
+    }
+    const existing = nextRem[String(id)] ?? { priority: 'normal' as const }
+    nextRem[String(id)] = {
+      ...existing,
+      leadMinutes: quickAdvanceMinutes.value,
+    }
+  }
+  todoRecurrences.value = nextRec
+  saveTodoRecurrences(nextRec)
+  reminders.value = nextRem
+  saveReminders()
+  recurrenceNotice.value = `已为 ${selectedTodoIds.value.length} 项待办应用规则：${RECURRENCE_LABELS[quickRecurrenceRule.value]}，提前 ${quickAdvanceMinutes.value} 分钟提醒`
+}
+
+function applyQuickRuleAsDefault(): void {
+  newTodoRecurrence.value = quickRecurrenceRule.value
+  defaultAdvanceMinutes.value = quickAdvanceMinutes.value
+  recurrenceNotice.value = `已设为新建默认规则：${RECURRENCE_LABELS[quickRecurrenceRule.value]}，提前 ${quickAdvanceMinutes.value} 分钟提醒`
+}
+
 const weeklyReport = computed(() =>
   buildWeeklyReport(todos.value, {
     referenceDate: nowMs.value,
@@ -1512,6 +1616,67 @@ function authorName(key: string): string {
         <p v-if="actionError" class="error enter" role="alert">{{ actionError }}</p>
 
         <template v-if="viewMode === 'list'">
+          <!-- 批量操作与规则快捷栏 -->
+          <div class="smart-toolbar glass enter" style="--d: 0.2s">
+            <div class="smart-toolbar-actions">
+              <button
+                type="button"
+                class="mini"
+                :class="{ 'is-active': batchMode }"
+                :aria-pressed="batchMode"
+                @click="toggleBatchMode"
+              >
+                {{ batchMode ? '退出批量' : '批量操作' }}
+              </button>
+              <button
+                type="button"
+                class="mini"
+                :class="{ 'is-active': showRulePanel }"
+                :aria-expanded="showRulePanel"
+                @click="showRulePanel = !showRulePanel"
+              >
+                重复/提醒规则
+              </button>
+            </div>
+            <div v-if="batchMode" class="batch-bar" role="region" aria-label="批量操作栏">
+              <span class="batch-count">已选 {{ selectedTodoIds.length }} 项</span>
+              <button type="button" class="mini" @click="selectAllVisibleTodos">
+                {{ visiblePending.filter((t) => isMine(t)).length > 0 && visiblePending.filter((t) => isMine(t)).every((t) => selectedTodoIds.includes(t.id)) ? '取消全选' : '全选' }}
+              </button>
+              <button type="button" class="mini" :disabled="selectedTodoIds.length === 0" @click="clearSelectedTodos">
+                清空选择
+              </button>
+              <button type="button" class="mini is-primary" :disabled="selectedTodoIds.length === 0 || batchBusy" @click="batchCompleteTodos">
+                批量完成 ({{ selectedTodoIds.length }})
+              </button>
+              <button type="button" class="mini is-danger" :disabled="selectedTodoIds.length === 0 || batchBusy" @click="batchDeleteTodos">
+                批量删除 ({{ selectedTodoIds.length }})
+              </button>
+            </div>
+            <div v-if="showRulePanel" class="rule-quick-panel" role="region" aria-label="重复与提醒规则快捷配置">
+              <label class="rule-field">
+                <span>重复周期</span>
+                <select v-model="quickRecurrenceRule" class="field" aria-label="快捷重复周期">
+                  <option value="none">不重复</option>
+                  <option value="daily">每天</option>
+                  <option value="weekly">每周</option>
+                  <option value="monthly">每月</option>
+                </select>
+              </label>
+              <label class="rule-field">
+                <span>提前提醒</span>
+                <select v-model.number="quickAdvanceMinutes" class="field" aria-label="快捷提前提醒">
+                  <option :value="0">不提前</option>
+                  <option :value="15">提前 15 分钟</option>
+                  <option :value="60">提前 1 小时</option>
+                  <option :value="1440">提前 1 天</option>
+                </select>
+              </label>
+              <button type="button" class="mini is-primary" @click="applyQuickRuleToSelected">应用到已选</button>
+              <button type="button" class="mini" @click="applyQuickRuleAsDefault">设为新建默认</button>
+            </div>
+          </div>
+
           <!-- 待完成 -->
           <section class="group glass enter" style="--d: 0.22s">
           <h2 class="group-title">还没做的（{{ visiblePending.length }}）</h2>
@@ -1536,6 +1701,14 @@ function authorName(key: string): string {
                 @drop.prevent="onDrop(todo.id)"
                 @dragend="onDragEnd"
               >
+                <input
+                  v-if="batchMode && isMine(todo)"
+                  type="checkbox"
+                  class="batch-checkbox"
+                  :checked="selectedTodoIds.includes(todo.id)"
+                  :aria-label="`选择待办：${todo.content}`"
+                  @change="toggleSelectTodo(todo.id)"
+                />
                 <button
                   v-if="isMine(todo)"
                   class="check"
@@ -2024,6 +2197,43 @@ function authorName(key: string): string {
 </template>
 
 <style scoped>
+.smart-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  padding: 0.75rem 1rem;
+  border-radius: 12px;
+  margin-bottom: 0.9rem;
+}
+
+.smart-toolbar-actions,
+.batch-bar,
+.rule-quick-panel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.batch-count {
+  font-size: 0.85rem;
+  opacity: 0.85;
+  margin-right: 0.25rem;
+}
+
+.rule-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.85rem;
+}
+
+.batch-checkbox {
+  width: 1rem;
+  height: 1rem;
+  accent-color: var(--accent, #e86f8c);
+  cursor: pointer;
+}
 .todos-page{min-height:100dvh;position:relative;z-index:1;display:flex;flex-direction:column;padding:4vh 16px calc(12px + env(safe-area-inset-bottom,0px))}
 .container,.login,.summary,.stat-chip,.todo-item-wrap,.group,.habit-main,.weekly-report,.weekly-breakdowns,.weekly-list,.todo-list,.habit-list,.quadrant-list,.stats-grid,.quadrant-grid,.weekly-stats,.weekly-stat{display:grid}
 .container{width:min(680px,100%);margin:0 auto;flex:1;gap:18px;align-content:start}

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import type { CoupleTodo } from '@/lib/api'
 import type { TodoReminderConfig } from '@/lib/todoReminders'
 import { buildTodosStatsOverview } from '@/lib/todosStats'
@@ -46,6 +46,46 @@ const priorityBars = computed(() => {
     pct: item.total > 0 ? Math.round((item.done / item.total) * 100) : 0,
   }))
 })
+
+const reportCopied = ref(false)
+const weeklyReportMarkdown = computed(() => {
+  const s = stats.value
+  const tagLines = s.topTags.length
+    ? s.topTags.map((t) => `- #${t.tag}: ${t.done}/${t.total} (${t.rate}%)`).join('\n')
+    : '- 暂无分类标签'
+  return [
+    '# 本周待办完成统计周报',
+    '',
+    `- 本周完成数：${s.velocity7d.completed} / ${s.velocity7d.added}`,
+    `- 本周完成率：${s.velocity7d.rate}%（累计完成率 ${s.completionRate}%）`,
+    `- 逾期 / 3 日内到期：${s.overduePending} / ${s.dueSoonPending}`,
+    '',
+    '## 分类分布',
+    tagLines,
+  ].join('\n')
+})
+
+async function copyWeeklyReport(): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(weeklyReportMarkdown.value)
+    reportCopied.value = true
+    setTimeout(() => {
+      reportCopied.value = false
+    }, 2000)
+  } catch {
+    reportCopied.value = false
+  }
+}
+
+function exportWeeklyReport(): void {
+  const blob = new Blob([weeklyReportMarkdown.value], { type: 'text/markdown;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = 'todos-weekly-report.md'
+  a.click()
+  URL.revokeObjectURL(url)
+}
 </script>
 
 <template>
@@ -116,6 +156,24 @@ const priorityBars = computed(() => {
         </div>
       </div>
     </div>
+    <div class="ts-section ts-report glass-chip" aria-label="本周完成统计周报">
+      <div class="ts-report-head">
+        <div>
+          <h3 class="ts-sec-title">本周完成统计周报</h3>
+          <p class="ts-hint">
+            本周完成 {{ stats.velocity7d.completed }} 项 · 完成率 {{ stats.velocity7d.rate }}% · 分类 {{ stats.topTags.length }} 项
+          </p>
+        </div>
+        <div class="ts-report-actions">
+          <button type="button" class="ts-btn" @click="copyWeeklyReport">
+            {{ reportCopied ? '已复制' : '复制周报' }}
+          </button>
+          <button type="button" class="ts-btn" @click="exportWeeklyReport">
+            导出周报 (.md)
+          </button>
+        </div>
+      </div>
+    </div>
   </section>
 </template>
 
@@ -145,5 +203,10 @@ const priorityBars = computed(() => {
 .ts-bar-fill.is-medium{background:rgba(251,191,36,.8)}
 .ts-bar-fill.is-tag{background:rgba(236,72,153,.75)}
 .ts-bar-pct{text-align:right;color:rgba(255,255,255,.72);font-variant-numeric:tabular-nums}
+.ts-report{padding:10px 12px;border-radius:12px}
+.ts-report-head{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.ts-report-actions{display:flex;gap:8px;flex-wrap:wrap}
+.ts-btn{padding:4px 10px;border-radius:999px;font-size:12px;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.08);color:var(--text-normal);cursor:pointer}
+.ts-btn:hover{background:rgba(255,255,255,.14)}
 @media (max-width:640px){.ts-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 </style>

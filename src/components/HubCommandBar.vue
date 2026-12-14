@@ -54,6 +54,32 @@ const RECENT_STORAGE_KEY = 'tangwz:hub-recent-routes'
 const SEARCH_HISTORY_KEY = 'tangwz:hub-search-history'
 const RECENT_COMMANDS_STORAGE_KEY = 'tangwz:hub-recent-commands'
 const PINNED_COMMANDS_STORAGE_KEY = 'tangwz:hub-pinned-commands'
+const COMMAND_HISTORY_STORAGE_KEY = 'tangwz:hub-command-history'
+
+interface HubCommandHistoryItem {
+  id: string
+  title: string
+  executedAt: string
+}
+
+function loadCommandHistory(): HubCommandHistoryItem[] {
+  const raw = safeStorage.get(COMMAND_HISTORY_STORAGE_KEY)
+  if (!raw) return []
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
+    return parsed.filter(
+      (item): item is HubCommandHistoryItem =>
+        Boolean(item) &&
+        typeof item === 'object' &&
+        typeof (item as HubCommandHistoryItem).id === 'string' &&
+        typeof (item as HubCommandHistoryItem).title === 'string' &&
+        typeof (item as HubCommandHistoryItem).executedAt === 'string',
+    )
+  } catch {
+    return []
+  }
+}
 
 type ShortcutCategory = 'all' | 'pinned' | 'core' | 'life'
 
@@ -86,6 +112,7 @@ const pinnedIds = ref<string[]>(readStringArray(PINNED_STORAGE_KEY, DEFAULT_PINN
 const recentRoutes = ref<string[]>(readStringArray(RECENT_STORAGE_KEY, []))
 const recentCommands = ref<string[]>(readStringArray(RECENT_COMMANDS_STORAGE_KEY, []))
 const pinnedCommands = ref<string[]>(readStringArray(PINNED_COMMANDS_STORAGE_KEY, []))
+const commandHistory = ref<HubCommandHistoryItem[]>(loadCommandHistory())
 const hubStatusCopied = ref(false)
 const searchHistory = ref<string[]>(loadSearchHistory(6))
 const pinnedQueries = ref<string[]>(loadPinnedQueries(8))
@@ -210,10 +237,33 @@ function toggleCommandPin(id: string): void {
   safeStorage.set(PINNED_COMMANDS_STORAGE_KEY, JSON.stringify(next))
 }
 
-function recordRecentCommand(id: string): void {
+function recordRecentCommand(id: string, title = id): void {
   const next = [id, ...recentCommands.value.filter((item) => item !== id)].slice(0, 8)
   recentCommands.value = next
   safeStorage.set(RECENT_COMMANDS_STORAGE_KEY, JSON.stringify(next))
+
+  const now = new Date()
+  const executedAt = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`
+  const nextHistory = [
+    { id, title, executedAt },
+    ...commandHistory.value.filter((item) => item.id !== id),
+  ].slice(0, 10)
+  commandHistory.value = nextHistory
+  safeStorage.set(COMMAND_HISTORY_STORAGE_KEY, JSON.stringify(nextHistory))
+}
+
+function replayCommandHistoryItem(item: HubCommandHistoryItem): void {
+  const target = searchEntries.value.find((e) => e.id === item.id)
+  if (target) {
+    executeEntry(target)
+  } else {
+    recordRecentCommand(item.id, item.title)
+  }
+}
+
+function clearCommandHistory(): void {
+  commandHistory.value = []
+  safeStorage.set(COMMAND_HISTORY_STORAGE_KEY, JSON.stringify([]))
 }
 
 async function copyHubStatus(): Promise<void> {
@@ -398,7 +448,7 @@ function rollPicker(): void {
 
 function executeEntry(entry: HubSearchEntry): void {
   usageCounts.value = recordEntryUsage(usageCounts.value, entry.id)
-  recordRecentCommand(entry.id)
+  recordRecentCommand(entry.id, entry.title)
   if (searchQuery.value.trim()) {
     saveQueryHistory(searchQuery.value)
   }
@@ -990,6 +1040,27 @@ function onSearchKeydown(event: KeyboardEvent): void {
         <span class="hub-tool-title">字数速算（{{ quickNote.length }} 字）</span>
         <input v-model="quickNote" type="text" class="hub-tool-input" placeholder="粘贴或输入文本统计字数…" aria-label="字数统计输入框" />
       </div>
+    </div>
+    <div class="hub-command-history glass-chip" aria-label="命令执行历史">
+      <div class="hub-history-head">
+        <span class="hub-tool-title">命令执行历史（{{ commandHistory.length }}）</span>
+        <button
+          v-if="commandHistory.length"
+          type="button"
+          class="hub-tool-btn"
+          @click="clearCommandHistory"
+        >
+          清空
+        </button>
+      </div>
+      <ul v-if="commandHistory.length" class="hub-history-list">
+        <li v-for="item in commandHistory" :key="`${item.id}-${item.executedAt}`" class="hub-history-item">
+          <span class="hub-history-title">{{ item.title }}</span>
+          <span class="hub-history-time">{{ item.executedAt }}</span>
+          <button type="button" class="hub-tool-btn" @click="replayCommandHistoryItem(item)">重放</button>
+        </li>
+      </ul>
+      <p v-else class="hub-history-empty">暂无命令执行记录</p>
     </div>
   </section>
 </template>

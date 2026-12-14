@@ -988,10 +988,13 @@ const COLUMN_LAYOUTS: Array<{ key: YearbookColumnLayout; label: string }> = [
 }
 @media print {
   .ybp-actions,
-  .ybp-print-toggle {
+  .ybp-print-toggle,
+  .ybp-controls,
+  .ybp-theme-row {
     display: none !important;
   }
   .ybp-digest {
+    page-break-inside: avoid;
     break-inside: avoid;
   }
 }

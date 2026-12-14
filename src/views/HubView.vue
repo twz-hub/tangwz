@@ -53,6 +53,45 @@ function moveWidgetCardOrder(id: HubWidgetCardId, direction: 'up' | 'down'): voi
   safeStorage.set(HUB_WIDGET_CARDS_STORAGE_KEY, JSON.stringify(widgetCards.value))
 }
 
+type HubLayoutPresetId = 'panoramic' | 'minimal' | 'data-first'
+
+const HUB_LAYOUT_PRESETS: Array<{ id: HubLayoutPresetId; label: string }> = [
+  { id: 'panoramic', label: '默认全景' },
+  { id: 'minimal', label: '专注极简' },
+  { id: 'data-first', label: '数据优先' },
+]
+
+const activeLayoutPreset = ref<HubLayoutPresetId>('panoramic')
+const refreshTick = ref(0)
+const lastRefreshedAt = ref('')
+
+function applyLayoutPreset(presetId: HubLayoutPresetId): void {
+  activeLayoutPreset.value = presetId
+  const byId = new Map(widgetCards.value.map((c) => [c.id, c]))
+  const buildList = (order: HubWidgetCardId[], visibleSet: Set<HubWidgetCardId>): HubWidgetCardConfig[] => {
+    const rest = widgetCards.value.filter((c) => !order.includes(c.id))
+    const ordered = order.map((id) => byId.get(id)).filter((c): c is HubWidgetCardConfig => Boolean(c))
+    return [...ordered, ...rest].map((c) => ({ ...c, visible: visibleSet.has(c.id) }))
+  }
+  if (presetId === 'panoramic') {
+    widgetCards.value = buildList(['widgets-bar', 'data-cards', 'quick-links', 'command-bar'], new Set(['widgets-bar', 'data-cards', 'quick-links', 'command-bar']))
+  } else if (presetId === 'minimal') {
+    widgetCards.value = buildList(['command-bar', 'quick-links', 'widgets-bar', 'data-cards'], new Set(['command-bar', 'quick-links']))
+  } else {
+    widgetCards.value = buildList(['data-cards', 'widgets-bar', 'command-bar', 'quick-links'], new Set(['data-cards', 'widgets-bar', 'command-bar', 'quick-links']))
+  }
+  safeStorage.set(HUB_WIDGET_CARDS_STORAGE_KEY, JSON.stringify(widgetCards.value))
+}
+
+function refreshAllWidgets(): void {
+  refreshTick.value += 1
+  const now = new Date()
+  const hh = String(now.getHours()).padStart(2, '0')
+  const mm = String(now.getMinutes()).padStart(2, '0')
+  const ss = String(now.getSeconds()).padStart(2, '0')
+  lastRefreshedAt.value = `${hh}:${mm}:${ss}`
+}
+
 const favoriteEntries = ref<string[]>((() => {
   try {
     const raw = safeStorage.get(HUB_FAVORITE_ENTRIES_STORAGE_KEY)
@@ -157,6 +196,31 @@ const profiles = computed(() => [
         >
           <span>{{ showWidgetConfig ? '收起小组件配置' : '自定义小组件' }}</span>
         </button>
+        <button
+          type="button"
+          class="quick-link glass-chip spotlight"
+          aria-label="刷新全部组件数据"
+          @click="refreshAllWidgets"
+        >
+          <span>刷新全部组件数据</span>
+        </button>
+        <span v-if="lastRefreshedAt" class="hub-refresh-status" role="status">
+          已于 {{ lastRefreshedAt }} 刷新
+        </span>
+      </div>
+
+      <div class="hub-preset-bar enter" style="--d: 0.54s" role="group" aria-label="布局预设切换">
+        <button
+          v-for="preset in HUB_LAYOUT_PRESETS"
+          :key="preset.id"
+          type="button"
+          class="quick-link glass-chip"
+          :class="{ 'is-active': activeLayoutPreset === preset.id }"
+          :aria-pressed="activeLayoutPreset === preset.id"
+          @click="applyLayoutPreset(preset.id)"
+        >
+          <span>{{ preset.label }}</span>
+        </button>
       </div>
 
       <section v-if="showWidgetConfig" class="hub-widget-config glass" aria-label="Hub 小组件配置">
@@ -199,10 +263,11 @@ const profiles = computed(() => [
       <template v-for="card in widgetCards" :key="card.id">
         <HubWidgetsBar
           v-if="card.id === 'widgets-bar' && card.visible"
+          :key="`widgets-${refreshTick}`"
           :anniversary="coupleProfile?.anniversary || coupleConfig.anniversary"
         />
 
-        <HubDataCards v-else-if="card.id === 'data-cards' && card.visible" />
+        <HubDataCards v-else-if="card.id === 'data-cards' && card.visible" :key="`data-${refreshTick}`" />
 
         <nav
           v-else-if="card.id === 'quick-links' && card.visible"

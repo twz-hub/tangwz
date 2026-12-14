@@ -15,9 +15,9 @@ test('HubCommandBar defines new quick actions for Travel, Yearbook, Couple, Todo
 
 test('HubCommandBar persists recent visited commands in localStorage', () => {
   assert.match(hubSrc, /RECENT_COMMANDS_STORAGE_KEY = 'tangwz:hub-recent-commands'/)
-  assert.match(hubSrc, /function recordRecentCommand\(id: string\)/)
+  assert.match(hubSrc, /function recordRecentCommand\(id: string/)
   assert.match(hubSrc, /safeStorage\.set\(RECENT_COMMANDS_STORAGE_KEY, JSON\.stringify\(next\)\)/)
-  assert.match(hubSrc, /recordRecentCommand\(entry\.id\)/)
+  assert.match(hubSrc, /recordRecentCommand\(entry\.id, entry\.title\)/)
 })
 
 test('HubCommandBar persists favorite/pinned commands in localStorage with star/pin toggle', () => {

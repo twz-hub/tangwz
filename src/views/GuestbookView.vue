@@ -441,8 +441,23 @@ function markRepliesRead(): void {
   safeStorage.set(REPLY_READ_IDS_KEY, JSON.stringify(readReplyIds.value))
 }
 
-const pinnedMessages = computed(() => filteredMessages.value.filter((m) => isPinned(m.id)))
-const unpinnedMessages = computed(() => filteredMessages.value.filter((m) => !isPinned(m.id)))
+const pinnedMessages = computed(() =>
+  filteredMessages.value
+    .filter((m) => isFeatured(m.id) || isPinned(m.id))
+    .sort((a, b) => Number(isFeatured(b.id)) - Number(isFeatured(a.id))),
+)
+const unpinnedMessages = computed(() => filteredMessages.value.filter((m) => !isFeatured(m.id) && !isPinned(m.id)))
+
+const reactionSummary = computed(() => {
+  const counts = REACTION_EMOJIS.map((emoji) => {
+    const count = filteredMessages.value.reduce((sum, m) => sum + getReaction(m.id, emoji).count, 0)
+    return { emoji, count }
+  })
+  const total = counts.reduce((sum, item) => sum + item.count, 0)
+  const sorted = [...counts].sort((a, b) => b.count - a.count)
+  const top = sorted[0] && sorted[0].count > 0 ? sorted[0] : null
+  return { counts, total, top }
+})
 const threadedRootIds = computed(() =>
   filteredMessages.value.filter((m) => repliesFor(m.id).length > 0).map((m) => m.id),
 )
@@ -934,6 +949,30 @@ function timeAgo(ts: number): string {
           @select-query="filterQuery = filterQuery === $event ? '' : $event"
         />
         <template v-else-if="wallTab === 'all'">
+        <div v-if="filteredMessages.length > 0" class="reaction-summary-bar" aria-label="表情反应统计">
+          <div class="reaction-summary-items">
+            <span class="reaction-summary-title">表情统计 ({{ reactionSummary.total }})</span>
+            <span
+              v-for="item in reactionSummary.counts"
+              :key="`summary-${item.emoji}`"
+              class="reaction-summary-chip"
+              :class="{ 'is-top': reactionSummary.top?.emoji === item.emoji }"
+            >
+              {{ item.emoji }} {{ item.count }}
+            </span>
+            <span v-if="reactionSummary.top" class="reaction-summary-hot">
+              最热 {{ reactionSummary.top.emoji }} ({{ reactionSummary.top.count }})
+            </span>
+          </div>
+          <button
+            v-if="threadedRootIds.length > 0"
+            type="button"
+            class="glass-chip thread-toggle-all-btn"
+            @click="toggleAllThreadsExpanded"
+          >
+            {{ allThreadsExpanded ? '一键折叠全部回复' : `一键展开全部回复 (${threadedRootIds.length})` }}
+          </button>
+        </div>
         <div v-if="pinnedMessages.length > 0" class="pinned-section" aria-label="置顶留言">
           <div class="pinned-heading">
             <span class="pin-badge">置顶留言</span>
@@ -960,7 +999,8 @@ function timeAgo(ts: number): string {
                       <template v-else>{{ seg.text }}</template>
                     </template>
                   </span>
-                  <span class="pin-badge">置顶</span>
+                  <span v-if="isFeatured(message.id)" class="pin-badge featured-pin-badge">精选置顶</span>
+                  <span v-else class="pin-badge">置顶</span>
                 </div>
                 <div class="message-meta">
                   <span class="message-time">{{ timeAgo(message.created_at) }}</span>
@@ -1231,4 +1271,11 @@ textarea.field{resize:vertical;line-height:1.7}
 .search-history-remove{opacity:.7}
 .search-history-remove:hover{opacity:1}
 mark.search-hit{background:rgba(251,191,36,.32);color:inherit;padding:0 2px;border-radius:4px}
+.reaction-summary-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin:0 0 14px;padding:10px 14px;border-radius:12px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.1)}
+.reaction-summary-items{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:.84rem}
+.reaction-summary-title{font-weight:600;opacity:.9}
+.reaction-summary-chip{padding:2px 8px;border-radius:999px;background:rgba(255,255,255,.06);font-variant-numeric:tabular-nums}
+.reaction-summary-chip.is-top{background:rgba(251,191,36,.2);border:1px solid rgba(251,191,36,.45)}
+.reaction-summary-hot{font-size:.82rem;color:#fbbf24;font-weight:600}
+.featured-pin-badge{background:linear-gradient(135deg,#f59e0b,#ec4899);color:#fff}
 </style>

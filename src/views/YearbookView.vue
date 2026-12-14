@@ -122,6 +122,21 @@ const printing = ref(false)
 const exportingPoster = ref(false)
 const posterTheme = ref<YearbookPosterTheme>('midnight')
 const posterThemeList = Object.values(POSTER_THEMES)
+const posterPreviewCard = computed(() => {
+  const theme = POSTER_THEMES[posterTheme.value] ?? posterThemeList[0]
+  const keywords = [
+    `${year.value} 年度记忆`,
+    annualReport.value.busiestMonth ? `${annualReport.value.busiestMonth.label}高光` : '四季同行',
+    `${annualReport.value.activeMonths} 个活跃月`,
+  ]
+  const milestoneSummary = `${annualReport.value.totalEntries} 条回忆 · ${annualReport.value.totalPhotos} 张精选照片 · ${annualReport.value.activeMonths} 个活跃月份`
+  return {
+    theme,
+    keywords,
+    featuredPhotos: annualReport.value.totalPhotos,
+    milestoneSummary,
+  }
+})
 const slideshowOpen = ref(false)
 const showPrintStudio = ref(false)
 let alive = true
@@ -973,6 +988,20 @@ onBeforeUnmount(() => {
               <div class="yb-report-stat"><span>最忙碌月份</span><strong>{{ annualReport.busiestMonth ? `${annualReport.busiestMonth.label} · ${annualReport.busiestMonth.count} 条` : '—' }}</strong></div>
               <div class="yb-report-stat"><span>活跃月份</span><strong>{{ annualReport.activeMonths }} 个月</strong></div>
             </div>
+            <div
+              class="yb-poster-preview-card"
+              :style="{ '--poster-bg': posterPreviewCard.theme?.bgStops?.[0] || '#0f172a', '--poster-accent': posterPreviewCard.theme?.accentText || '#38bdf8' }"
+              aria-label="年度回顾海报预览卡"
+            >
+              <div class="yb-poster-preview-head">
+                <span class="yb-poster-badge">{{ posterPreviewCard.theme?.label || '主题' }}海报预览</span>
+                <span class="yb-poster-photos">精选照片 {{ posterPreviewCard.featuredPhotos }} 张</span>
+              </div>
+              <p class="yb-poster-milestone">{{ posterPreviewCard.milestoneSummary }}</p>
+              <div class="yb-poster-keywords">
+                <span v-for="kw in posterPreviewCard.keywords" :key="kw" class="yb-poster-keyword"># {{ kw }}</span>
+              </div>
+            </div>
             <div class="yb-report-sources">
               <span v-for="src in (['diary', 'daily', 'album', 'moment'] as const)" :key="src" class="yb-pill">
                 {{ yearbookSourceLabels[src] }} {{ annualReport.sourceCounts[src] }}
@@ -1280,18 +1309,59 @@ onBeforeUnmount(() => {
 @media print {
   .yb-mode-toggle,
   .yb-report-actions,
+  .yb-chips,
+  .yb-linkage-banner,
   .yb-button,
   .yb-icon-button,
   .yearbook-print-frame {
     display: none !important;
   }
   .yb-report,
+  .yb-poster-preview-card,
+  .yb-report-stat,
   .yb-album-card {
     background: #fff !important;
     color: #1f2937 !important;
     box-shadow: none !important;
+    page-break-inside: avoid;
     break-inside: avoid;
   }
+}
+.yb-poster-preview-card {
+  margin-top: 14px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: var(--poster-bg, #0f172a);
+  border: 1px solid color-mix(in srgb, var(--poster-accent, #38bdf8) 40%, transparent);
+  color: #f8fafc;
+}
+.yb-poster-preview-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 0.85rem;
+}
+.yb-poster-badge {
+  font-weight: 600;
+  color: var(--poster-accent, #38bdf8);
+}
+.yb-poster-milestone {
+  margin: 0 0 10px;
+  font-size: 0.92rem;
+  opacity: 0.92;
+}
+.yb-poster-keywords {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.yb-poster-keyword {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  background: rgba(255, 255, 255, 0.12);
 }
 </style>
 
