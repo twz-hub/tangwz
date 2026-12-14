@@ -41,7 +41,7 @@ const target = (slug: string) => ({ name: 'blog-post', params: { slug } })
     <p role="status">当前显示 {{ visibleItems.length }} / {{ progress.total }} 项；筛选只改变列表，不会重新读取或写入记录。</p>
     <ul class="progress-list" role="list" aria-label="系列目录本机位置记录">
       <li v-for="item in visibleItems" :key="item.slug">
-        <span>{{ item.title || item.slug }}{{ item.isCurrent ? '（当前文章）' : '' }}</span>
+        <RouterLink :to="target(item.slug)">{{ item.title || item.slug }}{{ item.isCurrent ? '（当前文章）' : '' }}</RouterLink>
         <span>{{ item.unavailable ? '位置暂不可读取' : item.percent === null ? '无本机位置记录' : `位置 ${item.percent}%` }}</span>
       </li>
     </ul>

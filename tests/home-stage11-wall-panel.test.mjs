@@ -80,7 +80,7 @@ function mount(initial = {}, count = 1) {
   return {
     props, root, nodes, selects, searchInputs,
     cards: () => nodes().filter(item => item.tag === 'article'),
-    links: () => nodes().filter(item => item.tag === 'a'),
+    links: () => nodes().filter(item => item.tag === 'a' && item.props.download !== 'tangwz-home-activity.json'),
     messages: () => nodes().filter(item => item.props.role === 'status').map(text).join(' '),
     async select(index, value) { selects()[index].props.onChange({ target: { value } }); await vue.nextTick() },
     async update(values) { Object.assign(props, values); await vue.nextTick() },
@@ -587,7 +587,7 @@ test('untrusted loaded text remains plain text and absent or invalid source data
     assert.equal(h.cards().length, 2)
     assert.match(text(h.root), /<img src=x onerror=alert\(1\)>/)
     assert.ok(h.nodes().every(item => item.props.innerHTML === undefined && item.tag !== 'img'))
-    assert.deepEqual(h.links().map(item => item.props.href), ['/love', '/blog/safe'])
+    assert.deepEqual(h.links().filter(item => item.props.download !== 'tangwz-home-activity.json').map(item => item.props.href), ['/love', '/blog/safe'])
   } finally { h.unmount() }
 })
 

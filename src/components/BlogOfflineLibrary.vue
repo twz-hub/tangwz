@@ -28,6 +28,11 @@ function selectVisible(): void {
   selected.value = [...new Set([...selected.value, ...visibleEntries.value.map(entry => entry.slug)])]
 }
 function clearSelection(): void { invalidatePlan(); selected.value = [] }
+function deselectVisible(): void {
+  invalidatePlan()
+  const visibleSlugs = new Set(visibleEntries.value.map(entry => entry.slug))
+  selected.value = selected.value.filter(slug => !visibleSlugs.has(slug))
+}
 function selectCopy(slug: string, checked: boolean): void {
   invalidatePlan()
   selected.value = checked ? [...new Set([...selected.value, slug])] : selected.value.filter(value => value !== slug)
@@ -343,6 +348,7 @@ onBeforeUnmount(() => {
     </div>
     <div v-if="loaded" class="library-actions">
       <button type="button" :disabled="!visibleEntries.length" @click="selectVisible">选择当前显示副本</button>
+      <button type="button" :disabled="!visibleEntries.some(entry => selected.includes(entry.slug))" @click="deselectVisible">取消选择当前显示副本</button>
       <button type="button" :disabled="!selected.length" @click="clearSelection">清除全部清理选择</button>
     </div>
     <p v-if="loaded" role="status">当前显示 {{ visibleEntries.length }} / {{ entries.length }} 篇；筛选依据最近读取的有效期，不自动刷新。清理选择跨筛选保留，预览会列出所有所选副本。</p>

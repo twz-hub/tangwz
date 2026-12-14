@@ -4,7 +4,16 @@ Status checked: 2026-12-14 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
-## B lane Block70 — 订阅、活动墙、系列与离线深化（2026-12-14，本地验收通过，待双推）
+## B lane Block71 — 四轨可执行行为深化（2026-12-14，本地全绿，交付核验见外部 STATUS）
+
+- [x] 订阅：明确选择 Feedly／Inoreader 后可复制对应阅读器链接，并提供只读、聚焦全选的手动复制入口。沿用全局剪贴板互斥和面板代际守卫；复制期间锁定格式／阅读器选择，关闭后的旧回包不更新新面板；复制不自动打开第三方、不等于已订阅。严格只用一个订阅实现子代理，无新增代理。
+- [x] 活动墙：可下载当前筛选和排序后的公开片段 JSON，仅投影 kind／author／ISO 日期／标题／已截断文本／原导航地址；仍最多三篇文章与两条动态，不包含原始载荷、正文或图片，不新增请求／存储。
+- [x] 系列：本机位置筛选结果中的每条目录标题成为实际文章路由链接，保持精确 slug 与现有至多 13 项读取边界，不增加存储读取／写入。
+- [x] 离线：新增“取消选择当前显示副本”，只移除当前视图中的选择，保留其他筛选下所选副本并作废旧清理预演；删除仍需原二次确认和重读保护。
+- [x] 最终改动套件 141/141；完整 `VITE_API_BASE=https://srv.tangwz.cn npm run check` 退出 0：Node 2325 项／2318 pass／0 fail／0 cancelled／7 显式构建门控 skip／0 todo，Worker／Functions／Vue 类型、生产构建、资源与普通预算通过。fresh build 的 Stage4/5/6/10 与 Home 严格门控 24/24、无跳过。BlogList 冷 JS／CSS gzip **73,970／7,222 B**，JS 低于 74,500 B 目标 530 B，原 76,500 B 上限及其他预算未改。54 个累计 B 路径范围、132 项保护指纹、冻结实现哈希、Pages 100/100 与 diff 检查通过。
+- 前两次完整检查分别暴露旧活动墙 month／panel 测试把下载链接混作导航链接，修正为区分下载动作后全量重跑；失败日志保留且不计绿色。最终证据 `output/home-redesign-20261214/{check-block71-final3.log,block71-focused-final.log,block71-build-gates-final.log,block71-postdocs-scope.log}`。未做 Ego／浏览器／真机／实际第三方导入或下载验收，Node 与 gzip 不代表这些结果；未部署、合并 main、改生产／Cloudflare／保护路径／依赖，两条保护 TODO 和错误迁移不动。所有仓库文档推前完成，推后 SHA 仅记外部 STATUS，停止等评审。
+
+## B lane Block70 — 订阅、活动墙、系列与离线深化（2026-12-14，已双推，用户评审通过 cdc4e5b）
 
 - [x] 博客订阅：在现有按需面板里增加 Feedly／Inoreader 显式选择和公开源地址预览，只有“前往”链接才向固定 HTTPS 第三方传递源地址；选择只在面板会话内，`noopener`／`noreferrer`，不自动请求、跳转、记录成功或更改冷包边界。子代理定向订阅回归 67 项通过；实际第三方导入行为未浏览器验收。
 - [x] 主页活动墙：空结果时提供逐个解除当前筛选的恢复按钮，显示单项放宽后匹配数；保留其他筛选，不自动清空条件或补载历史。最多仍筛选本次已读取片段。

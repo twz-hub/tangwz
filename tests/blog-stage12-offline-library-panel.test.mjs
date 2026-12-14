@@ -844,6 +844,8 @@ test('Block70 validity filters bulk-select only visible copies while preserving 
     assert.match(h.text(), /当前显示 1 \/ 3 篇/)
     h.click('选择当前显示副本'); await vue.nextTick()
     assert.match(h.text(), /预览移除所选副本（3）/)
+    h.nodes('button').find(node => node.text === '取消选择当前显示副本').props.onClick(); await vue.nextTick()
+    assert.match(h.text(), /预览移除所选副本（2）/, 'bulk deselection removes only currently visible copies')
     h.click('清除全部清理选择'); await vue.nextTick()
     assert.match(h.text(), /预览移除所选副本（0）/)
     assert.equal(offline.listBlogOfflineArticles(h.storage, h.origin, h.now + offline.BLOG_OFFLINE_STORAGE_TTL).entries.length, 3)

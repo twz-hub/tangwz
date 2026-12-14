@@ -207,6 +207,65 @@ test('reader selection previews a private-safe handoff and follows format change
   assert.equal(h.button('取消阅读器选择'), undefined)
 })
 
+test('copies the selected reader handoff for cross-device use without navigating or confirming subscription', async t => {
+  panelClipboardBusy = false
+  const h = mount(t, { open: true, realHelper: true, href: 'https://preview.example:8443/blog?token=secret#private' })
+  await h.fire(h.button('选择 Feedly'))
+  let field = h.all('input').find(input => input.props.id.endsWith('-handoff-address'))
+  assert.ok(field)
+  assert.equal(field.props.readonly, '')
+  assert.equal(field.value, h.all('a').find(link => link.props.target === '_blank').props.href)
+  assert.doesNotMatch(field.value, /token|secret|private/)
+  await h.fire(h.button('复制阅读器链接'))
+  assert.deepEqual(h.calls.copies, [field.value])
+  assert.match(h.status(), /阅读器链接已复制.*只有打开链接.*无法确认是否订阅成功/)
+  assert.equal(h.calls.downloads.length + h.calls.urls.length + h.calls.save.length, 0)
+
+  await h.fire(h.button('选择 Inoreader'))
+  field = h.all('input').find(input => input.props.id.endsWith('-handoff-address'))
+  assert.equal(field.value, h.all('a').find(link => link.props.target === '_blank').props.href)
+  await h.choose('atom')
+  field = h.all('input').find(input => input.props.id.endsWith('-handoff-address'))
+  assert.equal(new URL(field.value).searchParams.get('add_feed'), 'https://preview.example:8443/atom.xml')
+  assert.deepEqual(h.calls.copies, ['https://feedly.com/i/subscription/feed%2Fhttps%3A%2F%2Fpreview.example%3A8443%2Ffeed.xml'])
+  assert.equal(h.calls.downloads.length, 0, 'copying the handoff never opens the reader')
+})
+
+test('handoff copy failure leaves a selectable manual URL and late completion cannot revive a closed session', async t => {
+  panelClipboardBusy = false
+  const denied = mount(t, { open: true, realHelper: true, clipboard: { promise: Promise.reject(new Error('denied')) } })
+  await denied.fire(denied.button('选择 Feedly'))
+  await denied.fire(denied.button('复制阅读器链接'))
+  assert.match(denied.status(), /自动复制阅读器链接未成功.*只读链接手动复制/)
+  const [manual] = denied.all('input').filter(input => input.props.id.endsWith('-handoff-address'))
+  await denied.fire(manual, 'onFocus')
+  assert.equal(denied.focused, manual)
+  assert.equal(denied.selections, 1)
+  assert.equal(denied.calls.copies.length, 1, 'manual selection does not retry clipboard access')
+  assert.equal(denied.calls.downloads.length, 0)
+
+  panelClipboardBusy = false
+  const pending = deferred()
+  const late = mount(t, { open: true, realHelper: true, clipboard: pending })
+  await late.fire(late.button('选择 Inoreader'))
+  late.invoke(late.button('复制阅读器链接'))
+  await vue.nextTick()
+  assert.equal(late.button('选择 Feedly').props.disabled, true, 'reader selection cannot change while its URL is being copied')
+  assert.equal(late.all('select')[0].props.disabled, true, 'format cannot change while the shared clipboard write is pending')
+  await late.open(false)
+  await late.open()
+  await late.fire(late.button('选择 Feedly'))
+  const before = late.status()
+  pending.resolve()
+  await late.settle()
+  assert.equal(late.status(), before, 'a previous session cannot announce a late clipboard result')
+  const currentHandoff = late.all('input').find(input => input.props.id.endsWith('-handoff-address'))
+  assert.ok(currentHandoff, 'the newly selected handoff remains available')
+  assert.equal(currentHandoff.value, late.all('a').find(link => link.props.target === '_blank').props.href)
+  assert.doesNotMatch(late.status(), /阅读器链接已复制/)
+  assert.equal(late.calls.downloads.length, 0)
+})
+
 test('reader actions are unavailable without a safe page origin', async t => {
   for (const href of ['file:///blog', 'https://user:pass@example.test/blog']) {
     const h = mount(t, { open: true, realHelper: true, href })

@@ -2,7 +2,7 @@
 import { computed, ref, useId, watch } from 'vue'
 import type { PostSummary } from '@/lib/api'
 import { resolveProfile } from '@/composables/useSiteConfig'
-import { buildHomeActivityWall, filterHomeActivityWall, homeActivityWallMonths, homeActivityWallDay, homeActivityWallFacets } from '@/lib/home-activity-wall'
+import { buildHomeActivityWall, filterHomeActivityWall, homeActivityWallMonths, homeActivityWallDay, homeActivityWallFacets, serializeHomeActivityExport } from '@/lib/home-activity-wall'
 
 const props = defineProps<{
   posts: PostSummary[]
@@ -64,6 +64,7 @@ const resultContext = computed(() => ({
   authors: new Set(visibleEntries.value.map(item => item.author)).size,
   days: new Set(visibleEntries.value.map(item => homeActivityWallDay(item.createdAt))).size,
 }))
+const exportHref = computed(() => `data:application/json;charset=utf-8,${encodeURIComponent(serializeHomeActivityExport(visibleEntries.value))}`)
 const selectedFilters = computed(() => [
   ...(kind.value === 'all' ? [] : [{ key: 'kind', label: kind.value === 'posts' ? '类型：文章' : '类型：动态' }]),
   ...(author.value === 'all' ? [] : [{ key: 'author', label: `作者：${resolveProfile(author.value).name}` }]),
@@ -163,6 +164,7 @@ function dateLabel(timestamp: number): string {
         <input :id="`${id}-month`" type="month" :value="month === 'all' ? '' : month" :min="months.at(-1)" :max="months[0]" :aria-describedby="`${id}-month-scope`" @change="changeMonth">
       </label>
       <button type="button" :disabled="kind === 'all' && author === 'all' && order === 'newest' && month === 'all' && day === 'all' && !query" @click="resetFilters">清除搜索、筛选与排序</button>
+      <a v-if="visibleEntries.length" class="activity-export" :href="exportHref" download="tangwz-home-activity.json">下载当前筛选结果（{{ visibleEntries.length }}）</a>
     </div>
     <div class="activity-explorer">
       <nav class="activity-sources" aria-label="按内容类型浏览本次片段">
@@ -231,6 +233,7 @@ function dateLabel(timestamp: number): string {
 .activity-filters label { display: flex; flex: 1 1 140px; flex-direction: column; gap: var(--home-space-1); min-width: 0; max-width: 100%; font-size: var(--home-size-meta); }
 select,button { min-width: 44px; min-height: 44px; max-width: 100%; padding: var(--home-space-2) var(--home-space-3); border: 1px solid var(--home-ink-line); border-radius: 6px; background: transparent; color: var(--home-ink-strong); font: inherit; }
 select { width: 100%; color-scheme: dark; }
+.activity-export { display: inline-flex; min-height: 44px; align-items: center; color: var(--home-ink-strong); overflow-wrap: anywhere; }
 select option { background: #151824; color: #fff; }
 button,input { white-space: normal; overflow-wrap: anywhere; cursor: pointer; }
 input { min-width: 44px; min-height: 44px; max-width: 100%; width: 100%; padding: var(--home-space-2) var(--home-space-3); border: 1px solid var(--home-ink-line); border-radius: 6px; background: transparent; color: var(--home-ink-strong); font: inherit; }

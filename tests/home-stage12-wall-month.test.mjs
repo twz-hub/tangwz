@@ -119,11 +119,11 @@ test('month options follow loaded-item changes without retaining an unavailable 
     assert.equal(monthInput().props.value, '', 'months absent from the loaded subset are rejected')
     monthInput().props.onChange({ target: { value: '2026-02' } })
     await vue.nextTick()
-    assert.deepEqual(nodes().filter(item => item.tag === 'a').map(item => item.props.href), ['/blog/feb'])
+    assert.deepEqual(nodes().filter(item => item.tag === 'a' && item.props.download !== 'tangwz-home-activity.json').map(item => item.props.href), ['/blog/feb'])
     props.posts = [post('jan-only', localDate(2026, 1))]
     props.moments = []
     await vue.nextTick()
     assert.equal(monthInput().props.value, '')
-    assert.deepEqual(nodes().filter(item => item.tag === 'a').map(item => item.props.href), ['/blog/jan-only'])
+    assert.deepEqual(nodes().filter(item => item.tag === 'a' && item.props.download !== 'tangwz-home-activity.json').map(item => item.props.href), ['/blog/jan-only'])
   } finally { app.unmount() }
 })
