@@ -49,6 +49,11 @@ const catalogOverview = computed(() => {
   }
 })
 const comparison = () => offlineWeatherPreviewComparison(props.selected, previewMode.value)
+const applyLabel = computed(() => {
+  const target = comparison()
+  if (!target) return '请先预演插画'
+  return target.changed ? `确认应用插画「${target.proposed.label}」` : `已是「${target.current.label}」，无需切换`
+})
 const available = () => !disposed && props.visible && !props.disabled && !composing.value
   && !documentHidden.value && (typeof document === 'undefined' || !document.hidden)
 const application = () => offlineWeatherPreviewApplication(
@@ -146,8 +151,8 @@ function guardKeyboard(event: KeyboardEvent): void {
     @click.stop @keydown="guardKeyboard" @keyup="guardKeyboard"
     @compositionstart.stop="clearPreview(); composing = true" @compositionend.stop="composing = false">
     <h3 :id="`${id}-weather-heading`">窗外插画 · 非实时天气</h3>
-    <p :id="`${id}-weather-copy`">仅本次访问的离线插画，不是天气观测或预报。手动选择不改变真实猫作息、庭院时段或窗光采样。</p>
-    <p data-weather-catalog-count-summary>
+    <p :id="`${id}-weather-copy`">仅本次访问的离线插画，不是天气观测或预报。手动选择不改变真实猫作息、庭院时段或窗光采样。选择按钮仅建立文字预演，应用仍需另一次可信点击确认。</p>
+    <p role="status" aria-live="polite" aria-atomic="true" data-weather-catalog-count-summary>
       当前：<span data-weather-catalog-current>{{ catalogOverview.current }}</span> ·
       与当前不同的候选数：<span data-weather-catalog-changed-count>{{ catalogOverview.changed }}</span> ·
       其中面板当前具备资格的候选数：<span data-weather-catalog-eligible-count>{{ catalogOverview.eligible }}</span>。
@@ -163,11 +168,11 @@ function guardKeyboard(event: KeyboardEvent): void {
           <p>{{ option.label }}：{{ option.description }}</p>
           <p>当前 → 候选：{{ catalog.current.label }} → {{ option.label }}。</p>
           <p data-weather-catalog-summary>{{ option.summary }}</p>
-          <ul v-if="option.unmetConditions.length" data-weather-catalog-unmet>
+          <ul v-if="option.unmetConditions.length" data-weather-catalog-unmet :aria-label="`「${option.label}」待满足条件`">
             <li v-for="condition in option.unmetConditions" :key="condition.key"
               :data-unmet-condition="condition.key">尚未满足：{{ condition.text }}</li>
           </ul>
-          <ul>
+          <ul :aria-label="`「${option.label}」插画影响范围`">
             <li v-for="effect in option.effects" :key="effect.key" :data-weather-catalog-effect="effect.key">{{ effect.text }}</li>
           </ul>
         </details>
@@ -175,33 +180,33 @@ function guardKeyboard(event: KeyboardEvent): void {
       <p v-else>当前插画模式无效，无法对照或预演。</p>
       <p>以下未满足项仅按目录自身未创建预演列出，不代替实际预演状态；面板资格不代表场景已接受。展开不会选择、预演或应用；切换仍需可信点击选择后再单独确认，确认必须是另一次可信点击，且预演仍有效、可用并与当前模式不同，才由原父级校验并请求切换。</p>
     </details>
-    <div class="weather-options" role="group" aria-label="选择窗外插画的文字预演">
+    <div class="weather-options" role="group" aria-label="选择窗外插画的文字预演" :aria-describedby="`${id}-weather-copy`">
       <button v-for="option in options" :key="option.mode" type="button" :disabled="props.disabled"
         :aria-pressed="props.selected === option.mode" :data-weather-mode="option.mode"
-        @click="selectPreview($event, option.mode)">{{ option.label }}</button>
+        @click="selectPreview($event, option.mode)">{{ option.label }}{{ props.selected === option.mode ? '（当前）' : previewMode === option.mode ? '（预演中）' : '' }}</button>
     </div>
-    <p data-weather-current>当前：{{ current()?.label ?? '未知插画模式' }}。{{ current()?.description }}</p>
+    <p data-weather-current role="status" aria-live="polite" aria-atomic="true">当前：{{ current()?.label ?? '未知插画模式' }}。{{ current()?.description }}</p>
     <div v-if="comparison()" role="status" aria-live="polite" aria-atomic="true" data-weather-comparison>
       <p>当前 → 拟议：{{ comparison()!.current.label }} → {{ comparison()!.proposed.label }}</p>
       <p>{{ comparison()!.proposed.description }}</p>
       <p>{{ comparison()!.changed ? '仅文字预演，尚未应用。确认后才请求切换现有插画。' : '模式未改变，无需应用。' }}</p>
-      <p v-if="application()" data-weather-confirmation-summary>确认前条件已满足 {{ application()!.conditions.filter(condition => condition.satisfied).length }}/{{ application()!.conditions.length }} 项；{{ canApplyPreview() ? '仍需另一次可信点击“确认应用插画”才会向原父级请求切换。' : '当前不可确认，需先重新建立有效且与当前不同的文字预演。' }}此摘要不代表场景已接受、已确认或已应用。</p>
+      <p v-if="application()" :id="`${id}-confirmation`" data-weather-confirmation-summary>确认前条件已满足 {{ application()!.conditions.filter(condition => condition.satisfied).length }}/{{ application()!.conditions.length }} 项；{{ canApplyPreview() ? `仍需另一次可信点击“${applyLabel}”才会向原父级请求切换。` : '当前不可确认，需先重新建立有效且与当前不同的文字预演。' }}此摘要不代表场景已接受、已确认或已应用。</p>
       <details v-if="application()" data-weather-application>
         <summary>查看应用条件与影响范围 · 已满足 {{ application()!.conditions.filter(condition => condition.satisfied).length }}/{{ application()!.conditions.length }} 项 · 影响 {{ application()!.effects.length }} 项（插画 {{ application()!.effects.filter(effect => effect.key === 'illustration').length }} · 其余 {{ application()!.effects.filter(effect => effect.key !== 'illustration').length }} 项保持不变）（摘要不代表场景已接受或已应用）</summary>
-        <h4>应用条件</h4>
-        <ul data-weather-conditions>
+        <h4 :id="`${id}-application-conditions`">应用条件</h4>
+        <ul data-weather-conditions :aria-labelledby="`${id}-application-conditions`">
           <li v-for="condition in application()!.conditions" :key="condition.key"
             :data-condition="condition.key" :data-satisfied="condition.satisfied">{{ condition.text }}</li>
         </ul>
-        <h4>影响范围</h4>
-        <ul data-weather-effects>
+        <h4 :id="`${id}-application-effects`">影响范围</h4>
+        <ul data-weather-effects :aria-labelledby="`${id}-application-effects`">
           <li v-for="effect in application()!.effects" :key="effect.key" :data-effect="effect.key">{{ effect.text }}</li>
         </ul>
       </details>
     </div>
     <div v-if="previewMode !== null" class="form-row end">
-      <button type="button" data-weather-apply :disabled="!canApplyPreview()" @click="applyPreview($event)">确认应用插画</button>
-      <button type="button" data-weather-cancel :disabled="props.disabled" @click="cancelPreview($event)">取消预演</button>
+      <button type="button" data-weather-apply :aria-describedby="application() ? `${id}-confirmation` : undefined" :disabled="!canApplyPreview()" @click="applyPreview($event)">{{ applyLabel }}</button>
+      <button type="button" data-weather-cancel :disabled="props.disabled" @click="cancelPreview($event)">取消插画「{{ offlineWeatherPreviewGuide(previewMode)?.label }}」预演</button>
     </div>
   </section>
 </template>

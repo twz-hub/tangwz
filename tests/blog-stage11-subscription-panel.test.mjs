@@ -74,6 +74,7 @@ function mount(t, options = {}) {
     static revokeObjectURL(url) { calls.revoked.push(url) }
   }
   const document = {
+    get activeElement() { return focused },
     createElement(type) {
       assert.equal(type, 'a')
       return { click() { if (options.clickThrows) throw new Error('download denied'); calls.downloads.push({ href: this.href, download: this.download, hidden: this.hidden }); options.onDownload?.() }, remove() { calls.removed++ } }
@@ -98,6 +99,7 @@ function mount(t, options = {}) {
     constructor(type, text = '') { this.type = type; this.text = text; this.parent = null; this.children = []; this.props = {}; this.value = '' }
     focus() { focused = this }
     select() { selections++ }
+    contains(node) { return node === this || this.children.some(child => child.contains(node)) }
   }
   function remove(node) {
     const siblings = node.parent?.children
@@ -260,6 +262,49 @@ test('copy is serialized, manual fallback does not steal focus, and success desc
   assert.equal(success.calls.downloads.length, 0)
 })
 
+for (const opmlFails of [false, true]) {
+  test(`address-copy recovery survives a pending OPML copy and its ${opmlFails ? 'failure' : 'success'}`, async t => {
+    panelClipboardBusy = false
+    const options = { open: true, clipboard: { promise: Promise.reject(new Error('address denied')) } }
+    const h = mount(t, options)
+    await h.fire(h.button('复制订阅地址'))
+    assert.match(h.status(), /自动复制未成功.*只读地址.*手动复制/)
+    await h.fire(h.button('查看 / 手动保存 OPML 文本'))
+    const pending = deferred()
+    options.clipboard = pending
+    try {
+      const copying = h.invoke(h.button('复制 OPML 文本'))
+      await vue.nextTick()
+      assert.match(h.status(), /正在复制 OPML/)
+      assert.match(h.status(), /自动复制未成功.*只读地址.*手动复制/, 'OPML progress must not hide address recovery')
+      assert.equal(h.button('重试复制地址').props.disabled, true)
+      opmlFails ? pending.reject(new Error('OPML denied')) : pending.resolve()
+      await copying
+      await h.settle()
+      assert.match(h.status(), opmlFails ? /自动复制 OPML 未成功/ : /OPML 文本已复制.*不代表订阅已添加/)
+      assert.match(h.status(), /自动复制未成功.*只读地址.*手动复制/, 'an unrelated clipboard outcome must not resolve address failure')
+      assert.equal(h.button('重试复制地址').props.disabled, false)
+      assert.equal(h.all('input')[0].value, 'https://preview.example/feed.xml')
+      assert.equal(h.focused, null)
+      assert.equal(h.calls.copies.length, 2)
+      assert.equal(h.calls.save.length + h.calls.urls.length + h.calls.downloads.length, 0)
+
+      delete options.clipboard
+      await h.fire(h.button('重试复制地址'))
+      assert.match(h.status(), /地址已复制.*无法确认是否订阅成功/)
+      assert.doesNotMatch(h.status(), /自动复制未成功/)
+      assert.equal(h.button('重试复制地址'), undefined)
+      if (opmlFails) {
+        assert.match(h.status(), /自动复制 OPML 未成功/)
+        assert.ok(h.button('重试复制 OPML 文本'), 'address retry leaves OPML recovery intact')
+      }
+    } finally {
+      pending.resolve()
+      await h.settle()
+    }
+  })
+}
+
 for (const reject of [false, true]) {
   test(`late clipboard ${reject ? 'failure' : 'success'} cannot update or focus a reopened panel`, async t => {
     panelClipboardBusy = false
@@ -279,6 +324,32 @@ for (const reject of [false, true]) {
     assert.equal(h.all('input')[0].value, 'https://preview.example/atom.xml')
   })
 }
+
+test('manual copy guidance points to the visible address and still works with OPML collapsed', async t => {
+  panelClipboardBusy = false
+  const pending = deferred()
+  const options = { open: true, clipboard: pending }
+  const h = mount(t, options)
+  try {
+    h.invoke(h.button('复制订阅地址'))
+    await h.open(false); await h.open()
+    await h.fire(h.button('复制订阅地址'))
+    assert.match(h.status(), /上一次复制仍在处理中.*手动复制上方地址/)
+    await h.fire(h.button('查看 / 手动保存 OPML 文本'))
+    await h.fire(h.button('复制 OPML 文本'))
+    await h.fire(h.button('收起 OPML 文本'))
+    assert.equal(h.all('textarea').length, 0)
+    assert.match(h.status(), /上一次复制仍在处理中.*展开.*OPML.*手动复制/)
+    assert.equal(h.calls.copies.length, 1, 'manual guidance never starts a competing write')
+  } finally {
+    pending.resolve()
+    await h.settle()
+  }
+  options.clipboard = { promise: Promise.reject(new Error('denied')) }
+  await h.fire(h.button('复制订阅地址'))
+  assert.match(h.status(), /自动复制未成功.*上方只读地址.*手动复制/)
+  assert.equal(h.focused, null)
+})
 
 test('clipboard writes stay serialized across actual panel unmount and remount', async t => {
   panelClipboardBusy = false
@@ -431,6 +502,104 @@ test('invalid address and download capability failures keep manual fallback and 
   }
 })
 
+test('the OPML disclosure only references a preview while it is mounted', async t => {
+  const h = mount(t, { open: true })
+  const toggle = h.button('查看 / 手动保存 OPML 文本')
+  assert.equal(toggle.props['aria-controls'], undefined, 'collapsed preview has no target')
+  assert.equal(h.calls.opml.length, 0)
+  await h.fire(toggle)
+  const target = toggle.props['aria-controls']
+  assert.ok(target)
+  assert.equal(h.all('textarea')[0].parent.props.id, target)
+  await h.fire(toggle)
+  assert.equal(toggle.props['aria-controls'], undefined, 'collapse removes the reference')
+  assert.equal(h.all('div').some(node => node.props.id === target), false)
+  assert.equal(h.calls.opml.length, 1)
+})
+
+test('collapsing OPML restores focus only from controls that the collapse removes', async t => {
+  panelClipboardBusy = false
+  for (const format of ['rss', 'atom']) {
+    for (const owner of ['text', 'copy', 'retry']) {
+      const options = { open: true }
+      const h = mount(t, options)
+      if (format === 'atom') await h.choose(format)
+      await h.fire(h.button('查看 / 手动保存 OPML 文本'))
+      if (owner === 'retry') {
+        options.clipboard = { promise: Promise.reject(new Error('denied')) }
+        await h.fire(h.button('复制 OPML 文本'))
+      }
+      const target = owner === 'text' ? h.all('textarea')[0]
+        : h.button(owner === 'copy' ? '复制 OPML 文本' : '重试复制 OPML 文本')
+      target.focus()
+      const toggle = h.button('收起 OPML 文本')
+      const before = { copies: h.calls.copies.length, opml: h.calls.opml.length, selections: h.selections }
+      h.invoke(toggle)
+      assert.equal(h.focused, toggle, `${format}/${owner}: focus moves before removal`)
+      await h.settle()
+      assert.equal(h.all('textarea').length, 0)
+      assert.equal(h.all('button').includes(target), false)
+      assert.equal(h.all('button').includes(toggle), true)
+      assert.equal(toggle.props['aria-expanded'], false)
+      assert.equal(toggle.props['aria-controls'], undefined)
+      assert.equal(h.button('重试复制 OPML 文本'), undefined)
+      assert.equal(h.calls.copies.length, before.copies, 'collapse does not copy or retry')
+      assert.equal(h.calls.opml.length, before.opml, 'collapse does not generate OPML')
+      assert.equal(h.selections, before.selections, 'focus restoration does not select manual text')
+      assert.equal(h.calls.save.length + h.calls.urls.length + h.calls.downloads.length, 0)
+      await h.fire(toggle)
+      assert.equal(h.focused, toggle, 'expanding remains focus-neutral')
+      assert.equal(h.all('textarea').length, 1)
+      if (owner === 'retry') assert.ok(h.button('重试复制 OPML 文本'), 'collapse preserves recovery state')
+    }
+  }
+})
+
+test('OPML collapse does not move focus from controls that remain mounted', async t => {
+  const h = mount(t, { open: true })
+  await h.fire(h.button('查看 / 手动保存 OPML 文本'))
+  const toggle = h.button('收起 OPML 文本')
+  const [address] = h.all('input')
+  await h.fire(address, 'onFocus')
+  await h.fire(toggle)
+  assert.equal(h.focused, address, 'pointer collapse preserves manual address selection')
+  assert.equal(h.selections, 1)
+  await h.fire(toggle)
+  toggle.focus()
+  await h.fire(toggle)
+  assert.equal(h.focused, toggle, 'keyboard activation retains disclosure focus')
+  assert.equal(h.calls.copies.length + h.calls.save.length + h.calls.urls.length + h.calls.downloads.length, 0)
+})
+
+for (const failed of [false, true]) {
+  test(`OPML collapse rescues preview focus during a pending copy and its late ${failed ? 'failure' : 'success'} stays focus-neutral`, async t => {
+    panelClipboardBusy = false
+    const pending = deferred()
+    const h = mount(t, { open: true, clipboard: pending })
+    try {
+      await h.fire(h.button('查看 / 手动保存 OPML 文本'))
+      h.invoke(h.button('复制 OPML 文本'))
+      await vue.nextTick()
+      await h.fire(h.all('textarea')[0], 'onFocus')
+      const toggle = h.button('收起 OPML 文本')
+      await h.fire(toggle)
+      assert.equal(h.focused, toggle)
+      const [address] = h.all('input')
+      await h.fire(address, 'onFocus')
+      failed ? pending.reject(new Error('denied')) : pending.resolve()
+      await h.settle()
+      assert.equal(h.focused, address, 'completion never steals the user’s newer focus')
+      assert.equal(h.all('textarea').length, 0)
+      assert.equal(h.calls.copies.length, 1)
+      assert.match(h.status(), failed ? /自动复制 OPML 未成功.*展开/ : /OPML 文本已复制/)
+      assert.equal(h.calls.save.length + h.calls.urls.length + h.calls.downloads.length, 0)
+    } finally {
+      pending.resolve()
+      await h.settle()
+    }
+  })
+}
+
 test('OPML text is generated only on explicit expansion, with labelled read-only manual selection', async t => {
   const h = mount(t, { open: true, realHelper: true })
   const toggle = h.button('查看 / 手动保存 OPML 文本')
@@ -480,6 +649,37 @@ test('blocked downloads leave a working manual OPML fallback without clipboard, 
   assert.equal(h.focused, null)
   assert.equal(h.calls.copies.length + h.calls.downloads.length + h.calls.urls.length, 0)
   assert.match(h.text(h.all('section')[0]), /复制或保存文本不代表订阅已添加/)
+})
+
+test('failed OPML export guidance follows preview availability without retrying the download', async t => {
+  const options = { open: true, blobThrows: true }
+  const h = mount(t, options)
+  await h.fire(h.button('导出所选订阅 OPML'))
+  assert.match(h.status(), /无法导出 OPML.*展开 OPML 文本/)
+  assert.equal(h.calls.opml.length, 1, 'a collapsed preview stays lazy')
+
+  options.opmlFails = true
+  await h.fire(h.button('查看 / 手动保存 OPML 文本'))
+  assert.equal(h.all('textarea').length, 0)
+  assert.match(h.status(), /无法导出 OPML.*手动复制地址.*文本暂时无法生成/)
+  assert.doesNotMatch(h.status(), /手动保存后导入/)
+  assert.ok(h.button('重试导出 OPML'))
+
+  await h.fire(h.button('收起 OPML 文本'))
+  options.opmlFails = false
+  await h.fire(h.button('查看 / 手动保存 OPML 文本'))
+  assert.match(h.all('textarea')[0].value, /feed\.xml/)
+  assert.match(h.status(), /无法导出 OPML.*上方.*OPML 文本.*手动保存后导入/)
+  assert.doesNotMatch(h.status(), /展开 OPML 文本|暂时无法生成/)
+  assert.equal(h.calls.opml.length, 3, 'only the export and two explicit expansions generate OPML')
+  assert.equal(h.calls.copies.length + h.calls.save.length + h.calls.urls.length + h.calls.downloads.length, 0)
+  assert.equal(h.focused, null)
+
+  options.blobThrows = false
+  await h.fire(h.button('重试导出 OPML'))
+  assert.equal(h.calls.downloads.length, 1)
+  assert.match(h.status(), /已请求浏览器下载/)
+  assert.doesNotMatch(h.status(), /无法导出 OPML/)
 })
 
 test('OPML generation failures retain the address and can be retried by collapsing and reopening', async t => {
@@ -729,6 +929,125 @@ test('Escape used to cancel IME composition does not dismiss the subscription pa
     assert.equal(prevented, 1)
     assert.equal(stopped, 1)
   }
+})
+
+test('manual fallback fields describe their own copy failure and clear that relationship after recovery', async t => {
+  panelClipboardBusy = false
+  const options = { open: true }
+  const h = mount(t, options)
+  const descriptions = field => (field.props['aria-describedby'] ?? '').split(/\s+/).filter(Boolean).map(id => {
+    const paragraph = h.all('p').find(node => node.props.id === id)
+    assert.ok(paragraph, `description ${id} must resolve to a rendered paragraph`)
+    return h.text(paragraph)
+  }).join('\n')
+  const [address] = h.all('input')
+  assert.equal(descriptions(address), '', 'no recovery instruction before a failure')
+  assert.equal(h.calls.opml.length, 0, 'address fallback keeps OPML lazy')
+  options.clipboard = { promise: Promise.reject(new Error('address denied')) }
+  await h.fire(h.button('复制订阅地址'))
+  await h.fire(address, 'onFocus')
+  assert.match(descriptions(address), /自动复制未成功.*只读地址.*手动复制/)
+  assert.equal(h.focused, address)
+
+  await h.fire(h.button('查看 / 手动保存 OPML 文本'))
+  const [opml] = h.all('textarea')
+  assert.match(descriptions(opml), /UTF-8.*\.opml/)
+  assert.doesNotMatch(descriptions(opml), /未成功/, 'an address failure is not an OPML failure')
+  options.clipboard = { promise: Promise.reject(new Error('OPML denied')) }
+  await h.fire(h.button('复制 OPML 文本'))
+  await h.fire(opml, 'onFocus')
+  assert.match(descriptions(opml), /UTF-8.*\.opml/)
+  assert.match(descriptions(opml), /自动复制 OPML 未成功.*只读文本.*手动复制/)
+  assert.doesNotMatch(descriptions(opml), /只读地址/)
+  assert.match(descriptions(address), /自动复制未成功.*只读地址/)
+  assert.equal(h.calls.copies.length, 2, 'focus does not start a clipboard retry')
+
+  delete options.clipboard
+  await h.fire(h.button('重试复制地址'))
+  assert.equal(descriptions(address), '', 'address recovery removes its obsolete description')
+  assert.match(descriptions(opml), /自动复制 OPML 未成功/, 'unrelated success preserves OPML guidance')
+  await h.fire(h.button('收起 OPML 文本'))
+  await h.fire(h.button('查看 / 手动保存 OPML 文本'))
+  const [reopened] = h.all('textarea')
+  assert.match(descriptions(reopened), /自动复制 OPML 未成功.*只读文本/)
+  assert.doesNotMatch(descriptions(reopened), /请展开/)
+  await h.fire(h.button('重试复制 OPML 文本'))
+  assert.match(descriptions(reopened), /UTF-8.*\.opml/)
+  assert.doesNotMatch(descriptions(reopened), /未成功/, 'successful OPML retry keeps only the save instructions')
+
+  options.clipboard = { promise: Promise.reject(new Error('address denied again')) }
+  await h.fire(h.button('复制订阅地址'))
+  assert.match(descriptions(address), /自动复制未成功/)
+  await h.choose('atom')
+  assert.equal(descriptions(address), '', 'changing format clears feedback about the previous address')
+  assert.doesNotMatch(descriptions(reopened), /未成功/)
+  assert.match(reopened.value, /atom\.xml/)
+  assert.equal(h.calls.copies.length, 5)
+  assert.equal(h.calls.save.length + h.calls.urls.length + h.calls.downloads.length, 0)
+})
+
+test('keyboard retries preserve focus on a mounted manual fallback when the retry control disappears', async t => {
+  panelClipboardBusy = false
+  for (const operation of ['address', 'opml', 'export']) {
+    const options = { open: true, blobThrows: true }
+    if (operation !== 'export') options.clipboard = { promise: Promise.reject(new Error('denied')) }
+    const h = mount(t, options)
+    if (operation === 'opml') await h.fire(h.button('查看 / 手动保存 OPML 文本'))
+    const action = operation === 'address' ? '复制订阅地址' : operation === 'opml' ? '复制 OPML 文本' : '导出所选订阅 OPML'
+    const retryLabel = operation === 'address' ? '重试复制地址' : operation === 'opml' ? '重试复制 OPML 文本' : '重试导出 OPML'
+    await h.fire(h.button(action))
+    const retry = h.button(retryLabel)
+    retry.focus()
+    delete options.clipboard
+    options.blobThrows = false
+    await h.invoke(retry)
+    await h.settle()
+    assert.equal(h.all('button').includes(retry), false, 'successful retry removes its conditional control')
+    const fallback = operation === 'opml' ? h.all('textarea')[0] : h.all('input')[0]
+    assert.equal(h.focused, fallback, `${operation} retry must not leave focus on a removed button`)
+    assert.ok(fallback.parent, 'focused fallback remains mounted')
+    assert.equal(h.calls.save.length, 0)
+  }
+})
+
+test('retry focus moves before a pending clipboard write and late completion does not steal it back', async t => {
+  panelClipboardBusy = false
+  const options = { open: true, clipboard: { promise: Promise.reject(new Error('denied')) } }
+  const h = mount(t, options)
+  await h.fire(h.button('复制订阅地址'))
+  await h.fire(h.button('查看 / 手动保存 OPML 文本'))
+  const retry = h.button('重试复制地址')
+  retry.focus()
+  const pending = deferred()
+  options.clipboard = pending
+  try {
+    h.invoke(retry)
+    assert.equal(h.focused, h.all('input')[0], 'focus moves synchronously before v-if removal')
+    await h.settle()
+    assert.equal(h.all('button').includes(retry), false)
+    const [preview] = h.all('textarea')
+    await h.fire(preview, 'onFocus')
+    pending.resolve()
+    await h.settle()
+    assert.equal(h.focused, preview, 'clipboard completion respects the user’s newer focus')
+  } finally {
+    pending.resolve()
+    await h.settle()
+  }
+})
+
+test('pointer retries do not move focus away from a manual fallback', async t => {
+  panelClipboardBusy = false
+  const options = { open: true, clipboard: { promise: Promise.reject(new Error('denied')) } }
+  const h = mount(t, options)
+  await h.fire(h.button('复制订阅地址'))
+  await h.fire(h.button('查看 / 手动保存 OPML 文本'))
+  const [preview] = h.all('textarea')
+  await h.fire(preview, 'onFocus')
+  delete options.clipboard
+  await h.fire(h.button('重试复制地址'))
+  assert.equal(h.focused, preview, 'a retry that does not own focus must not move it')
+  assert.match(h.status(), /地址已复制/)
 })
 
 test('subscription remains behind the existing dynamic boundary with no new network or cold-path imports', () => {

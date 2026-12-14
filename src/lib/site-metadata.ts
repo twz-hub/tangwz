@@ -34,8 +34,7 @@ const pages: Record<string, [string, string]> = {
 
 export function normalizedPath(path: string): string {
   if (typeof path !== 'string') return '/'
-  const queryOrHash = path.search(/[?#]/)
-  const pathname = queryOrHash < 0 ? path : path.slice(0, queryOrHash)
+  const pathname = path.split(/[?#]/, 1)[0]!
   return pathname === '/' ? '/' : pathname.replace(/\/+$/, '')
 }
 
@@ -54,11 +53,12 @@ export function pageMetadata(path: string): PageMetadata {
 }
 
 export function canonicalUrl(path: string): string {
-  if (typeof path !== 'string' || !path.startsWith('/') || path.startsWith('//') || path.includes('\\') || /[\u0000-\u001f\u007f]/.test(path)) {
+  if (typeof path !== 'string' || !path.startsWith('/') || path.startsWith('//') || path.includes('\\') || /[\u0000-\u001f\u007f\ud800-\udfff]/u.test(path)) {
     return `${SITE_ORIGIN}/`
   }
   try {
-    const url = new URL(path, SITE_ORIGIN)
+    // A fragment delimiter prevents URL parsing from trimming terminal pathname spaces.
+    const url = new URL(path + '#', SITE_ORIGIN)
     if (url.origin !== SITE_ORIGIN || url.username || url.password) return `${SITE_ORIGIN}/`
     return `${SITE_ORIGIN}${url.pathname}`
   } catch {
@@ -66,21 +66,23 @@ export function canonicalUrl(path: string): string {
   }
 }
 
-function validDate(value: unknown): string | undefined {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return undefined
-  const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? undefined : date.toISOString()
+function validDate(value: unknown, earliest = -Infinity): string | undefined {
+  // Check the Date range and ordering before Date truncates fractional milliseconds.
+  return typeof value === 'number' && value >= earliest && Math.abs(value) <= 8.64e15
+    ? new Date(value).toISOString() : undefined
 }
 
 function cleanText(value: unknown, maxLength: number): string {
   if (typeof value !== 'string') return ''
-  return value.replace(/[\ud800-\udfff]/gu, '').replace(/[\u0000- \u007f]+/g, ' ').trim().slice(0, maxLength).replace(/[\ud800-\udfff]/gu, '').trim()
+  return value.replace(/[\ud800-\udfff]/gu, '')
+    .replace(/[\u0000- \u007f-\u009f\p{Bidi_Control}\u00ad\u200b\u2060\ufeff]+/gu, ' ')
+    .trim().slice(0, maxLength).replace(/[\ud800-\udfff]/gu, '').trim()
 }
 
 function articleKeywords(value: unknown): string[] | undefined {
   const values = Array.isArray(value) ? value : typeof value === 'string' ? value.split(',') : []
   const keywords = [...new Set(values
-    .map((item) => cleanText(item, 80))
+    .map((item) => cleanText(typeof item === 'string' ? item.replace(/\p{White_Space}+/gu, ' ') : item, 80))
     .filter(Boolean))].slice(0, 20)
   return keywords.length ? keywords : undefined
 }
@@ -97,27 +99,27 @@ export function articleMetadata(path: string, post: {
   if (post?.status !== undefined && post.status !== 'published') return errorMetadata(path, 404)
   const articleTitle = cleanText(post?.title, 200)
   if (!articleTitle) return errorMetadata(path, 503)
-  const base = pageMetadata(path)
-  const summary = cleanText(post?.summary, 300)
-  const author = cleanText(post?.author, 120)
-  const keywords = articleKeywords(post?.tags)
-  const datePublished = validDate(post?.created_at)
-  const dateModified = validDate(post?.updated_at)
-  return {
-    ...base,
+  const meta: PageMetadata = {
+    ...pageMetadata(path),
     publishedArticle: true,
     articleTitle,
     title: `${articleTitle} \u00b7 Blog`,
-    description: summary || pages['/blog']![1],
-    ...(author ? { author } : {}),
-    ...(keywords ? { keywords } : {}),
-    ...(datePublished ? { datePublished } : {}),
-    ...(dateModified ? { dateModified } : {}),
+    description: cleanText(post.summary, 300) || pages['/blog']![1],
   }
+  const author = cleanText(post.author, 120)
+  const keywords = articleKeywords(post.tags)
+  const createdAt = post.created_at
+  const datePublished = validDate(createdAt)
+  const dateModified = validDate(post.updated_at, datePublished ? createdAt as number : undefined)
+  if (author) meta.author = author
+  if (keywords) meta.keywords = keywords
+  if (datePublished) meta.datePublished = datePublished
+  if (dateModified) meta.dateModified = dateModified
+  return meta
 }
 
 export function errorMetadata(path: string, status: number): PageMetadata {
-  return { ...pageMetadata(path), title: status === 404 ? '404' : '\u6682\u65f6\u65e0\u6cd5\u8bbf\u95ee', description: status === 404 ? '\u9875\u9762\u4e0d\u5b58\u5728\u3002' : '\u670d\u52a1\u6682\u65f6\u4e0d\u53ef\u7528\uff0c\u8bf7\u7a0d\u540e\u91cd\u8bd5\u3002', status, noindex: true }
+  return { ...pageMetadata(path), type: 'website', title: status === 404 ? '404' : '\u6682\u65f6\u65e0\u6cd5\u8bbf\u95ee', description: status === 404 ? '\u9875\u9762\u4e0d\u5b58\u5728\u3002' : '\u670d\u52a1\u6682\u65f6\u4e0d\u53ef\u7528\uff0c\u8bf7\u7a0d\u540e\u91cd\u8bd5\u3002', status, noindex: true }
 }
 
 export function metadataFields(meta: PageMetadata): Record<string, string> {

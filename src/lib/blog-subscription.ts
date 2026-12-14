@@ -46,7 +46,8 @@ function pageOrigin(pageUrl: string): string | null {
 
 function safeTitle(title: string): string {
   if (typeof title !== 'string') return '博客订阅'
-  const cleaned = title.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g, '').trim()
+  // Unicode mode removes lone surrogates, but preserves valid supplementary characters.
+  const cleaned = title.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\ud800-\udfff\ufffe\uffff]/gu, '').trim()
   return Array.from(cleaned || '博客订阅').slice(0, MAX_TITLE_LENGTH).join('')
 }
 
@@ -68,8 +69,10 @@ export function createBlogSubscription(
 }
 
 function escapeXml(value: string): string {
+  // References survive XML attribute whitespace and document line-ending normalization.
   return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;').replace(/'/g, '&apos;')
+    .replace(/[\t\n\r]/g, character => `&#${character.charCodeAt(0)};`)
 }
 
 /** Clipboard writes survive panel remounts, so serialize them at module scope. */
@@ -107,7 +110,8 @@ export function loadBlogSubscriptionPreference(
     return { ok: false, reason: 'unavailable' }
   }
   if (raw === null) return { ok: true, format: 'rss', stored: false }
-  if (typeof raw !== 'string' || raw.length > BLOG_SUBSCRIPTION_PREFERENCE_MAX_BYTES) {
+  if (typeof raw !== 'string' || raw.length > BLOG_SUBSCRIPTION_PREFERENCE_MAX_BYTES ||
+      new TextEncoder().encode(raw).byteLength > BLOG_SUBSCRIPTION_PREFERENCE_MAX_BYTES) {
     return { ok: false, reason: 'invalid' }
   }
   let parsed: unknown

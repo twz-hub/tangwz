@@ -1,7 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, onMounted, onUnmounted, ref } from 'vue'
-
-import Lightbox from '@/components/Lightbox.vue'
+import { computed, inject, onMounted, onUnmounted, ref, shallowRef, type Component } from 'vue'
 import SocialLinks from '@/components/SocialLinks.vue'
 import { PROFILE_KEY, useSiteConfig } from '@/composables/useSiteConfig'
 import { useSiteSettings } from '@/composables/useSiteSettings'
@@ -25,6 +23,30 @@ const avatarImg = computed(() => {
 
 const quote = ref(siteConfig.quote)
 const avatarOpen = ref(false)
+const Lightbox = shallowRef<Component>()
+const avatarLoading = ref(false)
+const avatarError = ref(false)
+let disposed = false
+async function openAvatar(event?: Event): Promise<void> {
+  if (disposed || avatarLoading.value || !avatarImg.value) return
+  const trigger = event?.currentTarget as HTMLElement | undefined
+  trigger?.focus({ preventScroll: true })
+  avatarError.value = false
+  if (!Lightbox.value) {
+    avatarLoading.value = true
+    try {
+      const viewer = await import('@/components/Lightbox.vue')
+      if (disposed) return
+      Lightbox.value = viewer.default
+    } catch {
+      if (!disposed) avatarError.value = true
+      return
+    } finally {
+      if (!disposed) avatarLoading.value = false
+    }
+  }
+  if (!disposed && avatarImg.value && (!trigger || document.activeElement === trigger)) avatarOpen.value = true
+}
 const quoteController = new AbortController()
 
 // 一言接口开启时，拉取随机句子替换固定标语；失败就保持兜底文案
@@ -47,7 +69,7 @@ onMounted(async () => {
   }
 })
 
-onUnmounted(() => quoteController.abort())
+onUnmounted(() => { disposed = true; quoteController.abort() })
 </script>
 
 <template>
@@ -62,7 +84,8 @@ onUnmounted(() => quoteController.abort())
           type="button"
           :aria-label="`查看 ${siteConfig.name} 的头像`"
           aria-haspopup="dialog"
-          @click="avatarOpen = true"
+          :aria-busy="avatarLoading"
+          @click="openAvatar"
         >
           <img class="avatar-img" :src="avatarImg" alt="" width="88" height="88" loading="eager" fetchpriority="high" decoding="async" />
           <span class="avatar-hint" aria-hidden="true">
@@ -100,7 +123,8 @@ onUnmounted(() => quoteController.abort())
     <div v-if="siteConfig.socials.length" v-show="!minimal" class="socials-row enter" style="--d: 0.06s">
       <SocialLinks class="hero-socials" />
     </div>
-    <Lightbox v-if="avatarOpen && avatarImg" :images="[avatarImg]" :index="0" @close="avatarOpen = false" />
+    <p v-if="avatarLoading || avatarError" role="status" tabindex="-1">{{ avatarLoading ? '头像查看器载入中…' : '头像查看器暂时无法载入，请再次点击头像重试。' }}</p>
+    <Lightbox v-if="avatarOpen && avatarImg && Lightbox" :images="[avatarImg]" :index="0" @close="avatarOpen = false" />
   </section>
 </template>
 

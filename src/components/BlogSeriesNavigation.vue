@@ -45,7 +45,9 @@ watch(groups, value => {
 })
 
 function selectSeries(event: Event): void {
-  selectedTag.value = (event.target as HTMLSelectElement).value
+  const input = event.target as HTMLSelectElement
+  if (groups.value.some(group => group.tag === input.value)) selectedTag.value = input.value
+  else input.value = selectedGroup.value?.tag ?? ''
 }
 </script>
 

@@ -41,6 +41,12 @@ function guideProgress(state: VisitorAchievementState): VisitorAchievementState 
   } : createVisitorAchievementState()
 }
 
+function conditionCounts(id: VisitorAchievementBadge['id'], conditions: VisitorAchievementSnapshot['conditions']) {
+  const recorded = conditions.filter(condition => condition.completed).length
+  const required = id === 'room-explorer' ? 4 : conditions.length
+  return { recorded, required, remaining: Math.max(0, required - recorded) }
+}
+
 /** Shared, read-only v1 condition snapshots for earned badges and pending goals. */
 function conditionSnapshots(progress: VisitorAchievementState): VisitorAchievementSnapshot[] {
   const objectConditions = VISITOR_ACHIEVEMENT_OBJECTS.map(object => ({
@@ -61,9 +67,7 @@ function conditionSnapshots(progress: VisitorAchievementState): VisitorAchieveme
   }
   return visitorAchievementBadges(progress).map(badge => {
     const badgeConditions = conditions[badge.id]
-    const recorded = badgeConditions.filter(condition => condition.completed).length
-    const required = badge.id === 'room-explorer' ? 4 : badgeConditions.length
-    const remaining = Math.max(0, required - recorded)
+    const { recorded, required, remaining } = conditionCounts(badge.id, badgeConditions)
     return {
       id: badge.id,
       category: badge.category,
@@ -84,13 +88,13 @@ function conditionSnapshots(progress: VisitorAchievementState): VisitorAchieveme
   })
 }
 
-/** Fixed authored suggestions, not completion events. Reads only the existing v1 allowlist.
- * Category filtering keeps badge catalog order; the first result is the next still-locked
- * goal in that category, not a claim about other categories. No persistence or rewards.
- */
+export type VisitorAchievementGoalOrder = 'catalog' | 'closest'
+
+/** Only pending goals are sorted. Equal remaining counts retain catalog order. */
 export function visitorAchievementGoals(
   state: VisitorAchievementState,
   category: 'all' | VisitorAchievementCategory = 'all',
+  order: VisitorAchievementGoalOrder = 'catalog',
 ): VisitorAchievementGoal[] {
   const progress = guideProgress(state)
   const missingObjects = VISITOR_ACHIEVEMENT_OBJECTS.filter(object => !progress.interactions.includes(object))
@@ -107,10 +111,14 @@ export function visitorAchievementGoals(
     'object-collector': `还需分别实际互动：${missingObjects.map(object => objectNames[object]).join('、')}。查看物件图鉴不计入。`,
     'visit-trifecta': `还需：${missingActivities.join('；')}。不必在同一次探访完成。`,
   }
-  const snapshots = conditionSnapshots(progress)
-  return snapshots
+  const pending = conditionSnapshots(progress)
     .filter(snapshot => !snapshot.unlocked && (category === 'all' || snapshot.category === category))
-    .map(({ unlocked: _unlocked, ...goal }) => ({ ...goal, guidance: guidance[goal.id] }))
+  if (order === 'closest') {
+    // The explorer can have three options left but need only one of them.
+    const remaining = (goal: VisitorAchievementSnapshot) => conditionCounts(goal.id, goal.conditions).remaining
+    pending.sort((a, b) => remaining(a) - remaining(b))
+  }
+  return pending.map(({ unlocked: _unlocked, ...goal }) => ({ ...goal, guidance: guidance[goal.id] }))
 }
 
 /** Summarizes the same snapshots as the cards; browsing never creates progress. */

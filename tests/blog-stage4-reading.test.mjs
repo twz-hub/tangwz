@@ -24,7 +24,7 @@ async function settle() {
   await vue.nextTick()
 }
 
-function articleHarness(fetchPost) {
+function articleHarness(fetchPost, { failCode = false } = {}) {
   const scope = vue.effectScope()
   const mounted = [], unmounted = [], metadata = []
   const route = vue.reactive({ params: { slug: '' }, path: '/blog/', query: {}, hash: '' })
@@ -43,6 +43,8 @@ function articleHarness(fetchPost) {
     setTimeout, clearTimeout, matchMedia: () => ({ matches: false }),
   }
   class ResizeObserver { observe() {} disconnect() {} }
+  const codeTools = { exports: {} }
+  const navigator = { clipboard: { writeText: async value => { clipboardWrites.push(value) } } }
   const imports = {
     'vue-router': { useRoute: () => route, useRouter: () => ({ replace: async () => {} }) },
     'markdown-it/browser': MarkdownIt,
@@ -59,10 +61,20 @@ function articleHarness(fetchPost) {
     '@/composables/useBlogBookmarks': { useBlogBookmarks: () => ({ savedSlugs: vue.shallowRef(new Set()), sessionOnly: vue.ref(false), toggleBookmark: noop }) },
     '@/components/BackTop.vue': {}, '@/components/Lightbox.vue': {}, '@/components/PageNav.vue': {},
   }
+  let codeLoads = 0
+  Object.defineProperty(imports, '@/lib/blog-code-blocks', { get() {
+    codeLoads++
+    if (failCode) throw Error('offline')
+    const source = readFileSync(new URL('../src/lib/blog-code-blocks.ts', import.meta.url), 'utf8')
+    vm.runInNewContext(ts.transpileModule(source, { compilerOptions: {
+      module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022,
+    } }).outputText, { exports: codeTools.exports, document, window, navigator })
+    return codeTools.exports
+  } })
   const module = { exports: {} }
   vm.runInNewContext(compiled, {
     module, exports: module.exports, AbortController, Date, setTimeout, clearTimeout, document, window,
-    navigator: { clipboard: { writeText: async value => { clipboardWrites.push(value) } } },
+    navigator,
     ResizeObserver, HTMLElement: class HTMLElement {}, Node: { DOCUMENT_POSITION_FOLLOWING: 4 },
     require(id) {
       if (id === 'vue') return { ...vue, onMounted: fn => mounted.push(fn), onUnmounted: fn => unmounted.push(fn), onBeforeUnmount: fn => unmounted.push(fn) }
@@ -72,7 +84,7 @@ function articleHarness(fetchPost) {
   })
   const state = scope.run(() => module.exports.default.setup({}, { expose: noop }))
   return {
-    state, route, body, document, clipboardWrites, metadata,
+    state, route, body, document, clipboardWrites, metadata, get codeLoads() { return codeLoads },
     async navigate(slug, setupBody) {
       route.path = `/blog/${slug}`
       route.params.slug = slug
@@ -142,6 +154,26 @@ test('line numbers stay outside the original code text and copy preserves exact 
     assert.deepEqual(h.clipboardWrites, [original])
     assert.equal(code.textContent, original)
     assert.equal(button.getAttribute('aria-label'), '代码已复制')
+  } finally { h.unmount() }
+})
+
+test('plain articles skip code tools, and chunk failure preserves raw code and reading navigation', async () => {
+  const h = articleHarness(async slug => response(post(slug, '##\n\n正文')), { failCode: true })
+  const { pre, code } = codeBlock('keep me')
+  try {
+    await h.navigate('plain', () => { h.state.markdownRef.value = { querySelectorAll: () => [] } })
+    assert.equal(h.codeLoads, 0)
+    const heading = h.state.renderedArticle.value.headings[0]
+    assert.equal(heading.title, 'section')
+    h.state.activeHeadingId.value = heading.id
+    assert.equal(h.state.activeHeadingTitle.value, 'section')
+    await h.navigate('with-code', () => { h.state.markdownRef.value = pre })
+    assert.equal(h.codeLoads, 1)
+    assert.equal(code.textContent, 'keep me')
+    assert.equal(pre.querySelector('.code-copy'), null)
+    assert.match(h.state.copyStatus.value, /手动选择/)
+    assert.equal(h.state.preparingAnchor.value, false)
+    assert.equal(h.state.errorText.value, '')
   } finally { h.unmount() }
 })
 

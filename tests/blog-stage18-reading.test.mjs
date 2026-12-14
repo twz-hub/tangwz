@@ -70,6 +70,37 @@ test('native chooser is labelled and bounded to existing headings; changing sele
   assert.deepEqual(h.emitted, ['重复标题-2'], 'duplicate titles navigate by the exact existing ID')
 })
 
+test('only second and third level headings become navigation targets', async t => {
+  const h = harness(t, { headings: [
+    { id: 'main', title: 'Page title', level: 1 },
+    { id: 'valid', title: 'Section', level: 2 },
+    { id: 'deep', title: 'Deep heading', level: 4 },
+  ] })
+  assert.deepEqual(h.all('option').map(node => node.props.value), ['', 'valid'])
+  assert.match(h.all('button')[1].props['aria-label'], /Section/)
+  await h.select('deep')
+  h.go().props.onClick()
+  assert.deepEqual(h.emitted, [])
+})
+
+test('untitled headings have a consistent fallback in options, position and navigation buttons', async t => {
+  const h = harness(t, { headings: [
+    { id: 'section', title: '', level: 2 },
+    { id: 'section-2', title: '  ', level: 3 },
+  ] })
+  const labels = () => h.all('button').map(node => node.props['aria-label'])
+  assert.equal(labels()[1], '前往下一个标题：section')
+  assert.equal(h.text(h.all('option')[2]), '2 · 子标题：section-2')
+  await h.select('section-2')
+  assert.equal(labels()[2], '前往所选标题：section-2')
+  h.go().props.onClick()
+  assert.deepEqual(h.emitted, ['section-2'])
+  h.props.activeHeadingId = 'section-2'
+  await vue.nextTick()
+  assert.equal(labels()[0], '上一个标题：section')
+  assert.match(h.text(h.all('p')[0]), /标题 2 \/ 2 · section-2/)
+})
+
 test('native chooser describes its explicit-action behavior with instance-local instructions', async t => {
   const h = harness(t, {}, 2)
   const panels = h.all('nav')
@@ -161,6 +192,50 @@ test('current-heading changes and replacement lists reset pending choices withou
   assert.deepEqual(h.emitted, [])
 })
 
+test('renaming the chosen heading invalidates the pending action even when its anchor survives', async t => {
+  const h = harness(t)
+  await h.select('重复标题-2')
+  h.props.headings[2].title = '新章节'
+  await vue.nextTick()
+  assert.equal(h.all('select')[0].props.value, '')
+  assert.equal(h.go().props.disabled, true)
+  h.go().props.onClick()
+  assert.deepEqual(h.emitted, [])
+  await h.select('重复标题-2')
+  assert.equal(h.go().props['aria-label'], '前往所选标题：新章节')
+  h.go().props.onClick()
+  assert.deepEqual(h.emitted, ['重复标题-2'])
+})
+
+test('changing the selected heading level invalidates the old destination description', async t => {
+  const h = harness(t)
+  await h.select('重复标题-2')
+  h.props.headings[2].level = 3
+  await vue.nextTick()
+  assert.equal(h.all('select')[0].props.value, '')
+  assert.equal(h.go().props.disabled, true)
+  h.go().props.onClick()
+  assert.deepEqual(h.emitted, [])
+  await h.select('重复标题-2')
+  assert.match(h.text(h.all('option')[3]), /子标题：重复标题/)
+  h.go().props.onClick()
+  assert.deepEqual(h.emitted, ['重复标题-2'])
+})
+
+test('replacing a chosen heading object invalidates intent even when its displayed identity is reused', async t => {
+  const h = harness(t)
+  await h.select('end')
+  h.props.headings.splice(3, 1, { ...h.props.headings[3] })
+  await vue.nextTick()
+  assert.equal(h.all('select')[0].props.value, '')
+  assert.equal(h.go().props.disabled, true)
+  h.go().props.onClick()
+  assert.deepEqual(h.emitted, [])
+  await h.select('end')
+  h.go().props.onClick()
+  assert.deepEqual(h.emitted, ['end'])
+})
+
 test('unrelated in-place heading edits preserve a valid pending choice without navigating', async t => {
   const h = harness(t)
   await h.select('end')
@@ -215,6 +290,21 @@ test('removing a selected heading discards its choice even if restored; empty ar
   assert.match(h.text(h.all('p')[0]), /本文没有可导航的二级或三级标题/)
 })
 
+test('chooser instructions disappear with the last heading and return with the picker', async t => {
+  const h = harness(t, { headings: [] })
+  const panel = h.all('nav')[0]
+  assert.doesNotMatch(h.text(panel), /选择标题后|前往所选标题/)
+  h.props.headings = headings()
+  await vue.nextTick()
+  const id = h.all('select')[0].props['aria-describedby']
+  assert.ok(id)
+  assert.match(h.text(h.all('p').find(node => node.props.id === id)), /选择标题后/)
+  h.props.headings = []
+  await vue.nextTick()
+  assert.doesNotMatch(h.text(panel), /选择标题后|前往所选标题/)
+  assert.deepEqual(h.emitted, [])
+})
+
 test('repeated explicit Go discards its choice without waiting for the active heading to update', async t => {
   const h = harness(t, { activeHeadingId: '开篇' })
   await h.select('end')
@@ -243,6 +333,19 @@ test('adjacent navigation cancels a pending Go before the active heading catches
     assert.equal(h.all('select')[0].props.value, '')
     assert.equal(h.go().props.disabled, true)
   }
+})
+
+test('invisible heading labels fall back to their exact anchors without rewriting destinations', async t => {
+  const h = harness(t, { headings: [
+    { id: 'anchor-1', title: '​⁠', level: 2 },
+    { id: 'anchor-2', title: 'First​Second', level: 3 },
+  ] })
+  assert.equal(h.all('button')[1].props['aria-label'], '前往下一个标题：anchor-1')
+  assert.match(h.text(h.all('option')[2]), /First Second/)
+  await h.select('anchor-1')
+  assert.equal(h.go().props['aria-label'], '前往所选标题：anchor-1')
+  h.go().props.onClick()
+  assert.deepEqual(h.emitted, ['anchor-1'])
 })
 
 test('existing previous/next boundaries remain intact and chooser state is discarded on unmount', async t => {

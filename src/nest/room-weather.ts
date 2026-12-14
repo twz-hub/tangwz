@@ -164,8 +164,14 @@ export function updateRoomWeather(
   weather.precipitationStrength = strength
   weather.wind = wind
   const snow = sample.kind === 'snow'
-  const leaves = sample.season === 'autumn'
-  weather.clouds.position.x = Math.sin(time * 0.06) * (0.015 + wind * 0.02)
+  // Manual rain/snow overrides the autumn cloud illustration, including its leaves.
+  const leaves = sample.kind === 'cloud' && sample.season === 'autumn'
+  // One absolute gust field carries all layers, including the slow cloud bank.
+  // Wind only changes horizontal motion, never the long-lived fall clock.
+  const frequency = 0.95, phase = time * frequency, wave = Math.sin(phase)
+  const amplitude = wind * 0.11
+  const gust = amplitude * wave ** 3
+  weather.clouds.position.x = Math.sin(time * 0.06) * 0.025 + gust * 0.12
   weather.clouds.position.y = sample.season === 'summer' ? Math.sin(time * 0.045) * 0.018 : 0
   weather.clouds.material.color.lerpColors(CLOUD_NIGHT, CLOUD_DAY, light)
     .lerp(CLOUD_TWILIGHT, 4 * light * (1 - light) * 0.28)
@@ -185,33 +191,58 @@ export function updateRoomWeather(
   weather.poseTime = time
   weather.poseWind = wind
   const positions = weather.precipitation.geometry.getAttribute('position') as THREE.BufferAttribute
-  for (let i = 0; i < PARTICLES; i++) {
-    // The endpoints (not only centers) stay within the glazing at every absolute time.
-    const x = -0.41 + ((i * 0.61803398875) % 1) * 0.82
-      + (snow || leaves ? Math.sin(time * 0.35 + i) * (0.012 + wind * 0.01) : 0)
-    const y = 0.53 - ((i * 0.38196601125 + time * (snow ? 0.035 : leaves ? 0.065 : 0.23)) % 1) * 1.06
-    const j = i * 4
+  // Tangent of the raindrop path, including the derivative of sin³(phase).
+  const drift = 0.14
+  const rainSlope = drift + amplitude * 3 * wave * wave * frequency * Math.cos(phase)
+  // Use both segments for each flake/leaf, or two independent streaks for rain.
+  const stride = sample.kind === 'rain' ? 2 : 4
+  for (let j = 0; j < positions.count; j += stride) {
+    const i = j / stride
+    // Independent low-discrepancy seeds avoid diagonal rows. Nearer particles
+    // are larger and faster. Shrink at the pane edges to hide wraparound.
+    const lane = ((0.5 + i * 0.754877666) % 1) - 0.5
+    const depth = ((i * 5) % 7) / 6
+    const rate = leaves ? 0.045 + depth * 0.045 : snow ? 0.052 + depth * 0.052 : 0.48 + depth * 0.31
+    const fall = (0.5 + i * 0.569840291 + time * rate) % 1
+    const y = (0.5 - fall) * 1.06
+    const edge = Math.min(1, (0.53 - Math.abs(y)) * 16)
     if (leaves) {
-      // Two warm leaf veins tumble in opposite phases. Absolute coordinates keep
-      // every endpoint within the glazing and allocate no seasonal resources.
-      const angle = time * 0.8 + i * 1.7
-      const dx = Math.cos(angle) * 0.021, dy = Math.sin(angle) * 0.021
+      // Depth-staggered figure-eight flutter, not sixteen rigid falling crosses.
+      // The same phase banks and foreshortens each leaf's two veins, while the
+      // shared gust advects the whole layer. Every channel is an absolute pose.
+      const flutter = i * 2.4 + time * (0.62 + depth * 0.28)
+      const sway = Math.sin(flutter), bank = Math.cos(flutter)
+      const x = lane * 0.62 + sway * (0.025 + depth * 0.018)
+        + sway * bank * 0.016 + gust * 0.65
+      const angle = i * 1.7 + time * (i % 2 ? 0.46 : -0.46) + bank * 0.7
+      const r = (0.016 + depth * 0.008) * smooth(edge)
+      const dx = Math.cos(angle) * r, dy = Math.sin(angle) * r
+      const fold = 0.25 + 0.35 * bank * bank
       positions.setXYZ(j, x - dx, y - dy, 0)
       positions.setXYZ(j + 1, x + dx, y + dy, 0)
-      positions.setXYZ(j + 2, x - dy * 0.5, y + dx * 0.5, 0)
-      positions.setXYZ(j + 3, x + dy * 0.5, y - dx * 0.5, 0)
-    } else if (snow) {
-      const r = 0.009 + (i % 3) * 0.002
-      positions.setXYZ(j, x - r, y, 0)
-      positions.setXYZ(j + 1, x + r, y, 0)
-      positions.setXYZ(j + 2, x, y - r, 0)
-      positions.setXYZ(j + 3, x, y + r, 0)
+      positions.setXYZ(j + 2, x - dy * fold, y + dx * fold, 0)
+      positions.setXYZ(j + 3, x + dy * fold, y - dx * fold, 0)
+      continue
+    }
+    if (snow) {
+      const sway = Math.sin(i * 2.4 + time * (0.55 + depth * 0.35))
+      const x = lane * 0.74 + sway * 0.041 + gust * 0.4
+      const angle = i * 1.7 + sway * 0.55 + time * (i % 2 ? 0.32 : -0.32)
+      const r = (0.011 + depth * 0.006) * smooth(edge)
+      const dx = Math.cos(angle) * r, dy = Math.sin(angle) * r
+      positions.setXYZ(j, x - dx, y - dy, 0)
+      positions.setXYZ(j + 1, x + dx, y + dy, 0)
+      positions.setXYZ(j + 2, x + dy, y - dx, 0)
+      positions.setXYZ(j + 3, x - dy, y + dx, 0)
     } else {
-      const slant = 0.004 + wind * 0.008
-      positions.setXYZ(j, x - slant, y + 0.027, 0)
-      positions.setXYZ(j + 1, x + slant, y - 0.027, 0)
-      positions.setXYZ(j + 2, x, y, 0)
-      positions.setXYZ(j + 3, x, y, 0)
+      const width = 0.87
+      const path = lane * width - y * drift + gust * rate * 1.06
+      const x = path - Math.round(path / width) * width
+      const side = (width / 2 - Math.abs(x)) * 32
+      const length = (0.017 + depth * 0.017) * smooth(Math.max(0, Math.min(edge, side)))
+      const dx = length * rainSlope
+      positions.setXYZ(j, x - dx, y + length, 0)
+      positions.setXYZ(j + 1, x + dx, y - length, 0)
     }
   }
   positions.needsUpdate = true

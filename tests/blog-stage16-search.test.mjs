@@ -7,6 +7,7 @@ import vm from 'node:vm'
 import * as vue from 'vue'
 import * as blogCollections from '../src/lib/blog-collections.ts'
 import { suggestLoadedBlogFilters } from '../src/lib/blog-search-suggestions.ts'
+import { highlightSearchText } from '../src/lib/blog-search-highlight.ts'
 import * as blogArchive from '../src/lib/blog-archive.ts'
 
 const source = readFileSync(new URL('../src/views/BlogListView.vue', import.meta.url), 'utf8')
@@ -17,21 +18,28 @@ const compiled = ts.transpileModule(script.content, {
 }).outputText
 const noop = () => {}
 
-function harness(posts) {
+function harness(posts, snapshot) {
+  let beforeLeave, savedSnapshot
   const scope = vue.effectScope()
   const mounted = [], unmounted = []
   const coupleProfile = vue.ref(null)
-  const route = vue.reactive({ name: 'blog', path: '/blog', fullPath: '/blog', query: {}, hash: '' })
-  const router = { replace: async ({ query }) => { route.query = query }, resolve: () => ({ query: {} }) }
+  const fullPath = snapshot?.listPath ?? '/blog'
+  const resolve = path => ({ query: Object.fromEntries(new URL(path, 'https://example.org').searchParams) })
+  const route = vue.reactive({ name: 'blog', path: '/blog', fullPath, ...resolve(fullPath), hash: '' })
+  const router = { replace: async ({ query }) => { route.query = query }, resolve }
   const imports = {
-    'vue-router': { useRoute: () => route, useRouter: () => router, onBeforeRouteLeave: noop },
+    'vue-router': { useRoute: () => route, useRouter: () => router, onBeforeRouteLeave: fn => { beforeLeave = fn } },
     '@/composables/useSiteSettings': { useSiteSettings: () => vue.ref(null) },
     '@/composables/useSiteConfig': { useSiteConfig: () => ({ name: 'Site', quote: '', avatar: '' }) },
     '@/composables/useProfileHome': { useProfileHome: () => ({ homePath: vue.computed(() => '/') }) },
     '@/composables/useCoupleProfile': { useCoupleProfile: () => coupleProfile },
     '@/composables/usePausableInterval': { usePausableInterval: noop },
     '@/composables/useBlogBookmarks': { useBlogBookmarks: () => ({ savedSlugs: vue.ref(new Set()), sessionOnly: vue.ref(false), toggleBookmark: noop, removeBookmarks: noop }) },
-    '@/composables/blogBrowseCache': { trackBlogBrowseNavigation: noop, takeBlogBrowseSnapshot: () => ({ listPath: '/blog', posts, nextOffset: posts.length, hasMore: false }), clearBlogBrowseSnapshot: noop, saveBlogBrowseSnapshot: noop },
+    '@/composables/blogBrowseCache': {
+      trackBlogBrowseNavigation: noop, clearBlogBrowseSnapshot: noop,
+      takeBlogBrowseSnapshot: () => ({ listPath: '/blog', posts, nextOffset: posts.length, hasMore: false, ...snapshot }),
+      saveBlogBrowseSnapshot: value => { savedSnapshot = value },
+    },
     '@/config': { blogConfig: { since: '2020-01-01' }, coupleConfig: { names: ['Tangwz', 'Lixq'] } },
     '@/lib/blog-collections': blogCollections,
     '@/lib/blog-search-suggestions': { suggestLoadedBlogFilters },
@@ -52,10 +60,73 @@ function harness(posts) {
     },
   })
   const state = scope.run(() => module.exports.default.setup({}, { expose: noop }))
-  return { state, coupleProfile, close() { unmounted.forEach(fn => fn()); scope.stop() } }
+  return {
+    state, coupleProfile,
+    leave() { beforeLeave({ name: 'blog-post' }, route); return savedSnapshot },
+    close() { unmounted.forEach(fn => fn()); scope.stop() },
+  }
 }
 
 const row = (slug, author, tags = 'Notes') => ({ slug, author, title: `${slug} title`, summary: '', tags, created_at: 1000 })
+
+test('loaded article search and suggestions treat canonically equivalent Unicode as the same text', async () => {
+  const post = { ...row('cafe', 'lixq', 'Café'), title: 'Café', summary: '' }
+  const h = harness([post])
+  try {
+    h.state.search.value = 'Café'
+    await vue.nextTick()
+    assert.deepEqual(Array.from(h.state.filteredPosts.value, item => item.slug), ['cafe'])
+    h.state.activeTag.value = 'Missing'
+    await vue.nextTick()
+    assert.equal(h.state.filteredPosts.value.length, 0)
+    assert.deepEqual(Array.from(h.state.searchSuggestions.value, item => [item.kind, item.value]), [
+      ['tag', 'Café'],
+    ])
+  } finally { h.close() }
+})
+
+test('suggestions match complete supplementary characters but reject unpaired query surrogates', () => {
+  const tags = [{ name: '😀 notes', count: 2 }, { name: '𐐀 notes', count: 1 }]
+  const collections = tags.map(({ name, count }, index) => ({
+    key: `series-${index}`, name, tag: `系列:${name}`, kindLabel: '系列', count,
+  }))
+  for (const [query, expected] of [['😀', '😀 notes'], ['𐐨', '𐐀 notes']]) {
+    assert.deepEqual(suggestLoadedBlogFilters(query, false, tags, collections).map(item => [item.kind, item.value]), [
+      ['tag', expected], ['collection', `系列:${expected}`],
+    ])
+  }
+  for (const query of ['\ud83d', '\ude00', '\ude00 notes', '\ud801', '\udc28', '\udc00 notes', '😀\ud83d', '\ude00\ud83d']) {
+    assert.deepEqual(suggestLoadedBlogFilters(query, false, tags, collections), [], `Incomplete query ${JSON.stringify(query)}`)
+  }
+})
+
+test('search highlighting maps NFKC syllables across compatibility jamo back to the original text', () => {
+  const text = '前ㄱㅏ가後'
+  for (const query of ['가', 'ㄱㅏ']) {
+    assert.deepEqual(highlightSearchText(text, query), [
+      { text: '前', matched: false },
+      { text: 'ㄱㅏ', matched: true },
+      { text: '가', matched: true },
+      { text: '後', matched: false },
+    ])
+  }
+  assert.deepEqual(highlightSearchText(text, 'ㄱ'), [{ text, matched: false }])
+})
+
+test('search highlighting respects whole-string Greek final-sigma casing like loaded search', () => {
+  assert.deepEqual(highlightSearchText('ΟΣ', 'ος'), [{ text: 'ΟΣ', matched: true }])
+  assert.equal(highlightSearchText('ΟΣ', 'σ').some(part => part.matched), false)
+})
+
+test('loaded search rejects incomplete surrogate queries instead of matching malformed summaries', async () => {
+  const h = harness([{ ...row('malformed', 'lixq'), title: 'before \ud83d after', summary: '' }])
+  try {
+    h.state.search.value = '\ud83d'
+    await vue.nextTick()
+    assert.deepEqual(Array.from(h.state.filteredPosts.value), [])
+    assert.equal(highlightSearchText('before \ud83d after', '\ud83d').some(part => part.matched), false)
+  } finally { h.close() }
+})
 
 test('search matches loaded article author names and highlights author text without requesting more summaries', async () => {
   const h = harness([row('first', 'tangwz'), row('second', 'lixq')])
@@ -107,8 +178,114 @@ test('search matches individual tag labels, not their storage separators, but ke
   } finally { h.close() }
 })
 
+for (const kind of ['collection', 'tag']) {
+  test(`choosing an empty-result ${kind} suggestion replaces the conflicting filter and keeps the query`, async () => {
+    const h = harness([row('trip', 'lixq', 'Road,系列:Road'), row('other', 'tangwz', 'Home,系列:Home')])
+    try {
+      const s = h.state
+      s.search.value = ' road '
+      if (kind === 'collection') s.activeTag.value = 'Home'
+      else s.selectedCollection.value = '系列:Home'
+      await vue.nextTick()
+      assert.equal(s.filteredPosts.value.length, 0)
+      const suggestion = s.searchSuggestions.value.find(item => item.kind === kind)
+      assert.ok(suggestion)
+      s.selectSearchSuggestion(suggestion)
+      await vue.nextTick()
+      assert.deepEqual(Array.from(s.filteredPosts.value, post => post.slug), ['trip'])
+      assert.equal(s.activeTag.value, kind === 'tag' ? 'Road' : '')
+      assert.equal(s.selectedCollection.value, kind === 'collection' ? '系列:Road' : '')
+      assert.equal(s.search.value, ' road ')
+      assert.equal(s.searchHistory.value.length, 0)
+      assert.equal(s.searchSuggestions.value.length, 0)
+    } finally { h.close() }
+  })
+}
+
+test('desktop suggestion selection restores search focus after the suggestion disappears', async () => {
+  for (const kind of ['tag', 'collection']) {
+    const h = harness([row('trip', 'lixq', 'Road,系列:Road')])
+    try {
+      const s = h.state
+      let focused = 0
+      s.searchInput.value = { focus() { focused++; assert.equal(s.searchSuggestions.value.length, 0) } }
+      s.search.value = ' road '
+      s.activeTag.value = 'Missing'
+      await vue.nextTick()
+      const suggestion = s.searchSuggestions.value.find(item => item.kind === kind)
+      assert.ok(suggestion)
+      s.selectSearchSuggestion(suggestion)
+      await vue.nextTick()
+      assert.equal(focused, 1, `${kind} selection must not leave focus on a removed button`)
+      assert.equal(s.search.value, ' road ')
+      assert.equal(s.filteredPosts.value[0].slug, 'trip')
+      assert.equal(s.searchHistory.value.length, 0)
+    } finally { h.close() }
+  }
+})
+
+test('queued suggestion focus does not leave the mobile filter toggle or outlive the search view', async () => {
+  for (const mobile of [false, true]) {
+    const h = harness([row('trip', 'lixq', 'Road')])
+    let inputFocus = 0, toggleFocus = 0
+    const s = h.state
+    s.searchInput.value = { focus() { inputFocus++ } }
+    s.filterToggle.value = { focus() { toggleFocus++ }, closest: () => null }
+    s.mobileLayout.value = mobile
+    s.filtersOpen.value = mobile
+    s.search.value = 'road'
+    s.activeTag.value = 'Missing'
+    await vue.nextTick()
+    s.selectSearchSuggestion(s.searchSuggestions.value[0])
+    h.close()
+    await vue.nextTick()
+    assert.equal(inputFocus, 0)
+    assert.equal(toggleFocus, mobile ? 1 : 0)
+    if (mobile) assert.equal(s.filtersOpen.value, false)
+  }
+})
+
+test('reselecting the current suggestion clears a conflicting archive year', async () => {
+  const h = harness([row('trip', 'lixq', 'Road')])
+  try {
+    const s = h.state
+    s.search.value = 'road'
+    s.activeTag.value = 'Road'
+    await vue.nextTick()
+    await s.openArchive()
+    s.archiveFilter.value = { year: 2025, month: null }
+    assert.equal(s.filteredPosts.value.length, 0)
+    const suggestion = s.searchSuggestions.value.find(item => item.kind === 'tag')
+    assert.ok(suggestion)
+    s.selectSearchSuggestion(suggestion)
+    await vue.nextTick()
+    assert.equal(s.archiveFiltering.value, false)
+    assert.equal(s.filteredPosts.value[0].slug, 'trip')
+  } finally { h.close() }
+})
+
+test('returning before URL sync keeps the suggestion and does not revive the previous collection', async () => {
+  const posts = [row('trip', 'lixq', 'Road'), row('other', 'tangwz', '系列:Home')]
+  const h = harness(posts, { listPath: '/blog?q=road&collection=系列:Home', search: 'road' })
+  let snapshot
+  try {
+    const s = h.state
+    assert.equal(s.selectedCollection.value, '系列:Home')
+    s.selectSearchSuggestion(s.searchSuggestions.value.find(item => item.kind === 'tag'))
+    await vue.nextTick()
+    assert.equal(s.filteredPosts.value.length, 1)
+    snapshot = h.leave()
+  } finally { h.close() }
+  const back = harness(posts, snapshot)
+  try {
+    assert.equal(back.state.selectedCollection.value, '')
+    assert.equal(back.state.activeTag.value, 'Road')
+    assert.equal(back.state.filteredPosts.value[0].slug, 'trip')
+  } finally { back.close() }
+})
+
 test('search affordance describes all searchable loaded summary fields', () => {
   assert.match(source, /placeholder="搜索标题、摘要、标签或作者…"/)
   assert.match(script.content, /entry\.author !== author/)
-  assert.match(script.content, /authorName\(post\.author\)\.toLowerCase\(\)/)
+  assert.match(script.content, /authorName\(post\.author\)\.normalize\('NFKC'\)\.toLowerCase\(\)/)
 })

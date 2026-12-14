@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import vm from 'node:vm'
-import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc'
+import { compileScript, compileStyle, compileTemplate, parse } from '@vue/compiler-sfc'
 import { renderToString } from '@vue/server-renderer'
 import ts from 'typescript'
 import * as vue from 'vue'
@@ -510,7 +510,8 @@ test('compiled Vue template renders read-only condition guidance from visit snap
   assert.match(previewHtml, /任选一次：体验毛线球、逗猫棒，或完整赢一局翻牌/)
   assert.match(previewHtml, /不要求赢游戏/)
   assert.match(previewHtml, /<details class="play-details"><summary>玩耍方式与记录 · 任选一种，不要求赢游戏<\/summary>/)
-  assert.match(previewHtml, /场景暂不可互动，已有体验仍在；恢复后可以继续。/)
+  assert.match(previewHtml, /本次陪伴：慢慢认识 · 场景暂不可互动，已有体验仍在；恢复后可以继续。/)
+  assert.equal((previewHtml.match(/场景暂不可互动，已有体验仍在；恢复后可以继续。/g) ?? []).length, 1, 'paused guidance is announced only once')
   assert.doesNotMatch(previewHtml, /<button|<input|<progress/)
   assert.equal(emptyVisit.getState(), emptyState, 'previewing and opening the compiled panel never record progress')
   assert.equal(visit.getState(), completedSnapshot)
@@ -526,7 +527,7 @@ test('visit summary heading shows the canonical unique-condition count without i
   ]) {
     const before = JSON.stringify(state)
     const html = await renderToString(vue.createSSRApp(CompiledPanel, { state, active: true }))
-    assert.match(html, new RegExp(`<h4>${expected}</h4>`))
+    assert.match(html, new RegExp(`<h4 id="[^"]+">${expected}</h4>`))
     const canonical = growth.catGrowthVisitSummary(state)
     assert.equal(canonical.conditions.filter(condition => condition.completed).length,
       Number(expected.match(/已体验 (\d)\/3/)?.[1]))
@@ -587,10 +588,10 @@ test('rendered milestone details retain satisfied and missing unique conditions,
     for (const active of [true, false]) {
       const before = JSON.stringify(state)
       const html = await renderToString(vue.createSSRApp(CompiledPanel, { state, active }))
-      const summaries = [...html.matchAll(/<p data-cat-growth-remaining="([^"]+)">([\s\S]*?)<\/p>/g)]
-      assert.deepEqual(summaries.map(match => match[1]), ['hello', 'playmate', 'companion'])
+      const summaries = [...html.matchAll(/<p id="([^"]+)" data-cat-growth-remaining="([^"]+)">([\s\S]*?)<\/p>/g)]
+      assert.deepEqual(summaries.map(match => match[2]), ['hello', 'playmate', 'companion'])
       summaries.forEach((match, index) => {
-        const text = match[2].replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim()
+        const text = match[3].replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim()
         const [satisfied, labels, missing, remaining] = expected[index]
         assert.match(text, new RegExp(`已满足 ${satisfied} 项：${labels}；`))
         if (missing) {
@@ -601,8 +602,12 @@ test('rendered milestone details retain satisfied and missing unique conditions,
           assert.doesNotMatch(text, /还可体验/)
         }
       })
-      const list = html.match(/<ol>[\s\S]*?<\/ol>/)?.[0]
+      const list = html.match(/<ol\b[^>]*>[\s\S]*?<\/ol>/)?.[0]
       assert.equal((list?.match(/data-cat-growth-remaining=/g) ?? []).length, 3, 'summaries stay in the original milestone list')
+      for (const match of summaries) {
+        assert.match(list, new RegExp(`<ul[^>]*aria-describedby="${match[1]}"`), 'stage list references its own live remaining summary')
+        assert.equal((html.match(new RegExp(`id="${match[1]}"`, 'g')) ?? []).length, 1)
+      }
       assert.doesNotMatch(list, /<button|<input|<progress|\son\w+=/)
       assert.equal(JSON.stringify(state), before)
     }
@@ -786,8 +791,12 @@ test('mounted next-stage counts react across 32 combinations, malformed snapshot
         const guides = all(root).filter(target => 'data-cat-growth-next' in target.props)
         assert.equal(guides.length, 1, 'extend the existing guide, never duplicate the panel')
         const guide = guides[0], content = text(guide).replace(/\s+/g, ' ')
+        const lists = all(guide).filter(target => target.type === 'ul')
+        assert.equal(lists.length, missing.length ? 1 : 0)
         assert.deepEqual(all(guide).flatMap(target => target.props['data-cat-growth-missing'] ?? []), missing)
         if (expected.length) {
+          const stageTitle = ['初次靠近', '一起玩过', '安心相伴'][expected.length - 1]
+          assert.equal(lists[0].props['aria-label'], `「${stageTitle}」待补体验条件`)
           assert.match(content, new RegExp(`已满足 ${satisfied.length} 项：${satisfied.map(id => labels[id]).join('、') || '暂无'}；还余 ${missing.length} 项。`))
           assert.match(content, /按去重后的体验条件计算/)
           assert.match(content, /玩耍任选一种，不要求赢游戏；三选一只计一项，不逐项必做，体验顺序不限/)
@@ -875,9 +884,30 @@ test('mounted all-stage comparisons stay compact and reactive, fail closed and n
         assert.deepEqual(comparisons.map(target => target.props['data-cat-growth-comparison']), ids)
         for (const [stageIndex, comparison] of comparisons.entries()) {
           assert.equal(comparison.type, 'details', 'use native disclosure, no additional controls or selection state')
+          const stageCard = comparison.parent
+          const expectedStatus = requirements[stageIndex].every(id => done[id]) ? 'done'
+            : stageIndex === requirements.findIndex(ids => !ids.every(id => done[id])) ? 'next' : 'later'
+          assert.equal(stageCard.props['data-stage-status'], expectedStatus)
+          assert.ok(stageCard.props.class.split(' ').includes(`stage-card--${expectedStatus}`))
+          const visualState = all(comparison).find(target => 'data-stage-state' in target.props)
+          assert.equal(visualState.props['data-stage-state'], expectedStatus)
+          assert.equal(text(visualState), { done: '已体验', next: '下一阶段', later: '后续阶段' }[expectedStatus])
+          const artwork = all(comparison).filter(target => target.type === 'svg')
+          assert.equal(artwork.length, 1)
+          assert.equal(artwork[0].props['aria-hidden'], 'true')
+          assert.equal(artwork[0].props.focusable, 'false')
+          assert.equal(artwork[0].props.stroke, 'currentColor')
+          assert.equal(artwork[0].props.fill, 'none')
+          assert.ok(artwork[0].children.find(target => target.type === 'path').props.d.length > 50)
           const satisfied = requirements[stageIndex].filter(id => done[id]).length
-          assert.equal(text(comparison.children.find(target => target.type === 'summary')),
-            `已满足 ${satisfied}/${requirements[stageIndex].length} 项条件 · 逐项对照（体验顺序不限）`)
+          const stageSummary = comparison.children.find(target => target.type === 'summary')
+          const stageTitle = ['初次靠近', '一起玩过', '安心相伴'][stageIndex]
+          assert.equal(text(stageSummary),
+            `${stageTitle} · ${satisfied === requirements[stageIndex].length ? '已体验' : stageIndex === requirements.findIndex(ids => !ids.every(id => done[id])) ? '下一阶段' : '后续阶段'} · 已满足 ${satisfied}/${requirements[stageIndex].length} 项条件 · 逐项对照（体验顺序不限）`)
+          assert.ok(stageSummary.props.id)
+          assert.equal(comparison.props['aria-labelledby'], stageSummary.props.id)
+          assert.equal(all(root).filter(target => target.props.id === stageSummary.props.id).length, 1)
+          assert.ok(stageSummary.props.id.endsWith(`-${ids[stageIndex]}-title`))
           const remaining = all(comparison).filter(target => target.props['data-cat-growth-remaining'] === ids[stageIndex])
           assert.equal(remaining.length, 1, 'verbose remaining guidance stays inside its own disclosure')
           const missing = requirements[stageIndex].filter(id => !done[id])
@@ -886,6 +916,12 @@ test('mounted all-stage comparisons stay compact and reactive, fail closed and n
           } else assert.match(text(remaining[0]), /没有待补条件，无需重复体验/)
           const conditions = all(comparison).filter(target => 'data-cat-growth-condition' in target.props)
           assert.deepEqual(conditions.map(target => target.props['data-cat-growth-condition']), requirements[stageIndex])
+          const remainingId = remaining[0].props.id
+          assert.ok(remainingId)
+          assert.equal(all(root).filter(target => target.props.id === remainingId).length, 1)
+          assert.equal(conditions[0].parent.props['aria-describedby'], remainingId,
+            'each stage condition list references its own current satisfied/remaining summary')
+          assert.equal(remainingId, `${all(root).find(target => target.type === 'section' && target.props['data-cat-growth'] !== undefined).children.find(target => target.type === 'h3').props.id}-${ids[stageIndex]}-remaining`)
           for (const condition of conditions) {
             const id = condition.props['data-cat-growth-condition']
             assert.ok(text(condition).includes(`${labels[id]} · ${done[id] ? '已完成' : '还可体验'}`))
@@ -927,9 +963,15 @@ test('all-stage comparison disclosures are closed initially and browsing preserv
       assert.equal(comparison.props.open, undefined, 'keep detailed explanations out of the compact default list')
       const stage = growth.catGrowthMilestones(snapshot)[index]
       const summary = comparison.children.find(target => target.type === 'summary')
-      assert.equal(summary.text, `已满足 ${stage.satisfiedConditions.length}/${stage.conditions.length} 项条件 · 逐项对照（体验顺序不限）`)
+      const text = target => target.text + target.children.map(text).join('')
+      assert.equal(text(summary), `${stage.title} · ${index === 0 ? '下一阶段' : '后续阶段'} · 已满足 ${stage.satisfiedConditions.length}/${stage.conditions.length} 项条件 · 逐项对照（体验顺序不限）`)
       assert.deepEqual(comparison.parent.children.filter(target => !target.type.startsWith('#')).map(target => target.type),
-        ['span', 'details'], 'only the stage title and compact disclosure remain outside the closed content')
+        ['details'], 'the visual stage card keeps its artwork, title and status inside the native disclosure trigger')
+      const card = comparison.parent
+      assert.equal(card.props['data-stage-status'], index === 0 ? 'next' : 'later')
+      assert.equal(summary.children.filter(target => target.type === 'svg' && target.props['aria-hidden'] === 'true').length, 1)
+      const stageState = all(summary).find(target => target.props['data-stage-state'] !== undefined)
+      assert.equal(stageState.props['data-stage-state'], index === 0 ? 'next' : 'later')
       assert.equal(comparison.children.some(target => target.props.class === 'milestone-description'), true)
       assert.equal(comparison.children.some(target => target.props['data-cat-growth-remaining'] === stage.id), true)
       comparison.props.open = true
@@ -962,7 +1004,11 @@ test('mounted compact stage counts reset with the parent visit and browsing neve
   const comparisons = () => all(root).filter(target => 'data-cat-growth-comparison' in target.props)
   const assertCounts = expected => {
     assert.deepEqual(comparisons().map(target => text(target.children.find(child => child.type === 'summary'))),
-      expected.map((count, index) => `已满足 ${count}/${index + 1} 项条件 · 逐项对照（体验顺序不限）`))
+      expected.map((count, index) => {
+        const { id, title, unlocked } = growth.catGrowthMilestones(props.state)[index]
+        const label = unlocked ? '已体验' : id === growth.catGrowthNextStageGuide(props.state).stage?.id ? '下一阶段' : '后续阶段'
+        return `${title} · ${label} · 已满足 ${count}/${index + 1} 项条件 · 逐项对照（体验顺序不限）`
+      }))
     assert.equal(all(root).some(target => Object.keys(target.props).some(key => /^on[A-Z]/.test(key))), false)
     assert.ok(!app._instance.subTree.component.emitted)
   }
@@ -1215,10 +1261,52 @@ test('stage overview counts only canonical unlocked milestones and fails closed 
     const milestones = growth.catGrowthMilestones(state)
     assert.equal(milestones.filter(item => item.unlocked).length, expected)
     const html = await renderToString(vue.createSSRApp(CompiledPanel, { state, active: true }))
-    const overview = html.match(/<p data-cat-growth-stage-overview>(.*?)<\/p>/)?.[1]
+    const overview = html.match(/<p[^>]* data-cat-growth-stage-overview>(.*?)<\/p>/)?.[1]
     assert.equal(overview, `本次阶段概览：已体验 ${expected}/${milestones.length} 个阶段；这里只汇总本次访问状态，不新增进度，也不要求按顺序体验。`)
     assert.equal(milestones.length, 3)
     assert.equal(JSON.stringify(state), before, 'overview is a read-only projection of the canonical milestones')
+  }
+})
+
+test('live companionship status reflects out-of-order care without counting play routes as separate experiences', async () => {
+  const visit = growth.createCatGrowthVisit()
+  const accept = visit.beginScene()
+  const { node, renderer } = createGrowthRenderer()
+  const root = node('root')
+  const render = (state, active = true) => {
+    renderer.render(vue.h(CompiledPanel, { state, active }), root)
+    const status = root.children[0].children.find(child => child.props.role === 'status')
+    assert.equal(status.props['aria-live'], 'polite')
+    assert.equal(status.props['aria-atomic'], 'true')
+    return status.text
+  }
+  try {
+    const initial = '本次陪伴：慢慢认识'
+    assert.equal(render(visit.getState()), initial)
+    accept(completed('feed', 1))
+    assert.equal(render(visit.getState()), `${initial} · 已体验喂食`)
+    accept(completed('yarn', 2))
+    const partial = `${initial} · 已体验一起玩、喂食`
+    assert.equal(render(visit.getState()), partial)
+    accept(completed('wand', 3))
+    visit.recordMemoryWin('memory')
+    const paused = ' · 场景暂不可互动，已有体验仍在；恢复后可以继续。'
+    assert.equal(render(visit.getState(), false), partial + paused)
+    assert.equal((render(visit.getState(), false).match(/场景暂不可互动，已有体验仍在；恢复后可以继续。/g) ?? []).length, 1)
+    assert.equal(render(visit.getState()), partial)
+    assert.deepEqual(unlocked(visit.getState()), [])
+    accept(completed('cat', 4))
+    const full = visit.getState()
+    const completeStatus = '本次陪伴：安心相伴 · 已体验摸摸麦麦、一起玩、喂食'
+    assert.equal(render(full), completeStatus)
+    assert.equal(render(full, false), completeStatus + paused)
+    assert.equal(render(full), completeStatus)
+    assert.equal(render({ ...full, care: ['cat', 'cat'] }), initial)
+    assert.equal(visit.getState(), full)
+    visit.dispose()
+    assert.equal(render(visit.getState()), initial)
+  } finally {
+    renderer.render(null, root)
   }
 })
 
@@ -1235,8 +1323,21 @@ test('mounted stage overview follows parent snapshots and active guidance withou
     assert.equal(all(root).some(target => ['button', 'input', 'progress'].includes(target.type)), false)
     assert.ok(!app._instance.subTree.component.emitted)
   }
-  const assertOverview = count => assert.equal(text(overview()),
-    `本次阶段概览：已体验 ${count}/3 个阶段；这里只汇总本次访问状态，不新增进度，也不要求按顺序体验。`)
+  const assertOverview = count => {
+    const heading = all(root).find(target => target.type === 'h4')
+    const experiences = all(root).find(target => target.type === 'ul' && target.props['aria-labelledby'] === heading.props.id)
+    assert.ok(heading.props.id)
+    assert.ok(experiences, 'unique-condition experience list is named by its current heading and count')
+    assert.equal(all(root).filter(target => target.props.id === heading.props.id).length, 1)
+    assert.equal(text(heading), `本次体验 · 已体验 ${growth.catGrowthVisitSummary(props.state).conditions.filter(item => item.completed).length}/3 项`)
+    assert.equal(all(experiences).filter(target => 'data-cat-growth-summary' in target.props).length, 3)
+    assert.equal(text(overview()), `本次阶段概览：已体验 ${count}/3 个阶段；这里只汇总本次访问状态，不新增进度，也不要求按顺序体验。`)
+    const list = all(root).find(target => target.type === 'ol')
+    assert.equal(list.props['aria-label'], '本次陪伴阶段')
+    assert.ok(overview().props.id)
+    assert.equal(list.props['aria-describedby'], overview().props.id)
+    assert.equal(all(root).filter(target => target.props.id === list.props['aria-describedby']).length, 1)
+  }
   app.mount(root)
   try {
     assertOverview(0)
@@ -1285,12 +1386,168 @@ test('mounted stage overview follows parent snapshots and active guidance withou
   }
 })
 
+test('each stage keeps its distinct monochrome artwork through completion, reset and reopening', async () => {
+  const { node, renderer } = createGrowthRenderer()
+  const props = vue.shallowReactive({ state: fresh(), active: true })
+  const root = node('root'), app = renderer.createApp({ render: () => vue.h(CompiledPanel, props) })
+  const all = target => [target, ...target.children.flatMap(all)]
+  const artPaths = () => all(root).filter(target => 'data-cat-growth-milestone' in target.props).map(card => {
+    const summary = all(card).find(target => target.type === 'summary')
+    assert.equal(all(summary).filter(target => 'data-stage-state' in target.props).length, 1)
+    assert.equal(all(summary).filter(target => target.props.class === 'stage-name').length, 1)
+    return all(summary).find(target => target.type === 'path').props.d
+  })
+  app.mount(root)
+  try {
+    const original = artPaths()
+    assert.equal(original.length, 3)
+    assert.equal(new Set(original).size, 3, 'each stage has its own illustration, not three copies of a generic badge')
+    for (const [state, expected] of [
+      [{ ...fresh(), care: ['feed', 'wand', 'yarn'], memoryWon: true }, ['next', 'later', 'later']],
+      [{ ...fresh(), care: ['cat', 'feed', 'yarn'] }, ['done', 'done', 'done']],
+      [null, ['next', 'later', 'later']],
+    ]) {
+      props.state = state
+      for (const active of [false, true]) {
+        props.active = active
+        await vue.nextTick()
+        assert.deepEqual(artPaths(), original)
+        assert.deepEqual(all(root).filter(target => 'data-stage-status' in target.props).map(target => target.props['data-stage-status']), expected)
+        assert.equal(all(root).filter(target => target.type === 'details').every(target => target.props.open === undefined), true)
+      }
+    }
+    const html = await renderToString(vue.createSSRApp(CompiledPanel, { state: props.state }))
+    const paths = [...html.matchAll(/<path class="stage-subject" d="([^"]+)"/g)].map(match => match[1])
+    assert.deepEqual(paths, original, 'reopening uses the same fixed art without loading resources')
+    assert.doesNotMatch(html, /<img|<canvas|<progress|<meter|<animate|<image/)
+  } finally { app.unmount() }
+})
+
+test('all three illustrated settings remain decorative, fixed and reactive only to canonical stage status', async () => {
+  const { node, renderer } = createGrowthRenderer()
+  const props = vue.shallowReactive({ state: fresh(), active: true })
+  const root = node('root'), app = renderer.createApp({ render: () => vue.h(CompiledPanel, props) })
+  const all = target => [target, ...target.children.flatMap(all)]
+  const settings = new Map()
+  app.mount(root)
+  try {
+    const snapshots = Array.from({ length: 32 }, (_, mask) => Object.freeze({ version: 1,
+      care: Object.freeze(growth.CAT_GROWTH_CARE.filter((_, index) => mask & (1 << index))), memoryWon: !!(mask & 16) }))
+    for (const state of [...snapshots, null, { ...fresh(), care: ['cat', 'cat'], memoryWon: true }]) {
+      const before = JSON.stringify(state)
+      props.state = state
+      for (const active of [true, false]) {
+        props.active = active
+        await vue.nextTick()
+        const canonical = growth.catGrowthMilestones(state)
+        const next = growth.catGrowthNextStageGuide(state).stage?.id
+        const cards = all(root).filter(target => 'data-cat-growth-milestone' in target.props)
+        assert.equal(cards.length, 3)
+        for (const [index, card] of cards.entries()) {
+          const stage = canonical[index]
+          assert.equal(card.props['data-stage-status'], stage.unlocked ? 'done' : stage.id === next ? 'next' : 'later')
+          const disclosure = card.children.find(target => target.type === 'details')
+          const summary = disclosure.children.find(target => target.type === 'summary')
+          const artwork = summary.children.find(target => target.type === 'svg')
+          assert.equal(artwork.props['data-stage-art'], stage.id)
+          assert.equal(artwork.props.viewBox, '0 0 64 64')
+          assert.equal(artwork.props.width, '64')
+          assert.equal(artwork.props.height, '64')
+          assert.equal(artwork.props['aria-hidden'], 'true')
+          assert.equal(artwork.props.focusable, 'false')
+          assert.equal(artwork.props.stroke, 'currentColor')
+          assert.equal(artwork.props.fill, 'none')
+          assert.equal(artwork.children.length, 2, 'one fixed subject and one stage-specific setting, no scene resources')
+          const [subject, setting] = artwork.children
+          assert.equal(subject.props.class, 'stage-subject')
+          assert.equal(subject.props.transform, 'translate(20 20)', 'original 24-unit artwork stays centered in the 64-unit setting')
+          assert.equal(setting.props.class, 'stage-setting')
+          assert.ok(setting.props.d.length > 100)
+          if (!settings.has(stage.id)) settings.set(stage.id, setting.props.d)
+          assert.equal(setting.props.d, settings.get(stage.id), 'the setting never becomes a condition/progress visualization')
+          for (const path of artwork.children) {
+            assert.equal(path.type, 'path')
+            assert.equal(path.props.fill, undefined)
+            assert.equal(path.props.stroke, undefined, 'both layers inherit the same monochrome paint')
+          }
+          disclosure.props.open = !disclosure.props.open
+        }
+        assert.equal(JSON.stringify(state), before)
+        assert.equal(all(root).some(target => Object.keys(target.props).some(key => /^on[A-Z]/.test(key))), false)
+        assert.ok(!app._instance.subTree.component.emitted)
+      }
+    }
+    assert.equal(new Set(settings.values()).size, 3, 'doorway, yarn trail and resting nook are genuinely different settings')
+  } finally { app.unmount() }
+})
+
+test('layered stage styling preserves depth, distinct silhouettes and a shrinkable narrow-screen disclosure', () => {
+  const style = descriptor.styles[0]
+  const result = compileStyle({ source: style.content, filename: filename.pathname, id: 'growth-depth', scoped: false })
+  assert.deepEqual(result.errors, [])
+  const root = result.rawResult.root
+  const rule = (selector, media = null) => {
+    const matches = []
+    root.walkRules(selector, target => {
+      const parentMedia = target.parent.type === 'atrule' ? target.parent.params : null
+      if (parentMedia === media) matches.push(target)
+    })
+    assert.equal(matches.length, 1, `${selector} in ${media ?? 'base styles'}`)
+    return Object.fromEntries(matches[0].nodes.filter(target => target.type === 'decl').map(target => [target.prop, target.value]))
+  }
+  assert.match(rule('.stage-card').background, /linear-gradient/)
+  assert.match(rule('.stage-card')['box-shadow'], /inset.*0 4px 12px/)
+  assert.equal(rule('.stage-card::before')['pointer-events'], 'none', 'inset rim cannot block native summary interaction')
+  assert.equal(rule('.stage-card::before').position, 'absolute')
+  assert.equal(rule('.stage-card--later')['border-style'], 'dashed')
+  assert.match(rule('.stage-card--done').background, /linear-gradient/)
+  assert.match(rule('.stage-card--next').background, /radial-gradient/)
+  const silhouettes = ['hello', 'playmate', 'companion'].map(id => rule(`.stage-art[data-stage-art="${id}"]`)['border-radius'])
+  assert.equal(new Set(silhouettes).size, 3)
+  assert.equal(rule('.stage-setting')['stroke-width'], '1')
+  assert.equal(rule('.stage-subject')['stroke-width'], '1.7')
+  assert.equal(rule('.stage-details summary::after').rotate, '45deg')
+  assert.equal(rule('.stage-details[open] summary::after').rotate, '225deg', 'visible chevron follows native open state without script')
+  assert.equal(rule('.stage-details summary::after')['pointer-events'], 'none')
+  assert.equal(rule('.stage-content')['min-width'], '0')
+  assert.equal(rule('.stage-content').flex, '1')
+  assert.equal(rule('.stage-art')['flex'], '0 0 64px')
+  const narrowArt = rule('.stage-art', '(max-width: 390px)')
+  assert.deepEqual([narrowArt['flex-basis'], narrowArt.width, narrowArt.height], ['48px', '48px', '48px'])
+  assert.equal(rule('.stage-details summary', '(max-width: 390px)').gap, '8px')
+  assert.equal(rule('.stage-details summary')['min-height'], '44px')
+  assert.equal(rule('.stage-card--next .stage-art', '(prefers-reduced-motion: reduce)').filter, 'none')
+  assert.equal(rule('.stage-setting', '(forced-colors: active)').opacity, '1')
+  assert.equal(rule('.stage-state', '(forced-colors: active)')['border-color'], 'currentColor')
+  assert.doesNotMatch(style.content, /url\(|animation\s*:|transition\s*:|@keyframes/, 'depth uses no downloaded asset, timer or motion')
+  assert.doesNotMatch(descriptor.scriptSetup.content, /\bref\(|watch\(|onMounted|defineEmits|setTimeout|requestAnimationFrame/, 'no new local controller or completion mechanism')
+})
+
+test('stage styles compile with a shrinkable single column, keyboard focus and no motion in reduced mode', () => {
+  const style = descriptor.styles[0]
+  assert.equal(style.scoped, true)
+  const result = compileStyle({ source: style.content, filename: filename.pathname, id: 'cat-growth-style-test', scoped: true })
+  assert.deepEqual(result.errors, [])
+  assert.match(style.content, /\.stage-rail\s*\{[^}]*grid-template-columns: minmax\(0, 1fr\)/)
+  assert.match(style.content, /\.stage-content\s*\{[^}]*min-width: 0/)
+  assert.match(style.content, /\.stage-details summary\s*\{[^}]*min-height: 44px/)
+  assert.match(style.content, /\.stage-details summary:focus-visible\s*\{[^}]*outline: 2px solid #fff/)
+  assert.match(style.content, /@media \(max-width: 390px\)/)
+  assert.match(style.content, /@media \(prefers-reduced-motion: reduce\)\s*\{\s*\.stage-card--next .stage-art\s*\{\s*filter: none/)
+  assert.doesNotMatch(style.content, /animation\s*:|transition\s*:|@keyframes|transform\s*:/, 'stage changes introduce no looping or layout motion')
+})
+
 test('template compiles with semantic milestones, polite status and honest visit-only copy', () => {
   const result = compileTemplate({ source: descriptor.template.content, filename: filename.pathname, id: 'cat-growth-test', compilerOptions: { bindingMetadata: script.bindings } })
   assert.deepEqual(result.errors, [])
   assert.match(source, /:aria-labelledby="headingId"/)
   assert.match(source, /role="status" aria-live="polite" aria-atomic="true"/)
-  assert.match(source, /<ol>/)
+  assert.match(source, /<ol class="stage-rail" aria-label="本次陪伴阶段" :aria-describedby="`\$\{headingId\}-stages`">/)
+  assert.match(source, /data-stage-status="row.status"/)
+  assert.match(source, /stageArt\[row.item.id\]/)
+  assert.match(source, /@media \(prefers-reduced-motion: reduce\)/)
+  assert.match(source, /@media \(max-width: 390px\)/)
+  assert.doesNotMatch(source, /<canvas|<img|data:image|<progress/)
   assert.match(source, /不写入浏览器存储、不上传、不同步/)
   assert.match(source, /刷新或离页后重置/)
   assert.doesNotMatch(source, /defineEmits|localStorage|sessionStorage|fetch\(|telemetry|v-html|setInterval|setTimeout|<button|<progress/)

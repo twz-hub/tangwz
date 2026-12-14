@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, useId, watch } from 'vue'
 import { createVisitorAchievementState, visitorAchievementBadges, type VisitorAchievementCategory, type VisitorAchievementState } from '@/nest/visitor-achievements'
-import { visitorAchievementCategorySummary, visitorAchievementGoals, visitorAchievementSnapshots } from '@/nest/visitor-achievement-guide'
+import { visitorAchievementCategorySummary, visitorAchievementGoals, visitorAchievementSnapshots, type VisitorAchievementGoalOrder } from '@/nest/visitor-achievement-guide'
 
 const props = defineProps<{ state: VisitorAchievementState; storageAvailable: boolean }>()
 const id = useId()
@@ -9,22 +9,33 @@ const selectedCategory = ref<'all' | VisitorAchievementCategory>('all')
 const selectedView = ref<'earned' | 'goals'>('earned')
 const badgeCatalog = visitorAchievementBadges(createVisitorAchievementState())
 const snapshots = computed(() => visitorAchievementSnapshots(props.state))
-const objectSummary = computed(() => visitorAchievementCategorySummary(snapshots.value, 'objects'))
-const activitySummary = computed(() => visitorAchievementCategorySummary(snapshots.value, 'activities'))
+const summaries = computed(() => ({
+  all: visitorAchievementCategorySummary(snapshots.value),
+  objects: visitorAchievementCategorySummary(snapshots.value, 'objects'),
+  activities: visitorAchievementCategorySummary(snapshots.value, 'activities'),
+}))
 const categoryLabel = computed(() => selectedCategory.value === 'all' ? '全部分类' : labelForCategory(selectedCategory.value))
-const categorySummary = computed(() => visitorAchievementCategorySummary(snapshots.value, selectedCategory.value))
+const categorySummary = computed(() => summaries.value[selectedCategory.value])
 const earnedBadges = computed(() => snapshots.value.filter(snapshot => snapshot.unlocked).map(snapshot => ({
   ...snapshot,
   description: badgeCatalog.find(badge => badge.id === snapshot.id)!.description,
 })))
-const goals = computed(() => visitorAchievementGoals(props.state))
+const goalOrder = ref<VisitorAchievementGoalOrder>('catalog')
 const visibleEarnedBadges = computed(() => earnedBadges.value.filter(badge => selectedCategory.value === 'all' || badge.category === selectedCategory.value))
-const categories = [...new Set(badgeCatalog.map(badge => badge.category))]
-const visibleGoals = computed(() => selectedCategory.value === 'all' ? goals.value : visitorAchievementGoals(props.state, selectedCategory.value))
+const categories = ['all', ...new Set(badgeCatalog.map(badge => badge.category))] as const
+const categoryFilters = computed(() => categories.map(category => {
+  const earnedView = selectedView.value === 'earned'
+  const label = category === 'all' ? (earnedView ? '全部已获得' : '全部建议') : labelForCategory(category)
+  const { earned, total, pending } = summaries.value[category]
+  const count = earnedView ? `${earned}/${total}` : String(pending)
+  const ariaLabel = earnedView ? `${label}，已获得 ${count} 枚` : `${label}，待完成 ${count} 条建议`
+  return { category, label, count, ariaLabel }
+}))
+const visibleGoals = computed(() => visitorAchievementGoals(props.state, selectedCategory.value, goalOrder.value))
 const visibleCountLabel = computed(() => selectedView.value === 'earned'
   ? `当前显示 ${visibleEarnedBadges.value.length} 枚已获得徽章`
   : `当前显示 ${visibleGoals.value.length} 条待完成建议`)
-const noGoalsMessage = computed(() => !goals.value.length
+const noGoalsMessage = computed(() => !summaries.value.all.pending
   ? '当前没有待完成建议；本机徽章已全部获得。'
   : '当前分类没有待完成建议；该分类徽章已全部获得，其他分类仍有待完成建议。')
 const noEarnedMessage = computed(() => selectedCategory.value === 'all'
@@ -34,7 +45,10 @@ watch(
   () => snapshots.value.flatMap(snapshot => snapshot.conditions.map(condition => Number(condition.completed))).join(''),
   (current, previous) => {
     selectedCategory.value = 'all'
-    if (!current.includes('1') && previous !== current) selectedView.value = 'earned'
+    if (!current.includes('1') && previous !== current) {
+      selectedView.value = 'earned'
+      goalOrder.value = 'catalog'
+    }
   },
 )
 
@@ -68,57 +82,71 @@ onBeforeUnmount(() => {
       {{ storageAvailable ? '进度保留在此浏览器本机；本图鉴只读，不会上传或更改进度。' : '浏览器存储不可用：进度仅在当前页面内存中保留；本图鉴不会上传或更改进度。' }}
     </p>
     <p class="local-note">徽章与待完成建议只根据现有本机进度生成；本机记录不表示完成时间、访客身份或当前探访证明，也不记录姓名、文字、私密书页或照片内容，不会增加奖励。</p>
-    <p class="earned-count" aria-live="polite">已获得 {{ earnedBadges.length }} 枚徽章。</p>
+    <p class="earned-count" role="status" aria-live="polite" aria-atomic="true">已获得 {{ earnedBadges.length }} 枚徽章。</p>
     <p class="local-note" aria-label="徽章分类进度总览">
-      分类进度：物件互动已获得 {{ objectSummary.earned }}/{{ objectSummary.total }} 枚，游戏与拍照已获得 {{ activitySummary.earned }}/{{ activitySummary.total }} 枚；分类完成不等于全部徽章完成。
+      分类进度：物件互动已获得 {{ summaries.objects.earned }}/{{ summaries.objects.total }} 枚，游戏与拍照已获得 {{ summaries.activities.earned }}/{{ summaries.activities.total }} 枚；分类完成不等于全部徽章完成。
     </p>
     <p v-if="selectedView === 'earned'" class="next-goal" role="status">
       {{ visibleGoals.length ? `下一步建议：${visibleGoals[0]!.title}。${visibleGoals[0]!.guidance}` : noGoalsMessage }}
     </p>
 
-    <div class="view-filter" role="group" aria-label="选择徽章列表">
-      <button type="button" :aria-pressed="selectedView === 'earned'" @click="selectedView = 'earned'; selectedCategory = 'all'">已获得</button>
-      <button type="button" :aria-pressed="selectedView === 'goals'" @click="selectedView = 'goals'; selectedCategory = 'all'">待完成建议</button>
+    <div class="view-filter" role="group" aria-label="选择徽章列表" :aria-describedby="`${id}-view-boundary`">
+      <button type="button" :aria-pressed="selectedView === 'earned'" :aria-label="`已获得，共 ${summaries.all.earned} 枚（全部分类）`"
+        @click="selectedView = 'earned'; selectedCategory = 'all'">已获得，共 {{ summaries.all.earned }} 枚（全部分类）</button>
+      <button type="button" :aria-pressed="selectedView === 'goals'" :aria-label="`待完成建议，共 ${summaries.all.pending} 条（全部分类）`"
+        @click="selectedView = 'goals'; selectedCategory = 'all'">待完成建议，共 {{ summaries.all.pending }} 条（全部分类）</button>
     </div>
 
-    <div class="filters" role="group" :aria-label="selectedView === 'earned' ? '筛选已获得的徽章' : '筛选待完成建议'">
-      <button type="button" :aria-pressed="selectedCategory === 'all'" @click="selectedCategory = 'all'">{{ selectedView === 'earned' ? '全部已获得' : '全部建议' }}</button>
+    <div class="filters" role="group" :aria-label="selectedView === 'earned' ? '筛选已获得的徽章' : '筛选待完成建议'" :aria-describedby="`${id}-view-boundary`">
       <button
-        v-for="category in categories"
-        :key="category"
+        v-for="filter in categoryFilters"
+        :key="filter.category"
         type="button"
-        :aria-pressed="selectedCategory === category"
-        @click="selectedCategory = category"
-      >{{ labelForCategory(category) }}</button>
+        :aria-pressed="selectedCategory === filter.category"
+        :aria-label="filter.ariaLabel"
+        @click="selectedCategory = filter.category"
+      >{{ filter.label }} <span class="filter-count" aria-hidden="true">{{ filter.count }}</span></button>
     </div>
-    <p class="local-note" data-achievement-view-boundary>
+    <div v-if="selectedView === 'goals' && visibleGoals.length > 1" class="filters" role="group" aria-label="建议排序" :aria-describedby="`${id}-view-boundary`">
+      <button type="button" :aria-pressed="goalOrder === 'catalog'" @click="goalOrder = 'catalog'">图鉴顺序</button>
+      <button type="button" :aria-pressed="goalOrder === 'closest'" @click="goalOrder = 'closest'">剩余条件少的优先</button>
+    </div>
+    <p :id="`${id}-view-boundary`" class="local-note" data-achievement-view-boundary>
       {{ selectedView === 'earned' ? '已获得列表仅供查看，不代表本次探访完成。' : '待完成建议只根据已有本机记录生成，不是强制任务，也不会自动记账。' }}
     </p>
-    <p class="local-note" aria-live="polite" aria-atomic="true" data-achievement-visible-count>{{ categoryLabel }} · {{ visibleCountLabel }}</p>
+    <p :id="`${id}-visible-count`" class="local-note" aria-live="polite" aria-atomic="true" data-achievement-visible-count>{{ categoryLabel }} · {{ visibleCountLabel }}</p>
 
     <p class="local-note" aria-live="polite" aria-label="当前分类徽章摘要">
       {{ categoryLabel }}：共 {{ categorySummary.total }} 枚，已获得 {{ categorySummary.earned }} 枚，待完成 {{ categorySummary.pending }} 枚。{{ categorySummary.completionSummary }}
     </p>
     <p v-if="categorySummary.explorationSummary" class="local-note" aria-label="探索条件说明">{{ categorySummary.explorationSummary }}</p>
 
-    <p v-if="selectedView === 'earned' && !visibleEarnedBadges.length" class="empty" role="status">{{ noEarnedMessage }}</p>
-    <ul v-else-if="selectedView === 'earned'" class="badges" aria-label="已获得的本机探访徽章">
+    <p v-if="selectedView === 'earned' && !visibleEarnedBadges.length" class="empty" role="status" :aria-describedby="`${id}-visible-count`">{{ noEarnedMessage }}</p>
+    <ul v-else-if="selectedView === 'earned'" class="badges" aria-label="已获得的本机探访徽章" :aria-describedby="`${id}-visible-count`">
       <li v-for="badge in visibleEarnedBadges" :key="badge.id" class="badge">
-        <svg viewBox="0 0 24 24" width="28" height="28" fill="currentColor" aria-hidden="true" focusable="false"><path :d="icons[badge.id]" /></svg>
         <div class="badge-copy">
-          <h3>{{ badge.title }}</h3>
+          <div class="badge-heading">
+            <svg class="badge-emblem" viewBox="0 0 64 76" width="72" height="84" fill="currentColor" fill-rule="evenodd" aria-hidden="true" focusable="false">
+              <path class="badge-glyph" :d="icons[badge.id]" transform="translate(17 15) scale(1.25)" />
+              <path class="badge-ribbon" d="m17 51-4 20 10-4 7 6 3-17m14-5 4 20-10-4-7 6-3-17" fill="none" stroke="currentColor" stroke-linejoin="round" />
+              <circle class="badge-ring" cx="32" cy="30" r="27" fill="none" stroke="currentColor" />
+              <circle class="badge-inset" cx="32" cy="30" r="23" fill="none" stroke="currentColor" />
+            </svg>
+            <h3 :id="`${id}-earned-${badge.id}`">{{ badge.title }}</h3>
+            <span class="badge-state">已获得 · 本机记录</span>
+          </div>
           <details class="conditions">
             <summary>{{ badge.title }}：查看本机记录条件 · <span class="condition-summary">{{ badge.conditionSummary }} {{ badge.unlocked ? '徽章已获得' : badge.remainingSummary }}</span></summary>
             <p>{{ badge.description }}</p>
-            <p>{{ badge.requirement }}</p>
-            <dl v-if="badge.remainingConditions.length" aria-label="尚需条件">
+            <p :id="`${id}-earned-${badge.id}-requirement`">{{ badge.requirement }}</p>
+            <dl v-if="badge.remainingConditions.length" aria-label="尚需条件" :aria-describedby="`${id}-earned-${badge.id}`">
               <div v-for="condition in badge.remainingConditions" :key="condition.id" class="condition">
                 <dt>{{ condition.label }}</dt>
                 <dd>{{ badge.id === 'room-explorer' ? '可选物件' : '必需条件' }}</dd>
               </div>
             </dl>
             <p>以下仅展示已有本机记录；不包含完成时间、访客身份或当前探访证明。展开或查看不会完成互动。</p>
-            <dl>
+            <dl :aria-labelledby="`${id}-earned-${badge.id}`" :aria-describedby="`${id}-earned-${badge.id}-requirement`">
               <div v-for="condition in badge.conditions" :key="condition.id" class="condition">
                 <dt>{{ condition.label }}</dt>
                 <dd>{{ condition.completed ? '已有本机记录' : badge.id === 'room-explorer' ? '尚无本机记录 · 探访门槛已满足，此项可选' : '尚无本机记录' }}</dd>
@@ -129,22 +157,31 @@ onBeforeUnmount(() => {
       </li>
     </ul>
     <template v-else>
-      <p v-if="!visibleGoals.length" class="empty" role="status">{{ noGoalsMessage }}</p>
-      <ul v-else class="goals" aria-label="依据本机进度生成的待完成建议">
+      <p v-if="!visibleGoals.length" class="empty" role="status" :aria-describedby="`${id}-visible-count`">{{ noGoalsMessage }}</p>
+      <ul v-else class="goals" aria-label="依据本机进度生成的待完成建议" :aria-describedby="`${id}-visible-count`">
         <li v-for="goal in visibleGoals" :key="goal.id" class="goal">
-          <h3>{{ goal.title }}</h3>
+          <div class="badge-heading">
+            <svg class="badge-emblem" viewBox="0 0 64 76" width="72" height="84" fill="currentColor" fill-rule="evenodd" aria-hidden="true" focusable="false">
+              <path class="badge-glyph" :d="icons[goal.id]" transform="translate(17 15) scale(1.25)" />
+              <path class="badge-ribbon" d="m17 51-4 20 10-4 7 6 3-17m14-5 4 20-10-4-7 6-3-17" fill="none" stroke="currentColor" stroke-linejoin="round" />
+              <circle class="badge-ring" cx="32" cy="30" r="27" fill="none" stroke="currentColor" />
+              <circle class="badge-inset" cx="32" cy="30" r="23" fill="none" stroke="currentColor" />
+            </svg>
+            <h3 :id="`${id}-goal-${goal.id}`">{{ goal.title }}</h3>
+            <span class="badge-state">待完成 · 自选建议</span>
+          </div>
           <details class="conditions">
-            <summary>{{ goal.title }}：查看完成条件 · <span class="condition-summary">{{ goal.conditionSummary }} {{ goal.remainingSummary }}</span></summary>
+            <summary>{{ goal.title }}：查看完成条件 · <span class="condition-summary">{{ goal.conditionSummary }} <span :id="`${id}-goal-${goal.id}-remaining`">{{ goal.remainingSummary }}</span></span></summary>
             <p>{{ goal.guidance }}</p>
-            <p>{{ goal.requirement }}</p>
-            <dl v-if="goal.remainingConditions.length" aria-label="尚需条件">
+            <p :id="`${id}-goal-${goal.id}-requirement`">{{ goal.requirement }}</p>
+            <dl v-if="goal.remainingConditions.length" aria-label="尚需条件" :aria-describedby="`${id}-goal-${goal.id} ${id}-goal-${goal.id}-remaining`">
               <div v-for="condition in goal.remainingConditions" :key="condition.id" class="condition">
                 <dt>{{ condition.label }}</dt>
                 <dd>{{ goal.id === 'room-explorer' ? '可选物件' : '必需条件' }}</dd>
               </div>
             </dl>
             <p>以下仅展示已有本机记录；不包含完成时间、访客身份或当前探访证明。展开或查看不会完成互动。</p>
-            <dl>
+            <dl :aria-labelledby="`${id}-goal-${goal.id}`" :aria-describedby="`${id}-goal-${goal.id}-requirement`">
               <div v-for="condition in goal.conditions" :key="condition.id" class="condition">
                 <dt>{{ condition.label }}</dt>
                 <dd>{{ condition.completed ? '已有完成记录' : '尚无完成记录' }}</dd>
@@ -164,16 +201,36 @@ h2 { margin: 0 0 8px; font-size: 18px; font-weight: 550; }
 .local-note, .next-goal { font-size: 13px; }
 .view-filter, .filters { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
 .view-filter button[aria-pressed='true'], .filters button[aria-pressed='true'] { outline: 2px solid #fff; outline-offset: 1px; }
-.badges, .goals { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 10px 18px; margin: 16px 0; padding: 0; list-style: none; }
-.badge, .goal { min-width: 0; padding: 12px 0; border-bottom: 1px solid #ffffff26; }
-.badge { display: flex; align-items: flex-start; gap: 12px; }
-.badge svg { flex: 0 0 28px; margin-top: 2px; color: #fff; }
-.badge-copy, .goal { min-width: 0; }
-h3 { margin: 0; font-size: 15px; font-weight: 550; }
+.filters .filter-count { color: #d3e0d8; font-size: 12px; font-variant-numeric: tabular-nums; }
+.badges, .goals { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); align-items: start; gap: 16px; margin: 20px 0; padding: 0; list-style: none; }
+.badge, .goal { min-width: 0; padding: 16px 12px 0; border: 1px solid #ffffff50; border-radius: 16px 16px 6px 6px; }
+.badge { background: linear-gradient(160deg, #ffffff10, transparent 65%); box-shadow: inset 0 1px 0 #ffffff30; }
+.goal { border-style: dashed; border-color: #ffffff38; }
+.badge-heading { display: grid; justify-items: center; gap: 8px; padding-bottom: 14px; text-align: center; }
+.badge-heading .badge-emblem { display: block; width: 72px; height: 84px; max-width: 100%; color: #fff; overflow: visible; }
+.badge .badge-emblem { filter: drop-shadow(0 3px 4px #00000030); }
+.badge-ring { stroke-width: 1.5; }
+.badge-inset { stroke-width: 0.75; opacity: 0.5; }
+.badge .badge-ring { fill: #ffffff0d; }
+.badge-ribbon { stroke-width: 1.5; }
+.goal .badge-ring { stroke-dasharray: 3 4; }
+.goal .badge-inset { opacity: 0.25; }
+.goal .badge-ribbon { opacity: 0.45; }
+.badge-state { font-size: 12px; line-height: 1.5; letter-spacing: 0.04em; }
+.badge .badge-state { padding: 3px 8px; border: 1px solid #ffffff60; border-radius: 20px; background: #ffffff12; }
+.goal .badge-state { color: #e0e8df; padding: 4px 0; }
+h3 { min-width: 0; margin: 0; font-size: 16px; font-weight: 550; line-height: 1.45; text-wrap: balance; }
+@media (max-width: 380px) {
+  .badges, .goals { gap: 12px; }
+  .badge, .goal { padding-inline: 10px; }
+}
 .badge-copy p, .goal p { margin: 4px 0 0; color: #e0e8df; }
-.condition-summary { font-size: 13px; }
-.conditions { margin-top: 8px; }
-.conditions summary { display: flex; align-items: center; min-height: 44px; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.condition-summary { display: block; margin-top: 4px; font-size: 13px; color: #e0e8df; }
+.conditions { margin-top: 0; border-top: 1px solid #ffffff26; }
+.conditions summary { min-height: 44px; padding: 10px 0; cursor: pointer; font-size: 13px; }
+.conditions[open] { padding-bottom: 12px; }
+.conditions[open] summary { margin-bottom: 8px; border-bottom: 1px solid #ffffff26; }
+.conditions summary:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
 .conditions > p { margin: 4px 0; color: #e0e8df; font-size: 13px; }
 .conditions dl { display: grid; gap: 4px; margin: 6px 0 0; }
 .condition { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; padding: 4px 0; border-bottom: 1px solid #ffffff20; }

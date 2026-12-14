@@ -9,6 +9,7 @@ export interface BlogBrowseSnapshot {
   hasMore: boolean
   search: string
   activeTag: string
+  selectedCollection?: string
   filtersOpen: boolean
   loadMoreError: string
 }

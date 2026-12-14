@@ -80,6 +80,7 @@ function panel(t, initial = {}) {
   const option = mode => walk(root).find(target => target.props['data-weather-mode'] === mode)
   return {
     root, events, document, listeners, unmount, find, option,
+    nodesById(id) { return walk(root).filter(target => target.props.id === id) },
     update(change) { props = { ...props, ...change }; render() },
     preview(mode, event = click()) { option(mode).props.onClick(event) },
     apply(event = click()) { find('data-weather-apply')?.props.onClick(event) },
@@ -89,12 +90,80 @@ function panel(t, initial = {}) {
   }
 }
 const flush = () => vue.nextTick()
+
+test('current illustration has an atomic live status owned only by parent selection', async t => {
+  const component = panel(t)
+  const status = () => component.find('data-weather-current')
+  for (const { mode, label, description } of weather.OFFLINE_WEATHER_PREVIEW_GUIDE) {
+    component.update({ selected: mode })
+    await flush()
+    assert.equal(status().props.role, 'status')
+    assert.equal(status().props['aria-live'], 'polite')
+    assert.equal(status().props['aria-atomic'], 'true')
+    assert.equal(component.text(status()).trim(), `当前：${label}。${description}`)
+    const candidate = weather.OFFLINE_WEATHER_PREVIEW_GUIDE.find(option => option.mode !== mode)
+    component.preview(candidate.mode)
+    await flush()
+    assert.equal(component.text(status()).trim(), `当前：${label}。${description}`)
+    component.apply()
+    await flush()
+    assert.equal(component.text(status()).trim(), `当前：${label}。${description}`, 'a request cannot announce the candidate as applied')
+  }
+  component.update({ selected: 'invalid' })
+  await flush()
+  assert.equal(component.text(status()).trim(), '当前：未知插画模式。')
+  component.update({ selected: 'rain', visible: false })
+  assert.equal(status(), undefined)
+  component.update({ visible: true })
+  assert.match(component.text(status()), /当前：细雨/)
+})
 function key(key, extra = {}) {
   return { key, type: 'keydown', keyCode: 0, isComposing: false, stopped: false, prevented: false,
     stopPropagation() { this.stopped = true }, preventDefault() { this.prevented = true }, ...extra }
 }
 
 // Each test below exercises this assignment's code only, without launching the app.
+test('preview choice group retains its local text-only and separate-confirmation description across state changes', async t => {
+  const component = panel(t)
+  const walk = target => [target, ...target.children.flatMap(walk)]
+  const verify = () => {
+    const nodes = walk(component.root)
+    const group = nodes.find(target => target.props.class === 'weather-options')
+    assert.equal(group.props.role, 'group')
+    assert.equal(group.props['aria-label'], '选择窗外插画的文字预演')
+    const id = group.props['aria-describedby']
+    assert.ok(id)
+    const descriptions = nodes.filter(target => target.props.id === id)
+    assert.equal(descriptions.length, 1)
+    assert.match(component.text(descriptions[0]), /不是天气观测或预报/)
+    assert.match(component.text(descriptions[0]), /选择按钮仅建立文字预演，应用仍需另一次可信点击确认/)
+    return id
+  }
+  const id = verify()
+  for (const selected of ['auto', 'rain', 'snow', 'cloud', 'invalid']) {
+    component.update({ selected })
+    await flush()
+    assert.equal(verify(), id)
+  }
+  component.update({ selected: 'auto' })
+  component.preview('rain')
+  await flush()
+  verify()
+  component.find('data-weather-cancel').props.onClick(click())
+  await flush()
+  verify()
+  component.update({ disabled: true })
+  await flush()
+  verify()
+  component.update({ visible: false })
+  assert.equal(walk(component.root).find(target => target.props.class === 'weather-options'), undefined)
+  component.update({ visible: true, disabled: false })
+  await flush()
+  assert.equal(verify(), id)
+  assert.equal(component.find('data-weather-apply'), undefined)
+  assert.deepEqual(component.events, [], 'description updates never request application')
+})
+
 test('four immutable authored meanings and all current-to-proposed pairs are finite', () => {
   assert.deepEqual(weather.OFFLINE_WEATHER_PREVIEW_GUIDE.map(option => option.mode), ['auto', 'rain', 'cloud', 'snow'])
   assert.ok(Object.isFrozen(weather.OFFLINE_WEATHER_PREVIEW_GUIDE))
@@ -212,6 +281,9 @@ function assertCatalogOverview(component, selected, eligible, reason = '') {
   const model = weather.offlineWeatherPreviewCatalog(selected, eligible, reason)
   const overview = component.find('data-weather-catalog-count-summary')
   assert.ok(overview, 'count summary remains visible beside the collapsed directory')
+  assert.equal(overview.props.role, 'status')
+  assert.equal(overview.props['aria-live'], 'polite')
+  assert.equal(overview.props['aria-atomic'], 'true')
   assert.equal(component.find('data-weather-preview').children.indexOf(overview)
     < component.find('data-weather-preview').children.indexOf(component.find('data-weather-catalog')), true)
   assert.equal(component.text(component.find('data-weather-catalog-current')),
@@ -249,6 +321,12 @@ for (const selected of weather.OFFLINE_WEATHER_PREVIEW_MODES) {
         assert.equal(summary.props.onClick, undefined)
         assert.equal(summary.props.onKeydown, undefined)
         assertCandidateLabel(component, row, option)
+        const lists = row.children.filter(child => child.type === 'ul')
+        assert.deepEqual(lists.map(list => list.props['aria-label']), [
+          `「${option.label}」待满足条件`, `「${option.label}」插画影响范围`,
+        ])
+        assert.ok(Object.hasOwn(lists[0].props, 'data-weather-catalog-unmet'))
+        assert.equal(lists[1].children.filter(child => child.type === 'li').length, option.effects.length)
         const compact = disclosedText(row)
         assert.ok(compact.includes(option.label))
         assert.ok(!compact.includes(option.description))
@@ -599,8 +677,13 @@ function assertApplicationSummary(component, selected, proposed) {
   const confirmation = component.find('data-weather-confirmation-summary')
   assert.ok(confirmation, 'only an actual text preview exposes the confirmation boundary summary')
   const satisfied = model.conditions.filter(condition => condition.satisfied).length
+  const label = selected === proposed ? `已是「${model.current.label}」，无需切换` : `确认应用插画「${model.proposed.label}」`
+  const applyButton = component.find('data-weather-apply')
+  assert.equal(applyButton.text, label)
+  assert.equal(confirmation.props.id, `${component.find('data-weather-preview').props['aria-labelledby'].replace(/-weather-heading$/, '')}-confirmation`)
+  assert.equal(applyButton.props['aria-describedby'], confirmation.props.id, 'the confirmation action directly references the current preview conditions')
   assert.equal(component.text(confirmation), model.canApply
-    ? `确认前条件已满足 ${satisfied}/${model.conditions.length} 项；仍需另一次可信点击“确认应用插画”才会向原父级请求切换。此摘要不代表场景已接受、已确认或已应用。`
+    ? `确认前条件已满足 ${satisfied}/${model.conditions.length} 项；仍需另一次可信点击“${label}”才会向原父级请求切换。此摘要不代表场景已接受、已确认或已应用。`
     : `确认前条件已满足 ${satisfied}/${model.conditions.length} 项；当前不可确认，需先重新建立有效且与当前不同的文字预演。此摘要不代表场景已接受、已确认或已应用。`)
   assert.equal(confirmation.props.onClick, undefined)
   assert.equal(confirmation.props.onKeydown, undefined)
@@ -611,6 +694,18 @@ function assertApplicationSummary(component, selected, proposed) {
   const unchangedEffects = model.effects.length - illustrationEffects
   assert.equal(component.text(summary),
     `查看应用条件与影响范围 · 已满足 ${satisfied}/${model.conditions.length} 项 · 影响 ${model.effects.length} 项（插画 ${illustrationEffects} · 其余 ${unchangedEffects} 项保持不变）（摘要不代表场景已接受或已应用）`)
+  for (const [listName, headingSuffix] of [['data-weather-conditions', 'application-conditions'], ['data-weather-effects', 'application-effects']]) {
+    const list = component.find(listName)
+    const headingId = list.props['aria-labelledby']
+    assert.ok(headingId)
+    assert.equal(headingId, `${confirmation.props.id.replace(/-confirmation$/, '')}-${headingSuffix}`)
+    const headings = component.nodesById(headingId)
+    assert.equal(headings.length, 1)
+    const [heading] = headings
+    assert.ok(application.children.includes(heading))
+    assert.equal(heading.type, 'h4')
+    assert.equal(component.text(heading), listName === 'data-weather-conditions' ? '应用条件' : '影响范围')
+  }
   const rows = component.find('data-weather-conditions').children.filter(child => child.type === 'li')
   assert.deepEqual(rows.map(row => [row.props['data-condition'], row.props['data-satisfied'], component.text(row)]),
     model.conditions.map(condition => [condition.key, condition.satisfied, condition.text]))
@@ -795,6 +890,71 @@ test('compiled Vue renders four modes and requires a distinct trusted second cli
   await flush()
   assert.equal(component.find('data-weather-comparison'), undefined)
   assert.equal(component.option('auto').props['aria-pressed'], true, 'parent still owns selection')
+})
+
+test('weather buttons distinguish current illustration from a text preview until the parent updates', async t => {
+  const component = panel(t)
+  const verify = (current, preview) => {
+    for (const { mode, label } of weather.OFFLINE_WEATHER_PREVIEW_GUIDE) {
+      const button = component.option(mode)
+      const marker = mode === current ? '（当前）' : mode === preview ? '（预演中）' : ''
+      assert.equal(button.text, label + marker)
+      assert.equal(button.props['aria-pressed'], mode === current)
+    }
+  }
+  for (const current of weather.OFFLINE_WEATHER_PREVIEW_MODES) {
+    component.update({ selected: current })
+    verify(current)
+    for (const candidate of weather.OFFLINE_WEATHER_PREVIEW_MODES) {
+      component.preview(candidate)
+      await flush()
+      verify(current, candidate)
+      const target = weather.offlineWeatherPreviewGuide(candidate)
+      assert.equal(component.text(component.find('data-weather-cancel')).trim(), `取消插画「${target.label}」预演`)
+    }
+    component.find('data-weather-cancel').props.onClick(click())
+    await flush()
+    verify(current)
+  }
+  assert.deepEqual(component.events, [])
+  component.preview('auto')
+  await flush()
+  verify('snow', 'auto')
+  component.apply()
+  await flush()
+  assert.deepEqual(component.events, ['auto'])
+  verify('snow')
+  component.update({ selected: 'auto' })
+  verify('auto')
+  component.preview('rain')
+  await flush()
+  component.hide()
+  await flush()
+  verify('auto')
+  component.document.hidden = false
+  component.listeners.get('visibilitychange')()
+  await flush()
+  verify('auto')
+  component.update({ selected: 'storm' })
+  verify(null)
+  assert.deepEqual(component.events, ['auto'])
+})
+
+test('confirmation follows a replaced weather preview and drops the target when cancelled', async t => {
+  const component = panel(t, { selected: 'rain' })
+  const button = () => component.find('data-weather-apply')
+  for (const [mode, label] of [['cloud', '云影'], ['auto', '自动'], ['snow', '小雪']]) {
+    component.preview(mode)
+    await flush()
+    assert.equal(button().text, `确认应用插画「${label}」`)
+    assert.ok(component.text(component.find('data-weather-confirmation-summary')).includes(`“${button().text}”`))
+    assert.equal(component.option('rain').props['aria-pressed'], true)
+  }
+  component.find('data-weather-cancel').props.onClick(click())
+  await flush()
+  assert.equal(button(), undefined)
+  assert.equal(component.find('data-weather-confirmation-summary'), undefined)
+  assert.deepEqual(component.events, [])
 })
 
 test('all modes including return to auto use parent-controlled selection and text-only comparison', async t => {

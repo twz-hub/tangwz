@@ -13,10 +13,14 @@ const emit = defineEmits<{ select: [selected: RoomFestival] }>()
 const previewId = ref<RoomFestival | null>(null)
 const previewBaseId = ref<RoomFestival | null>(null)
 const composing = ref(false)
+const documentHidden = ref(false)
 let consumeEscapeKeyup = false
 let disposed = false
 
-const options = ROOM_FESTIVAL_GUIDE
+const options = computed(() => ROOM_FESTIVAL_GUIDE.map(({ id, label }) => {
+  const marker = props.selected === id ? '（当前）' : previewId.value === id ? '（预览中）' : ''
+  return { id, label: label + marker }
+}))
 const catalog = computed(() => roomFestivalCatalogComparison(props.selected, props.disabled) ?? [])
 const otherThemes = computed(() => catalog.value.filter(entry => !entry.current).map(entry => entry.guide.label).join('、'))
 const preview = () => roomFestivalGuide(previewId.value)
@@ -32,6 +36,12 @@ const canApplyPreview = () => !disposed && props.visible && !props.disabled && !
   && previewBaseId.value === props.selected
   && comparison()?.changed === true
   && roomFestivalCommitId(props.selected, previewId.value, props.disabled) !== null
+const confirmationStatus = computed(() => {
+  if (props.disabled) return '面板已停用 · 当前无可确认预览'
+  if (composing.value) return '输入法组合中 · 当前无可确认预览'
+  if (documentHidden.value) return '页面已隐藏 · 当前无可确认预览'
+  return canApplyPreview() ? '当前预览可确认' : '当前无可确认预览'
+})
 
 function clearPreview(): void {
   previewId.value = null
@@ -42,10 +52,15 @@ function clearPreview(): void {
 watch(() => [props.selected, props.disabled, props.visible] as const, clearPreview, { flush: 'sync' })
 
 function onDocumentVisibilityChange(): void {
-  if (document.hidden) clearPreview()
+  documentHidden.value = document.hidden
+  if (documentHidden.value) clearPreview()
 }
 
-onMounted(() => document.addEventListener('visibilitychange', onDocumentVisibilityChange))
+onMounted(() => {
+  if (typeof document === 'undefined') return
+  onDocumentVisibilityChange()
+  document.addEventListener('visibilitychange', onDocumentVisibilityChange)
+})
 onBeforeUnmount(() => {
   disposed = true
   if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onDocumentVisibilityChange)
@@ -115,13 +130,13 @@ function guardKeyboard(event: KeyboardEvent): void {
     @click.stop @compositionstart.stop="composing = true; clearPreview()" @compositionend.stop="composing = false">
     <div class="festival-copy">
       <h3 :id="`${id}-festival-heading`">房间装饰主题</h3>
-      <p :id="`${id}-festival-copy`">手动选择的小装饰，不代表真实节假日日历。</p>
+      <p :id="`${id}-festival-copy`">手动选择的小装饰，不代表真实节假日日历。选择按钮仅建立文字预览，应用仍需另一次可信点击确认。</p>
     </div>
     <details class="festival-catalog festival-checklist" data-room-festival-catalog>
       <summary>主题目录对照 · 当前：{{ roomFestivalGuide(props.selected)?.label }} · 其他主题：{{ otherThemes }}</summary>
-      <p>仅对照三种现有主题的固定图案，不按日历自动推荐或切换；展开目录不会预览或应用。</p>
-      <p>主题只改变现有装饰的显隐；以下按主题装饰类别和不变项目类别计数，不代表物件数量或已应用。</p>
-      <ul aria-label="现有主题与当前选择对照">
+      <p :id="`${id}-catalog-note`">仅对照三种现有主题的固定图案，不按日历自动推荐或切换；展开目录不会预览或应用。</p>
+      <p :id="`${id}-catalog-counts`">主题只改变现有装饰的显隐；以下按主题装饰类别和不变项目类别计数，不代表物件数量或已应用。</p>
+      <ul aria-label="现有主题与当前选择对照" :aria-describedby="`${id}-catalog-note ${id}-catalog-counts`">
         <li v-for="entry in catalog" :key="entry.guide.id" :data-room-festival-catalog-entry="entry.guide.id">
           <strong>{{ entry.guide.label }}{{ entry.current ? '（当前选择）' : '' }}</strong>
           <p data-room-festival-catalog-summary>
@@ -130,7 +145,7 @@ function guardKeyboard(event: KeyboardEvent): void {
             {{ entry.summary.unchangedCategoryCount }} 类房间内容保持不变。
           </p>
           <details class="festival-catalog" :data-room-festival-catalog-conditions="entry.guide.id">
-            <summary>{{ entry.guide.label }} · {{ entry.current ? '当前主题' : !entry.effects.conditions.find(condition => condition.id === 'enabled')?.met ? '面板不可用' : '仍需预览确认' }} · 详细效果与应用条件</summary>
+            <summary :id="`${id}-catalog-conditions-${entry.guide.id}`">{{ entry.guide.label }} · {{ entry.current ? '当前主题' : !entry.effects.conditions.find(condition => condition.id === 'enabled')?.met ? '面板不可用' : '仍需预览确认' }} · 详细效果与应用条件</summary>
             <p data-room-festival-catalog-motif>{{ entry.guide.motif }}。</p>
             <p v-if="entry.effects.changed" data-room-festival-catalog-effects>
               当前 → {{ entry.guide.label }}：
@@ -139,7 +154,7 @@ function guardKeyboard(event: KeyboardEvent): void {
             </p>
             <p v-else data-room-festival-catalog-effects>与当前主题相同；现有装饰显隐保持不变，不执行主题变化。</p>
             <p>保持不变：{{ entry.effects.unchanged.join('；') }}。</p>
-            <ul>
+            <ul :aria-labelledby="`${id}-catalog-conditions-${entry.guide.id}`">
               <li v-for="condition in entry.effects.conditions" :key="condition.id"
                 :data-room-festival-catalog-condition="condition.id">{{ condition.met ? '满足' : condition.id === 'different' ? '不执行变更' : condition.id === 'enabled' ? '当前不可用' : '待明确操作' }}：{{ condition.label }}</li>
             </ul>
@@ -148,7 +163,7 @@ function guardKeyboard(event: KeyboardEvent): void {
         </li>
       </ul>
     </details>
-    <div class="festival-options" role="group" aria-label="选择房间装饰主题">
+    <div class="festival-options" role="group" aria-label="选择房间装饰主题" :aria-describedby="`${id}-festival-copy`">
       <button v-for="option in options" :key="option.id" type="button" :disabled="props.disabled"
         :data-room-festival="option.id" :aria-pressed="props.selected === option.id"
         :aria-label="`${option.label}装饰主题`" @click="selectPreview($event, option.id)">
@@ -160,8 +175,8 @@ function guardKeyboard(event: KeyboardEvent): void {
         <span>{{ option.label }}</span>
       </button>
     </div>
-    <div class="festival-preview" data-room-festival-preview role="status" aria-live="polite" aria-atomic="true">
-      <strong>{{ preview() ? `预览：${displayedGuide().label}` : `当前主题：${displayedGuide().label}` }}</strong>
+    <div class="festival-preview" data-room-festival-preview>
+      <strong data-room-festival-preview-status role="status" aria-live="polite" aria-atomic="true">{{ preview() ? `预览：${displayedGuide().label}` : `当前主题：${displayedGuide().label}` }}</strong>
       <p>{{ displayedGuide().inspiration }}</p>
       <p>{{ displayedGuide().preview }}</p>
       <p v-if="comparison()" data-room-festival-comparison aria-label="当前到预览主题的装饰变化">
@@ -171,23 +186,23 @@ function guardKeyboard(event: KeyboardEvent): void {
       </p>
     </div>
     <details class="festival-catalog festival-checklist" data-room-festival-checklist aria-label="主题应用效果与条件清单">
-      <summary>应用效果与条件 · {{ roomFestivalGuide(props.selected)?.label }} → {{ displayedGuide().label }} · {{ applicationChecklist()!.changed ? '仅调整现有主题装饰显隐' : '主题相同，不执行变更' }} · 效果：收起 {{ applicationChecklist()!.removed.length }} 类、展示 {{ applicationChecklist()!.shown.length }} 类、保持 {{ applicationChecklist()!.unchanged.length }} 类 · 前置条件满足 {{ applicationChecklist()!.conditions.filter(condition => condition.id !== 'confirm' && condition.met).length }}/{{ applicationChecklist()!.conditions.filter(condition => condition.id !== 'confirm').length }} · 仍需可信点击确认，不代表已应用 · {{ canApplyPreview() ? '当前预览可确认' : '当前无可确认预览' }}</summary>
+      <summary :id="`${id}-festival-confirmation`">应用效果与条件 · {{ roomFestivalGuide(props.selected)?.label }} → {{ displayedGuide().label }} · {{ applicationChecklist()!.changed ? '仅调整现有主题装饰显隐' : '主题相同，不执行变更' }} · 效果：收起 {{ applicationChecklist()!.removed.length }} 类、展示 {{ applicationChecklist()!.shown.length }} 类、保持 {{ applicationChecklist()!.unchanged.length }} 类 · 前置条件满足 {{ applicationChecklist()!.conditions.filter(condition => condition.id !== 'confirm' && condition.met).length }}/{{ applicationChecklist()!.conditions.filter(condition => condition.id !== 'confirm').length }} · 仍需可信点击确认，不代表已应用 · {{ confirmationStatus }}</summary>
       <p v-if="applicationChecklist()?.changed">
         收起：{{ applicationChecklist()!.removed.length ? applicationChecklist()!.removed.map(item => item.id === 'none' ? '无装饰' : `${item.motif}装饰`).join('、') : '无' }}；
         展示：{{ applicationChecklist()!.shown.length ? applicationChecklist()!.shown.map(item => item.id === 'none' ? '无装饰' : `${item.motif}装饰`).join('、') : '无' }}。
       </p>
       <p v-else>当前与拟议主题相同；不执行主题变化。</p>
       <p>保持不变：{{ applicationChecklist()!.unchanged.join('；') }}。</p>
-      <ul>
+      <ul :aria-label="`${displayedGuide().label}主题应用条件`" :aria-describedby="`${id}-festival-confirmation`">
         <li v-for="condition in applicationChecklist()!.conditions" :key="condition.id"
           :data-room-festival-condition="condition.id">{{ condition.met ? '满足' : '待确认' }}：{{ condition.label }}</li>
       </ul>
     </details>
     <div v-if="preview()" class="festival-actions">
-      <button type="button" class="festival-apply" data-room-festival-apply :disabled="!canApplyPreview()"
-        @click="applyPreview($event)">{{ comparison()?.changed ? '应用主题' : '主题未改变' }}</button>
+      <button type="button" class="festival-apply" data-room-festival-apply :aria-describedby="`${id}-festival-confirmation`" :disabled="!canApplyPreview()"
+        @click="applyPreview($event)">{{ comparison()?.changed ? `应用主题「${comparison()!.proposed.label}」` : '主题未改变' }}</button>
       <button type="button" class="festival-cancel" data-room-festival-cancel :disabled="props.disabled"
-        @click="cancelPreview($event)">取消预览</button>
+        @click="cancelPreview($event)">取消「{{ displayedGuide().label }}」预览</button>
     </div>
   </section>
 </template>

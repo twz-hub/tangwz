@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId } from 'vue'
 import {
   BLOG_OFFLINE_STORAGE_COUNT, BLOG_OFFLINE_STORAGE_LIMIT, BLOG_OFFLINE_STORAGE_TTL,
-  cleanupExpiredBlogOfflineArticles, clearBlogOfflineArticles, listBlogOfflineArticles, removeBlogOfflineArticle, retrieveBlogOfflineArticle,
+  cleanupExpiredBlogOfflineArticles, clearBlogOfflineArticles, listBlogOfflineArticles, removeBlogOfflineArticle, retrieveBlogOfflineArticleWithInventory,
   saveBlogOfflineArticle, type BlogOfflineEntry,
 } from '@/lib/blog-offline-storage'
 import type { BlogOfflinePackage } from '@/lib/blog-offline-package'
@@ -77,34 +77,45 @@ function revoke(): void {
 }
 async function open(slug: string, event: Event): Promise<void> {
   if (disposed) return
+  confirmation.value = false
   reader.value = null
   try {
-    // Re-read at activation: another tab or same-origin code may have changed storage.
-    const result = retrieveBlogOfflineArticle(window.localStorage, window.location.origin, slug)
+    // Read one fresh atomic snapshot so expiry, inventory, title and HTML agree.
+    const result = retrieveBlogOfflineArticleWithInventory(window.localStorage, window.location.origin, slug)
+    entries.value = result.inventory.entries
+    estimatedBytes.value = result.inventory.estimatedBytes
+    loaded.value = true
+    if (result.error) { failure(Object.assign(new Error(), { code: result.error })); return }
     readerTrigger = event.currentTarget as HTMLButtonElement
-    reader.value = result
-    readerTitle.value = result.title
+    reader.value = result.article!
+    readerTitle.value = result.article!.title
     notice.value = ''
     await nextTick()
     if (!disposed && reader.value) closeReaderButton.value?.focus()
   } catch (error) { failure(error) }
 }
 async function closeReader(): Promise<void> {
+  const trigger = readerTrigger
+  readerTrigger = null
   reader.value = null
   await nextTick()
-  if (!disposed) (readerTrigger?.isConnected ? readerTrigger : refreshButton.value)?.focus()
-  readerTrigger = null
+  if (!disposed && !reader.value) (trigger?.isConnected ? trigger : refreshButton.value)?.focus()
 }
 function download(slug: string): void {
   if (disposed) return
+  confirmation.value = false
   let link: HTMLAnchorElement | undefined
   try {
-    const result = retrieveBlogOfflineArticle(window.localStorage, window.location.origin, slug)
+    const result = retrieveBlogOfflineArticleWithInventory(window.localStorage, window.location.origin, slug)
+    entries.value = result.inventory.entries
+    estimatedBytes.value = result.inventory.estimatedBytes
+    loaded.value = true
+    if (result.error) { failure(Object.assign(new Error(), { code: result.error })); return }
     revoke()
-    downloadUrl = URL.createObjectURL(new Blob([result.html], { type: 'text/html;charset=utf-8' }))
+    downloadUrl = URL.createObjectURL(new Blob([result.article!.html], { type: 'text/html;charset=utf-8' }))
     link = document.createElement('a')
     link.href = downloadUrl
-    link.download = result.filename
+    link.download = result.article!.filename
     link.hidden = true
     document.body.appendChild(link)
     link.click()
@@ -112,17 +123,20 @@ function download(slug: string): void {
     notice.value = '已向浏览器发起副本下载；保存结果请查看下载列表。'
   } catch (error) { revoke(); failure(error) } finally { link?.remove() }
 }
-async function remove(slug: string): Promise<void> {
+async function remove(entry: BlogOfflineEntry): Promise<void> {
   if (disposed) return
   confirmation.value = false
   try {
-    removeBlogOfflineArticle(window.localStorage, window.location.origin, slug)
+    const result = removeBlogOfflineArticle(window.localStorage, window.location.origin, entry)
+    entries.value = result.entries
+    estimatedBytes.value = result.estimatedBytes
+    loaded.value = true
     reader.value = null
     revoke()
-    refresh()
-    if (loaded.value) notice.value = '已移除本机副本。'
+    notice.value = result.status === 'updated' ? '该副本已更新，已保留新版。请核对刷新后的列表。'
+      : result.status === 'missing' ? '该副本已不存在，本机列表已刷新。' : '已移除本机副本。'
     await nextTick()
-    if (!disposed) refreshButton.value?.focus()
+    if (!disposed && !reader.value) refreshButton.value?.focus()
   } catch (error) { failure(error) }
 }
 async function cleanupExpired(): Promise<void> {
@@ -140,13 +154,20 @@ async function cleanupExpired(): Promise<void> {
       ? `已清理 ${inventory.removedCount} 篇过期副本，未过期副本和已下载文件不受影响。`
       : '没有需要清理的过期副本；本机列表已刷新。'
     await nextTick()
-    if (!disposed) refreshButton.value?.focus()
+    if (!disposed && !reader.value) refreshButton.value?.focus()
   } catch (error) { failure(error) }
 }
+function dismissWithEscape(event: KeyboardEvent, action: () => Promise<void>): void | Promise<void> {
+  if (event.key !== 'Escape' || event.isComposing || event.keyCode === 229) return
+  event.preventDefault()
+  event.stopPropagation()
+  return action()
+}
 async function cancelClear(): Promise<void> {
+  const currentReader = reader.value
   confirmation.value = false
   await nextTick()
-  if (!disposed) clearButton.value?.focus()
+  if (!disposed && reader.value === currentReader) clearButton.value?.focus()
 }
 async function clear(): Promise<void> {
   if (disposed || !confirmation.value) return
@@ -158,14 +179,21 @@ async function clear(): Promise<void> {
     refresh()
     if (loaded.value) notice.value = '已清空本机阅读库；独立下载的文件不受影响。'
     await nextTick()
-    if (!disposed) refreshButton.value?.focus()
+    if (!disposed && !reader.value) refreshButton.value?.focus()
   } catch (error) { failure(error) }
 }
-function storageChanged(event: StorageEvent): void {
+async function storageChanged(event: StorageEvent): Promise<void> {
   if (event.storageArea !== window.localStorage || (event.key !== null && event.key !== 'tangwz:blog-offline-library:v1')) return
+  const wasReading = reader.value !== null
+  const trigger = readerTrigger
+  readerTrigger = null
   reader.value = null
   revoke()
   refresh()
+  if (wasReading) {
+    await nextTick()
+    if (!disposed && !reader.value) (trigger?.isConnected ? trigger : refreshButton.value)?.focus()
+  }
 }
 onMounted(() => {
   refresh()
@@ -195,9 +223,9 @@ onBeforeUnmount(() => {
       <button type="button" @click="save">{{ currentEntry ? '更新本机文章副本' : '保存当前文章到本机' }}</button>
       <button ref="refreshButton" type="button" @click="refresh">刷新本机列表</button>
       <button type="button" :disabled="!loaded" :aria-describedby="`${id}-cleanup`" @click="cleanupExpired">清理过期副本</button>
-      <button ref="clearButton" type="button" :aria-expanded="confirmation" :aria-controls="`${id}-clear`" @click="confirmation = !confirmation">清空本机阅读库</button>
+      <button ref="clearButton" type="button" :aria-expanded="confirmation" :aria-controls="confirmation ? `${id}-clear` : undefined" @click="confirmation = !confirmation">清空本机阅读库</button>
     </div>
-    <div v-if="confirmation" :id="`${id}-clear`" class="library-actions" role="group" aria-label="确认清空本机阅读库" @keydown.esc.stop.prevent="cancelClear">
+    <div v-if="confirmation" :id="`${id}-clear`" class="library-actions" role="group" aria-label="确认清空本机阅读库" @keydown="dismissWithEscape($event, cancelClear)">
       <p>仅删除此阅读库的全部副本，无法撤销；不会删除其他站点设置或已下载文件。</p>
       <button type="button" @click="clear">确认清空全部副本</button>
       <button type="button" @click="cancelClear">取消清空</button>
@@ -213,11 +241,11 @@ onBeforeUnmount(() => {
         <div class="library-actions">
           <button type="button" :disabled="entry.expired" :aria-label="`阅读本机副本：${entry.title}`" @click="open(entry.slug, $event)">阅读副本</button>
           <button type="button" :disabled="entry.expired" :aria-label="`下载本机副本：${entry.title}`" @click="download(entry.slug)">下载副本 HTML</button>
-          <button type="button" :aria-label="`移除本机副本：${entry.title}`" @click="remove(entry.slug)">移除副本</button>
+          <button type="button" :aria-label="`移除本机副本：${entry.title}`" @click="remove(entry)">移除副本</button>
         </div>
       </li>
     </ul>
-    <section v-if="reader" class="library-reader" :aria-label="`正在阅读本机副本：${readerTitle}`" @keydown.esc.stop.prevent="closeReader">
+    <section v-if="reader" class="library-reader" :aria-label="`正在阅读本机副本：${readerTitle}`" @keydown="dismissWithEscape($event, closeReader)">
       <button ref="closeReaderButton" type="button" @click="closeReader">关闭副本阅读</button>
       <p>隔离只读 HTML；如键盘焦点在文章框内，请使用 Shift+Tab 返回关闭按钮。</p>
       <iframe :title="`本机文章副本：${readerTitle}`" sandbox="" referrerpolicy="no-referrer" :srcdoc="reader.html" />

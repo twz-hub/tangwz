@@ -146,6 +146,69 @@ test('festival motifs are bounded, hidden by default, unlit, noninteractive and 
   resources.dispose()
 })
 
+test('spring blossom and winter snow crystal keep distinct measured silhouettes', () => {
+  const decor = createRoomFestivals()
+  const spring = decor.group.children.find(theme => theme.name.endsWith('spring'))
+  const winter = decor.group.children.find(theme => theme.name.endsWith('winter'))
+  const springSize = new THREE.Box3().setFromBufferAttribute(spring.children[0].geometry.getAttribute('position')).getSize(new THREE.Vector3())
+  const winterSize = new THREE.Box3().setFromBufferAttribute(winter.children[0].geometry.getAttribute('position')).getSize(new THREE.Vector3())
+  assert.ok(springSize.x > 0.34 && springSize.x < 0.37, `spring blossom width ${springSize.x}`)
+  assert.ok(springSize.y > 0.51 && springSize.y < 0.55, `spring sprig height ${springSize.y}`)
+  const projectedWidth = 0.42 * Math.sin(Math.PI / 3) + 0.022 * Math.cos(Math.PI / 3)
+  assert.ok(Math.abs(winterSize.x - projectedWidth) < 1e-6, `winter crystal width ${winterSize.x}`)
+  assert.ok(Math.abs(winterSize.y - 0.42) < 1e-6, `winter crystal height ${winterSize.y}`)
+  const springPositions = spring.children[0].geometry.getAttribute('position')
+  const points = Array.from({ length: springPositions.count }, (_, i) => new THREE.Vector3().fromBufferAttribute(springPositions, i))
+  for (let index = 0; index < 6; index++) {
+    const angle = index * Math.PI / 3
+    const tip = new THREE.Vector3(-Math.sin(angle) * 0.2, 0.039 + Math.cos(angle) * 0.2, 0)
+    assert.ok(points.some(point => point.distanceTo(tip) < 1e-6), 'six petals reach outwards from the raised center')
+  }
+  assert.ok(points.some(point => point.z > 0.045 && Math.hypot(point.x, point.y - 0.039) < 0.03))
+  assert.ok(points.some(point => point.x < -0.13 && point.y < -0.1), 'left leaf')
+  assert.ok(points.some(point => point.x > 0.1 && point.y < -0.18), 'lower right leaf')
+
+  const resources = new TrackedResources()
+  resources.track(decor.group)
+  resources.dispose()
+})
+
+test('spring sprig has three staggered six-petal blooms with individually raised centers', () => {
+  const decor = createRoomFestivals()
+  const geometry = decor.group.children[0].children[0].geometry
+  const position = geometry.getAttribute('position')
+  const color = geometry.getAttribute('color')
+  const pollen = new THREE.Color(0xffd477)
+  const points = Array.from({ length: position.count }, (_, i) => new THREE.Vector3().fromBufferAttribute(position, i))
+  const pollenPoints = points.filter((_point, i) => Math.abs(color.getX(i) - pollen.r) < 1e-6 && Math.abs(color.getY(i) - pollen.g) < 1e-6 && Math.abs(color.getZ(i) - pollen.b) < 1e-6)
+  const flowers = [[0, 0.039, 1], [-0.108, -0.075, 0.34], [0.098, -0.137, 0.3]]
+  for (const [x, y, size] of flowers) {
+    for (let petal = 0; petal < 6; petal++) {
+      const angle = petal * Math.PI / 3
+      const tip = new THREE.Vector3(x - Math.sin(angle) * 0.2 * size, y + Math.cos(angle) * 0.2 * size, 0)
+      assert.ok(points.some(point => point.distanceTo(tip) < 1e-6), `outward petal ${petal} on flower ${x},${y}`)
+    }
+    const raisedPole = new THREE.Vector3(x, y + 0.052 * size, 0.026 * size)
+    assert.ok(pollenPoints.some(point => point.distanceTo(raisedPole) < 1e-6), 'each bloom has a separate raised gold center')
+    const ownPollen = pollenPoints.filter(point => Math.hypot(point.x - x, point.y - y) < 0.053 * size)
+    assert.ok(ownPollen.length >= 35, 'each center retains a complete low-poly dome')
+    assert.ok(ownPollen.some(point => point.z > 0.047 * size), 'the six-segment dome projects in front of its petals')
+  }
+  const green = new THREE.Color(0x578868)
+  for (const [from, to] of [[[-0.018, -0.218], [-0.108, -0.075]], [[-0.014, -0.259], [0.098, -0.137]]]) {
+    const width = to[0] < 0 ? 0.011 : 0.01
+    const normal = new THREE.Vector3(-(to[1] - from[1]), to[0] - from[0], 0).normalize().multiplyScalar(width / 2)
+    for (const endpoint of [from, to]) {
+      const corner = new THREE.Vector3(...endpoint, -0.012).add(normal)
+      assert.ok(points.some((point, i) => point.distanceTo(corner) < 1e-6 &&
+        Math.abs(color.getX(i) - green.r) < 1e-6 && Math.abs(color.getY(i) - green.g) < 1e-6 && Math.abs(color.getZ(i) - green.b) < 1e-6), 'green branch connects the main stem to its side bloom behind the petals')
+    }
+  }
+  const resources = new TrackedResources()
+  resources.track(decor.group)
+  resources.dispose()
+})
+
 test('winter branches are balanced across all six snowflake rays', () => {
   const decor = createRoomFestivals()
   const winter = decor.group.children.find(theme => theme.name.endsWith('winter'))
@@ -169,12 +232,118 @@ test('winter branches are balanced across all six snowflake rays', () => {
   }
   for (let ray = 0; ray < 6; ray++) {
     const angle = ray * Math.PI / 3
-    const expected = new THREE.Vector3(-Math.sin(angle) * 0.105, Math.cos(angle) * 0.105, 0.004)
+    const expected = new THREE.Vector3(-Math.sin(angle) * 0.13, Math.cos(angle) * 0.13, 0.004)
     assert.equal(centers.filter(center => center.distanceTo(expected) < 1e-6).length, 2, 'both branches meet the actual rotated arm')
   }
   const resources = new TrackedResources()
   resources.track(decor.group)
   resources.dispose()
+})
+
+test('winter collar and six pointed facets preserve rotational symmetry and open spaces', () => {
+  const decor = createRoomFestivals()
+  const geometry = decor.group.children[1].children[0].geometry
+  const position = geometry.getAttribute('position')
+  const colors = geometry.getAttribute('color')
+  const white = new THREE.Color(0xf5fbff)
+  const points = Array.from({ length: position.count }, (_, i) => new THREE.Vector3().fromBufferAttribute(position, i))
+  const whitePoints = points.filter((_point, i) => Math.abs(colors.getX(i) - white.r) < 1e-6 && Math.abs(colors.getY(i) - white.g) < 1e-6 && Math.abs(colors.getZ(i) - white.b) < 1e-6)
+  for (let ray = 0; ray < 6; ray++) {
+    const angle = ray * Math.PI / 3
+    for (const radius of [0.16, 0.21]) {
+      const tip = new THREE.Vector3(-Math.sin(angle) * radius, Math.cos(angle) * radius, 0.008)
+      assert.ok(whitePoints.some(point => point.distanceTo(tip) < 1e-6), `faceted tip ${ray} reaches radius ${radius}`)
+    }
+    const next = (ray + 1) * Math.PI / 3
+    const a = new THREE.Vector3(-Math.sin(angle) * 0.071, Math.cos(angle) * 0.071, 0.018)
+    const b = new THREE.Vector3(-Math.sin(next) * 0.071, Math.cos(next) * 0.071, 0.018)
+    const normal = new THREE.Vector3(-(b.y - a.y), b.x - a.x, 0).normalize().multiplyScalar(0.0045)
+    const corner = a.clone().add(normal).add(new THREE.Vector3(0, 0, 0.006))
+    assert.ok(whitePoints.some(point => point.distanceTo(corner) < 1e-6), 'all six raised collar edges join at the expected hexagon')
+  }
+  assert.ok(whitePoints.some(point => point.distanceTo(new THREE.Vector3(0, 0, 0.038)) < 1e-6), 'center is a raised cut facet')
+  // Every colored vertex rotates onto an equal-colored peer, not just the bounds.
+  const rotation = new THREE.Matrix4().makeRotationZ(Math.PI / 3)
+  for (let index = 0; index < points.length; index++) {
+    const rotated = points[index].clone().applyMatrix4(rotation)
+    assert.ok(points.some((point, peer) => point.distanceTo(rotated) < 1e-6 &&
+      Math.abs(colors.getX(peer) - colors.getX(index)) < 1e-6 &&
+      Math.abs(colors.getY(peer) - colors.getY(index)) < 1e-6 &&
+      Math.abs(colors.getZ(peer) - colors.getZ(index)) < 1e-6), 'all six rays carry the same colored structure')
+  }
+  // A point between the collar and outer fork stays open: no solid backing plate.
+  const raycaster = new THREE.Raycaster(new THREE.Vector3(0.05, 0.087, 0.2), new THREE.Vector3(0, 0, -1))
+  const probe = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }))
+  assert.equal(raycaster.intersectObject(probe).length, 0)
+  probe.material.dispose()
+  const resources = new TrackedResources()
+  resources.track(decor.group)
+  resources.dispose()
+})
+
+test('enriched motifs stay deterministic, nondegenerate and within bounded geometry buffers', t => {
+  const first = createRoomFestivals()
+  const second = createRoomFestivals()
+  let totalBytes = 0
+  for (let theme = 0; theme < 2; theme++) {
+    const geometry = first.group.children[theme].children[0].geometry
+    const peer = second.group.children[theme].children[0].geometry
+    assert.equal(geometry.groups.length, 0, 'no material groups split the merged draw')
+    assert.equal(geometry.morphAttributes.position, undefined)
+    assert.ok(geometry.index.array instanceof Uint16Array, 'small motif retains 16-bit indices')
+    assert.deepEqual(geometry.index.array, peer.index.array)
+    for (const [name, attribute] of Object.entries(geometry.attributes)) {
+      assert.deepEqual(attribute.array, peer.getAttribute(name).array, 'construction does not sample clocks or randomness')
+    }
+    const bytes = geometry.index.array.byteLength + Object.values(geometry.attributes).reduce((sum, attribute) => sum + attribute.array.byteLength, 0)
+    const limit = theme === 0 ? 55_000 : 35_000
+    assert.ok(bytes <= limit, `${theme === 0 ? 'spring' : 'winter'} geometry ${bytes} B <= ${limit} B`)
+    totalBytes += bytes
+    const position = geometry.getAttribute('position')
+    const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3()
+    for (let i = 0; i < geometry.index.count; i += 3) {
+      a.fromBufferAttribute(position, geometry.index.getX(i))
+      b.fromBufferAttribute(position, geometry.index.getX(i + 1))
+      c.fromBufferAttribute(position, geometry.index.getX(i + 2))
+      assert.ok(b.sub(a).cross(c.sub(a)).lengthSq() > 1e-20, 'merged triangles are not collapsed')
+    }
+    geometry.computeBoundingSphere()
+    assert.ok(Number.isFinite(geometry.boundingSphere.radius))
+    for (let i = 0; i < position.count; i++) {
+      a.fromBufferAttribute(position, i)
+      assert.ok(a.distanceTo(geometry.boundingSphere.center) <= geometry.boundingSphere.radius + 1e-7)
+    }
+    t.diagnostic(`${theme === 0 ? 'spring' : 'winter'}: ${position.count} vertices, ${geometry.index.count / 3} triangles, ${bytes} buffer bytes`)
+  }
+  assert.ok(totalBytes <= 90_000, 'combined geometry stays under 90 KB, not a GPU-memory claim')
+  const resources = new TrackedResources()
+  resources.track(first.group)
+  resources.track(second.group)
+  resources.dispose()
+})
+
+test('construction shapes and baked clones are disposed once while hidden merged resources live until teardown', t => {
+  const disposed = new Map()
+  for (const prototype of [THREE.BufferGeometry.prototype, THREE.Material.prototype]) {
+    const original = prototype.dispose
+    t.mock.method(prototype, 'dispose', function () {
+      disposed.set(this, (disposed.get(this) ?? 0) + 1)
+      return original.call(this)
+    })
+  }
+  const decor = createRoomFestivals()
+  const live = decor.group.children.flatMap(theme => [theme.children[0].geometry, theme.children[0].material])
+  assert.equal(disposed.size, 66, '54 baked pieces, six construction geometries and six source materials are released at construction')
+  assert.ok([...disposed.values()].every(count => count === 1), 'no shared construction shape is disposed more than once')
+  assert.ok(live.every(resource => !disposed.has(resource)), 'returned hidden resources have not been prematurely disposed')
+  const temporary = new Set(disposed.keys())
+  const tracker = new TrackedResources()
+  tracker.track(decor.group)
+  assert.deepEqual(tracker.getStats(), { geometries: 2, materials: 2, textures: 0 })
+  tracker.dispose()
+  tracker.dispose()
+  assert.equal(disposed.size, temporary.size + 4, 'both hidden themes release their two owned resources')
+  assert.ok([...disposed.values()].every(count => count === 1))
 })
 
 test('component instances retain distinct accessible heading associations', () => {

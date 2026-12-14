@@ -16,7 +16,7 @@ function load() {
     ['fetch', 'XMLHttpRequest', 'WebSocket', 'localStorage', 'sessionStorage', 'navigator', 'window', 'document']
       .map(name => [name, { get() { unexpected.push(name); throw new Error(`Unexpected access: ${name}`) } }]),
   ))
-  vm.runInNewContext(code, { ...globals, URL, JSON, Array, Object, String, RegExp, module, exports: module.exports })
+  vm.runInNewContext(code, { ...globals, URL, TextEncoder, JSON, Array, Object, String, RegExp, module, exports: module.exports })
   return { api: module.exports, unexpected }
 }
 
@@ -63,6 +63,37 @@ test('OPML exports exactly the fixed same-origin feed and escapes XML metacharac
   assert.equal(Array.from(long.title).length, 160)
 })
 
+test('OPML titles remove XML-forbidden Unicode without damaging valid supplementary characters', () => {
+  const { api } = load()
+  for (const format of ['rss', 'atom']) {
+    const title = '订阅\uD800 & \uDC00\ufffe\uffff𠮷😀'
+    const subscription = api.createBlogSubscription('https://example.test/blog', format, title)
+    assert.equal(subscription.title, '订阅 & 𠮷😀')
+    const xml = api.createBlogSubscriptionOpml('https://example.test/blog', format, title)
+    assert.match(xml, /<title>订阅 &amp; 𠮷😀<\/title>/)
+    assert.match(xml, /text="订阅 &amp; 𠮷😀" title="订阅 &amp; 𠮷😀"/)
+    assert.doesNotMatch(xml, /[\uD800-\uDFFF\ufffe\uffff]/u, 'every exported title uses XML-valid characters')
+    const fallback = api.createBlogSubscriptionOpml('https://example.test/blog', format, '\uD800\ufffe\uDC00\uffff')
+    assert.match(fallback, /<title>博客订阅<\/title>/)
+    assert.match(fallback, /text="博客订阅" title="博客订阅"/)
+  }
+  const bounded = api.createBlogSubscription('https://example.test', 'rss', '\uD800' + '𠮷'.repeat(161))
+  assert.equal(bounded.title, '𠮷'.repeat(160), 'the existing title limit counts valid Unicode characters')
+})
+
+for (const format of ['rss', 'atom']) {
+  test(`${format} OPML preserves title whitespace through XML attribute and line-ending normalization`, () => {
+    const { api } = load()
+    const title = '第一行\t& <第二行>\n"第三行"\r第四行 &#10; 𠮷'
+    const escaped = '第一行&#9;&amp; &lt;第二行&gt;&#10;&quot;第三行&quot;&#13;第四行 &amp;#10; 𠮷'
+    const xml = api.createBlogSubscriptionOpml('https://example.test/blog', format, title)
+    assert.equal(api.createBlogSubscription('https://example.test/blog', format, title).title, title)
+    assert.ok(xml.includes(`<title>${escaped}</title>`), 'character references preserve carriage returns in the document title')
+    assert.ok(xml.includes(`text="${escaped}" title="${escaped}"`), 'attribute whitespace must use character references instead of being normalized to spaces')
+    assert.ok(xml.includes(`xmlUrl="https://example.test/${format === 'rss' ? 'feed' : 'atom'}.xml"`))
+  })
+}
+
 test('serializes clipboard reservations across panel instances', () => {
   const { api } = load()
   assert.equal(api.acquireBlogSubscriptionClipboard(), true)
@@ -85,6 +116,22 @@ test('loads and saves only bounded, versioned namespaced preferences with honest
   }
   const tooLong = ' '.repeat(api.BLOG_SUBSCRIPTION_PREFERENCE_MAX_BYTES + 1)
   assert.deepEqual({ ...api.loadBlogSubscriptionPreference(fakeStorage(tooLong)) }, { ok: false, reason: 'invalid' })
+})
+
+test('preference size limit measures UTF-8 bytes, including multibyte JSON fields', () => {
+  const { api } = load()
+  const base = JSON.stringify({ version: 1, format: 'atom', note: '' })
+  const remaining = api.BLOG_SUBSCRIPTION_PREFERENCE_MAX_BYTES - Buffer.byteLength(base, 'utf8')
+  for (const character of ['界', '😀']) {
+    const width = Buffer.byteLength(character, 'utf8')
+    const note = character.repeat(Math.floor(remaining / width)) + 'x'.repeat(remaining % width)
+    const atLimit = JSON.stringify({ version: 1, format: 'atom', note })
+    const overLimit = JSON.stringify({ version: 1, format: 'atom', note: note + 'x' })
+    assert.equal(Buffer.byteLength(atLimit, 'utf8'), api.BLOG_SUBSCRIPTION_PREFERENCE_MAX_BYTES)
+    assert.ok(overLimit.length < api.BLOG_SUBSCRIPTION_PREFERENCE_MAX_BYTES, 'character count alone misses the oversized record')
+    assert.deepEqual({ ...api.loadBlogSubscriptionPreference(fakeStorage(atLimit)) }, { ok: true, format: 'atom', stored: true })
+    assert.deepEqual({ ...api.loadBlogSubscriptionPreference(fakeStorage(overLimit)) }, { ok: false, reason: 'invalid' })
+  }
 })
 
 test('storage failures and omitted storage are explicit, and helpers perform no browser or network access', () => {

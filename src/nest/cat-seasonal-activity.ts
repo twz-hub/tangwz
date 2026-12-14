@@ -52,16 +52,78 @@ const NEUTRAL: CatSeasonalActivity = Object.freeze({
   earTilt: 0,
 })
 
+/** Closed, C1 gesture with a held pose between independently eased ramps. */
+function gesture(time: number, start: number, rise: number, hold: number, fall: number): number {
+  const elapsed = time - start
+  if (elapsed <= 0 || elapsed >= rise + hold + fall) return 0
+  const progress = elapsed < rise ? elapsed / rise
+    : elapsed < rise + hold ? 1 : (rise + hold + fall - elapsed) / fall
+  return progress * progress * (3 - 2 * progress)
+}
+
+// Keep the authored season labels (also used by the status allowlist), but rest
+// at only a fifth of their former fixed pose to leave room for active gestures.
+const RESTS: readonly CatSeasonalActivity[] = Object.freeze(
+  [SPRING, SUMMER, AUTUMN, WINTER].map(activity => Object.freeze({
+    ...activity,
+    headTilt: activity.headTilt * 0.2,
+    tailSway: activity.tailSway * 0.2,
+    earTilt: activity.earTilt * 0.2,
+  })),
+)
+
 /**
- * Original idle vignettes keyed to the supplied Date's local month (March starts
- * spring). Returns a shared frozen sample without allocating or reading the clock.
- * Offsets are radians relative to a fresh idle pose, never per-frame increments.
+ * Absolute-time idle vignettes, selected by the supplied Date's local season.
+ * Three twenty-second slots alternate listening, a two-sided survey and a slow
+ * tail tuck; the next minute mirrors them. Each gesture eases to a held pose,
+ * releases fully, then leaves a quiet gap. No random calls, clock reads, frame
+ * deltas or accumulated transforms; seeking/resuming samples only the new time.
+ *
+ * Only the existing roll/yaw/ear accents are returned, all within the original
+ * +/-0.05 rad bound. Navigation, limbs, eyes and interaction eligibility remain
+ * the caller's property. Shared frozen rests avoid allocation during quiet gaps;
+ * active samples are immutable values, not mutable per-frame shared scratch data.
  */
 export function sampleCatSeasonalActivity(date: Date): CatSeasonalActivity {
   const month = date.getMonth()
-  if (!Number.isFinite(month)) return NEUTRAL
-  if (month >= 2 && month <= 4) return SPRING
-  if (month >= 5 && month <= 7) return SUMMER
-  if (month >= 8 && month <= 10) return AUTUMN
-  return WINTER
+  const timestamp = date.getTime()
+  if (!Number.isFinite(month) || !Number.isFinite(timestamp)) return NEUTRAL
+  const season = month >= 2 && month <= 4 ? 0
+    : month >= 5 && month <= 7 ? 1 : month >= 8 && month <= 10 ? 2 : 3
+  const rest = RESTS[season]!
+  // Reduce milliseconds before arithmetic; negative and extreme valid Dates
+  // use the same bounded phase without precision loss from multiplying time.
+  const phase = ((timestamp % 120_000) + 120_000) % 120_000 / 1000
+  const slot = Math.floor(phase / 20) % 3
+  const time = phase % 20
+  const side = phase < 60 ? 1 : -1
+  let head = 0
+  let tail = 0
+  let ear = 0
+  if (slot === 0) {
+    // Listen: ears orient first, the head follows, the tail answers last.
+    ear = 0.042 * gesture(time, 3, 0.7, 1.8, 1.5)
+    head = 0.042 * gesture(time, 3.6, 1.1, 1.7, 1.8)
+    tail = -0.024 * gesture(time, 4.5, 1.5, 0.8, 2.2)
+  } else if (slot === 1) {
+    // Survey: a short peek, a pause, then a longer look to the other side.
+    // These are head rolls, not a navigation turn or an imaginary target.
+    head = 0.042 * (gesture(time, 3, 0.9, 0.7, 1.2)
+      - gesture(time, 6.6, 1.4, 1.6, 2))
+    ear = 0.029 * (gesture(time, 3.2, 0.7, 0.8, 1.1)
+      - gesture(time, 6.9, 1, 1.8, 1.8))
+    tail = 0.035 * gesture(time, 6, 1.8, 1.3, 2.5)
+  } else {
+    // Relax: tail gathers first; a delayed, opposite head lean settles slowly.
+    tail = -0.04 * gesture(time, 3, 2, 2, 3)
+    head = -0.032 * gesture(time, 4.4, 2, 1.4, 3)
+    ear = -0.03 * gesture(time, 5, 1.6, 1, 2.8)
+  }
+  if (head === 0 && tail === 0 && ear === 0) return rest
+  return Object.freeze({
+    ...rest,
+    headTilt: rest.headTilt + side * head,
+    tailSway: rest.tailSway + side * tail,
+    earTilt: rest.earTilt + side * ear,
+  })
 }

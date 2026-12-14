@@ -40,6 +40,11 @@ class FakeHead {
     this.children.push(element)
   }
 
+  querySelectorAll(selector) {
+    assert.equal(selector, 'script#site-structured-data')
+    return this.children.filter(item => item.tagName === 'script' && item.id === 'site-structured-data')
+  }
+
   querySelector(selector) {
     const meta = /^meta\[(name|property)="([^"]+)"\]$/.exec(selector)
     if (meta) return this.children.find((element) =>
@@ -101,6 +106,42 @@ test('social fields provide safe canonical URLs, accessible image details and ca
   }
 })
 
+test('article error pages stop advertising an article in sharing previews', t => {
+  const head = useFakeDocument(t)
+  const published = articleMetadata('/blog/live', { title: '公开文章', author: 'Lixq', created_at: 1 })
+  for (const error of [errorMetadata('/blog/unavailable', 503), articleMetadata('/blog/draft', { status: 'draft' })]) {
+    applyMetadata(published)
+    assert.equal(metaContent(head, 'property', 'og:type'), 'article')
+    applyMetadata(error)
+    assert.equal(metaContent(head, 'property', 'og:type'), 'website')
+    assert.equal(metaContent(head, 'property', 'article:published_time'), undefined)
+    assert.equal(metaContent(head, 'name', 'robots'), 'noindex, nofollow')
+    assert.equal(head.querySelector('link[rel="canonical"]').href, SITE_ORIGIN + error.path)
+  }
+})
+
+test('sharing omits modifications earlier than publication and clears a previous article’s date', t => {
+  const head = useFakeDocument(t)
+  const created_at = Date.UTC(2026, 11, 13)
+  const post = { title: '日期检查', created_at, updated_at: created_at }
+  applyMetadata(articleMetadata('/blog/same', post))
+  assert.equal(metaContent(head, 'property', 'article:modified_time'), new Date(created_at).toISOString())
+  const meta = articleMetadata('/blog/earlier', { ...post, updated_at: created_at - 1 })
+  assert.equal(meta.dateModified, undefined)
+  applyMetadata(meta)
+  assert.equal(metaContent(head, 'property', 'article:modified_time'), undefined)
+  assert.equal(jsonLd(head).dateModified, undefined)
+  assert.equal(jsonLd(head).datePublished, new Date(created_at).toISOString())
+  assert.equal(articleMetadata('/blog/unknown', { title: '已更新', updated_at: 0 }).dateModified, new Date(0).toISOString())
+})
+
+test('sharing compares fractional timestamps before ISO dates lose sub-millisecond precision', () => {
+  const created_at = Date.UTC(2026, 11, 13) + 0.5
+  const metadata = updated_at => articleMetadata('/blog/fraction', { title: '日期', created_at, updated_at })
+  assert.equal(metadata(created_at).dateModified, new Date(created_at).toISOString())
+  assert.equal(metadata(created_at - 0.25).dateModified, undefined)
+})
+
 test('article metadata collapses ASCII whitespace before applying public text limits', (t) => {
   const head = useFakeDocument(t)
   const meta = articleMetadata('/blog/wrapped-copy?ref=share#part', {
@@ -122,6 +163,37 @@ test('article metadata collapses ASCII whitespace before applying public text li
   assert.equal(jsonLd(head).author.name, 'Lixq')
   assert.equal(metaContent(head, 'name', 'robots'), 'index, follow, max-image-preview:large')
   assert.equal(head.querySelector('link[rel="canonical"]').href, `${SITE_ORIGIN}/blog/wrapped-copy`)
+})
+
+test('public sharing text removes invisible bidirectional overrides from every social field', (t) => {
+  const head = useFakeDocument(t)
+  const metadata = articleMetadata('/blog/direction', {
+    title: 'PayPa\u202eexe',
+    summary: 'trusted\u2066 hidden\u2069 summary',
+    author: 'Ali\u202dce',
+    tags: ['news\u2067hidden\u2069', 'news hidden'],
+  })
+  assert.equal(metadata.articleTitle, 'PayPa exe')
+  assert.equal(metadata.description, 'trusted hidden summary')
+  assert.equal(metadata.author, 'Ali ce')
+  assert.deepEqual(metadata.keywords, ['news hidden'])
+  applyMetadata(metadata)
+  assert.equal(metaContent(head, 'property', 'og:title'), 'PayPa exe · Blog')
+  assert.equal(metaContent(head, 'name', 'author'), 'Ali ce')
+  assert.equal(jsonLd(head).headline, 'PayPa exe')
+  assert.doesNotMatch(JSON.stringify(jsonLd(head)), /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u)
+})
+
+test('C1 controls cannot leak into public sharing text or merge words across NEL', t => {
+  const head = useFakeDocument(t)
+  const meta = articleMetadata('/blog/c1', { title: 'First\u0085Second', summary: 'One\u009bTwo', author: 'A\u0080B', tags: ['tag\u0085one', 'tag one'] })
+  assert.equal(meta.articleTitle, 'First Second')
+  assert.equal(meta.description, 'One Two')
+  assert.equal(meta.author, 'A B')
+  assert.deepEqual(meta.keywords, ['tag one'])
+  applyMetadata(meta)
+  assert.equal(jsonLd(head).headline, 'First Second')
+  assert.doesNotMatch(JSON.stringify(jsonLd(head)), /[\u0080-\u009f]/u)
 })
 
 test('article metadata truncation never leaves half of a supplementary Unicode character', (t) => {

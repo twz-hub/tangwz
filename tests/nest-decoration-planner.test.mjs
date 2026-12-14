@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import vm from 'node:vm'
-import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc'
+import { compileScript, compileStyle, compileTemplate, parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
 import * as vue from 'vue'
 import * as planner from '../src/nest/decoration-planner.ts'
@@ -441,15 +441,50 @@ test('compiled Vue component keeps catalog viewing side-effect-free across live 
   const catalogNode = () => allNodes().find(value => value.props['data-decoration-layout-catalog'] !== undefined)
   const catalogRows = () => allNodes().filter(value => value.props['data-decoration-layout-option'] !== undefined)
   const applyButton = () => allNodes().find(value => value.props['data-decoration-plan-apply'] !== undefined)
+  const adoptionStatus = () => allNodes().find(value => value.props.class === 'adoption')
   const readinessSeen = new Set()
   const verifyCatalog = () => {
+    const frames = allNodes().filter(value => 'data-layout-frame' in value.props)
+    const chosenLayout = allNodes().find(value => 'data-decoration-plan-preview' in value.props && value.props['aria-pressed'])?.props['data-decoration-plan-preview']
+    assert.equal(frames.length, chosenLayout ? 2 : 0, 'comparison exists only during a live preview')
+    frames.forEach((frame, index) => {
+      const layout = index === 0 ? props.selectedLayout : chosenLayout
+      const expectedPlan = planner.decorationLayoutPlan(state, layout)
+      assert.equal(frame.props['data-layout-frame'], index === 0 ? 'current' : 'candidate')
+      assert.equal(nodeText(frame.children[0]), index === 0 ? `当前：${expectedPlan.layout.label}` : `预演：${expectedPlan.layout.label}（尚未采用）`)
+      const ornaments = descendants(frame).filter(value => 'data-preview-ornament' in value.props)
+      assert.deepEqual(ornaments.map(value => value.props['data-preview-ornament']), expectedPlan.placed.map(item => item.id))
+      ornaments.forEach((ornament, i) => {
+        const pose = expectedPlan.placed[i].placement.position
+        assert.equal(ornament.props.transform, `translate(${18 + ((pose[2] + 2.1) / 2.6) * 112} ${43 - ((pose[1] - 2.1) / .7) * 28})`)
+        assert.equal(ornament.props.onClick, undefined)
+      })
+      assert.equal(descendants(frame).some(value => value.props.class === 'empty-wall'), expectedPlan.placed.length === 0)
+      const svg = descendants(frame).find(value => value.type === 'svg')
+      assert.equal(svg.props['aria-hidden'], 'true')
+      assert.equal(svg.props.focusable, 'false')
+      assert.equal(svg.props.onClick, undefined)
+    })
     assert.equal(catalogNode().type, 'details')
     assert.equal(catalogNode().children[0].type, 'summary')
+    const catalogSummary = catalogNode().children[0]
+    assert.ok(catalogSummary.props.id)
+    assert.equal(catalogNode().props['aria-labelledby'], catalogSummary.props.id)
+    assert.equal(allNodes().filter(value => value.props.id === catalogSummary.props.id).length, 1)
     assert.equal(catalogNode().props.onToggle, undefined)
     assert.equal(catalogNode().children[0].props.onClick, undefined)
     assert.equal(catalogNode().children[0].props.onKeydown, undefined)
     const expected = planner.decorationLayoutCatalog(state, props.selectedLayout, props.disabled)
-    const catalogSummary = catalogNode().children[0]
+    const items = planner.decorationLayoutPlan(state, props.selectedLayout).items
+    for (const item of items) {
+      const button = allNodes().find(value => value.props['data-decoration-plan-toggle'] === item.id)
+      const action = item.unlocked ? item.selected ? '收起' : '摆放' : '未解锁'
+      const label = `${action}「${item.title}」`
+      assert.equal(nodeText(button), label)
+      assert.equal(button.props['aria-label'], `${label}，${item.unlocked ? item.selected ? '已摆放' : '已解锁' : '尚未解锁'}`)
+      assert.equal(button.props.disabled, props.disabled || !item.unlocked)
+      assert.equal(button.props['aria-pressed'], item.selected)
+    }
     assert.deepEqual(allNodes().filter(value => 'data-decoration-layout-catalog-summary' in value.props), [catalogSummary])
     assert.equal(nodeText(catalogNode()).match(/采用条件满足 \d+\/\d+ 个候选/g)?.length, 1, 'no duplicate count after expansion')
     const alternatives = expected.filter(option => !option.current)
@@ -458,6 +493,49 @@ test('compiled Vue component keeps catalog viewing side-effect-free across live 
       `安全布局 ${expected.length} 种 · 当前：${planner.decorationLayoutPlan(state, props.selectedLayout).layout.label} · 采用条件满足 ${eligible}/${alternatives.length} 个候选（仍需有效预演与确认） · 展开仅查看`)
     assert.equal(catalogSummary.props.onClick, undefined, 'the count is read-only')
     assert.equal(catalogRows().length, editor.FURNITURE_LAYOUTS.length)
+    const buttons = allNodes().filter(value => 'data-decoration-plan-preview' in value.props)
+    assert.equal(buttons.length, expected.length)
+    const layoutGroup = allNodes().find(value => value.props.class === 'layouts')
+    assert.equal(layoutGroup.props.role, 'group')
+    const descriptionId = layoutGroup.props['aria-describedby']
+    assert.ok(descriptionId)
+    const descriptions = allNodes().filter(value => value.props.id === descriptionId)
+    assert.equal(descriptions.length, 1)
+    assert.match(nodeText(descriptions[0]), /选择布局仅建立预演，采用仍需另一次可信点击确认/)
+    assert.equal(descriptionId, allNodes().find(value => value.props['data-decoration-planner'] !== undefined).props['aria-describedby'])
+    const chosen = buttons.find(button => button.props['aria-pressed'])?.props['data-decoration-plan-preview']
+    const target = expected.find(option => option.id === chosen)
+    assert.equal(applyButton().text, !target ? '请先预演布局' : target.current
+      ? `已是「${target.label}」，无需切换` : `采用布局「${target.label}」`)
+    const cancel = allNodes().find(value => 'data-decoration-plan-cancel' in value.props)
+    if (target) {
+      assert.equal(nodeText(cancel), `取消布局「${target.label}」预演`)
+      assert.equal(cancel.props.disabled, props.disabled)
+    } else assert.equal(cancel, undefined, 'cleared preview has no stale cancellation target')
+    buttons.forEach((button, index) => {
+      const option = expected[index]
+      const preset = editor.FURNITURE_LAYOUTS[index]
+      const moved = option.items.filter(item => item.effect === 'moved').length
+      const impact = moved ? ` · 采用后移动 ${moved} 件墙饰` : ' · 墙饰位置不变'
+      const marker = option.current ? '（当前）' : button.props['aria-pressed'] ? '（预演中）' : ''
+      const label = preset.label + marker
+      const description = preset.description + (option.current ? '' : impact)
+      assert.equal(button.props['data-decoration-plan-preview'], option.id)
+      assert.equal(nodeText(button), `${label} ${description}`)
+      assert.equal(button.props['aria-label'], `${label}：${description}`)
+      const miniature = descendants(button).find(child => child.type === 'svg')
+      assert.equal(miniature.props['aria-hidden'], 'true')
+      assert.equal(miniature.props.viewBox, '0 0 150 50')
+      const ornaments = descendants(miniature).filter(child => child.type === 'g')
+      assert.equal(ornaments.length, 3)
+      editor.sampleFurnitureLayout(option.id).forEach((pose, poseIndex) => {
+        const ornament = ornaments[poseIndex]
+        assert.equal(ornament.props.transform, `translate(${18 + ((pose.position[2] + 2.1) / 2.6) * 112} ${43 - ((pose.position[1] - 2.1) / .7) * 28})`)
+        assert.ok(ornament.props.class.includes(`ornament-${pose.id}`))
+        assert.equal(ornament.props.class.includes('is-stored'), !items.find(item => item.id === pose.id).selected)
+        assert.equal(ornament.props.onClick, undefined, 'miniature cannot apply coordinates or unlock decorations')
+      })
+    })
     catalogRows().forEach((row, index) => {
       assert.equal(row.props['data-decoration-layout-option'], expected[index].id)
       assert.equal(row.children[0].text, `${expected[index].label}${expected[index].current ? ' · 当前布局' : ''}`)
@@ -475,6 +553,9 @@ test('compiled Vue component keeps catalog viewing side-effect-free across live 
       assert.equal(row.children.filter(child => child.type === 'span').length, 0, 'no duplicate standalone impact count row')
       assert.equal(detail.type, 'details')
       assert.equal(detail.props['data-decoration-layout-detail'], expected[index].id)
+      assert.ok(detail.children[0].props.id)
+      assert.equal(allNodes().filter(value => value.props.id === detail.children[0].props.id).length, 1)
+      assert.ok(detail.children[0].props.id.endsWith(`-layout-impact-${expected[index].id}`))
       assert.equal(detail.props.onToggle, undefined)
       assert.equal(detail.props.onClick, undefined)
       assert.equal(detail.children[0].type, 'summary')
@@ -483,7 +564,8 @@ test('compiled Vue component keeps catalog viewing side-effect-free across live 
       assert.equal(effectSummary.props.onClick, undefined)
       assert.equal(detail.children[0].props.onClick, undefined)
       assert.equal(detail.children[0].props.onKeydown, undefined)
-      assert.equal(detail.children[1].props['aria-label'], `${expected[index].label}的全部墙饰影响`)
+      assert.equal(detail.children[1].props['aria-labelledby'], detail.children[0].props.id)
+      assert.equal(detail.children[1].props['aria-label'], undefined)
       const impacts = descendants(detail).filter(child => child.props['data-layout-decoration'] !== undefined)
       assert.equal(impacts.length, growth.ROOM_GROWTH_DECORATIONS.length)
       impacts.forEach((impact, itemIndex) => {
@@ -498,6 +580,11 @@ test('compiled Vue component keeps catalog viewing side-effect-free across live 
       const conditionsDetail = row.children[2]
       assert.equal(conditionsDetail.type, 'details')
       assert.equal(conditionsDetail.props['data-decoration-layout-conditions'], expected[index].id)
+      assert.ok(conditionsDetail.children[0].props.id)
+      assert.equal(conditionsDetail.props['aria-labelledby'], conditionsDetail.children[0].props.id)
+      assert.equal(allNodes().filter(value => value.props.id === conditionsDetail.children[0].props.id).length, 1)
+      assert.ok(conditionsDetail.children[0].props.id.endsWith(`-layout-conditions-${expected[index].id}`))
+      assert.equal(conditionsDetail.children[1].props['aria-labelledby'], conditionsDetail.children[0].props.id)
       assert.equal(conditionsDetail.props.onToggle, undefined)
       assert.equal(conditionsDetail.props.onClick, undefined)
       const readiness = expected[index].current ? '当前布局，无需重复采用'
@@ -517,7 +604,7 @@ test('compiled Vue component keeps catalog viewing side-effect-free across live 
       assert.equal(conditionsDetail.props.onKeyup, undefined)
       assert.equal(conditionsDetail.children[0].props.onClick, undefined)
       assert.equal(conditionsDetail.children[0].props.onKeydown, undefined)
-      assert.equal(conditionsDetail.children[1].props['aria-label'], `${expected[index].label}的采用条件`)
+      assert.equal(conditionsDetail.children[1].props['aria-label'], undefined)
       const conditions = descendants(conditionsDetail).filter(child => child.props['data-layout-condition'] !== undefined)
       assert.equal(conditions.length, 3)
       conditions.forEach((condition, conditionIndex) => {
@@ -606,6 +693,27 @@ test('compiled Vue component keeps catalog viewing side-effect-free across live 
     }
   }
   assert.equal(renderedCombinations, 432, 'all three candidates rendered in every state/current/disabled combination')
+  props.disabled = false
+  let comparedPairs = 0
+  for (const current of editor.FURNITURE_LAYOUTS) {
+    props.selectedLayout = current.id
+    for (const candidate of editor.FURNITURE_LAYOUTS) {
+      for (let mask = 0; mask < 8; mask++) {
+        state.interactions = [...growth.ROOM_GROWTH_INTERACTIONS]
+        state.selected = growth.ROOM_GROWTH_DECORATIONS.filter((_, i) => mask & (1 << i)).map(item => item.id)
+        await vue.nextTick()
+        allNodes().find(value => value.props['data-decoration-plan-preview'] === candidate.id).props.onClick(click())
+        await vue.nextTick()
+        verifyCatalog()
+        assert.deepEqual(events, [], 'drawing previews never applies or places keepsakes')
+        comparedPairs++
+      }
+    }
+  }
+  assert.equal(comparedPairs, 72)
+  props.disabled = true
+  await vue.nextTick()
+  verifyCatalog()
   assert.deepEqual([...readinessSeen].sort(), [
     '当前布局，无需重复采用', '布局条件满足，仍需有效预演与确认', '布局条件未满足',
   ].sort(), 'compact summaries cover current, eligible and disabled states without claiming application')
@@ -626,14 +734,39 @@ test('compiled Vue component keeps catalog viewing side-effect-free across live 
   const zeroMovePreview = allNodes().find(value => value.props['data-decoration-plan-preview'] === 'airy')
   zeroMovePreview.props.onClick(click())
   await vue.nextTick()
-  const adoptionText = () => nodeText(allNodes().find(value => value.props.class === 'adoption'))
+  const assertConditionLabel = layout => {
+    const list = allNodes().find(value => value.props.class === 'conditions')
+    assert.ok(list?.props['aria-labelledby'])
+    const headings = allNodes().filter(value => value.props.id === list.props['aria-labelledby'])
+    assert.equal(headings.length, 1)
+    assert.equal(headings[0].type, 'h4')
+    const label = editor.FURNITURE_LAYOUTS.find(item => item.id === layout).label
+    const checklist = planner.decorationLayoutChecklist(state, props.selectedLayout, layout, props.disabled)
+    assert.equal(nodeText(headings[0]), `「${label}」采用条件`)
+    assert.equal(list.children.filter(value => value.type === 'li').length, checklist.conditions.length)
+    const impacts = allNodes().find(value => value.props.class === 'comparison')
+    assert.equal(impacts.props['aria-label'], `「${label}」全部墙饰采用影响`)
+    const summaryId = impacts.props['aria-describedby']
+    assert.ok(summaryId)
+    const summaries = allNodes().filter(value => value.props.id === summaryId)
+    assert.equal(summaries.length, 1)
+    assert.equal(summaries[0].props.class, 'impact-summary')
+    assert.ok(nodeText(summaries[0]).startsWith(`${checklist.changedCount} 件已摆放墙饰将移动`))
+  }
+  const adoptionText = () => nodeText(adoptionStatus())
+  assertConditionLabel('airy')
   assert.match(adoptionText(), /墙饰位置不变，但布局尚未切换；点击下方按钮才会采用此布局/)
+  assert.equal(applyButton().text, '采用布局「舒展错落」')
   assert.equal(applyButton().props.disabled, false, 'zero movement does not block adopting another safe layout')
+  assert.equal(applyButton().props['aria-describedby'], adoptionStatus().props.id, 'the adoption action references the current preview guidance')
+  assert.equal(allNodes().filter(value => value.props.id === applyButton().props['aria-describedby']).length, 1)
   assert.deepEqual(events, [], 'the zero-movement message does not adopt the layout')
   const currentLayoutPreview = allNodes().find(value => value.props['data-decoration-plan-preview'] === 'compact')
   currentLayoutPreview.props.onClick(click())
   await vue.nextTick()
+  assertConditionLabel('compact')
   assert.equal(adoptionText(), '这是当前布局，无需重复采用。')
+  assert.equal(applyButton().text, '已是「紧凑相伴」，无需切换')
   assert.equal(applyButton().props.disabled, true, 'the current layout still cannot be adopted again')
   assert.deepEqual(events, [], 'reading current-layout guidance does not emit an action')
   state.interactions.push(...growth.ROOM_GROWTH_INTERACTIONS)
@@ -659,6 +792,7 @@ test('compiled Vue component keeps catalog viewing side-effect-free across live 
   previewButton.props.onClick(click())
   await vue.nextTick()
   assert.match(textContent(), /采用条件/)
+  assertConditionLabel('airy')
   assert.match(textContent(), /完整影响/)
   assert.match(textContent(), /一枝墙绿 已解锁.*已摆放，将移动到预演位置/)
   assert.match(textContent(), /小小置物架 已解锁.*已解锁但已收起，不占位置/)
@@ -674,6 +808,8 @@ test('compiled Vue component keeps catalog viewing side-effect-free across live 
   assert.deepEqual(events, [['select-layout', 'airy']])
   assert.equal(props.selectedLayout, 'original', 'parent remains authoritative after emit')
   assert.equal(applyButton().props.disabled, true)
+  assert.equal(applyButton().props['aria-describedby'], undefined, 'emitting the request clears the preview description')
+  assert.equal(allNodes().find(value => value.props.class === 'conditions'), undefined, 'request clears the named preview conditions')
   props.selectedLayout = 'airy'
   await vue.nextTick()
   await viewCatalog()
@@ -702,10 +838,14 @@ test('compiled Vue component keeps catalog viewing side-effect-free across live 
     compactPreviewButton.props.onClick(click())
     await vue.nextTick()
     assert.equal(compactPreviewButton.props['aria-pressed'], true)
+    assertConditionLabel('compact')
     await invalidate()
     await vue.nextTick()
     await viewCatalog()
     assert.equal(compactPreviewButton.props['aria-pressed'], false, 'invalidated previews never return with eligibility')
+    assert.equal(allNodes().find(value => value.props.class === 'conditions'), undefined, 'invalidation removes the preview conditions and label')
+    assert.equal(allNodes().some(value => ['comparison', 'impact-summary'].includes(value.props.class)), false,
+      'invalidation removes both the layout-specific impact list and its description')
     assert.equal(applyButton().props.disabled, true)
     applyButton().props.onClick(click())
     assert.deepEqual(events, [['select-layout', 'airy']], 'summary viewing cannot restore or apply an invalidated preview')
@@ -780,6 +920,16 @@ test('template and model stay static, visit-local and resource-free', () => {
   assert.match(source, /不购买、不上传、不新增保存/)
   assert.match(source, /关闭或离开后预演清空/)
   assert.match(source, /aria-pressed/)
+  assert.match(source, /layout-miniature/)
+  assert.match(source, /sampleFurnitureLayout\(id\)/)
+  assert.match(descriptor.styles[0].content, /\.layout-ornament/)
+  const css = descriptor.styles[0].content
+  assert.deepEqual(compileStyle({ source: css, filename: filename.pathname, id: 'planner-test', scoped: true }).errors, [])
+  assert.match(css, /\.preview-diptych\s*\{[^}]*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/)
+  assert.match(css, /max-width: 360px[^}]*\.preview-diptych\s*\{ grid-template-columns: 1fr;/)
+  assert.match(css, /data-layout-frame='candidate'[^}]*border-style: dashed/)
+  assert.doesNotMatch(css, /animation\s*:|transition\s*:/, 'comparison has no motion or delayed state')
+  assert.match(source, /选择布局仅建立预演，采用仍需另一次可信点击确认/)
   assert.match(source, /@compositionstart\.stop/)
   assert.match(source, /watch\(\(\) => \[props\.state, props\.selectedLayout, props\.theme, props\.disabled, props\.visible\], clearPreview\)/)
   assert.match(source, /onBeforeUnmount\(clearPreview\)/)
