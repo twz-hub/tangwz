@@ -22,6 +22,8 @@ import * as visitorActivity from '../src/nest/visitor-activity.ts'
 import * as weatherPreview from '../src/nest/offline-weather-preview.ts'
 import * as planner from '../src/nest/decoration-planner.ts'
 import * as furniture from '../src/nest/furniture-editor.ts'
+import * as touchControls from '../src/nest/touch-controls.ts'
+import * as visitorJourney from '../src/nest/visitor-journey.ts'
 
 function compile(path) {
   const { descriptor, errors } = parse(readFileSync(new URL(path, import.meta.url), 'utf8'))
@@ -86,6 +88,9 @@ function fixture(t, code = hotspotCode, initial = {}) {
     '@/nest/offline-weather-preview': weatherPreview,
     '@/nest/decoration-planner': planner,
     '@/nest/furniture-editor': furniture,
+    '@/nest/touch-controls': touchControls,
+    '@/nest/visitor-journey': visitorJourney,
+    '@/components/NestVisitorJourney.vue': { __esModule: true, default: { name: 'NestVisitorJourney' } },
     '@/composables/useProfileHome': { useProfileHome: () => ({ homePath: vue.ref('/') }) },
     '@/nest/bookshelf-catalog': { getShelfBook: () => null },
     '@/content/nest-objects': objects, '@/content/nest-station': station,

@@ -40,6 +40,11 @@ export function serializeGameRecord(state: GameRecord): string {
     ? { version: 1, memoryBestMoves: state.memoryBestMoves }
     : createGameRecord())
 }
+/** Challenge scores are session-only; the canonical record remains memory-four-pairs only. */
+export function isMemoryChallengeScore(game: unknown, moves: unknown): moves is number {
+  return game === 'memory-challenge' && typeof moves === 'number' && Number.isSafeInteger(moves)
+    && moves >= 6 && moves <= 24
+}
 export function recordGameWin(state: GameRecord, game: unknown, moves: unknown): GameRecord {
   if (!isGameRecord(state) || !isMemoryWinScore(game, moves)
     || (state.memoryBestMoves !== null && moves >= state.memoryBestMoves)) return state

@@ -32,8 +32,15 @@ export function sampleCatAftercare(kind: unknown, ageSeconds: number): CatAfterc
 
 /** A bounded accent for existing indoor window light, never domestic baselines. */
 export function catPresentationWindowScale(cue: CatPresentationCue | null): number {
-  return cue === 'rest' ? 0.8 : cue === 'pet' || cue === 'after-feed' ? 0.9
-    : cue === 'play' || cue === 'after-play' ? 1.08 : 1
+  switch (cue) {
+    case 'rest': return 0.76
+    case 'pet': return 0.9
+    case 'feed': return 0.94
+    case 'after-feed': return 0.88
+    case 'play': return 1.04
+    case 'after-play': return 1.1
+    default: return 1
+  }
 }
 
 export type CatRoutineActivity = 'sleep' | 'wake' | 'play' | 'feed'

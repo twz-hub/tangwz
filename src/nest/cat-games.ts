@@ -1,6 +1,6 @@
 // Entirely local, deterministic rules: no clock, timers, persistence or scene dependencies.
-export type CatGameId = 'memory' | 'sequence'
-export type MemoryPairId = 'cat' | 'yarn' | 'fish' | 'paw'
+export type CatGameId = 'memory' | 'sequence' | 'memory-challenge'
+export type MemoryPairId = 'cat' | 'yarn' | 'fish' | 'paw' | 'leaf' | 'bell'
 export const MEMORY_PAIRS: ReadonlyArray<Readonly<{ id: MemoryPairId; label: string; path: string }>> = Object.freeze([
   Object.freeze({ id: 'cat', label: '麦麦', path: 'M4 11 3 3l6 4h6l6-4-1 8v5c0 4-16 4-16 0v-5Zm4 1h1v2H8Zm7 0h1v2h-1Zm-5 4h4l-2 2-2-2Z' }),
   Object.freeze({ id: 'yarn', label: '毛线球', path: 'M12 3a9 9 0 1 0 9 9 9 9 0 0 0-9-9Zm-6 5c4 0 8 3 10 8M4 12c4 0 7 2 9 6M10 4c-1 4 1 8 5 10m0-9c-3 4-2 7 3 10m0 3c4 0 4 4 1 4' }),
@@ -8,7 +8,12 @@ export const MEMORY_PAIRS: ReadonlyArray<Readonly<{ id: MemoryPairId; label: str
   Object.freeze({ id: 'paw', label: '爪印', path: 'M8 14c-4 5-1 8 4 6 5 2 8-1 4-6-2-3-6-3-8 0ZM5 8c-3 0-3 5 0 5s3-5 0-5Zm5-5c-3 0-3 6 0 6s3-6 0-6Zm5 0c-3 0-3 6 0 6s3-6 0-6Zm5 5c-3 0-3 5 0 5s3-5 0-5Z' }),
 ])
 export const MEMORY_PAIR_COUNT = 4
-
+export const MEMORY_CHALLENGE_PAIRS: ReadonlyArray<Readonly<{ id: MemoryPairId; label: string; path: string }>> = Object.freeze([
+  ...MEMORY_PAIRS,
+  Object.freeze({ id: 'leaf' as const, label: '小叶子', path: 'M20 4C10 4 4 8 4 14c0 4 4 6 8 4 5-3 7-8 8-14ZM5 20c3-5 7-8 12-11' }),
+  Object.freeze({ id: 'bell' as const, label: '小铃铛', path: 'M6 16V10a6 6 0 0 1 12 0v6l2 3H4l2-3Zm4 5a2 2 0 0 0 4 0' }),
+])
+export const MEMORY_CHALLENGE_MAX_MOVES = 24
 export interface MemoryCard {
   readonly id: number
   readonly pair: MemoryPairId
@@ -21,7 +26,7 @@ export interface MemoryRound {
   /** Consecutive correct pairs within this round; a mismatch resets only this streak. */
   readonly streak: number
   readonly bestStreak: number
-  readonly phase: 'playing' | 'mismatch' | 'won'
+  readonly phase: 'playing' | 'mismatch' | 'won' | 'exhausted'
 }
 
 function snapshot(round: MemoryRound): MemoryRound {
@@ -30,6 +35,10 @@ function snapshot(round: MemoryRound): MemoryRound {
 
 /** Exactly eight cards and seven Fisher–Yates swaps, even for seed zero. */
 export function createMemoryRound(seed: number): MemoryRound {
+  return shuffledMemoryRound(seed, MEMORY_PAIRS)
+}
+
+function shuffledMemoryRound(seed: number, pairs: typeof MEMORY_PAIRS): MemoryRound {
   if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) throw new RangeError('Memory seed must be a uint32')
   let value = seed >>> 0
   const random = (): number => {
@@ -38,7 +47,7 @@ export function createMemoryRound(seed: number): MemoryRound {
     mixed ^= mixed + Math.imul(mixed ^ (mixed >>> 7), mixed | 61)
     return ((mixed ^ (mixed >>> 14)) >>> 0) / 0x100000000
   }
-  const cards: MemoryCard[] = MEMORY_PAIRS.flatMap((pair, index) => [0, 1].map(copy => Object.freeze({ id: index * 2 + copy, pair: pair.id })))
+  const cards: MemoryCard[] = pairs.flatMap((pair, index) => [0, 1].map(copy => Object.freeze({ id: index * 2 + copy, pair: pair.id })))
   for (let index = cards.length - 1; index > 0; index--) {
     const other = Math.floor(random() * (index + 1))
     ;[cards[index], cards[other]] = [cards[other]!, cards[index]!]
@@ -54,13 +63,36 @@ export function flipMemoryCard(round: MemoryRound, index: number): MemoryRound {
   const moves = Math.min(Number.MAX_SAFE_INTEGER, round.moves + 1)
   if (round.cards[first]!.pair !== round.cards[index]!.pair) return snapshot({ ...round, revealed: [first, index], moves, streak: 0, phase: 'mismatch' })
   const matched = [...round.matched, first, index]
-  const streak = Math.min(MEMORY_PAIR_COUNT, round.streak + 1)
+  const streak = Math.min(round.cards.length / 2, round.streak + 1)
   return snapshot({ ...round, matched, revealed: [], moves, streak, bestStreak: Math.max(round.bestStreak, streak), phase: matched.length === round.cards.length ? 'won' : 'playing' })
 }
 
 /** Mismatches stay face up until the player explicitly continues; no speed requirement. */
 export function concealMemoryMismatch(round: MemoryRound): MemoryRound {
   return round.phase === 'mismatch' ? snapshot({ ...round, revealed: [], phase: 'playing' }) : round
+}
+
+export interface MemoryChallengeRound extends MemoryRound {
+  readonly maxMoves: typeof MEMORY_CHALLENGE_MAX_MOVES
+}
+function challengeSnapshot(round: MemoryChallengeRound): MemoryChallengeRound {
+  return Object.freeze({ ...round, revealed: Object.freeze([...round.revealed]), matched: Object.freeze([...round.matched]) })
+}
+/** Separate six-pair challenge; no effect on canonical four-pair history or badges. */
+export function createMemoryChallengeRound(seed: number): MemoryChallengeRound {
+  const base = shuffledMemoryRound(seed, MEMORY_CHALLENGE_PAIRS)
+  return challengeSnapshot({ ...base, maxMoves: MEMORY_CHALLENGE_MAX_MOVES })
+}
+export function flipMemoryChallengeCard(round: MemoryChallengeRound, index: number): MemoryChallengeRound {
+  if (round.phase !== 'playing') return round
+  const next = flipMemoryCard(round, index)
+  if (next === round) return round
+  if (next.phase !== 'won' && next.moves >= round.maxMoves) return challengeSnapshot({ ...next, maxMoves: round.maxMoves, phase: 'exhausted' })
+  return challengeSnapshot({ ...next, maxMoves: round.maxMoves })
+}
+export function concealMemoryChallengeMismatch(round: MemoryChallengeRound): MemoryChallengeRound {
+  const next = concealMemoryMismatch(round)
+  return next === round ? round : challengeSnapshot({ ...next, maxMoves: round.maxMoves })
 }
 
 export type SequenceStepId = 'wake' | 'stretch' | 'wash' | 'rest'

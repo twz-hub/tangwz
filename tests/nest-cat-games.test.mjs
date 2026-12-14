@@ -9,7 +9,7 @@ import * as games from '../src/nest/cat-games.ts'
 import * as records from '../src/nest/game-record.ts'
 
 function pairs(round) {
-  return games.MEMORY_PAIRS.map(pair => round.cards.flatMap((card, index) => card.pair === pair.id ? [index] : []))
+  return [...new Set(round.cards.map(card => card.pair))].map(pair => round.cards.flatMap((card, index) => card.pair === pair ? [index] : []))
 }
 function won(seed = 1) {
   let round = games.createMemoryRound(seed)
@@ -35,6 +35,33 @@ test('seeded shuffle is deterministic, bounded to four exact pairs and immutable
   }
   assert.ok(arrangements.size > 4)
   for (const seed of [-1, 0x100000000, .5, NaN, Infinity, '1', null, undefined]) assert.throws(() => games.createMemoryRound(seed), RangeError)
+})
+
+test('six-pair challenge is a separate frozen round with a bounded attempt score and capped streak reward', () => {
+  const round = games.createMemoryChallengeRound(23)
+  assert.equal(round.cards.length, 12)
+  assert.equal(round.maxMoves, games.MEMORY_CHALLENGE_MAX_MOVES)
+  assert.equal(round.phase, 'playing')
+  assert.ok(Object.isFrozen(round) && Object.isFrozen(round.cards))
+  for (const pair of pairs(round)) assert.equal(pair.length, 2)
+  let wonRound = round
+  for (const pair of pairs(round)) for (const index of pair) wonRound = games.flipMemoryChallengeCard(wonRound, index)
+  assert.equal(wonRound.phase, 'won')
+  assert.equal(wonRound.moves, 6)
+  assert.equal(wonRound.bestStreak, 6)
+  assert.equal(games.flipMemoryChallengeCard(wonRound, 0), wonRound)
+  let exhausted = games.createMemoryChallengeRound(23)
+  const groups = pairs(exhausted)
+  for (let move = 0; move < games.MEMORY_CHALLENGE_MAX_MOVES; move++) {
+    const firstPair = groups[move % groups.length]
+    const secondPair = groups[(move + 1) % groups.length]
+    exhausted = games.flipMemoryChallengeCard(exhausted, firstPair[0])
+    exhausted = games.flipMemoryChallengeCard(exhausted, secondPair[0])
+    if (move + 1 < games.MEMORY_CHALLENGE_MAX_MOVES) exhausted = games.concealMemoryChallengeMismatch(exhausted)
+  }
+  assert.equal(exhausted.phase, 'exhausted')
+  assert.equal(exhausted.moves, games.MEMORY_CHALLENGE_MAX_MOVES)
+  assert.equal(games.flipMemoryChallengeCard(exhausted, 0), exhausted)
 })
 
 test('flips ignore invalid/repeated/matched indices, count attempts not cards and never mutate old snapshots', () => {
@@ -154,12 +181,13 @@ function component(settings = {}) {
   const dialog = () => find(value => value.type === 'dialog')
   const cards = () => all().filter(value => value.props['data-memory-card'] !== undefined)
   const sequenceSteps = () => all().filter(value => value.props['data-sequence-step'] !== undefined)
+  const challengeCards = () => all().filter(value => value.props['data-challenge-card'] !== undefined)
   async function click(value) { assert.ok(value); value.props.onClick?.({}); await vue.nextTick() }
   const start = () => click(find(value => value.props['data-game-start'] !== undefined))
   const selectGame = game => click(find(value => value.props['data-game-select'] === game))
   const flip = index => click(cards()[index])
   const text = () => all().map(value => value.text).join(' ')
-  return { document, opener, calls, events, listeners, render, dialog, cards, sequenceSteps, click, start, selectGame, flip, text, find,
+  return { document, opener, calls, events, listeners, render, dialog, cards, sequenceSteps, challengeCards, click, start, selectGame, flip, text, find,
     unmount() { renderer.render(null, root) } }
 }
 function key(key, extra = {}) {
@@ -169,6 +197,33 @@ function key(key, extra = {}) {
 async function win(c, seed = 1) {
   for (const pair of pairs(games.createMemoryRound(seed))) for (const index of pair) await c.flip(index)
 }
+
+test('Vue six-pair mode completes within capped attempts, awards round-only streak decor and rejects stale callbacks', async () => {
+  const c = component()
+  await c.selectGame('memory-challenge')
+  assert.equal(c.cards().length, 0)
+  await c.start()
+  assert.equal(c.challengeCards().length, 12)
+  const initial = games.createMemoryChallengeRound(1)
+  const groups = pairs(initial)
+  for (const pair of groups.slice(0, 2)) for (const index of pair) await c.click(c.challengeCards()[index])
+  assert.equal(c.find(node => node.props['data-challenge-reward'] !== undefined).props['data-challenge-reward'], 2)
+  assert.deepEqual(c.events, [], 'matching a partial board does not emit completion')
+  for (const pair of groups.slice(2)) for (const index of pair) await c.click(c.challengeCards()[index])
+  assert.match(c.text(), /六对全部找到/)
+  assert.deepEqual(c.events, [['completed', 'memory-challenge', 6]])
+  const stale = c.challengeCards()[0].props.onClick
+  await c.start()
+  stale({}); await vue.nextTick()
+  assert.match(c.text(), /已配对 0 \/ 6/)
+  assert.equal(c.challengeCards().length, 12)
+  assert.deepEqual(c.events, [['completed', 'memory-challenge', 6]])
+  await c.selectGame('memory')
+  assert.equal(c.challengeCards().length, 0)
+  await c.start(); await win(c, 3)
+  assert.deepEqual(c.events, [['completed', 'memory-challenge', 6], ['completed', 'memory', 4]])
+  c.unmount()
+})
 
 test('sequence routine is immutable, explicitly submitted, and bounded to twenty attempts', () => {
   let round = games.createSequenceRound()

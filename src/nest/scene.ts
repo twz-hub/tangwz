@@ -67,6 +67,14 @@ const TV_CHANNELS = [
 ]
 const HOVER_GLOW = new THREE.Color(0xa8c8bb).multiplyScalar(0.16)
 const WINDOW_PATCH_WARMTH = new THREE.Color(0xffdbb7)
+const WINDOW_CUE_COLORS = {
+  rest: new THREE.Color(0xd7c8b7), pet: new THREE.Color(0xffd5c1),
+  feed: new THREE.Color(0xf5d59e), play: new THREE.Color(0xc7e7dc), observe: new THREE.Color(0xc9dce8),
+} as const
+const WINDOW_CUE_COLOR = new THREE.Color()
+const WINDOW_AMBIENT_COLOR = new THREE.Color()
+const WINDOW_KEY_COLOR = new THREE.Color()
+const WINDOW_FILL_COLOR = new THREE.Color()
 /** 点一下秋千后摆动的时长（秒），振幅在这段时间里衰减到零。 */
 const SWING_DURATION = 4.5
 
@@ -448,6 +456,12 @@ export class NestScene {
     const weather = this.roomWeather = sampleRoomWeather(date, this.roomWeather)
     const actualWeatherKind = weather.kind
     const detail = sampleRoomLightDetail(atmosphere, this.view === 'inside' && this.roomLightDetailEnabled, this.roomTimeMode, this.roomLightDetailSample)
+    const cue = this.catPresentationCue
+    const cueColor = cue === 'rest' ? WINDOW_CUE_COLORS.rest
+      : cue === 'pet' || cue === 'after-feed' ? WINDOW_CUE_COLORS.pet
+        : cue === 'feed' ? WINDOW_CUE_COLORS.feed
+          : cue === 'play' || cue === 'after-play' ? WINDOW_CUE_COLORS.play : WINDOW_CUE_COLORS.observe
+    WINDOW_CUE_COLOR.copy(cueColor)
     this.room.contactMaterial.opacity = 0.42 * detail.contactOpacity
     const presentationScale = this.view === 'inside'
       ? catPresentationWindowScale(this.catPresentationCue) : 1
@@ -459,9 +473,13 @@ export class NestScene {
       intensity(this.fill, atmosphere.fillIntensity + atmosphere.fillWindowIntensity * transmission)
       intensity(this.indoorTop, atmosphere.topIntensity)
       intensity(this.decor.roomWarm, atmosphere.warmIntensity)
-      color(this.hemi.color, atmosphere.ambientColor)
-      color(this.key.color, atmosphere.keyColor)
-      color(this.fill.color, atmosphere.fillColor)
+      const cueTint = cue && cue !== 'observe' ? transmission : 0
+      WINDOW_AMBIENT_COLOR.copy(atmosphere.ambientColor).lerp(WINDOW_CUE_COLOR, 0.025 * cueTint)
+      WINDOW_KEY_COLOR.copy(atmosphere.keyColor).lerp(WINDOW_CUE_COLOR, 0.08 * cueTint)
+      WINDOW_FILL_COLOR.copy(atmosphere.fillColor).lerp(WINDOW_CUE_COLOR, 0.045 * cueTint)
+      color(this.hemi.color, WINDOW_AMBIENT_COLOR)
+      color(this.key.color, WINDOW_KEY_COLOR)
+      color(this.fill.color, WINDOW_FILL_COLOR)
     } else {
       const day = this.timeOfDay.daylight
       intensity(this.hemi, 0.6 + day * 0.65)

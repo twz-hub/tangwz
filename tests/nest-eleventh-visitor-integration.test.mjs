@@ -24,6 +24,8 @@ import * as visitorActivity from '../src/nest/visitor-activity.ts'
 import * as weatherPreview from '../src/nest/offline-weather-preview.ts'
 import * as planner from '../src/nest/decoration-planner.ts'
 import * as furniture from '../src/nest/furniture-editor.ts'
+import * as touchControls from '../src/nest/touch-controls.ts'
+import * as visitorJourney from '../src/nest/visitor-journey.ts'
 
 const viewFilename = new URL('../src/views/NestView.vue', import.meta.url)
 const viewSource = readFileSync(viewFilename, 'utf8')
@@ -64,6 +66,9 @@ function mountView({ hidden = false, storageFails = false, now = 10000 } = {}) {
     '@/nest/offline-weather-preview': weatherPreview,
     '@/nest/decoration-planner': planner,
     '@/nest/furniture-editor': furniture,
+    '@/nest/touch-controls': touchControls,
+    '@/nest/visitor-journey': visitorJourney,
+    '@/components/NestVisitorJourney.vue': { default: {} },
     '@/nest/cat-collection': catCollection,
     '@/nest/cat-seasonal-activity': { sampleCatSeasonalActivity: () => ({ title: '', description: '', headTilt: 0, tailSway: 0, earTilt: 0 }) },
     '@/nest/visitor-board': { createVisitorBoard },

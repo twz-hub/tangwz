@@ -27,7 +27,12 @@ test('game record is a single minimal local-only historical memory best', () => 
 
 test('only bounded genuine memory win score shape can improve the best', () => {
   for (const moves of [4, 5, MAX_MOVES]) assert.equal(validWin('memory', moves), true)
-  for (const game of ['sequence', 'memory ', '__proto__', null, undefined]) assert.equal(validWin(game, 4), false)
+  for (const game of ['sequence', 'memory-challenge', 'memory ', '__proto__', null, undefined]) assert.equal(validWin(game, 4), false)
+  assert.equal(record.isMemoryChallengeScore('memory-challenge', 6), true)
+  assert.equal(record.isMemoryChallengeScore('memory-challenge', 24), true)
+  for (const moves of [5, 25, 6.5, '6', Number.MAX_SAFE_INTEGER]) assert.equal(record.isMemoryChallengeScore('memory-challenge', moves), false)
+  assert.deepEqual(win(empty(), 'memory-challenge', 6), empty(), 'challenge never changes the historical four-pair best')
+  assert.equal(serialize(empty()), '{"version":1,"memoryBestMoves":null}', 'persisted schema remains unchanged')
   for (const moves of [null, undefined, '4', true, 3, -1, 0, -0, 4.5, NaN, Infinity, MAX_MOVES + 1, Number.MAX_SAFE_INTEGER, 4n, new Number(4)]) {
     assert.equal(validWin('memory', moves), false)
     const emptyState = empty()

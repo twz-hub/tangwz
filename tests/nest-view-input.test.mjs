@@ -23,6 +23,8 @@ import * as weatherPreview from '../src/nest/offline-weather-preview.ts'
 import * as planner from '../src/nest/decoration-planner.ts'
 import * as furniture from '../src/nest/furniture-editor.ts'
 import * as gameRecord from '../src/nest/game-record.ts'
+import * as touchControls from '../src/nest/touch-controls.ts'
+import * as visitorJourney from '../src/nest/visitor-journey.ts'
 
 const { descriptor } = parse(readFileSync(new URL('../src/views/NestView.vue', import.meta.url), 'utf8'))
 const script = compileScript(descriptor, { id: 'nest-view-input' }).content.replaceAll('import.meta.env.DEV', 'false')
@@ -34,6 +36,7 @@ function view({ storageFails = false, atlasFails = false, catModule = {}, enhanc
   const loads = []
   const frames = []
   const document = { hidden: documentHidden }
+  const sceneStats = { fps: 59, avgFps: 58, minFps: 50, limited: false, preset: 'medium' }
   let now = 10000
   const imports = {
     vue: { ...vue, onMounted() {}, onBeforeUnmount() {} },
@@ -55,6 +58,7 @@ function view({ storageFails = false, atlasFails = false, catModule = {}, enhanc
     '@/components/NestStation.vue': { default: {} },
     '@/components/NestCatDiaryLane13.vue': { default: {} },
     '@/components/NestVisitorActivity.vue': { default: {} },
+    '@/components/NestVisitorJourney.vue': { default: { name: 'NestVisitorJourney' } },
     '@/components/NestDecorationPlanner.vue': { default: {} },
     '@/components/NestWeatherPreview.vue': { default: {} },
     '@/components/NestVisitorNote.vue': { default: {} },
@@ -73,6 +77,8 @@ function view({ storageFails = false, atlasFails = false, catModule = {}, enhanc
     '@/nest/voice-bubbles': bubbles,
     '@/nest/visitor-leaderboard': rankings,
     '@/nest/game-record': gameRecord,
+    '@/nest/touch-controls': touchControls,
+    '@/nest/visitor-journey': visitorJourney,
     '@/lib/nest-object-discoveries': discoveries,
     '@/utils': { safeStorage: { get: key => stored[key] ?? null, set: (...args) => { writes.push(args); return !storageFails } } },
     '@/components/NestObjectAtlas.vue': { default: {} },
@@ -91,14 +97,14 @@ function view({ storageFails = false, atlasFails = false, catModule = {}, enhanc
   const state = module.exports.default.setup({}, { expose() {} })
   const moves = []
   const captures = []
-  state.scene = { setMovement: (...args) => moves.push(args), stopMoving: () => moves.push('stop'), setRoomGrowth() {} }
+  state.scene = { setMovement: (...args) => moves.push(args), stopMoving: () => moves.push('stop'), setRoomGrowth() {}, isRunning: () => true, getPerformanceStats: () => sceneStats }
   state.state.value = { ...state.state.value, mode: 'walk', phase: 'inside' }
   state.joystickRef.value = { getBoundingClientRect: () => ({ left: 0, top: 0, width: 104, height: 104 }) }
   function down(pointerId, clientX, clientY, isPrimary = true) {
     state.joystickDown({ pointerId, button: 0, clientX, clientY, isPrimary, pointerType: 'touch',
       currentTarget: { setPointerCapture: id => captures.push(id) }, preventDefault() {} })
   }
-  return { state, moves, captures, down, writes, loads, frames, document, advance: ms => { now += ms } }
+  return { state, moves, captures, down, writes, loads, frames, document, sceneStats, advance: ms => { now += ms } }
 }
 
 test('scene initialization defers both implementations and retains replacement, resize and ready lifecycle', async () => {
@@ -128,7 +134,7 @@ test('scene initialization defers both implementations and retains replacement, 
   await state.initialize()
   assert.equal(state.error.value, false)
   assert.equal(state.canvasKey.value, 1)
-  assert.deepEqual(loads.filter(id => id.startsWith('@/nest/') && !['@/nest/bookshelf-catalog', '@/nest/visitor-reaction', '@/nest/room-growth', '@/nest/accessibility-policy', '@/nest/visitor-achievements', '@/nest/voice-bubbles', '@/nest/visitor-leaderboard', '@/nest/cat-growth', '@/nest/cat-collection', '@/nest/visitor-board', '@/nest/visitor-activity', '@/nest/offline-weather-preview', '@/nest/decoration-planner', '@/nest/furniture-editor', '@/nest/cat-seasonal-activity', '@/nest/visitor-greetings', '@/nest/cat-status'].includes(id)),
+  assert.deepEqual(loads.filter(id => id.startsWith('@/nest/') && !['@/nest/bookshelf-catalog', '@/nest/visitor-reaction', '@/nest/room-growth', '@/nest/accessibility-policy', '@/nest/visitor-achievements', '@/nest/voice-bubbles', '@/nest/visitor-leaderboard', '@/nest/cat-growth', '@/nest/cat-collection', '@/nest/visitor-board', '@/nest/visitor-activity', '@/nest/offline-weather-preview', '@/nest/decoration-planner', '@/nest/furniture-editor', '@/nest/cat-seasonal-activity', '@/nest/visitor-greetings', '@/nest/touch-controls', '@/nest/visitor-journey', '@/nest/cat-status'].includes(id)),
     ['@/nest/build-cat', '@/nest/enhanced-scene'])
   assert.ok(!loads.includes('@/components/NestAudioControls.vue'))
   assert.equal(state.audioMounted.value, false)
@@ -215,6 +221,23 @@ test('unmounting while deferred scene modules load does not construct or start a
   assert.equal(state.ready.value, false)
   assert.equal(state.error.value, false)
   assert.equal(frames.length, 0)
+})
+
+test('mobile joystick pace filters jitter, lowers speed on precise mode, and frame snapshot samples on demand', () => {
+  const { state, moves, sceneStats, document } = view()
+  state.ready.value = true; state.state.value = { ...state.state.value, mode: 'walk', phase: 'inside' }
+  state.setTouchPace()
+  assert.equal(state.touchPace.value, 'precise')
+  state.joystickDown({ pointerId: 5, button: 0, clientX: 52, clientY: 32,
+    currentTarget: { setPointerCapture() {} }, preventDefault() {} })
+  const movement = moves.find(Array.isArray)
+  assert.ok(movement[0] > 0 && movement[0] < 0.5)
+  state.joystickUp({ pointerId: 5 })
+  state.sampleTouchFrames()
+  assert.deepEqual(state.touchFrames.value, { fps: 59, avgFps: 58, minFps: 50, limited: false, preset: 'medium' })
+  document.hidden = true
+  state.sampleTouchFrames()
+  assert.equal(state.touchFrames.value, null)
 })
 
 test('a second joystick touch cannot replace the first pointer or stop its movement on release', () => {
@@ -670,6 +693,60 @@ test('outfit and festival choices are visit-local scene controls and survive sce
   assert.deepEqual(rebuilt, [['outfit', 'bow'], ['festival', 'winter']])
 })
 
+
+test('journey retains real scene completions across menu closure without replaying hidden facts', async () => {
+  const { state, document, writes } = view()
+  state.ready.value = true; state.settledInside.value = true
+  state.recordInteraction({ kind: 'cat', revision: 1 })
+  state.actionsOpen.value = true
+  state.toggleVisitorJourney()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual([...state.visitorJourney.value.categories], ['pet'])
+  assert.ok(state.NestVisitorJourneyComponent.value)
+  state.actionsOpen.value = false
+  state.recordInteraction({ kind: 'feed', revision: 2 })
+  state.actionsOpen.value = true
+  state.toggleVisitorJourney()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual([...state.visitorJourney.value.categories], ['pet', 'feed'])
+  document.hidden = true
+  state.pageHidden()
+  state.recordInteraction({ kind: 'wand', revision: 3 })
+  document.hidden = false
+  state.recordInteraction({ kind: 'wand', revision: 3 })
+  assert.equal(state.visitorJourney.value.categories.length, 0)
+  state.recordInteraction({ kind: 'tea', revision: 4 })
+  assert.deepEqual([...state.visitorJourney.value.objects], ['tea'])
+  assert.ok(!writes.some(([key]) => /journey/.test(key)))
+})
+
+test('opening a journey synchronizes its session before lazy imports can race a genuine completion', async () => {
+  const { state } = view()
+  state.ready.value = true; state.settledInside.value = true
+  state.actionsOpen.value = true
+  state.toggleVisitorJourney()
+  state.recordInteraction({ kind: 'cat', revision: 1 })
+  assert.deepEqual([...state.visitorJourney.value.categories], ['pet'])
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual([...state.visitorJourney.value.categories], ['pet'])
+  state.recordInteraction({ kind: 'cat', revision: 1 })
+  assert.equal(state.visitorJourney.value.categories.length, 1)
+})
+
+test('challenge wins update only visit-local challenge best, not the original memory record or badge', async () => {
+  const { state, writes } = view()
+  state.ready.value = true; state.settledInside.value = true
+  state.scene = { stopMoving() {}, pointerCancel() {}, isRunning: () => true, stop() {}, start() {} }
+  await state.openFeature('game')
+  state.completeGame('memory-challenge', 12)
+  state.completeGame('memory-challenge', 9)
+  state.completeGame('memory-challenge', 5)
+  assert.equal(state.challengeBestMoves.value, 9)
+  assert.equal(state.achievements.value.memoryWon, false)
+  assert.equal(state.gameRecord.value.memoryBestMoves, null)
+  assert.equal(state.leaderboard.value.entries.length, 0)
+  assert.equal(writes.length, 0)
+})
 
 test('fresh completed interactions create only fixed bubble subtitles and winning rounds create session rankings', async () => {
   const { state, writes } = view()

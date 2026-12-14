@@ -29,10 +29,12 @@ import { broadcast, CAT_NOTES_KEY, houseChannel, isCatAction, noteCatAction, par
 import type { EnhancedNestScene as EnhancedNestSceneType } from '@/nest/enhanced-scene'
 import type { NestInteraction, NestSpot, NestState } from '@/nest/scene'
 import { createVisitorReactionGate } from '@/nest/visitor-reaction'
+import { sampleTouchVector, validTouchFrameSample, type TouchPace, type TouchFrameSample } from '@/nest/touch-controls'
 import { isVisitorGreetingMood } from '@/nest/visitor-greetings'
 import type { CatInteractionAction } from '@/nest/cat-interaction-cards'
 import { shouldHandleActionMenuNavigation } from '@/nest/accessibility-policy'
 import type { RoomTimeMode, VisitorMood, VisitorReactionResult } from '@/nest/visitor-reaction'
+import { createVisitorJourneyState, reduceVisitorJourney, type VisitorJourneyState } from '@/nest/visitor-journey'
 import { sampleCatStatus, type CatStatusSnapshot } from '@/nest/cat-status'
 import { getShelfBook, type ReadingBookId, type ShelfBookId } from '@/nest/bookshelf-catalog'
 import type { JournalBook } from '@/lib/nest-journal'
@@ -43,6 +45,7 @@ import { useProfileHome } from '@/composables/useProfileHome'
 
 const { homePath } = useProfileHome()
 const NestHotspots = defineAsyncComponent(() => import('@/components/NestHotspots.vue'))
+const NestVisitorJourneyComponent = shallowRef<typeof import('@/components/NestVisitorJourney.vue')['default'] | null>(null)
 const NestAudioControls = defineAsyncComponent({
   loader: () => import('@/components/NestAudioControls.vue'),
   errorComponent: { render: () => '声音控件暂时不可用' },
@@ -82,7 +85,7 @@ const visitorActivityOpen = ref(false)
 const diaryLane13Open = ref(false)
 const diaryLane13Date = shallowRef(new Date())
 const decorationPlannerOpen = ref(false)
-const localPanel = ref<'growth' | 'collection' | 'board' | 'greetings' | 'shop' | 'achievement-wall' | 'status' | 'decoration-planner' | 'cat-interactions'>()
+const localPanel = ref<'growth' | 'collection' | 'board' | 'greetings' | 'shop' | 'achievement-wall' | 'status' | 'decoration-planner' | 'cat-interactions' | 'visitor-journey'>()
 const greetingStatus = ref('')
 const catInteractionReceipt = ref<CatInteractionAction | null>(null)
 let panelToken = 0
@@ -116,8 +119,14 @@ const featureError = ref('')
 let featureGeneration = 0
 let gameSessionToken = 0
 let gameCompletionHandler: (game: unknown, moves?: unknown) => void = () => {}
+const challengeBestMoves = ref<number | null>(null)
 let gameRecordResetHandler: () => void = () => {}
 let gameRecordModule: typeof import('@/nest/game-record') | null = null
+let visitorJourneyModule: typeof import('@/nest/visitor-journey') | null = null
+let visitorJourneyComponentLoaded = false
+const visitorJourney = shallowRef<VisitorJourneyState>(createVisitorJourneyState())
+let journeySessionToken = 0
+const visitorJourneyOpen = ref(false)
 const gameRecord = shallowRef<import('@/nest/game-record').GameRecord>({ version: 1, memoryBestMoves: null })
 const gameRecordStored = ref(false)
 let resumeAfterPhoto = false
@@ -219,6 +228,16 @@ const joystickX = ref(0)
 const joystickY = ref(0)
 let joystickPointerId: number | null = null
 const JOYSTICK_RADIUS = 40
+const touchPace = ref<TouchPace>('normal')
+const touchFrames = shallowRef<TouchFrameSample | null>(null)
+function setTouchPace(): void {
+  stopMoving()
+  touchPace.value = touchPace.value === 'normal' ? 'precise' : 'normal'
+}
+function sampleTouchFrames(): void {
+  touchFrames.value = !document.hidden && ready.value && !inputOverlayBlocked.value && scene?.isRunning()
+    ? validTouchFrameSample(scene.getPerformanceStats?.()) : null
+}
 const icons = {
   back: 'M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z',
   reset: 'M12 5V1L7 6l5 5V7a5 5 0 1 1-5 5H5a7 7 0 1 0 7-7z',
@@ -270,16 +289,10 @@ function updateJoystick(event: PointerEvent): void {
     const rect = joystickRef.value.getBoundingClientRect()
     const x = event.clientX - rect.left - rect.width / 2
     const y = event.clientY - rect.top - rect.height / 2
-    const dist = Math.hypot(x, y)
-    const radius = Math.min(JOYSTICK_RADIUS, (rect.width - 44) / 2)
-    const ratio = Math.min(1, dist / radius)
-    const angle = Math.atan2(y, x)
-    joystickX.value = Math.cos(angle) * ratio * radius
-    joystickY.value = Math.sin(angle) * ratio * radius
-    // 修正轴向：x=sideways（左右），-y=forward（前后，屏幕Y轴向下）
-    const sideways = Math.cos(angle) * ratio
-    const forward = -Math.sin(angle) * ratio
-    scene?.setMovement(forward, sideways)
+    const vector = sampleTouchVector(x, y, Math.min(JOYSTICK_RADIUS, (rect.width - 44) / 2), touchPace.value)
+    joystickX.value = vector.x
+    joystickY.value = vector.y
+    scene?.setMovement(vector.forward, vector.sideways)
   }
 }
 
@@ -400,6 +413,11 @@ function clearLocalPanel(clearActivity = true): void {
   catInteractionSceneGeneration = -1
   catInteractionScene = null
   shopToggleHandler = () => {}
+  if (localPanel.value === 'visitor-journey') {
+    visitorJourneyOpen.value = false
+    journeySessionToken++
+    visitorJourney.value = Object.freeze({ ...visitorJourney.value, sessionToken: journeySessionToken })
+  }
   visitorActivityOpen.value = false
   if (clearActivity) visitorActivityLog.clear()
   diaryLane13Open.value = false
@@ -408,11 +426,13 @@ function clearLocalPanel(clearActivity = true): void {
 }
 
 function pageHidden(): void {
+  touchFrames.value = null
   catPresentation.value = null
   scene?.clearCatPresentation?.()
   catInteractionReceipt.value = null
   actionsOpen.value = false
   clearLocalPanel()
+  visitorJourney.value = createVisitorJourneyState(sceneGeneration, lastInteractionRevision, ++journeySessionToken)
 }
 
 function visibilityChanged(): void {
@@ -537,6 +557,36 @@ function clearLeaderboard(): void {
   if (actionsOpen.value && !inputOverlayBlocked.value && !document.hidden) leaderboard.value = clearVisitorLeaderboard(leaderboard.value)
 }
 
+async function loadJourneyPanel(panel: number): Promise<void> {
+  if (!actionsOpen.value || localPanel.value !== 'visitor-journey' || panel !== panelToken || disposed || document.hidden) return
+  const token = ++journeySessionToken, generation = sceneGeneration
+  visitorJourney.value = Object.freeze({ ...visitorJourney.value, sessionToken: token })
+  visitorJourneyOpen.value = true
+  if (!visitorJourneyModule) visitorJourneyModule = await import('@/nest/visitor-journey')
+  if (disposed || token !== journeySessionToken || generation !== sceneGeneration || document.hidden || !actionsOpen.value || localPanel.value !== 'visitor-journey' || panel !== panelToken) return
+  if (!visitorJourneyComponentLoaded) {
+    NestVisitorJourneyComponent.value = (await import('@/components/NestVisitorJourney.vue')).default
+    visitorJourneyComponentLoaded = true
+  }
+  if (disposed || token !== journeySessionToken || generation !== sceneGeneration || document.hidden || !actionsOpen.value || localPanel.value !== 'visitor-journey' || panel !== panelToken) return
+  visitorJourney.value = Object.freeze({ ...visitorJourney.value, sessionToken: token })
+  visitorJourneyOpen.value = true
+}
+
+function toggleVisitorJourney(): void {
+  if (!actionsOpen.value || !featureAvailable()) return
+  if (localPanel.value === 'visitor-journey') clearLocalPanel()
+  else toggleLocalPanel('visitor-journey')
+}
+
+function requestJourneyReaction(event: MouseEvent, mood: VisitorMood, token: number, targetGeneration: number): void {
+  if (!visitorJourneyOpen.value || token !== journeySessionToken || targetGeneration !== sceneGeneration
+    || !actionsOpen.value || !visitorReactionAvailable.value || inputOverlayBlocked.value || document.hidden
+    || !visitorJourneyModule?.visitorJourneyRewards(visitorJourney.value).some(reward => reward.earned && reward.mood === mood)
+    || !(event instanceof MouseEvent) || event.type !== 'click' || !event.isTrusted) return
+  acceptVisitorReaction(performance.now(), () => scene?.reactToVisitor?.(mood) === true)
+}
+
 function playToy(kind: 'wand' | 'yarn'): void {
   if (!visitorReactionAvailable.value || inputOverlayBlocked.value || document.hidden) return
   stopMoving()
@@ -554,7 +604,12 @@ function recordInteraction(interaction: NestState['interaction'], recordCare: Re
   if (disposed || document.hidden || !catInteractionReceiptEligible.value) catInteractionReceipt.value = null
   if (!interaction || !Number.isSafeInteger(interaction.revision) || interaction.revision <= lastInteractionRevision) return
   lastInteractionRevision = interaction.revision
-  const eligibleVisitInteraction = state.value.phase === 'inside' && !state.value.bookOpen && !busy.value && !document.hidden
+  visitorJourney.value = reduceVisitorJourney(visitorJourney.value, {
+    type: 'completion', sessionToken: journeySessionToken, sceneGeneration,
+    revision: interaction.revision, kind: interaction.kind,
+    eligible: !disposed && !error.value && state.value.phase === 'inside' && !state.value.bookOpen && !busy.value && !document.hidden && catInteractionReceiptEligible.value,
+  })
+  const eligibleVisitInteraction = !disposed && !error.value && state.value.phase === 'inside' && !state.value.bookOpen && !busy.value && !document.hidden
   if (!eligibleVisitInteraction) return
   if (!disposed && !error.value && (interaction.kind === 'cat' || interaction.kind === 'feed' || interaction.kind === 'wand' || interaction.kind === 'yarn')) scene?.noteCatPresentationInteraction?.(interaction.kind, interaction.revision)
   if (!disposed && !error.value && catInteractionReceiptEligible.value) {
@@ -602,7 +657,12 @@ function resetAchievements(): void {
 }
 
 function completeGame(game: unknown, moves?: unknown, expectedToken = gameSessionToken): void {
-  if (expectedToken !== gameSessionToken || !gameRecordModule?.isMemoryWinScore(game, moves) || !gameOpen.value || disposed || !ready.value || error.value || document.hidden) return
+  if (expectedToken !== gameSessionToken || !gameOpen.value || disposed || !ready.value || error.value || document.hidden || !gameRecordModule) return
+  if (gameRecordModule?.isMemoryChallengeScore(game, moves)) {
+    challengeBestMoves.value = challengeBestMoves.value === null ? moves : Math.min(challengeBestMoves.value, moves)
+    return
+  }
+  if (!gameRecordModule || !gameRecordModule.isMemoryWinScore(game, moves)) return
   if (catGrowthVisit.recordMemoryWin(game)) catGrowth.value = catGrowthVisit.getState()
   recordAchievement({ type: 'game-won', game: 'memory' })
   leaderboard.value = recordVisitorLeaderboardScore(leaderboard.value, { challenge: 'memory', moves })
@@ -839,6 +899,7 @@ function toggleLocalPanel(panel: NonNullable<typeof localPanel.value>): void {
     clearLocalPanel()
     const token = panelToken
     localPanel.value = panel
+    if (panel === 'visitor-journey') { visitorJourneyOpen.value = true; void loadJourneyPanel(token) }
     if (panel === 'cat-interactions') {
       catInteractionSessionToken = token
       catInteractionSceneGeneration = sceneGeneration
@@ -958,6 +1019,9 @@ async function initialize(): Promise<void> {
   catPresentation.value = null
   catInteractionReceipt.value = null
   const generation = ++sceneGeneration
+  visitorJourneyOpen.value = false
+  journeySessionToken++
+  visitorJourney.value = createVisitorJourneyState(generation, 0, journeySessionToken)
   if (readyFrame) cancelAnimationFrame(readyFrame)
   clearBoard()
   actionsOpen.value = false
@@ -1011,6 +1075,8 @@ async function initialize(): Promise<void> {
         if (next.phase === 'inside' || next.phase === 'far') settledInside.value = next.phase === 'inside'
         state.value = next
         if (next.roomTimeMode) roomTimeMode.value = next.roomTimeMode
+        // Seed the new scene's sticky revision before routing real callbacks.
+        if (visitorJourneyModule && visitorJourney.value.sceneGeneration < generation) visitorJourney.value = visitorJourneyModule.reduceVisitorJourney(visitorJourney.value, { type: 'scene', sceneGeneration: generation, revision: next.interaction?.revision ?? 0 })
         // Consume sticky revisions even when hidden/ineligible, but never award them then.
         recordInteraction(next.interaction, recordCare)
         if (actionsOpen.value && localPanel.value === 'status') sampleCatStatusSnapshot(next)
@@ -1051,6 +1117,9 @@ function contextLost(event: Event): void {
   audioControls.value?.stopMusic()
   event.preventDefault()
   sceneGeneration++
+  visitorJourneyOpen.value = false
+  journeySessionToken++
+  visitorJourney.value = createVisitorJourneyState(sceneGeneration, 0, journeySessionToken)
   catInteractionReceipt.value = null
   clearBoard()
   actionsOpen.value = false
@@ -1255,6 +1324,12 @@ onBeforeUnmount(() => {
       </div>
     </main>
 
+    <div v-if="ready && walking" class="touch-assist" data-nest-touch-assist>
+      <button type="button" :aria-pressed="touchPace === 'precise'" @click="setTouchPace">{{ touchPace === 'precise' ? '慢步 · 精细转向' : '正常步速' }}</button>
+      <button type="button" @click="sampleTouchFrames">查看当前帧率</button>
+      <output v-if="touchFrames">{{ touchFrames.fps.toFixed(0) }} FPS · 均值 {{ touchFrames.avgFps.toFixed(0) }} · 最低 {{ touchFrames.minFps.toFixed(0) }} · {{ touchFrames.preset }}{{ touchFrames.limited ? ' · 已降档' : '' }}（点击时快照，非设备跑分）</output>
+      <output v-else>帧率未采样；静止或暂停时不估算。</output>
+    </div>
     <div v-if="ready && walking" class="walk-joystick" role="application" aria-label="虚拟摇杆">
       <div class="joystick-bg" ref="joystickRef" @pointerdown="joystickDown" @pointermove="joystickMove" @pointerup="joystickUp" @pointercancel="joystickUp" @lostpointercapture="joystickUp">
         <div class="joystick-knob" :style="{ transform: `translate(${joystickX}px, ${joystickY}px)` }"></div>
@@ -1433,6 +1508,10 @@ onBeforeUnmount(() => {
             <div v-if="actionsOpen && localPanel === 'achievement-wall'" id="nest-achievement-wall" class="room-diary"><NestAchievementWall :state="achievements" :storage-available="achievementsStored" /></div>
             <button type="button" :aria-expanded="actionsOpen && localPanel === 'status'" aria-controls="nest-cat-status" @click="toggleLocalPanel('status')">麦麦现在的状态</button>
             <div v-if="actionsOpen && localPanel === 'status'" id="nest-cat-status" class="room-diary"><NestCatStatus :snapshot="catStatus" /></div>
+            <button type="button" :aria-expanded="localPanel === 'visitor-journey'" aria-controls="nest-visitor-journey" @click="toggleVisitorJourney">本次相伴小径</button>
+            <div v-if="actionsOpen && localPanel === 'visitor-journey' && NestVisitorJourneyComponent" id="nest-visitor-journey" class="room-diary">
+              <component :is="NestVisitorJourneyComponent" :state="visitorJourney" :session-token="journeySessionToken" :scene-generation="sceneGeneration" :visible="actionsOpen && visitorReactionAvailable" :disabled="!visitorReactionAvailable" @react="requestJourneyReaction" />
+            </div>
             <button type="button" :aria-expanded="visitorActivityOpen" aria-controls="nest-visitor-activity" @click="toggleVisitorActivity">本次访问足迹贴纸</button>
             <div class="room-diary"><NestVisitorActivity :log="visitorActivityLog" :visible="visitorActivityOpen" @close="toggleVisitorActivity" /></div>
             <button type="button" :aria-expanded="decorationPlannerOpen" aria-controls="nest-decoration-planner" @click="toggleDecorationPlanner">墙饰摆放预演</button>
@@ -1494,12 +1573,17 @@ onBeforeUnmount(() => {
     <NestVisitorNote v-if="visitorOpen" :react="reactToVisitor" :available="visitorReactionAvailable" @close="closeVisitorNote" />
     <NestPhotoMode v-if="photoOpen && NestPhotoMode" :capture="capturePhoto" :available="ready && !error" @close="closeFeature" />
     <NestVisitorPhotos v-if="visitorPhotosOpen && NestVisitorPhotos" :capture="captureVisitorPhoto" :available="ready && !error" @close="closeFeature" />
-    <NestCatGames v-if="gameOpen && NestCatGames" :key="gameSessionToken" :available="ready && !error" :record="gameRecord" :record-storage-available="gameRecordStored" :memory-won="achievements.memoryWon" @reset-record="gameRecordResetHandler" @completed="gameCompletionHandler" @close="closeFeature" />
+    <NestCatGames v-if="gameOpen && NestCatGames" :key="gameSessionToken" :available="ready && !error" :challenge-best-moves="challengeBestMoves" :record="gameRecord" :record-storage-available="gameRecordStored" :memory-won="achievements.memoryWon" @reset-record="gameRecordResetHandler" @completed="gameCompletionHandler" @close="closeFeature" />
     <NestVisitorWall v-if="wallOpen && NestVisitorWall" :react="reactFromWall" :available="visitorReactionAvailable" @close="closeFeature" />
   </div>
 </template>
 
 <style scoped>
+.touch-assist { position: fixed; z-index: 6; left: max(16px, env(safe-area-inset-left)); top: calc(max(12px, env(safe-area-inset-top)) + 64px); display: flex; flex-wrap: wrap; gap: 4px; max-width: min(300px, calc(100vw - 32px)); color: #fff; background: #172c28ed; border-radius: 12px; padding: 4px; font-size: 11px; }
+.touch-assist button { min-height: 44px; min-width: 44px; padding: 6px 10px; color: inherit; background: #ffffff12; border: 0; border-radius: 8px; touch-action: manipulation; }
+.touch-assist button:focus-visible { outline: 2px solid white; }
+.touch-assist output { flex-basis: 100%; padding: 4px 6px; line-height: 1.5; }
+@media (max-height: 500px) { .touch-assist { top: auto; bottom: max(12px, env(safe-area-inset-bottom)); left: 132px; max-width: min(240px, calc(100vw - 300px)); } }
 .cat-rhythm-bubble { position: absolute; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom)); z-index: 3; display: flex; align-items: center; gap: 10px; width: max-content; max-width: min(440px, calc(100% - 32px)); padding: 10px 12px; transform: translateX(-50%); border: 1px solid #e5edcf55; border-radius: 18px 18px 18px 5px; color: #f5f2df; background: #23372eea; box-shadow: 0 8px 24px #091a1340; font: 14px/1.5 'Songti SC', SimSun, serif; }.cat-rhythm-bubble > span { display: grid; min-width: 0; gap: 3px; }.cat-rhythm-bubble small { color: #c7d8be; font: 10px/1.4 system-ui, sans-serif; }.cat-rhythm-bubble button { flex: 0 0 36px; width: 36px; height: 36px; border: 0; border-radius: 50%; color: inherit; background: #ffffff12; font-size: 23px; }.cat-rhythm-bubble button:focus-visible { outline: 2px solid #dceacb; }
 .object-note { position: absolute; top: 16px; right: 16px; z-index: 3; display: flex; max-width: calc(100% - 32px); border: 1px solid #e2e7ce33; border-radius: 5px; color: #eeedde; background: #24362ee8; box-shadow: 0 8px 24px #091a1326; }
 .object-note button { border: 0; background: transparent; color: inherit; cursor: pointer; min-height: 44px; }

@@ -315,6 +315,8 @@ export class EnhancedNestScene {
         motion && this.presetName !== 'low', {
           active: this.config.enhancedCatAnimation && this.nest.canShowCatExpression(),
           reaction: this.catReactionRemaining > 0,
+          careKind: this.careKind,
+          careAge: this.careAge,
         })
     }
     this.applySeasonalActivity(date, navigationActive && motion && !sampleCatAftercare(this.careKind, this.careAge))

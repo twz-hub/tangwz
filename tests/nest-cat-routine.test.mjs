@@ -57,11 +57,12 @@ test('visit-local care aftertaste is allowlisted, delayed, bounded and stronger 
 })
 
 test('bounded presentation light accents affect only the window factor', () => {
-  assert.equal(catPresentationWindowScale('rest'), 0.8)
+  assert.equal(catPresentationWindowScale('rest'), 0.76)
   assert.equal(catPresentationWindowScale('pet'), 0.9)
-  assert.equal(catPresentationWindowScale('after-feed'), 0.9)
-  assert.equal(catPresentationWindowScale('play'), 1.08)
-  assert.equal(catPresentationWindowScale('after-play'), 1.08)
+  assert.equal(catPresentationWindowScale('feed'), 0.94)
+  assert.equal(catPresentationWindowScale('after-feed'), 0.88)
+  assert.equal(catPresentationWindowScale('play'), 1.04)
+  assert.equal(catPresentationWindowScale('after-play'), 1.1)
   assert.equal(catPresentationWindowScale('observe'), 1)
   assert.equal(catPresentationWindowScale(null), 1)
 })

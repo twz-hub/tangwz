@@ -161,7 +161,7 @@ test('routine/aftercare cue accents only indoor window transmission and restores
   const detail = sampleRoomLightDetail(expected(), true, 'auto')
   const beforeDomestic = [scene.indoorTop.intensity, scene.decor.roomWarm.intensity]
   scene.setCatPresentationCue('rest')
-  near(scene.key.intensity, expected().keyIntensity + expected().keyWindowIntensity * detail.windowScale * 0.8)
+  near(scene.key.intensity, expected().keyIntensity + expected().keyWindowIntensity * detail.windowScale * 0.76)
   assert.deepEqual([scene.indoorTop.intensity, scene.decor.roomWarm.intensity], beforeDomestic)
   scene.curtainsOpen = false
   scene.frame(1000)
@@ -172,11 +172,16 @@ test('routine/aftercare cue accents only indoor window transmission and restores
   scene.setCatPresentationCue(null)
   near(scene.key.intensity, expected().keyIntensity + expected().keyWindowIntensity * detail.windowScale)
   scene.setCatPresentationCue('after-play')
-  near(scene.key.intensity, expected().keyIntensity + expected().keyWindowIntensity * detail.windowScale * 1.08)
+  near(scene.key.intensity, expected().keyIntensity + expected().keyWindowIntensity * detail.windowScale * 1.1)
+  const daylightKey = scene.key.color.clone()
+  scene.setCatPresentationCue('rest')
+  assert.ok(scene.key.color.r < daylightKey.r || scene.key.color.g < daylightKey.g || scene.key.color.b < daylightKey.b,
+    'rest shifts existing window light toward a quieter warm tone')
+  scene.setCatPresentationCue(null)
   scene.setRoomTimeMode('night')
   const manual = sampleRoomAtmosphere(new Date(2026, 11, 12, 23))
   const manualDetail = sampleRoomLightDetail(manual, true, 'night')
-  near(scene.key.intensity, manual.keyIntensity + manual.keyWindowIntensity * manualDetail.windowScale * 1.08)
+  near(scene.key.intensity, manual.keyIntensity + manual.keyWindowIntensity * manualDetail.windowScale)
 })
 
 test('closed curtains remove only window contributions and retain domestic light', async t => {

@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
-import { MEMORY_PAIRS, MEMORY_PAIR_COUNT, SEQUENCE_LEVELS, SEQUENCE_MAX_ATTEMPTS, SEQUENCE_STEPS, sequenceKeepsake, nextSequenceLevel, checkSequenceOrder, chooseSequenceStep, concealMemoryMismatch, createMemoryRound, createSequenceRound, flipMemoryCard, retrySequenceRound, undoSequenceStep, type CatGameId, type MemoryRound, type SequenceRound, type SequenceStepId } from '@/nest/cat-games'
+import { MEMORY_PAIRS, MEMORY_PAIR_COUNT, MEMORY_CHALLENGE_PAIRS, MEMORY_CHALLENGE_MAX_MOVES, SEQUENCE_LEVELS, SEQUENCE_MAX_ATTEMPTS, SEQUENCE_STEPS, sequenceKeepsake, nextSequenceLevel, checkSequenceOrder, chooseSequenceStep, concealMemoryMismatch, createMemoryRound, createMemoryChallengeRound, createSequenceRound, flipMemoryCard, flipMemoryChallengeCard, concealMemoryChallengeMismatch, retrySequenceRound, undoSequenceStep, type CatGameId, type MemoryRound, type MemoryChallengeRound, type SequenceRound, type SequenceStepId } from '@/nest/cat-games'
 
 import { createGameRecord, isGameRecord, type GameRecord } from '@/nest/game-record'
 
 // Caller owns modal lifecycle and authoritative session-guarded record/achievement writes.
-const props = withDefaults(defineProps<{ available?: boolean; record?: GameRecord; recordStorageAvailable?: boolean; memoryWon?: boolean }>(), {
-  available: true, record: () => createGameRecord(), recordStorageAvailable: false, memoryWon: false,
+const props = withDefaults(defineProps<{ available?: boolean; record?: GameRecord; recordStorageAvailable?: boolean; memoryWon?: boolean; challengeBestMoves?: number | null }>(), {
+  available: true, record: () => createGameRecord(), recordStorageAvailable: false, memoryWon: false, challengeBestMoves: null,
 })
 const emit = defineEmits<{ close: []; completed: [game: CatGameId, moves: number]; resetRecord: [] }>()
 const bestMoves = computed(() => isGameRecord(props.record) ? props.record.memoryBestMoves : null)
@@ -17,6 +17,9 @@ const id = useId()
 const panel = ref<HTMLDialogElement>()
 const gameId = ref<CatGameId>('memory')
 const round = ref<MemoryRound | null>(null)
+const challenge = ref<MemoryChallengeRound | null>(null)
+const challengeBestStreak = computed(() => challenge.value?.bestStreak ?? 0)
+const challengeReward = computed(() => challengeBestStreak.value >= 4 ? '四连彩带' : challengeBestStreak.value >= 3 ? '三连花签' : challengeBestStreak.value >= 2 ? '双叶纸饰' : '')
 const sequence = ref<SequenceRound | null>(null)
 const keepsake = computed(() => sequenceKeepsake(sequence.value))
 const keepsakeOpen = ref(false)
@@ -26,6 +29,15 @@ const composing = ref(false)
 // Present the choices out of order; the authored answer never sets button order.
 const sequenceChoices = [SEQUENCE_STEPS[2]!, SEQUENCE_STEPS[0]!, SEQUENCE_STEPS[3]!, SEQUENCE_STEPS[1]!]
 const status = computed(() => {
+  if (gameId.value === 'memory-challenge') {
+    const game = challenge.value
+    if (!game) return '准备好后点击“开始挑战”。六对卡片最多可尝试配对二十四次，不计时。'
+    const progress = `已配对 ${game.matched.length / 2} / 6，尝试 ${game.moves} / ${MEMORY_CHALLENGE_MAX_MOVES} 次。`
+    if (game.phase === 'won') return `六对全部找到！本轮最好连续配对 ${game.bestStreak} 对。${progress}`
+    if (game.phase === 'exhausted') return `挑战次数已用完，请重新开始。${progress}`
+    if (game.phase === 'mismatch') return `两张图案不同，记住后点击盖回继续。${progress}`
+    return `${game.revealed.length ? '再找一张相同图案。' : '挑战六对记忆。'}${progress}`
+  }
   if (gameId.value === 'sequence') {
     const game = sequence.value
     if (!game) return '准备好后点击“开始排序”。没有倒计时，可以慢慢想。'
@@ -44,7 +56,9 @@ const status = computed(() => {
 })
 const privacy = computed(() => gameId.value === 'sequence'
   ? '仅当前弹窗，不上传。排序不记翻牌徽章或排行；纸签仅本轮展示，不解锁物品、不记成就、不触发场景动作。重玩、下一关、换游戏、关闭、后台或离页即清空。'
-  : '只在当前弹窗内游玩，不上传。完整胜局会在本机徽章中记录是否完成，并在本页临时排行榜留下匿名尝试次数；刷新或离页清空排行，不保存牌局。本机历史最佳仅保存一个最低尝试次数，可独立清空；不跨设备同步。连对纸饰仅本轮展示，不是徽章或物品。关闭、切到后台或离开即清空本轮牌局；重新打开不会自动开始。')
+  : gameId.value === 'memory-challenge'
+    ? '仅本弹窗游玩，不上传。六对挑战及连对纸饰仅本轮展示，不记录记忆徽章、历史最佳或排行榜；重开、换游戏、关闭、后台或离页即清空。'
+    : '只在当前弹窗内游玩，不上传。完整胜局会在本机徽章中记录是否完成，并在本页临时排行榜留下匿名尝试次数；刷新或离页清空排行，不保存牌局。本机历史最佳仅保存一个最低尝试次数，可独立清空；不跨设备同步。连对纸饰仅本轮展示，不是徽章或物品。关闭、切到后台或离开即清空本轮牌局；重新打开不会自动开始。')
 let seed = 1
 let completed = false
 let closed = false
@@ -58,6 +72,7 @@ function invalidateRound(): void {
   roundGeneration.value += 1
   round.value = null
   sequence.value = null
+  challenge.value = null
   keepsakeOpen.value = false
   completed = false
 }
@@ -71,10 +86,26 @@ function start(expectedGeneration = roundGeneration.value): void {
   const level = sequence.value?.level ?? 0
   invalidateRound()
   if (gameId.value === 'sequence') sequence.value = createSequenceRound(level)
-  else {
+  else if (gameId.value === 'memory-challenge') {
+    challenge.value = createMemoryChallengeRound(seed)
+    seed = (seed + 1) >>> 0
+  } else {
     round.value = createMemoryRound(seed)
     seed = (seed + 1) >>> 0
   }
+}
+function flipChallenge(index: number, expectedGeneration = roundGeneration.value): void {
+  if (!usable() || gameId.value !== 'memory-challenge' || expectedGeneration !== roundGeneration.value || !challenge.value) return
+  const before = challenge.value
+  const after = flipMemoryChallengeCard(before, index)
+  challenge.value = after
+  if (after !== before && after.phase === 'won' && !completed) {
+    completed = true
+    emit('completed', 'memory-challenge', after.moves)
+  }
+}
+function continueChallenge(expectedGeneration = roundGeneration.value): void {
+  if (usable() && gameId.value === 'memory-challenge' && expectedGeneration === roundGeneration.value && challenge.value) challenge.value = concealMemoryChallengeMismatch(challenge.value)
 }
 function flip(index: number, expectedGeneration = roundGeneration.value): void {
   if (!usable() || gameId.value !== 'memory' || expectedGeneration !== roundGeneration.value || !round.value) return
@@ -145,15 +176,14 @@ function sequenceStepClick(step: SequenceStepId, generation: number): () => void
 function sequenceSubmitClick(generation: number): () => void { return () => submitSequence(generation) }
 function sequenceUndoClick(generation: number): () => void { return () => undoSequence(generation) }
 function sequenceRetryClick(generation: number): () => void { return () => retrySequence(generation) }
-function visible(index: number): boolean {
-  return !!round.value && (round.value.revealed.includes(index) || round.value.matched.includes(index))
+function visible(index: number, game: MemoryRound | MemoryChallengeRound | null = round.value): boolean {
+  return !!game && (game.revealed.includes(index) || game.matched.includes(index))
 }
-function cardLabel(index: number): string {
-  const game = round.value
+function cardLabel(index: number, game: MemoryRound | MemoryChallengeRound | null = round.value, pairs = MEMORY_PAIRS): string {
   if (!game) return ''
   const prefix = `第 ${index + 1} 张，`
-  if (!visible(index)) return `${prefix}未翻开`
-  const label = MEMORY_PAIRS.find(pair => pair.id === game.cards[index]?.pair)?.label ?? ''
+  if (!visible(index, game)) return `${prefix}未翻开`
+  const label = pairs.find(pair => pair.id === game.cards[index]?.pair)?.label ?? ''
   return `${prefix}${label}${game.matched.includes(index) ? '，已配对' : '，已翻开'}`
 }
 function closeNative(): void {
@@ -224,21 +254,26 @@ onBeforeUnmount(() => {
   <Teleport to="body">
     <dialog ref="panel" class="cat-games" :aria-labelledby="`${id}-title`" :aria-describedby="`${id}-rules`" @close="close" @cancel="cancel" @keydown="keydown" @keyup.stop @pointerdown.stop @pointerup.stop @compositionstart.stop="composing = true" @compositionend.stop="composing = false">
       <header>
-        <h2 :id="`${id}-title`">和麦麦玩 · {{ gameId === 'memory' ? '记忆翻牌' : '日常排序' }}</h2>
+        <h2 :id="`${id}-title`">和麦麦玩 · {{ gameId === 'memory' ? '记忆翻牌' : gameId === 'sequence' ? '日常排序' : '六对挑战' }}</h2>
         <button type="button" class="close" autofocus aria-label="关闭游戏并清空本轮" @click="close">
           <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="m6.4 5 5.6 5.6L17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6l5.6-5.6L5 6.4z" /></svg>
         </button>
       </header>
       <div class="game-content">
-        <p :id="`${id}-rules`">{{ gameId === 'memory' ? '翻开两张卡片，找齐四对相同的猫咪小物。不同的卡片会等你确认后再盖回，没有计时或失败惩罚。可用 Tab 选择按钮、Enter 或空格翻牌。' : '三关排序：按提示排列四步并提交。正确后可展开本轮纸签，再手动进入下一关；重玩或下一关清空纸签。无计时，支持 Tab、Enter 或空格。' }}</p>
+        <p :id="`${id}-rules`">{{ gameId === 'memory' ? '翻开两张卡片，找齐四对相同的猫咪小物。不同的卡片会等你确认后再盖回，没有计时或失败惩罚。可用 Tab 选择按钮、Enter 或空格翻牌。' : gameId === 'sequence' ? '三关排序：按提示排列四步并提交。正确后可展开本轮纸签，再手动进入下一关；重玩或下一关清空纸签。无计时，支持 Tab、Enter 或空格。' : '六对挑战：限 24 次翻牌，不限时间。错牌需手动确认盖回；胜局与连对纸饰只在本轮生效，不记原记忆徽章、最佳成绩或排行榜。' }}</p>
         <div class="game-picker" role="group" aria-label="选择游戏">
           <button type="button" data-game-select="memory" :aria-pressed="gameId === 'memory'" :disabled="!ready || !available || composing" @click="selectGame('memory')">记忆翻牌</button>
           <button type="button" data-game-select="sequence" :aria-pressed="gameId === 'sequence'" :disabled="!ready || !available || composing" @click="selectGame('sequence')">日常排序</button>
+          <button type="button" data-game-select="memory-challenge" :aria-pressed="gameId === 'memory-challenge'" :disabled="!ready || !available || composing" @click="selectGame('memory-challenge')">六对挑战</button>
         </div>
         <div class="form-row">
-          <button type="button" data-game-start :disabled="!ready || !available || composing" :onClick="startClick(roundGeneration)">{{ (gameId === 'memory' ? round : sequence) ? '重新开始（清空本轮）' : (gameId === 'memory' ? '开始翻牌' : '开始排序') }}</button>
+          <button type="button" data-game-start :disabled="!ready || !available || composing" :onClick="startClick(roundGeneration)">{{ (gameId === 'memory' ? round : gameId === 'memory-challenge' ? challenge : sequence) ? '重新开始（清空本轮）' : (gameId === 'memory' ? '开始翻牌' : gameId === 'sequence' ? '开始排序' : '开始挑战') }}</button>
         </div>
         <p :id="`${id}-status`" class="status" role="status" aria-live="polite" aria-atomic="true">{{ status }}</p>
+        <section v-if="gameId === 'memory-challenge'" class="game-record" data-challenge-record>
+          <p>本页六对挑战最佳：<strong>{{ challengeBestMoves === null ? '尚无完整胜局' : `${challengeBestMoves} 次尝试` }}</strong></p>
+          <small>只在当前页面内保留，不计入四对记忆徽章或历史最佳。</small>
+        </section>
         <section v-if="gameId === 'memory'" class="game-record" data-game-record>
           <p>本机历史最佳：<strong>{{ bestMoves === null ? '暂无完整胜局' : `${bestMoves} 次尝试` }}</strong></p>
           <p data-game-badge>记忆搭档 · {{ memoryWon ? '本机已获得' : '尚未获得，完整赢一局才记录' }}</p>
@@ -261,6 +296,13 @@ onBeforeUnmount(() => {
             <span>{{ round.bestStreak === 4 ? '四连对 · 皇冠纸饰' : round.bestStreak === 3 ? '三连对 · 双书签纸饰' : '两连对 · 书签纸饰' }}<small>仅本轮奖励，不解锁徽章或物品。</small></span>
           </div>
         </section>
+        <section v-if="gameId === 'memory-challenge' && challenge" class="memory-streak" data-challenge-streak>
+          <p>连续配对 {{ challenge.streak }} 对 · 本轮最高 {{ challenge.bestStreak }} 对 · 还可尝试 {{ MEMORY_CHALLENGE_MAX_MOVES - challenge.moves }} 次</p>
+          <div v-if="challengeReward" class="streak-reward" :data-challenge-reward="challenge.bestStreak">
+            <svg viewBox="0 0 72 32" width="96" height="48" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="M8 7h14v23l-7-4-7 4V7Zm4 5h6m-6 5h6" /><path v-if="challenge.bestStreak >= 3" d="M30 7h14v23l-7-4-7 4V7Zm3 7 3 3 5-6" /><path v-if="challenge.bestStreak >= 4" d="m53 12 3-8 4 5 5-2-2 12H52l-2-11 3 4Zm0 11h10" /></svg>
+            <span>{{ challengeReward }}<small>仅本轮评分装饰，不是记忆徽章或物品。</small></span>
+          </div>
+        </section>
         <ol v-if="gameId === 'memory' && round" class="cards" aria-label="四对记忆卡片" :aria-describedby="`${id}-status`">
           <li v-for="(card, index) in round.cards" :key="card.id">
             <button type="button" class="card" :class="{ revealed: visible(index), matched: round.matched.includes(index) }" :data-memory-card="index" :aria-label="cardLabel(index)" :aria-pressed="visible(index)" :aria-disabled="!ready || !available || visible(index) || round.phase !== 'playing'" :onClick="memoryClick(index, roundGeneration)">
@@ -274,6 +316,19 @@ onBeforeUnmount(() => {
           </li>
         </ol>
         <button v-if="gameId === 'memory' && round?.phase === 'mismatch'" type="button" data-game-continue :disabled="!ready || !available" @click="continueRound(roundGeneration)">盖回两张，继续</button>
+        <div v-if="gameId === 'memory-challenge' && challenge" class="challenge-board">
+          <ol class="cards challenge-cards" aria-label="六对挑战卡片" :aria-describedby="`${id}-status`">
+            <li v-for="(card, index) in challenge.cards" :key="card.id">
+              <button type="button" class="card" :class="{ revealed: visible(index, challenge), matched: challenge.matched.includes(index) }" :data-challenge-card="index" :aria-label="cardLabel(index, challenge, MEMORY_CHALLENGE_PAIRS)" :aria-pressed="visible(index, challenge)" :aria-disabled="!ready || !available || visible(index, challenge) || challenge.phase !== 'playing'" :onClick="() => flipChallenge(index, roundGeneration)">
+                <template v-if="visible(index, challenge)"><svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path :d="MEMORY_CHALLENGE_PAIRS.find(pair => pair.id === card.pair)?.path" /></svg><span>{{ MEMORY_CHALLENGE_PAIRS.find(pair => pair.id === card.pair)?.label }}</span><small v-if="challenge.matched.includes(index)">已配对</small></template>
+                <template v-else><span class="card-back" aria-hidden="true">?</span><span>第 {{ index + 1 }} 张</span></template>
+              </button>
+            </li>
+          </ol>
+          <button v-if="challenge.phase === 'mismatch'" type="button" data-challenge-continue :disabled="!ready || !available || composing" :onClick="() => continueChallenge(roundGeneration)">盖回两张，继续</button>
+          <p v-else-if="challenge.phase === 'exhausted'" class="status">挑战已结束；重新开始可再试一轮。</p>
+          <p v-if="challenge.phase === 'won'" class="status">本轮完成！分数只在当前弹窗显示。</p>
+        </div>
         <div v-if="gameId === 'sequence' && sequence" class="sequence-board" :aria-describedby="`${id}-status ${id}-hint`">
           <p :id="`${id}-hint`" data-sequence-level>第 {{ sequence.level + 1 }} / {{ SEQUENCE_LEVELS.length }} 关 · {{ SEQUENCE_LEVELS[sequence.level]!.name }}<br>{{ SEQUENCE_LEVELS[sequence.level]!.hint }}</p>
           <ol class="sequence-list" aria-label="已选择的日常动作">
