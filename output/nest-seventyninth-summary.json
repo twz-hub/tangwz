@@ -1,0 +1,31 @@
+{
+  "block": 79,
+  "base": "30f786f07440302a39b81ba049692db4d2901f4a",
+  "originMain": "512cae9826fdfc136cb708bfe8058b8d45262359",
+  "validation": {
+    "focused": { "tests": 206, "passed": 206, "failed": 0, "skipped": 0 },
+    "weatherIntegration": { "tests": 80, "passed": 80, "failed": 0 },
+    "fullNode": { "tests": 2551, "passed": 2544, "failed": 0, "cancelled": 0, "skipped": 7, "todo": 0, "exitCode": 0 },
+    "freshBuildGates": { "tests": 24, "passed": 24, "failed": 0, "cancelled": 0, "skipped": 0, "todo": 0, "exitCode": 0 },
+    "apiFunctionsTypes": { "exitCode": 0 },
+    "frontendTypesAndBuild": { "exitCode": 0 },
+    "resources": { "references": 182, "files": 101, "missing": 0, "orphans": 0 },
+    "gzipBytes": { "initialJs": 54228, "initialCss": 3793, "nestChunk": 50984, "threeChunk": 159441, "nestChunkUserCeiling": 57000, "configuredNestBudget": 60000 }
+  },
+  "limitations": [
+    "Ego browser tooling unavailable; no browser, visual, responsive viewport or device GPU/FPS acceptance claimed.",
+    "Vite emitted the pre-existing local warning that VITE_API_BASE is undefined; no environment file was changed.",
+    "Vite reported the pre-existing INEFFECTIVE_DYNAMIC_IMPORT visitor-journey warning and PLUGIN_TIMINGS diagnostic."
+  ],
+  "evidence": [
+    "output/nest-seventyninth-focused.log",
+    "output/nest-seventyninth-integration.log",
+    "output/nest-seventyninth-full-tests.log",
+    "output/nest-seventyninth-typecheck-api.log",
+    "output/nest-seventyninth-build.log",
+    "output/nest-seventyninth-site-dist.log",
+    "output/nest-seventyninth-performance-budget.log",
+    "output/nest-seventyninth-build-gates.log"
+  ],
+  "scope": "Only Nest implementation and Nest regression files plus this block's TODO/evidence; no shared application files, Worker, Functions, budget configuration, deployment or production operations."
+}

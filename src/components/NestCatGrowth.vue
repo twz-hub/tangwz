@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onBeforeUnmount, ref, useId, watch } from 'vue'
-import { catGrowthIntimacy, catGrowthMilestones, catGrowthNextStageGuide, catGrowthVisitSummary, type CatGrowthMilestone, type CatGrowthState } from '@/nest/cat-growth'
+import { catGrowthKeepsakes, catGrowthIntimacy, catGrowthMilestones, catGrowthNextStageGuide, catGrowthVisitSummary, type CatGrowthMilestone, type CatGrowthState } from '@/nest/cat-growth'
 
 // The page owns care and disposal. Only the optional illustration accessory is local;
 // opening/closing this panel cannot create progress or restart the visit.
@@ -30,6 +30,9 @@ watch(() => intimacy.value.cosmetic, () => { bowSelected.value = false }, { flus
 function toggleBow(event: MouseEvent): void {
   if (event.isTrusted && props.active && intimacy.value.cosmetic) bowSelected.value = !bowSelected.value
 }
+const keepsakes = computed(() => catGrowthKeepsakes(props.state).map(item => ({ ...item,
+  href: `data:text/plain;charset=utf-8,${encodeURIComponent(item.text)}`,
+})))
 const summary = computed(() => catGrowthVisitSummary(props.state))
 const experiencedLabels = computed(() => summary.value.conditions.filter(condition => condition.completed).map(condition => condition.label))
 const milestones = computed(() => catGrowthMilestones(props.state))
@@ -109,6 +112,11 @@ const growthFeedback = computed(() => {
       <p :id="`${headingId}-greet`">2级解锁请求入口；点击仅发出动作请求，不表示麦麦已接受或完成，也不记录新体验。</p>
       <button type="button" data-growth-greet :disabled="!active || composing || intimacy.level < 2" :aria-describedby="`${headingId}-greet`" @compositionstart="startComposition" @compositionend="endComposition" @click="requestGreet">{{ intimacy.level < 2 ? '伸展招呼 · 2级解锁' : '请求麦麦伸展招呼' }}</button>
       <p>仅装饰上方插画，不改变场景猫或获得永久装扮；选择只在面板打开期间保留，不记录体验。</p>
+    </section>
+    <section v-if="keepsakes.length" class="growth-keepsakes" data-growth-keepsakes>
+      <strong>选一张相伴纸笺，留在自己的设备</strong>
+      <p>只导出下列已真实体验阶段的固定文字；不含身份、时间、私密内容或照片。不写回进度，也不上传。</p>
+      <a v-for="item in keepsakes" :key="item.id" :href="item.href" :download="`maimai-${item.id}.txt`">保存「{{ item.title }}」纸笺</a>
     </section>
     <div class="experience-stamps" aria-label="本次相处印记">
       <div v-for="condition in summary.conditions" :key="condition.id" class="experience-stamp" :class="{ 'is-experienced': condition.completed }" :data-experience-stamp="condition.id" :data-experienced="condition.completed">
@@ -280,4 +288,8 @@ li { min-width: 0; padding-inline-start: 2px; font-size: 12px; line-height: 1.7;
 @media (max-width: 390px) { .stage-card { padding: 10px 8px; } .stage-details summary { gap: 8px; } .stage-art { flex-basis: 48px; width: 48px; height: 48px; } .stage-state { padding-inline: 3px; } }
 @media (forced-colors: active) { .stage-card, .stage-art { box-shadow: none; } .stage-setting { opacity: 1; } .stage-state { border-color: currentColor; } }
 @media (prefers-reduced-motion: reduce) { .stage-card--next .stage-art { filter: none; } }
+.growth-keepsakes { margin-block: 12px; padding: 12px; border: 1px solid #ffffff35; border-radius: 8px; }
+.growth-keepsakes p { font-size: 13px; }
+.growth-keepsakes a { display: inline-block; margin: 4px 12px 4px 0; min-height: 44px; padding-block: 10px; box-sizing: border-box; color: inherit; }
+.growth-keepsakes a:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 </style>

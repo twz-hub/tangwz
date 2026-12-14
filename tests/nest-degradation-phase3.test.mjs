@@ -84,6 +84,7 @@ test('current scene constructor wires tier ceilings and live renderer limits int
       constructor({canvas}) { this.domElement=canvas; this.shadowMap={}; this.capabilities=canvas.rendererLimits; }
       setClearColor() {} render(scene) { scene.updateMatrixWorld(true); } dispose() {}
       setPixelRatio(value) { this.pixelRatio=value; } setSize(width,height) { this.size=[width,height]; }
+      getPixelRatio() { return this.pixelRatio; } getSize(target) { return target.set(...this.size); }
     }
   `)}`
   let activeCaps
@@ -136,6 +137,14 @@ test('current scene constructor wires tier ceilings and live renderer limits int
       scene.resize(1440, 900)
       assert.equal(scene.renderer.pixelRatio, getRenderPixelRatio(activeCaps, 1440, 900, textureLimit), scenario.name)
       assert.deepEqual(scene.renderer.size, [1440, 900])
+      const before = scene.renderer.pixelRatio
+      const camera = scene.camera.position.clone()
+      assert.equal(scene.degradeMobileRendering(), Boolean(scenario.isMobile))
+      assert.equal(scene.renderer.pixelRatio, before * (scenario.isMobile ? .75 : 1))
+      assert.deepEqual(scene.camera.position, camera, 'sampling fallback never resets viewpoint')
+      assert.equal(scene.degradeMobileRendering(), false, 'fallback is one-way and idempotent')
+      scene.resize(390, 844)
+      assert.equal(scene.renderer.pixelRatio, getRenderPixelRatio(activeCaps, 390, 844, textureLimit) * (scenario.isMobile ? .75 : 1))
     } finally { scene.dispose() }
     assert.equal(scene.disposed, true)
   }

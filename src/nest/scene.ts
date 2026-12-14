@@ -140,6 +140,7 @@ export class NestScene {
   private visitorReactionAt = -Infinity
   private quality: 'low' | 'medium' | 'high' = 'high'
   private deviceCapabilities: DeviceCapabilities
+  private mobileRenderScale = 1
   private decor: ReturnType<typeof buildRoomDecor>
   private catOutfits: ReturnType<typeof createCatOutfits>
   private roomFestivals: ReturnType<typeof createRoomFestivals>
@@ -1363,12 +1364,23 @@ export class NestScene {
     this.requestRender()
   }
 
+  /** Last-resort mobile fallback after the effect ladder. Never change camera or restore automatically. */
+  degradeMobileRendering(): boolean {
+    if (this.disposed || !this.deviceCapabilities.isMobile || this.mobileRenderScale < 1) return false
+    this.mobileRenderScale = 0.75
+    const size = this.renderer.getSize(new THREE.Vector2())
+    this.renderer.setPixelRatio(this.renderer.getPixelRatio() * this.mobileRenderScale)
+    this.renderer.setSize(size.x, size.y, false)
+    this.requestRender()
+    return true
+  }
+
   resize(width: number, height: number): void {
     if (!width || !height || this.disposed) return
     // Keep device selection consistent with construction; refresh only screen DPR.
     const caps = this.deviceCapabilities ?? detectDeviceCapabilities()
     const pixelRatio = getRenderPixelRatio({ ...caps, devicePixelRatio: window.devicePixelRatio || 1 },
-      width, height, this.renderer.capabilities.maxTextureSize)
+      width, height, this.renderer.capabilities.maxTextureSize) * (this.mobileRenderScale ?? 1)
     this.renderer.setPixelRatio(pixelRatio)
     this.renderer.setSize(width, height, false)
     this.camera.aspect = width / height

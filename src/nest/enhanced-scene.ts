@@ -13,6 +13,7 @@ import { CatNavigationController, type CatNavigationSample } from './cat-navigat
 import { applyCatLocomotion, applyCatRoutinePose } from './cat-motion.ts'
 import { applyCatExpression } from './cat-expression.ts'
 import { sampleCatRoutine, sampleCatAftercare, sampleCatDailyBehavior, type CatCareKind, type CatPresentationSnapshot, type CatPresentationCue, type CatRoutineSample } from './cat-routine.ts'
+import { sampleRoomWeather, type RoomWeatherSample } from './room-weather.ts'
 import { sampleCatSeasonalActivity, type CatSeasonalActivity } from './cat-seasonal-activity.ts'
 import type { ShelfBookId } from './bookshelf-catalog.ts'
 import type { RoomAmbienceId } from './room-ambience.ts'
@@ -145,6 +146,7 @@ export class EnhancedNestScene {
   private catToyReactionActive = false
   private catRoutine?: CatRoutineSample
   private catFrameDate?: Date
+  private catWeather?: RoomWeatherSample
   private catDailyBehaviorEnabled = false
   private catSeasonalActivity: CatSeasonalActivity | null = null
   private elapsed = 0
@@ -186,6 +188,7 @@ export class EnhancedNestScene {
           this.config = { ...this.config, ...step }
           this.refreshEffects()
         },
+        onLowFps: () => { this.nest.degradeMobileRendering() },
       },
     )
 
@@ -711,10 +714,14 @@ export class EnhancedNestScene {
       }
       return
     }
-    if (!interactionMood && !(this.catReactionRemaining > 0) && this.catDailyBehaviorEnabled && this.catRoutine && !this.catRoutine.hold
-      && ['sit', 'window-look'].includes(this.catNavigationSample?.pose ?? 'walk')) {
-      const daily = sampleCatDailyBehavior(this.catFrameDate ?? new Date(), this.catRoutine,
-        this.careKind ?? null, this.careAge ?? 10)
+    if (!interactionMood && !(this.catReactionRemaining > 0) && this.catDailyBehaviorEnabled && this.catFrameDate && this.catRoutine && !this.catRoutine.hold
+      && (this.catNavigationSample?.pose === 'window-look'
+        || (this.catNavigationSample?.pose === 'sit' && this.catNavigation.isStationarySit()))) {
+      // Reuse the same real frame date as the routine; manual weather preview
+      // only changes the illustration, never this cat behavior input.
+      this.catWeather = sampleRoomWeather(this.catFrameDate, this.catWeather)
+      const daily = sampleCatDailyBehavior(this.catFrameDate, this.catRoutine,
+        this.careKind ?? null, this.careAge ?? 10, this.catWeather)
       this.catBehavior = daily.behavior
       this.catMood = daily.mood
       this.catTimer = 0

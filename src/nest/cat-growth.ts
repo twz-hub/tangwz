@@ -138,6 +138,15 @@ export function catGrowthNextStageGuide(state: CatGrowthState): CatGrowthNextSta
   })
 }
 
+/** Optional local paper exports from canonical stages only. No identity, dates or new progress. */
+export function catGrowthKeepsakes(state: CatGrowthState) {
+  return catGrowthMilestones(state).filter(stage => stage.unlocked).map(stage => ({
+    id: stage.id,
+    title: stage.title,
+    text: `麦麦相伴纸笺 · ${stage.title}\n${stage.description}\n本次已体验：${stage.conditions.map(condition => condition.label).join('、')}。\n仅为本次访问的本地纪念，不是永久等级或真实关系证明。\n`,
+  }))
+}
+
 /** Create at page/visit scope, not on panel open or scene rebuild. No seed/restore
  * API by design: persisted phase-one progress cannot grant this visit's milestones.
  * All returned state is frozen and contains only finite allowlisted facts.

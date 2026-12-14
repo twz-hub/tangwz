@@ -12,6 +12,18 @@ import { CAT_NOTES_KEY, noteCatAction, parseCatNotes } from '../src/content/nest
 import { sampleCatRoutine } from '../src/nest/cat-routine.ts'
 import { createMemoryRound, flipMemoryCard } from '../src/nest/cat-games.ts'
 
+test('keepsake exports only canonical completed stages without mutating visit progress', () => {
+  for (const state of [null, { version: 2, care: ['cat'], memoryWon: false }, { version: 1, care: ['feed', 'yarn'], memoryWon: false }]) {
+    assert.deepEqual(growth.catGrowthKeepsakes(state), [])
+  }
+  const state = Object.freeze({ version: 1, care: Object.freeze(['cat', 'feed', 'yarn']), memoryWon: false })
+  const slips = growth.catGrowthKeepsakes(state)
+  assert.deepEqual(slips.map(item => item.id), ['hello', 'playmate', 'companion'])
+  assert.ok(slips.every(item => item.text.includes(item.title) && !/revision|token|data:|https:/.test(item.text)))
+  slips.pop()
+  assert.equal(growth.catGrowthKeepsakes(state).length, 3)
+})
+
 const fresh = () => ({ version: 1, care: [], memoryWon: false })
 const unlocked = state => growth.catGrowthMilestones(state).filter(item => item.unlocked).map(item => item.id)
 const completed = (kind, revision) => ({ kind, revision })
@@ -488,7 +500,7 @@ test('denied storage and networking do not affect progression and no persistence
       else delete globalThis[name]
     })
   }
-  assert.deepEqual(Object.keys(growth).sort(), ['CAT_GROWTH_CARE', 'catGrowthIntimacy', 'catGrowthMilestones', 'catGrowthNextStageGuide', 'catGrowthVisitSummary', 'createCatGrowthVisit'])
+  assert.deepEqual(Object.keys(growth).sort(), ['CAT_GROWTH_CARE', 'catGrowthIntimacy', 'catGrowthKeepsakes', 'catGrowthMilestones', 'catGrowthNextStageGuide', 'catGrowthVisitSummary', 'createCatGrowthVisit'])
 })
 
 test('phase-one furnishing and cat notes retain their existing serialization and rules', () => {
