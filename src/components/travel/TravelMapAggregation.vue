@@ -355,6 +355,12 @@ async function exportJsonBundle(): Promise<void> {
         <button type="button" class="tma-reset" @click="exportJsonBundle">
           导出 JSON 洞察
         </button>
+        <button v-if="activeCity !== 'all'" type="button" class="tma-reset" @click="toggleCity(activeCity)">
+          当前城市：{{ activeCity }} ×
+        </button>
+        <button v-if="visibleClusters.length > 0 && activeCity !== visibleClusters[0].destination" type="button" class="tma-reset" @click="emit('filter-city', visibleClusters[0].destination)">
+          最常去：{{ visibleClusters[0].destination }} ({{ visibleClusters[0].count }})
+        </button>
         <button v-if="hasActiveFilters || activeCity !== 'all'" type="button" class="tma-reset" @click="resetAllFilters">
           重置筛选
         </button>

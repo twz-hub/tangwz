@@ -413,6 +413,11 @@ const filteredItems = computed(() => {
   })
 })
 
+function selectCategoryFromBreakdown(cat: BudgetCategory): void {
+  filterCategory.value = filterCategory.value === cat ? 'all' : cat
+  activeSubTab.value = 'items'
+}
+
 function formatItemSplitLabel(item: BudgetItem): string {
   const mode = item.splitMode ?? (item.shared === false ? 'payer_only' : 'aa')
   if (mode === 'aa') return 'AA均摊'
@@ -484,6 +489,9 @@ const v7Summary = computed(() => v8Summary.value.v7)
     <div class="travel-editor-heading">
       <div class="travel-budget-head-title">
         <h4>旅行预算计算器</h4>
+        <span class="travel-budget-alert-pill" role="status">
+          {{ budgetHealthSummary.statusLabel }} · {{ Math.round(budgetUsagePct) }}%
+        </span>
         <span v-if="summary.alertCategories.length" class="travel-budget-alert-pill" role="status">
           ⚠️ {{ summary.alertCategories.join(' / ') }} 占比偏高
         </span>
@@ -555,6 +563,18 @@ const v7Summary = computed(() => v8Summary.value.v7)
         </div>
         <div class="travel-progress">
           <span :class="{ 'is-over': isOverBudget }" :style="{ width: `${budgetUsagePct}%` }" />
+        </div>
+        <div v-if="categoryBreakdown.length" class="travel-budget-cat-strip" aria-label="分类支出占比">
+          <button
+            v-for="cat in categoryBreakdown"
+            :key="cat.category"
+            type="button"
+            class="travel-budget-cat-pill"
+            :class="{ active: filterCategory === cat.category }"
+            @click="selectCategoryFromBreakdown(cat.category)"
+          >
+            {{ cat.category }} ¥{{ formatMoney(cat.value) }} ({{ cat.pct }}%)
+          </button>
         </div>
       </div>
 

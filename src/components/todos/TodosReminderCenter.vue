@@ -506,6 +506,7 @@ async function copyV9BatchPlan(): Promise<void> {
           />
         </svg>
         <strong class="rc-title">智能提醒中心</strong>
+        <span class="rc-badge glass-chip">{{ reminderRhythmSummary.quietLabel }}</span>
         <span class="rc-badge glass-chip">已设 {{ centerModel.summary.totalScheduled }}</span>
         <span v-if="centerModel.summary.overdueCount > 0" class="rc-badge is-overdue">
           已逾期 {{ centerModel.summary.overdueCount }}
@@ -695,6 +696,33 @@ async function copyV9BatchPlan(): Promise<void> {
           {{ pf.label }}
         </button>
       </div>
+    </div>
+
+    <div class="rc-quick-strip" aria-label="提醒状态速览">
+      <button
+        type="button"
+        class="rc-quick-chip"
+        :class="{ active: selectedBucket === 'overdue' }"
+        @click="selectedBucket = selectedBucket === 'overdue' ? 'all' : 'overdue'"
+      >
+        已逾期 <strong>{{ centerModel.summary.overdueCount }}</strong>
+      </button>
+      <button
+        type="button"
+        class="rc-quick-chip"
+        :class="{ active: selectedBucket === 'today' }"
+        @click="selectedBucket = selectedBucket === 'today' ? 'all' : 'today'"
+      >
+        今日待办 <strong>{{ centerModel.summary.todayCount }}</strong>
+      </button>
+      <button
+        type="button"
+        class="rc-quick-chip"
+        :class="{ active: selectedBucket === 'upcoming' }"
+        @click="selectedBucket = selectedBucket === 'upcoming' ? 'all' : 'upcoming'"
+      >
+        即将到期 <strong>{{ centerModel.summary.upcomingCount }}</strong>
+      </button>
     </div>
 
     <div v-if="centerModel.items.length === 0" class="rc-empty">

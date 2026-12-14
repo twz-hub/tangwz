@@ -324,6 +324,27 @@ async function copyBoardJson(): Promise<void> {
         <span class="cp-score glass-chip">
           协作打卡 <strong>{{ velocity.checkinCount }}</strong>
         </span>
+        <span class="cp-score glass-chip">
+          共 <strong>{{ props.todos.length }}</strong> 项
+        </span>
+        <button
+          v-if="selectedIds.length > 0"
+          type="button"
+          class="cp-btn glass-chip"
+          @click="selectedIds = []"
+        >
+          取消已选 ({{ selectedIds.length }})
+        </button>
+        <button
+          v-if="velocity.blockedCount > 0"
+          type="button"
+          class="cp-btn glass-chip"
+          :class="{ 'is-active': handoffFilter === 'blocked' }"
+          :aria-pressed="handoffFilter === 'blocked'"
+          @click="handoffFilter = handoffFilter === 'blocked' ? 'all' : 'blocked'"
+        >
+          {{ handoffFilter === 'blocked' ? '显示全部' : `仅看阻塞 (${velocity.blockedCount})` }}
+        </button>
         <button type="button" class="cp-btn glass-chip" @click="copySummary">
           {{ copied ? '已复制简报' : '复制协作简报' }}
         </button>
@@ -335,6 +356,7 @@ async function copyBoardJson(): Promise<void> {
 
     <div class="cp-workload-bar glass-chip" aria-label="双人负载概览">
       <span>均衡度 <strong>{{ workloadSummary.balanceScore }}%</strong></span>
+      <span>总待办 <strong>{{ todos.filter((t) => !t.done).length }}</strong> 项</span>
       <span>{{ authorName('tangwz') }} 待办 {{ workloadSummary.partners.tangwz.pendingCount }} 项 ({{ workloadSummary.partners.tangwz.pendingPoints }}pt)</span>
       <span>共同 {{ workloadSummary.partners.shared.pendingCount }} 项 ({{ workloadSummary.partners.shared.pendingPoints }}pt)</span>
       <span>{{ authorName('lixq') }} 待办 {{ workloadSummary.partners.lixq.pendingCount }} 项 ({{ workloadSummary.partners.lixq.pendingPoints }}pt)</span>

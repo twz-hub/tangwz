@@ -118,6 +118,20 @@ function handleCityClick(city: string): void {
   emit('filter-city', next)
 }
 
+const hasActiveFilter = computed(
+  () => selectedYear.value !== 'all' || selectedAuthor.value !== 'all' || props.activeCity !== 'all',
+)
+
+function resetAllFilters(): void {
+  if (selectedYear.value !== 'all') {
+    selectYear('all')
+  }
+  selectedAuthor.value = 'all'
+  if (props.activeCity !== 'all') {
+    emit('filter-city', 'all')
+  }
+}
+
 const rhythmSummary = computed(() => {
   const totalTrips = stats.value.totalTrips
   const completed = stats.value.completedTrips
@@ -191,8 +205,22 @@ onBeforeUnmount(() => {
       <div class="tfs-title-wrap">
         <span class="eyebrow">FOOTPRINT ANALYTICS V2</span>
         <div class="tfs-title-row">
-          <h3 class="tfs-title">旅行足迹统计 · 二期</h3>
+          <h3 class="tfs-title">旅行足迹统计</h3>
+          <span v-if="hasFilteredData" class="tfs-filter-badge" title="已完成行程占比">
+            完成率 {{ completionRate }}%
+          </span>
+          <span v-if="hasFilteredData" class="tfs-filter-badge" title="当前筛选统计">
+            {{ stats.totalTrips }} 次行程 · {{ stats.totalPlaces }} 个足迹
+          </span>
+          <span
+            v-if="selectedYear === 'all' && selectedAuthor === 'all'"
+            class="tfs-filter-badge"
+            title="当前统计范围"
+          >
+            全部年份与作者
+          </span>
           <span v-if="selectedYear !== 'all'" class="tfs-filter-badge">{{ selectedYear }} 年</span>
+          <span v-if="activeCity !== 'all'" class="tfs-filter-badge" title="当前城市筛选">城市：{{ activeCity }}</span>
           <span v-if="selectedAuthor !== 'all'" class="tfs-filter-badge">
             {{ resolveAuthorName(selectedAuthor) }}
           </span>
@@ -207,7 +235,7 @@ onBeforeUnmount(() => {
           </button>
         </div>
         <p class="tfs-subtitle">
-          聚合行程天数、四季节律、城市频次与双人足迹里程碑
+          聚合行程天数、四季节律、城市频次与双人足迹里程碑<template v-if="hasFilteredData"> · 完成率 {{ completionRate }}%</template>
         </p>
       </div>
 
@@ -259,6 +287,26 @@ onBeforeUnmount(() => {
             {{ resolveAuthorName('lixq') }}
           </button>
         </div>
+
+        <!-- 重置筛选按钮 -->
+        <button
+          v-if="hasActiveFilter"
+          type="button"
+          class="tfs-copy-btn glass-chip"
+          title="重置年份、作者与城市筛选"
+          @click="resetAllFilters"
+        >
+          重置筛选
+        </button>
+
+        <!-- 足迹完成率徽章 -->
+        <span
+          v-if="hasFilteredData"
+          class="tfs-pill"
+          aria-label="筛选行程完成率"
+        >
+          已完成 {{ stats.completedTrips }}/{{ stats.totalTrips }} · {{ completionRate }}%
+        </span>
 
         <!-- 复制报告按钮 -->
         <button
