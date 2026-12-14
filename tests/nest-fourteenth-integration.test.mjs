@@ -26,6 +26,7 @@ import * as station from '../src/content/nest-station.ts'
 import * as catCards from '../src/nest/cat-interaction-cards.ts'
 import * as touchControls from '../src/nest/touch-controls.ts'
 import * as visitorJourney from '../src/nest/visitor-journey.ts'
+import * as ambienceFavorites from '../src/nest/room-ambience-favorites.ts'
 
 const transpile = source => ts.transpileModule(source.replaceAll('import.meta.env.DEV', 'false'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
@@ -175,6 +176,7 @@ function fixture() {
     '@/nest/visitor-leaderboard': rankings,
     '@/nest/visitor-board': board,
     '@/nest/room-ambience': { ROOM_AMBIENCES: [{ id: 'home', label: 'Home' }, { id: 'reading', label: 'Read' }, { id: 'cinema', label: 'Cinema' }] },
+    '@/nest/room-ambience-favorites': ambienceFavorites,
     '@/nest/cat-status': catStatus,
     '@/config': { coupleConfig: { names: ['A', 'B'] } },
     '@/composables/useProfileHome': { useProfileHome: () => ({ homePath: vue.computed(() => '/') }) },

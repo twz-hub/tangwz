@@ -539,6 +539,41 @@ test('presentation snapshots publish only visible state changes and revisions ca
   assert.equal(enhanced.careRevision, 2, 'clearing presentation does not reopen stale revisions')
 })
 
+test('calendar clock reuses real frame minutes, deduplicates within a minute and refreshes across midnight', () => {
+  const emitted = []
+  const enhanced = Object.create(EnhancedNestScene.prototype)
+  Object.assign(enhanced, {
+    disposed: false, careKind: null, careAge: 10, careRevision: 0,
+    presentation: Object.freeze({ available: false, routine: 'sleep', behavior: 'sleep', mood: 'calm', cause: 'routine', cue: null }),
+    catRoutine: { activity: 'sleep' }, catBehavior: 'sleep', catMood: 'calm',
+    catNavigationSample: { pose: 'sit', support: 'sofa' }, catReactionRemaining: 0,
+    config: { enhancedCatAnimation: true }, presetName: 'high',
+    nest: { canShowCatExpression: () => true },
+    onCatPresentation: snapshot => emitted.push(snapshot),
+  })
+  assert.equal(enhanced.getFrameDate(), undefined, 'constructor time is not a sampled frame')
+  enhanced.catFrameDate = new Date(2026, 11, 14, 23, 58)
+  enhanced.publishCatPresentation()
+  assert.equal(emitted.length, 1)
+  assert.equal(enhanced.getFrameDate(), enhanced.catFrameDate)
+  enhanced.catFrameDate = new Date(2026, 11, 14, 23, 58, 59)
+  enhanced.publishCatPresentation()
+  assert.equal(emitted.length, 1, 'no clock-only per-frame UI notifications')
+  enhanced.catFrameDate = new Date(2026, 11, 14, 23, 59)
+  enhanced.publishCatPresentation()
+  assert.equal(emitted.length, 2, 'a new minute updates the sampled clock even if behavior is unchanged')
+  enhanced.catFrameDate = new Date(2026, 11, 15, 0, 0)
+  enhanced.publishCatPresentation()
+  assert.equal(emitted.length, 3, 'midnight refreshes the day while the cat continues sleeping')
+  enhanced.clearCatPresentation()
+  assert.equal(enhanced.getFrameDate(), undefined, 'hidden or modal-invalidated clocks cannot replay')
+  assert.equal(emitted.at(-1).available, false)
+  enhanced.catFrameDate = new Date(2026, 11, 15, 0, 0, 1)
+  enhanced.publishCatPresentation()
+  assert.equal(emitted.at(-1).available, true)
+  assert.equal(enhanced.getFrameDate().getDay(), 2)
+})
+
 test('the module exports the enhanced scene class', () => {
   assert.equal(typeof EnhancedNestScene, 'function')
 })

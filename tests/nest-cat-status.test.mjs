@@ -5,7 +5,7 @@ import vm from 'node:vm'
 import { compileScript, parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
 import * as vue from 'vue'
-import { CAT_STATUS_UNKNOWN, sampleCatStatus } from '../src/nest/cat-status.ts'
+import { CAT_ROUTINE_WEEKDAYS, CAT_STATUS_UNKNOWN, sampleCatStatus } from '../src/nest/cat-status.ts'
 import * as routine from '../src/nest/cat-routine.ts'
 
 const componentFile = new URL('../src/components/NestCatStatus.vue', import.meta.url)
@@ -51,13 +51,16 @@ function component(snapshot) {
     require(id) {
       if (id === 'vue') return vue
       if (id === '@/nest/cat-routine') return routine
+      if (id === '@/nest/cat-status') return { CAT_ROUTINE_WEEKDAYS }
       throw new Error(`Unexpected dependency: ${id}`)
     },
   })
-  const app = renderer.createApp({ render: () => vue.h(module.exports.default, { snapshot }) })
+  const current = vue.shallowRef(snapshot)
+  const app = renderer.createApp({ render: () => vue.h(module.exports.default, { snapshot: current.value }) })
   app.mount(root)
   const all = (value = root) => [value, ...value.children.flatMap(child => all(child))]
-  return { app, all, text: () => all().map(value => value.text).join(' ') }
+  return { app, all, text: () => all().map(value => value.text).join(' '),
+    update(next) { current.value = next; return vue.nextTick() } }
 }
 
 test('samples only fixed labels, preserves state honesty and does not infer a missing routine', () => {
@@ -75,6 +78,7 @@ test('samples only fixed labels, preserves state honesty and does not infer a mi
     behaviorLabel: '睡觉',
     moodLabel: '困倦',
     routineLabel: CAT_STATUS_UNKNOWN,
+    routineCalendar: null,
     seasonalLabel: '给尾巴暖一暖',
     careLabels: ['摸摸麦麦', '喂食体验', '逗猫棒', '毛线球'],
   })
@@ -88,6 +92,49 @@ test('status renders an actual allowlisted sampled routine but never derives it 
   assert.equal(status.moodLabel, '困倦')
   assert.equal(status.routineLabel, '进食姿态')
   assert.match(component(status).text(), /日常节律 进食姿态/)
+})
+
+test('routine calendar highlights the scene-local weekday and current fixed slot', () => {
+  const routineDate = new Date(2026, 11, 15, 14, 5)
+  const snapshot = sampleCatStatus({ available: true, routine: 'sleep', routineDate, care: [] })
+  assert.equal(snapshot.routineCalendar?.weekday, 2)
+  assert.equal(snapshot.routineCalendar?.minuteOfDay, 845)
+  assert.equal(snapshot.routineCalendar?.minuteLabel, '14:05')
+  assert.equal(snapshot.routineCalendar?.slot.startMinute, 600)
+  assert.equal(snapshot.routineCalendar?.slot.label, '午间小睡')
+  assert.equal(sampleCatStatus({ available: false, routineDate }).routineCalendar, null,
+    'an unavailable scene must not expose a stale calendar highlight')
+  assert.equal(sampleCatStatus({ available: true, routineDate: new Date(Number.NaN) }).routineCalendar, null)
+})
+
+test('calendar covers each boundary exactly once and accepts only a real local Date', () => {
+  for (let minute = 0; minute < 1440; minute++) {
+    const date = new Date(2026, 11, 15, Math.floor(minute / 60), minute % 60)
+    const status = sampleCatStatus({ available: true, routineDate: date })
+    const expected = routine.CAT_ROUTINE_SCHEDULE.find(slot => slot.startMinute <= minute && minute < slot.endMinute)
+    assert.equal(status.routineCalendar.slot, expected)
+    assert.equal(status.routineCalendar.weekday, 2)
+    assert.equal(status.routineLabel, CAT_STATUS_UNKNOWN, 'calendar is a timetable, not proof of an actual pose')
+  }
+  const otherRealm = vm.runInNewContext('new Date(2026, 11, 15, 7, 20)')
+  assert.equal(sampleCatStatus({ available: true, routineDate: otherRealm }).routineCalendar.slot.startMinute, 440)
+  for (const value of [null, undefined, '2026-12-15', {}, { getTime: () => 0, getDay: () => 2 }]) {
+    assert.equal(sampleCatStatus({ available: true, routineDate: value }).routineCalendar, null)
+  }
+})
+
+test('calendar removes old highlights when unavailable and resumes on the next scene sample', async () => {
+  const mounted = component(sampleCatStatus({ available: true, routineDate: new Date(2026, 11, 14, 23, 59) }))
+  assert.deepEqual(mounted.all().filter(value => value.props['aria-current'] === 'date').map(value => value.props['data-routine-weekday']), [1])
+  assert.deepEqual(mounted.all().filter(value => value.props['aria-current'] === 'time').map(value => value.props['data-routine-start']), [1320])
+  await mounted.update(sampleCatStatus({ available: false, routineDate: new Date(2026, 11, 14, 23, 59) }))
+  assert.equal(mounted.all().filter(value => value.props['aria-current']).length, 0)
+  assert.match(mounted.text(), /当前时段未知/)
+  assert.equal(mounted.all().filter(value => value.props['data-routine-weekday'] !== undefined).length, 7)
+  await mounted.update(sampleCatStatus({ available: true, routineDate: new Date(2026, 11, 15, 0, 0) }))
+  assert.deepEqual(mounted.all().filter(value => value.props['aria-current'] === 'date').map(value => value.props['data-routine-weekday']), [2])
+  assert.deepEqual(mounted.all().filter(value => value.props['aria-current'] === 'time').map(value => value.props['data-routine-start']), [0])
+  mounted.app.unmount()
 })
 
 test('unknown values and untrusted text fail closed without leaking into labels', () => {
@@ -117,6 +164,21 @@ test('care labels are fixed, deduplicated, and unavailable snapshots remain immu
   assert.deepEqual(snapshot.careLabels, ['毛线球', '摸摸麦麦'])
   assert.throws(() => snapshot.careLabels.push('secret'), TypeError)
   assert.deepEqual(sampleCatStatus({ available: true, behavior: 'idle', mood: 'calm', routine: 'wake', seasonalTitle: '安静待一会儿', care: [] }).careLabels, [CAT_STATUS_UNKNOWN])
+})
+
+test('weekly overview highlights only the current local day and routine slot', () => {
+  const mounted = component(sampleCatStatus({
+    available: true, routine: 'sleep', routineDate: new Date(2026, 11, 15, 14, 5), care: [],
+  }))
+  const weekDays = mounted.all().filter(value => value.props['data-routine-weekday'] !== undefined)
+  assert.equal(weekDays.length, 7)
+  assert.deepEqual(weekDays.filter(value => value.props['aria-current'] === 'date').map(value => value.props['data-routine-weekday']), [2])
+  const activeSlots = mounted.all().filter(value => value.props['data-active-slot'] === 'true')
+  assert.equal(activeSlots.length, 1)
+  assert.equal(activeSlots[0].props['data-routine-start'], 600)
+  assert.match(mounted.text(), /周概览/)
+  assert.match(mounted.text(), /14:05\s*·\s*10:00–16:00\s*·\s*午间小睡/)
+  mounted.app.unmount()
 })
 
 test('component renders a read-only text panel and never renders caller strings as markup', () => {

@@ -30,6 +30,8 @@ import * as planner from '../src/nest/decoration-planner.ts'
 import * as furniture from '../src/nest/furniture-editor.ts'
 import * as touchControls from '../src/nest/touch-controls.ts'
 import * as visitorJourney from '../src/nest/visitor-journey.ts'
+import * as ambience from '../src/nest/room-ambience.ts'
+import * as ambienceFavorites from '../src/nest/room-ambience-favorites.ts'
 
 const transpile = source => ts.transpileModule(source.replaceAll('import.meta.env.DEV', 'false'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
@@ -97,7 +99,8 @@ function fixture(t, { storageFails = false, enhancedModule = {} } = {}) {
     '@/nest/voice-bubbles': bubbles,
     '@/nest/visitor-leaderboard': rankings,
     '@/nest/cat-seasonal-activity': { sampleCatSeasonalActivity: () => ({ title: '', description: '', headTilt: 0, tailSway: 0, earTilt: 0 }) },
-    '@/nest/room-ambience': { ROOM_AMBIENCES: [{ id: 'home', label: 'Home' }, { id: 'reading', label: 'Read' }, { id: 'cinema', label: 'Cinema' }] },
+    '@/nest/room-ambience': ambience,
+    '@/nest/room-ambience-favorites': ambienceFavorites,
     '@/content/nest-objects': objects, '@/content/nest-station': station,
     '@/lib/nest-object-discoveries': discoveries,
     '@/nest/bookshelf-catalog': { getShelfBook() {} },
@@ -415,12 +418,51 @@ test('game close, hide and unmount clear rounds, native modality and old child h
   }
 })
 
+test('rendered favorite controls identify the preset and switch only when the current scene accepts it', async t => {
+  const f = fixture(t)
+  const switches = []
+  let accept = false
+  f.state.scene.setRoomAmbience = id => { switches.push(id); return accept }
+  const toggles = () => f.parentNodes().filter(node => node.props?.class === 'favorite-toggle')
+  const saved = () => f.parentNodes().find(node => node.props?.['aria-label'] === '切换已收藏光影')
+  const quickSwitch = () => f.parentNodes().find(node => node.type === 'button' && node.key === 'reading')
+  assert.deepEqual(toggles().map(node => node.props['aria-label']), ['收藏日常小屋', '收藏暖灯阅读', '收藏静夜观影'])
+  assert.equal(saved(), undefined)
+  await f.click(toggles()[1], false)
+  assert.deepEqual(f.writes, [])
+  await f.click(toggles()[1])
+  assert.deepEqual(toggles().map(node => node.props['aria-pressed']), [false, true, false])
+  assert.deepEqual(f.writes, [[ambienceFavorites.ROOM_AMBIENCE_FAVORITES_KEY, '{"version":1,"ids":["reading"]}']])
+  assert.deepEqual(switches, [])
+  assert.ok(saved())
+  const captured = quickSwitch()
+  assert.equal(captured.children, '暖灯阅读')
+  await f.click(captured, false)
+  assert.deepEqual(switches, [])
+  await f.click(captured)
+  assert.equal(quickSwitch().props['aria-pressed'], false, 'scene rejected the first change')
+  accept = true
+  await f.click(captured)
+  assert.equal(quickSwitch().props['aria-pressed'], true)
+  assert.equal(f.writes.length, 1, 'applying does not save the active preset')
+  await f.click(toggles()[1])
+  assert.equal(saved(), undefined)
+  assert.equal(f.state.roomAmbience.value, 'reading', 'unpinning leaves the light on')
+  await f.click(captured)
+  assert.deepEqual(switches, ['reading', 'reading'], 'removed shortcuts cannot switch the scene')
+  const oldToggle = toggles()[1]
+  f.unmount()
+  await f.click(oldToggle)
+  assert.equal(f.writes.length, 2, 'unmounted controls cannot write to storage')
+})
+
 test('status panel updates from real scene callbacks with only allowlisted labels and no polling or awards', async t => {
   let callback, presentationCallback
   let behavior = 'idle'
   let mood = 'curious'
   let routine = 'feed'
   let available = true
+  let frame = new Date(2026, 11, 14, 7, 19)
   const f = fixture(t, { enhancedModule: { EnhancedNestScene: class {
     constructor(_canvas, _reduced, _builder, onState, _options, onPresentation) {
       callback = onState; presentationCallback = onPresentation
@@ -428,9 +470,11 @@ test('status panel updates from real scene callbacks with only allowlisted label
     getCatBehavior() { return behavior }
     getCatMood() { return mood }
     getCatPresentation() { return { available, routine } }
+    getFrameDate() { return frame }
     clearCatPresentation() {
       // Like the scene, retain the last sampled routine until the next frame.
       available = false
+      frame = undefined
       presentationCallback({ routine, behavior, mood, available, cause: 'routine', cue: null })
     }
     resize() {}
@@ -454,6 +498,13 @@ test('status panel updates from real scene callbacks with only allowlisted label
   assert.match(f.text(), /好奇/)
   assert.match(f.text(), /听一听花开/)
   assert.match(f.text(), /日常节律\s*进食姿态/, 'the view reads the actual routine snapshot rather than guessing from behavior')
+  const activeSlot = () => f.find(node => node.props['aria-current'] === 'time')?.props['data-routine-start']
+  const weekday = () => f.find(node => node.props['aria-current'] === 'date')?.props['data-routine-weekday']
+  assert.equal(activeSlot(), 420)
+  assert.equal(weekday(), 1)
+  assert.equal(f.state.roomAmbienceSuggestion.value.period, 'morning')
+  f.state.changeRoomTime('night')
+  assert.equal(f.state.roomTimeMode.value, 'night')
   behavior = 'stretch'
   mood = 'affectionate'
   callback({ ...sample, catSeasonalActivity: { title: '给尾巴暖一暖' } })
@@ -461,10 +512,20 @@ test('status panel updates from real scene callbacks with only allowlisted label
   assert.match(f.text(), /伸展身体/)
   assert.match(f.text(), /亲昵/)
   assert.match(f.text(), /给尾巴暖一暖/)
+  assert.match(f.text(), /07:19/, 'manual indoor night keeps the real local frame time')
+  assert.equal(f.state.roomAmbienceSuggestion.value.ambience, 'reading')
+  frame = new Date(2026, 11, 14, 23, 59)
   routine = 'sleep'
   presentationCallback({ routine, behavior, mood, available, cause: 'routine', cue: 'rest' })
   await f.sync('NestCatStatus')
   assert.match(f.text(), /日常节律\s*休息时段/, 'a presentation-only callback refreshes the still-open panel')
+  assert.equal(activeSlot(), 1320)
+  assert.equal(f.state.roomAmbienceSuggestion.value.period, 'night')
+  frame = new Date(2026, 11, 15, 0, 0)
+  presentationCallback({ routine, behavior, mood, available, cause: 'routine', cue: 'rest' })
+  await f.sync('NestCatStatus')
+  assert.equal(activeSlot(), 0)
+  assert.equal(weekday(), 2, 'weekday changes while the sleeping presentation stays the same')
   f.document.hidden = true
   f.state.visibilityChanged()
   await f.sync('NestCatStatus')
@@ -475,11 +536,18 @@ test('status panel updates from real scene callbacks with only allowlisted label
   f.state.actionsOpen.value = true
   await f.panel('status', 'NestCatStatus')
   assert.match(f.text(), /日常节律\s*未知/, 'reopening before the first visible frame must not replay the old sleep slot')
+  assert.equal(activeSlot(), undefined)
+  assert.equal(weekday(), undefined)
+  assert.equal(f.state.roomAmbienceSuggestion.value, null)
   available = true
+  frame = new Date(2026, 11, 15, 7, 20)
   routine = 'play'
   presentationCallback({ routine, behavior, mood, available, cause: 'routine', cue: 'play' })
   await f.sync('NestCatStatus')
   assert.match(f.text(), /日常节律\s*玩耍时段/, 'a fresh sample restores the routine without reopening')
+  assert.equal(activeSlot(), 440)
+  assert.equal(weekday(), 2)
+  assert.equal(f.state.roomAmbienceSuggestion.value.period, 'morning')
   routine = undefined
   presentationCallback({ routine, behavior, mood, available, cause: 'routine', cue: null })
   await f.sync('NestCatStatus')

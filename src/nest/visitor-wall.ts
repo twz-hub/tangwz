@@ -2,16 +2,60 @@ import type { VisitorMood, VisitorReactionResult } from './visitor-reaction.ts'
 
 // Only the stationery is shared. Each open dialog owns its six spaces.
 export const VISITOR_WALL_CAPACITY = 6
-const templates = [
+
+function stationery<const T extends { id: string; label: string; mood: VisitorMood; text: string }>(cards: T[]) {
+  return Object.freeze(cards.map(card => Object.freeze(card)))
+}
+
+export const VISITOR_WALL_TEMPLATES = stationery([
   { id: 'sun', label: '晒太阳', mood: 'calm', text: '窗台最暖的那一块，留给麦麦。' },
   { id: 'paws', label: '碰个爪', mood: 'affectionate', text: '伸出小爪子，和今天的我击个掌吧。' },
   { id: 'leaf', label: '听风声', mood: 'curious', text: '麦麦，刚才敲窗的是哪片叶子呀？' },
   { id: 'yarn', label: '滚球球', mood: 'playful', text: '毛线球滚到脚边啦，换你传给我。' },
   { id: 'book', label: '陪你读', mood: 'affectionate', text: '你靠着我的手，我慢一点翻书。' },
   { id: 'moon', label: '道晚安', mood: 'calm', text: '月光铺好小被子了，麦麦晚安。' },
-] as const
-export const VISITOR_WALL_TEMPLATES = Object.freeze(templates.map(card => Object.freeze(card)))
-export type VisitorWallTemplate = typeof VISITOR_WALL_TEMPLATES[number]
+])
+const daily = stationery([
+  { id: 'rain', label: '数雨滴', mood: 'curious', text: '玻璃上两颗小雨滴，猜猜哪颗先到窗台？' },
+  { id: 'nap', label: '打个盹', mood: 'calm', text: '小毯子给你盖好，醒来再伸个大懒腰。' },
+  { id: 'box', label: '躲猫猫', mood: 'playful', text: '纸箱后面露出一截尾巴，是谁藏在里面呀？' },
+  { id: 'scarf', label: '织围巾', mood: 'affectionate', text: '给你织一条小围巾，留个线头让你玩。' },
+])
+// Fixed Gregorian month/day pairs only. Every holiday stays available all year.
+const holidays = stationery([
+  { id: 'new-year', day: 101, label: '元旦', mood: 'playful', text: '新年第一枚小爪印，盖在日历的第一页。' },
+  { id: 'valentine', day: 214, label: '情人节', mood: 'affectionate', text: '把两枚小爪印拼成一颗心，送给你。' },
+  { id: 'children', day: 601, label: '儿童节', mood: 'playful', text: '今天一起当小朋友，把纸箱搭成一座城堡。' },
+  { id: 'christmas', day: 1225, label: '圣诞节', mood: 'curious', text: '挂在床头的小袜子里，藏着哪颗铃铛？' },
+])
+const catalog = [...VISITOR_WALL_TEMPLATES, ...daily, ...holidays]
+export type VisitorWallTemplate = typeof catalog[number]
+
+export interface VisitorWallFeature {
+  readonly holiday: boolean
+  readonly card: VisitorWallTemplate
+  readonly other: VisitorWallTemplate
+}
+
+export function visitorWallFeature(date: Date): VisitorWallFeature {
+  const month = date.getMonth(), day = date.getDate()
+  const festive = holidays.find(card => card.day === (month + 1) * 100 + day)
+  // Count local calendar days, independent of the time of day and DST offsets.
+  const serial = Date.UTC(date.getFullYear(), month, day) / 86_400_000 || 0
+  const regular = daily[((serial % daily.length) + daily.length) % daily.length]!
+  return Object.freeze(festive ? { holiday: true, card: festive, other: regular } : { holiday: false, card: regular, other: holidays[0]! })
+}
+
+export function nextVisitorWallFeature(pick: VisitorWallFeature, switchGroup = false): VisitorWallFeature | null {
+  if (typeof pick?.holiday !== 'boolean' || typeof switchGroup !== 'boolean') return null
+  const deck: readonly VisitorWallTemplate[] = pick.holiday ? holidays : daily
+  const index = deck.indexOf(pick.card)
+  if (index < 0 || !(pick.holiday ? daily : holidays).some(card => card === pick.other)) return null
+  // Remember both positions for this dialog. Returning to the same card still creates a fresh pick.
+  return Object.freeze(switchGroup
+    ? { holiday: !pick.holiday, card: pick.other, other: pick.card }
+    : { holiday: pick.holiday, card: deck[(index + 1) % deck.length]!, other: pick.other })
+}
 
 export interface VisitorWallEntry {
   readonly template: VisitorWallTemplate
@@ -28,7 +72,7 @@ export function createVisitorWallEntry(
   templateId: unknown,
   react?: (mood: VisitorMood) => VisitorReactionResult,
 ): VisitorWallEntry | null {
-  const template = VISITOR_WALL_TEMPLATES.find(card => card.id === templateId)
+  const template = catalog.find(card => card.id === templateId)
   if (!template) return null
   if (!react) return { template, reaction: null }
   let reaction: VisitorReactionResult = 'unavailable'

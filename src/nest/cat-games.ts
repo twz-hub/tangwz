@@ -1,4 +1,6 @@
 // Entirely local, deterministic rules: dates are explicit inputs; no timers, persistence or scene dependencies.
+import { isGameRecord } from './game-record.ts'
+
 export type CatGameId = 'memory' | 'sequence' | 'memory-challenge'
 export type MemoryPairId = 'cat' | 'yarn' | 'fish' | 'paw' | 'leaf' | 'bell'
 export const MEMORY_PAIRS: ReadonlyArray<Readonly<{ id: MemoryPairId; label: string; path: string }>> = Object.freeze([
@@ -328,4 +330,31 @@ export function parsePuzzleBest(game: PuzzleGameId, raw: string | null): number 
   if (typeof raw !== 'string' || raw.length > 3) return null
   const score = Number(raw)
   return String(score) === raw && isPuzzleScore(game, score) ? score : null
+}
+
+/** Four-pair best and visitor badge can be cleared independently. The six
+ * puzzle badges are views of existing best scores, with no separate progress. */
+export function deriveGameAchievementWall(
+  owner: { readonly record: unknown; readonly memoryWon: unknown; readonly recordStorageAvailable: boolean },
+  puzzleBests: Readonly<Partial<Record<PuzzleGameId, unknown>>>,
+  unsaved: ReadonlySet<PuzzleGameId>,
+) {
+  const memoryBest = isGameRecord(owner.record) ? owner.record.memoryBestMoves : null
+  const memory = Object.freeze({
+    id: 'memory' as const,
+    best: memoryBest,
+    earned: owner.memoryWon === true,
+    scope: memoryBest === null ? null : owner.recordStorageAvailable ? '本机' : '本页（保存未确认）',
+  })
+  const rows = Object.freeze([memory, ...PUZZLE_GAMES.map(id => {
+    const score = puzzleBests[id]
+    const best = isPuzzleScore(id, score) ? score : null
+    const scope = best === null ? null : unsaved.has(id) ? '本弹窗' : '本机'
+    return Object.freeze({ id, best, earned: best !== null, scope })
+  })])
+  return Object.freeze({
+    memory, rows,
+    bestCount: rows.filter(row => row.best !== null).length,
+    earnedCount: rows.filter(row => row.earned).length,
+  })
 }

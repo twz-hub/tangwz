@@ -1,12 +1,17 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, useId } from 'vue'
 import { visitorMoods, type VisitorMood, type VisitorReactionResult } from '@/nest/visitor-reaction'
-import { createVisitorWallEntry, visitorWallReactionText, VISITOR_WALL_CAPACITY, VISITOR_WALL_TEMPLATES, type VisitorWallEntry, type VisitorWallTemplate } from '@/nest/visitor-wall'
+import {
+  createVisitorWallEntry, nextVisitorWallFeature, visitorWallFeature, visitorWallReactionText,
+  VISITOR_WALL_CAPACITY, VISITOR_WALL_TEMPLATES,
+  type VisitorWallEntry, type VisitorWallFeature, type VisitorWallTemplate,
+} from '@/nest/visitor-wall'
 
 const props = defineProps<{ available: boolean; react: (mood: VisitorMood) => VisitorReactionResult }>()
 const emit = defineEmits<{ close: [] }>()
 const id = useId()
 const panel = ref<HTMLDialogElement>()
+const feature = shallowRef<VisitorWallFeature | undefined>(visitorWallFeature(new Date()))
 const selected = shallowRef<{ card: VisitorWallTemplate }>()
 const status = ref('')
 const notes = ref<Array<VisitorWallEntry & { id: number }>>([])
@@ -27,6 +32,7 @@ function reset(): void {
 }
 
 function release(): void {
+  feature.value = undefined
   document.removeEventListener('visibilitychange', visibilityChanged)
   if (panel.value?.open) panel.value.close()
   if (!locked) return
@@ -48,16 +54,31 @@ function usable(event: MouseEvent): boolean {
   return locked && !closed && !!panel.value?.open && !document.hidden && event.type === 'click' && event.isTrusted
 }
 
-function select(event: MouseEvent, card: VisitorWallTemplate): void {
+function select(event: MouseEvent, card: typeof VISITOR_WALL_TEMPLATES[number]): void {
   if (!usable(event) || !VISITOR_WALL_TEMPLATES.includes(card)) return
-  // Selecting even the same template invalidates the previous preview's buttons.
   selected.value = { card }
   status.value = ''
 }
 
+function featureClick(pick: VisitorWallFeature, action: 'preview' | 'next' | 'switch') {
+  return (event: MouseEvent) => {
+    if (!usable(event) || !pick || feature.value !== pick) return
+    if (action === 'preview') {
+      selected.value = { card: pick.card }
+    } else {
+      const next = nextVisitorWallFeature(pick, action === 'switch')
+      if (!next) return
+      // Even a full cycle must retire the old preview and its captured actions.
+      feature.value = next
+      selected.value = undefined
+    }
+    status.value = ''
+  }
+}
+
 function postClick(preview: { card: VisitorWallTemplate }, greet = false) {
   return (event: MouseEvent) => {
-    if (!usable(event) || full.value || selected.value !== preview || (greet && !props.available)) return
+    if (!usable(event) || !preview || full.value || selected.value !== preview || (greet && !props.available)) return
     selected.value = undefined
     const entry = createVisitorWallEntry(preview.card.id, greet ? props.react : undefined)
     if (!entry || closed || document.hidden) return
@@ -130,6 +151,17 @@ onBeforeUnmount(() => {
             <button v-for="card in VISITOR_WALL_TEMPLATES" :key="card.id" type="button" :aria-pressed="selected?.card === card" @click="select($event, card)">{{ card.label }}</button>
           </div>
         </fieldset>
+        <fieldset v-if="feature">
+          <legend>{{ feature.holiday ? '节日' : '日常' }}纸条精选</legend>
+          <small>打开时按本地日期推荐，节日纸条全年可选。</small>
+          <div class="form-row">
+            <button type="button" :aria-pressed="selected?.card === feature.card" :onClick="featureClick(feature, 'preview')">
+              <span aria-live="polite" aria-atomic="true">预览「{{ feature.card.label }}」</span>
+            </button>
+            <button type="button" :onClick="featureClick(feature, 'next')">换一张</button>
+            <button type="button" :onClick="featureClick(feature, 'switch')">{{ feature.holiday ? '看日常纸条' : '看节日纸条' }}</button>
+          </div>
+        </fieldset>
         <div v-if="selected" class="preview">
           <p class="message">{{ selected.card.text }}</p>
           <div class="form-row end">
@@ -178,7 +210,7 @@ button:hover { background: #ffffff12; } button:disabled { opacity: .55; cursor: 
 .message { margin: 6px 0; overflow-wrap: anywhere; font: 500 16px/1.6 'Songti SC', SimSun, serif; }
 fieldset { padding: 0; margin: 0 0 16px; border: 0; min-width: 0; } legend { margin-bottom: 8px; }
 .templates { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-.templates button[aria-pressed='true'] { background: #425b4c; border-color: #fff; font-weight: 650; }
+button[aria-pressed='true'] { background: #425b4c; border-color: #fff; font-weight: 650; }
 .preview { border-left: 2px solid #dec48b; padding-left: 12px; }
 .preview small { margin-top: 8px; }
 small { display: block; color: #c1d0c7; font-size: 12px; overflow-wrap: anywhere; }

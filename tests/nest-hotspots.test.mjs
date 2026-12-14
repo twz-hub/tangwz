@@ -24,6 +24,7 @@ import * as planner from '../src/nest/decoration-planner.ts'
 import * as furniture from '../src/nest/furniture-editor.ts'
 import * as touchControls from '../src/nest/touch-controls.ts'
 import * as visitorJourney from '../src/nest/visitor-journey.ts'
+import * as ambienceFavorites from '../src/nest/room-ambience-favorites.ts'
 
 function compile(path) {
   const { descriptor, errors } = parse(readFileSync(new URL(path, import.meta.url), 'utf8'))
@@ -89,6 +90,7 @@ function fixture(t, code = hotspotCode, initial = {}) {
     '@/nest/decoration-planner': planner,
     '@/nest/furniture-editor': furniture,
     '@/nest/room-ambience': { ROOM_AMBIENCES: [{ id: 'home', label: 'Home' }, { id: 'reading', label: 'Read' }, { id: 'cinema', label: 'Cinema' }] },
+    '@/nest/room-ambience-favorites': ambienceFavorites,
     '@/nest/cat-seasonal-activity': { sampleCatSeasonalActivity() {} },
     '@/nest/touch-controls': touchControls,
     '@/nest/visitor-journey': visitorJourney,

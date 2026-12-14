@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useId } from 'vue'
-import type { CatStatusSnapshot } from '@/nest/cat-status'
+import { CAT_ROUTINE_WEEKDAYS, type CatStatusSnapshot } from '@/nest/cat-status'
 import { CAT_ROUTINE_SCHEDULE } from '@/nest/cat-routine'
 
 export type { CatStatusSnapshot } from '@/nest/cat-status'
@@ -36,10 +36,27 @@ const id = useId()
       </div>
     </dl>
     <details class="routine" data-cat-routine-schedule>
-      <summary>查看麦麦的一天</summary>
-      <p>按访客本地时间安排的虚构作息；进食只是姿态，不代表饥饿值。睡眠与进食等到安全静止处才开始，不打断走动、跳跃或当前互动。手动室内昼夜不改变作息。</p>
+      <summary>查看麦麦的一周作息</summary>
+      <p>按访客本地时间安排的虚构作息；一周七天沿用同一套固定日程。进食只是姿态，不代表饥饿值。睡眠与进食等到安全静止处才开始，不打断走动、跳跃或当前互动。手动室内昼夜不改变作息。</p>
+      <div class="week-overview" data-routine-week>
+        <span class="week-caption">周概览 · 每天同一日程<span v-if="props.snapshot.routineCalendar"> · 今天周{{ CAT_ROUTINE_WEEKDAYS[props.snapshot.routineCalendar.weekday] }}</span></span>
+        <div class="week-days" role="list" aria-label="一周作息日历">
+          <span v-for="(weekday, index) in CAT_ROUTINE_WEEKDAYS" :key="weekday" role="listitem"
+            :data-routine-weekday="index"
+            :data-current-day="index === props.snapshot.routineCalendar?.weekday ? 'true' : undefined"
+            :aria-label="`周${weekday}，固定十段作息${index === props.snapshot.routineCalendar?.weekday ? '，今天' : ''}`"
+            :aria-current="index === props.snapshot.routineCalendar?.weekday ? 'date' : undefined">{{ weekday }}</span>
+        </div>
+        <p v-if="props.snapshot.routineCalendar" class="current-slot" data-routine-current-slot>
+          当前采样 {{ props.snapshot.routineCalendar.minuteLabel }} · {{ props.snapshot.routineCalendar.slot.timeLabel }} ·
+          <strong>{{ props.snapshot.routineCalendar.slot.label }}</strong>
+        </p>
+        <p v-else class="current-slot">当前时段未知；等待有效场景帧，固定日程仍可浏览。</p>
+      </div>
       <ol>
-        <li v-for="slot in CAT_ROUTINE_SCHEDULE" :key="slot.startMinute" :data-routine-start="slot.startMinute">
+        <li v-for="slot in CAT_ROUTINE_SCHEDULE" :key="slot.startMinute" :data-routine-start="slot.startMinute"
+          :data-active-slot="props.snapshot.routineCalendar?.slot.startMinute === slot.startMinute ? 'true' : undefined"
+          :aria-current="props.snapshot.routineCalendar?.slot.startMinute === slot.startMinute ? 'time' : undefined">
           <span>{{ slot.timeLabel }}</span> · {{ slot.label }}
         </li>
       </ol>
@@ -66,9 +83,17 @@ dd { margin: 0; text-align: end; }
 .routine { margin: 12px 0; }
 .routine summary { cursor: pointer; }
 .routine p { margin-top: 8px; color: #d5d9e0; font-size: 12px; }
+.week-overview { margin-top: 8px; padding: 8px; border: 1px solid #ffffff26; border-radius: 8px; background: #ffffff08; }
+.week-caption { display: block; margin-bottom: 6px; color: #d5d9e0; font-size: 11px; }
+.week-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.week-days span { display: grid; min-width: 0; min-height: 26px; place-items: center; border: 1px solid #ffffff26; border-radius: 6px; color: #e5e7eb; font-size: 12px; }
+.week-days [data-current-day='true'] { border-color: #f0d6a4; color: #fff6db; background: #c99a4b44; box-shadow: inset 0 0 0 1px #f0d6a466; }
+.routine .current-slot { margin: 7px 0 0; color: #e9dcc0; font-size: 11px; line-height: 1.5; font-variant-numeric: tabular-nums; }
+.routine .current-slot strong { color: #fff1cf; }
 .routine ol { display: grid; gap: 4px; margin: 8px 0; padding-left: 22px; }
 .routine li { padding: 0; border: 0; border-radius: 0; font-size: 13px; }
 .routine li span { font-variant-numeric: tabular-nums; }
+.routine li[data-active-slot='true'] { margin-left: -4px; padding: 2px 4px; border-radius: 4px; color: #fff2cc; background: #c99a4b38; outline: 1px solid #f0d6a444; }
 .care { border-top: 1px solid #ffffff26; padding-top: 8px; }
 ul { display: flex; flex-wrap: wrap; gap: 6px; margin: 7px 0 0; padding: 0; list-style: none; }
 li { padding: 2px 8px; border: 1px solid #ffffff38; border-radius: 999px; color: #f4f4ed; font-size: 12px; }

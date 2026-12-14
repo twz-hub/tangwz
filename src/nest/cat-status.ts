@@ -1,3 +1,5 @@
+import { CAT_ROUTINE_SCHEDULE } from './cat-routine.ts'
+
 /**
  * Read-only, visit-local presentation of the cat's current scene state.
  *
@@ -10,6 +12,7 @@ export interface CatStatusInput {
   readonly behavior?: string
   readonly mood?: string
   readonly routine?: string
+  readonly routineDate?: Date
   readonly seasonalTitle?: string
   readonly care?: readonly string[]
 }
@@ -17,17 +20,46 @@ export interface CatStatusInput {
 /** Alias kept descriptive for callers that treat the argument as a sample. */
 export type CatStatusSampleInput = CatStatusInput
 
+export interface CatRoutineCalendarSnapshot {
+  readonly weekday: number
+  readonly minuteOfDay: number
+  readonly minuteLabel: string
+  readonly slot: (typeof CAT_ROUTINE_SCHEDULE)[number]
+}
+
 export interface CatStatusSnapshot {
   readonly available: boolean
   readonly availabilityLabel: string
   readonly behaviorLabel: string
   readonly moodLabel: string
   readonly routineLabel: string
+  readonly routineCalendar: CatRoutineCalendarSnapshot | null
   readonly seasonalLabel: string
   readonly careLabels: readonly string[]
 }
 
+export const CAT_ROUTINE_WEEKDAYS = Object.freeze(['日', '一', '二', '三', '四', '五', '六'] as const)
 export const CAT_STATUS_UNKNOWN = '未知'
+
+function sampleRoutineCalendar(value: unknown, available: boolean): CatRoutineCalendarSnapshot | null {
+  if (!available) return null
+  let weekday: number, minuteOfDay: number
+  try {
+    if (!Number.isFinite(Date.prototype.getTime.call(value))) return null
+    weekday = Date.prototype.getDay.call(value)
+    minuteOfDay = Date.prototype.getHours.call(value) * 60 + Date.prototype.getMinutes.call(value)
+  } catch { return null }
+  const slot = CAT_ROUTINE_SCHEDULE.find(item => minuteOfDay >= item.startMinute && minuteOfDay < item.endMinute)
+  if (!slot || !Number.isInteger(weekday) || weekday < 0 || weekday > 6) return null
+  const hour = Math.floor(minuteOfDay / 60)
+  const minute = minuteOfDay % 60
+  return Object.freeze({
+    weekday,
+    minuteOfDay,
+    minuteLabel: `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`,
+    slot,
+  })
+}
 
 const AVAILABILITY_LABELS = Object.freeze({
   available: '场景可用',
@@ -101,6 +133,7 @@ export function sampleCatStatus(input: CatStatusInput): CatStatusSnapshot {
     behaviorLabel: mappedLabel(input?.behavior, BEHAVIOR_LABELS),
     moodLabel: mappedLabel(input?.mood, MOOD_LABELS),
     routineLabel: mappedLabel(input?.routine, ROUTINE_LABELS),
+    routineCalendar: sampleRoutineCalendar(input?.routineDate, available),
     seasonalLabel: mappedLabel(input?.seasonalTitle, SEASONAL_LABELS),
     careLabels: sampleCare(input?.care),
   })

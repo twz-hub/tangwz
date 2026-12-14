@@ -160,6 +160,7 @@ export class EnhancedNestScene {
   private presentation: CatPresentationSnapshot = Object.freeze({
     available: false, routine: 'wake', behavior: 'idle', mood: 'calm', cause: 'routine', cue: null,
   })
+  private presentationMinuteKey?: number
   private readonly onCatPresentation: (snapshot: CatPresentationSnapshot) => void
 
   constructor(
@@ -207,6 +208,8 @@ export class EnhancedNestScene {
   getCamera(): THREE.PerspectiveCamera { return this.nest.getCamera() }
   getRenderer(): THREE.WebGLRenderer { return this.nest.getRenderer() }
   getNestScene(): NestScene { return this.nest }
+  /** Last real enhanced frame only; clearing a presentation also invalidates its clock sample. */
+  getFrameDate(): Date | undefined { return !this.disposed && !document.hidden ? this.catFrameDate : undefined }
 
   start(): void { this.nest.start() }
   stop(): void { this.nest.stop() }
@@ -292,9 +295,9 @@ export class EnhancedNestScene {
     } else {
       this.catReactionRemaining = Math.max(0, (this.catReactionRemaining ?? 0) - dt)
     }
-    const date = this.nest.getFrameDate?.() ?? new Date()
-    this.catDailyBehaviorEnabled = typeof this.nest.getFrameDate === 'function'
-    this.catFrameDate = date
+    this.catFrameDate = this.nest.getFrameDate?.()
+    this.catDailyBehaviorEnabled = !!this.catFrameDate
+    const date = this.catFrameDate ?? new Date()
     this.catRoutine = sampleCatRoutine(date)
     if (!animate || this.catRoutine.activity === 'sleep') { this.careKind = null; this.careAge = 10 }
     else if (interactionMood || furniture) {
@@ -371,6 +374,8 @@ export class EnhancedNestScene {
 
   /** Clear on hide/modal/scene invalidation; never reset the revision watermark. */
   clearCatPresentation(): void {
+    this.catFrameDate = undefined
+    this.presentationMinuteKey = undefined
     this.careKind = null
     this.careAge = 10
     this.catReactionRemaining = 0
@@ -402,7 +407,12 @@ export class EnhancedNestScene {
       mood: this.catMood, cause, cue: available ? cue : null,
     }
     const previous = this.presentation
-    if (previous && previous.available === next.available && previous.routine === next.routine
+    // Existing static/reduced-motion frames already tick each minute. Reuse them
+    // for the calendar and daypart suggestion, without a new UI clock or loop.
+    const minuteKey = this.catFrameDate && Math.floor(this.catFrameDate.getTime() / 60_000)
+    const newMinute = !Object.is(minuteKey, this.presentationMinuteKey)
+    if (newMinute) this.presentationMinuteKey = minuteKey
+    if (!newMinute && previous && previous.available === next.available && previous.routine === next.routine
       && previous.behavior === next.behavior && previous.mood === next.mood
       && previous.cause === next.cause && previous.cue === next.cue) return
     this.presentation = Object.freeze(next)

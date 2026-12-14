@@ -25,6 +25,7 @@ import * as furniture from '../src/nest/furniture-editor.ts'
 import * as gameRecord from '../src/nest/game-record.ts'
 import * as touchControls from '../src/nest/touch-controls.ts'
 import * as visitorJourney from '../src/nest/visitor-journey.ts'
+import * as ambienceFavorites from '../src/nest/room-ambience-favorites.ts'
 
 const { descriptor } = parse(readFileSync(new URL('../src/views/NestView.vue', import.meta.url), 'utf8'))
 const script = compileScript(descriptor, { id: 'nest-view-input' }).content.replaceAll('import.meta.env.DEV', 'false')
@@ -73,6 +74,7 @@ function view({ storageFails = false, atlasFails = false, catModule = {}, enhanc
     '@/nest/visitor-reaction': visitorReaction,
     '@/nest/room-growth': growth,
     '@/nest/room-ambience': { ROOM_AMBIENCES: [{ id: 'home', label: 'Home' }, { id: 'reading', label: 'Read' }, { id: 'cinema', label: 'Cinema' }] },
+    '@/nest/room-ambience-favorites': ambienceFavorites,
     '@/nest/accessibility-policy': accessibility,
     '@/nest/visitor-achievements': achievements,
     '@/nest/voice-bubbles': bubbles,
@@ -140,7 +142,7 @@ test('scene initialization defers both implementations and retains replacement, 
   await state.initialize()
   assert.equal(state.error.value, false)
   assert.equal(state.canvasKey.value, 1)
-  assert.deepEqual(loads.filter(id => id.startsWith('@/nest/') && !['@/nest/bookshelf-catalog', '@/nest/visitor-reaction', '@/nest/room-growth', '@/nest/accessibility-policy', '@/nest/visitor-achievements', '@/nest/voice-bubbles', '@/nest/visitor-leaderboard', '@/nest/cat-growth', '@/nest/cat-collection', '@/nest/visitor-board', '@/nest/visitor-activity', '@/nest/offline-weather-preview', '@/nest/decoration-planner', '@/nest/furniture-editor', '@/nest/cat-seasonal-activity', '@/nest/visitor-greetings', '@/nest/touch-controls', '@/nest/visitor-journey', '@/nest/cat-status', '@/nest/room-ambience'].includes(id)),
+  assert.deepEqual(loads.filter(id => id.startsWith('@/nest/') && !['@/nest/bookshelf-catalog', '@/nest/visitor-reaction', '@/nest/room-growth', '@/nest/accessibility-policy', '@/nest/visitor-achievements', '@/nest/voice-bubbles', '@/nest/visitor-leaderboard', '@/nest/cat-growth', '@/nest/cat-collection', '@/nest/visitor-board', '@/nest/visitor-activity', '@/nest/offline-weather-preview', '@/nest/decoration-planner', '@/nest/furniture-editor', '@/nest/cat-seasonal-activity', '@/nest/visitor-greetings', '@/nest/touch-controls', '@/nest/visitor-journey', '@/nest/cat-status', '@/nest/room-ambience', '@/nest/room-ambience-favorites'].includes(id)),
     ['@/nest/build-cat', '@/nest/enhanced-scene'])
   assert.ok(!loads.includes('@/components/NestAudioControls.vue'))
   assert.equal(state.audioMounted.value, false)
@@ -483,6 +485,54 @@ test('trusted room ambience selection forwards allowlisted mode without persiste
   state.scene={ setRoomAmbience() { return false } }; state.changeRoomAmbience('cinema',trusted(true))
   assert.deepEqual(modes,['reading','cinema','home'])
   assert.deepEqual(writes,[])
+})
+
+test('ambience favorites persist only after a trusted explicit toggle and never auto-apply', () => {
+  const stored = { [ambienceFavorites.ROOM_AMBIENCE_FAVORITES_KEY]: JSON.stringify({ version: 1, ids: ['reading'] }) }
+  const { state, writes, MouseEvent, document } = view({ stored })
+  const modes = []
+  const trusted = flag => Object.assign(new MouseEvent(), { isTrusted: flag })
+  state.ready.value = true; state.settledInside.value = true; state.actionsOpen.value = true
+  state.scene = { setRoomAmbience(value) { modes.push(value); return true } }
+  assert.deepEqual([...state.roomAmbienceFavorites.value], ['reading'])
+  assert.deepEqual(modes, [], 'loading favorites is not permission to change lighting')
+  state.toggleRoomAmbienceFavorite('cinema', trusted(false))
+  assert.deepEqual(writes, [])
+  state.toggleRoomAmbienceFavorite('cinema', trusted(true))
+  assert.deepEqual([...state.roomAmbienceFavorites.value], ['reading', 'cinema'])
+  assert.deepEqual(writes, [[ambienceFavorites.ROOM_AMBIENCE_FAVORITES_KEY, JSON.stringify({ version: 1, ids: ['reading', 'cinema'] })]])
+  assert.deepEqual(modes, [])
+  document.hidden = true
+  state.toggleRoomAmbienceFavorite('home', trusted(true))
+  assert.equal(writes.length, 1)
+  document.hidden = false
+  state.changeRoomAmbience('reading', trusted(true))
+  assert.deepEqual(modes, ['reading'])
+})
+
+test('failed favorite storage retains a bounded current-page fallback with notice', () => {
+  const { state, MouseEvent } = view({ storageFails: true })
+  state.ready.value = true; state.settledInside.value = true; state.actionsOpen.value = true
+  state.toggleRoomAmbienceFavorite('cinema', Object.assign(new MouseEvent(), { isTrusted: true }))
+  assert.deepEqual([...state.roomAmbienceFavorites.value], ['cinema'])
+  assert.match(state.roomAmbienceFavoriteNotice.value, /未能保存/)
+})
+
+test('time-based suggestion uses the scene frame and changes light only after trusted click', () => {
+  const { state, writes, MouseEvent } = view()
+  const modes = []
+  state.ready.value = true; state.settledInside.value = true
+  state.scene = { getFrameDate: () => new Date(2026, 11, 15, 16), setRoomAmbience(value) { modes.push(value); return true } }
+  state.actionsOpen.value = true
+  assert.equal(state.roomAmbienceSuggestion.value.ambience, 'reading')
+  assert.deepEqual(modes, [])
+  state.changeSuggestedRoomAmbience(Object.assign(new MouseEvent(), { isTrusted: false }))
+  assert.deepEqual(modes, [])
+  state.changeSuggestedRoomAmbience(Object.assign(new MouseEvent(), { isTrusted: true }))
+  assert.deepEqual(modes, ['reading'])
+  assert.deepEqual(writes, [])
+  state.actionsOpen.value = false
+  assert.equal(state.roomAmbienceSuggestion.value, null)
 })
 
 test('room light preference forwards one mode and remains visit-local', () => {

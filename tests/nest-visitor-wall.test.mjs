@@ -12,12 +12,13 @@ const filename = new URL('../src/components/NestVisitorWall.vue', import.meta.ur
 const source = readFileSync(filename, 'utf8')
 const { descriptor } = parse(source)
 const script = compileScript(descriptor, { id: 'visitor-wall-test' })
-const compiled = ts.transpileModule(script.content, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
+const template = compileTemplate({ source: descriptor.template.content, filename: filename.pathname, id: 'visitor-wall-test', compilerOptions: { bindingMetadata: script.bindings } })
+const compiled = ts.transpileModule(`${script.content}\n${template.code}`, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
 function FakeHTMLElement() {}
 const click = { type: 'click', isTrusted: true }
 const cards = wall.VISITOR_WALL_TEMPLATES
 
-function component({ available = true, result = 'accepted', silentFailure = false } = {}) {
+function component({ available = true, result = 'accepted', silentFailure = false, date = new Date(2026, 3, 15) } = {}) {
   const module = { exports: {} }
   const calls = [], events = [], listeners = new Map()
   let mount, unmount
@@ -35,18 +36,31 @@ function component({ available = true, result = 'accepted', silentFailure = fals
     '@/nest/visitor-wall': wall,
   }
   vm.runInNewContext(compiled, { module, exports: module.exports, document: doc, HTMLElement: FakeHTMLElement,
+    Date: class extends Date { constructor() { super(date.getTime()) } },
     require(id) { assert.ok(id in imports, `Unexpected visitor dependency: ${id}`); return imports[id] },
   })
-  const state = module.exports.default.setup({ available, react: (...args) => { calls.push(args); return result } }, {
-    expose() {}, emit: (...args) => events.push(args),
-  })
+  const props = { available, react: (...args) => { calls.push(args); return result } }
+  const state = module.exports.default.setup(props, { expose() {}, emit: (...args) => events.push(args) })
+  const cache = []
+  function render() {
+    const root = module.exports.render({}, cache, props, vue.proxyRefs(state))
+    const buttons = new Map()
+    function collect(node) {
+      if (typeof node === 'string') return node
+      if (!node || node.type === vue.Comment) return ''
+      const text = Array.isArray(node.children) ? node.children.map(collect).join('') : node.children ?? ''
+      if (node.type === 'button') buttons.set(text.trim(), node.props)
+      return text
+    }
+    return { text: collect(root), buttons }
+  }
   state.panel.value = { open: false, showModal() { this.open = !silentFailure }, close() { this.open = false } }
   mount()
   function choose(card, greet = false) {
     state.select(click, card)
     return state.postClick(state.selected.value, greet)
   }
-  return { state, calls, events, unmount, app, doc, opener, choose, listeners }
+  return { state, calls, events, unmount, app, doc, opener, choose, listeners, render }
 }
 
 test('only frozen allowlisted template IDs resolve; untrusted text and lookalikes never reach the scene', () => {
@@ -65,6 +79,56 @@ test('only frozen allowlisted template IDs resolve; untrusted text and lookalike
   assert.deepEqual(calls, [])
   assert.equal(wall.createVisitorWallEntry('sun', () => { throw Error('scene lost') }).reaction, 'unavailable')
   assert.equal(wall.createVisitorWallEntry('sun', () => 'other').reaction, 'unavailable')
+})
+
+test('daily picks use the local calendar, including leap days and the four fixed holidays', () => {
+  for (const [month, day, expected] of [[1, 1, '元旦'], [2, 14, '情人节'], [6, 1, '儿童节'], [12, 25, '圣诞节']]) {
+    const early = wall.visitorWallFeature(new Date(2026, month - 1, day, 0, 1))
+    const late = wall.visitorWallFeature(new Date(2026, month - 1, day, 23, 59))
+    assert.equal(early.holiday, true)
+    assert.equal(early.card.label, expected)
+    assert.deepEqual(early, late)
+    assert.equal(wall.visitorWallFeature(new Date(2026, month - 1, day + 1)).holiday, false)
+  }
+  // Deliberately differ from UTC even when the test runner's timezone is UTC.
+  const local = new Date('2026-12-24T17:00:00Z')
+  local.getDate = () => 25
+  assert.equal(wall.visitorWallFeature(local).card.label, '圣诞节')
+  for (const date of [new Date(2024, 1, 29), new Date(1968, 11, 30), new Date(2026, 3, 15)]) {
+    const regular = wall.visitorWallFeature(date)
+    assert.equal(regular.holiday, false)
+    date.setHours(23, 59, 59)
+    assert.deepEqual(wall.visitorWallFeature(date), regular)
+    date.setDate(date.getDate() + 1)
+    assert.equal(wall.visitorWallFeature(date).card, wall.nextVisitorWallFeature(regular).card)
+  }
+  assert.equal(wall.visitorWallFeature(new Date(NaN)).holiday, false)
+})
+
+test('both decks cycle through frozen canonical entries and reject lookalikes in either position', () => {
+  const first = wall.visitorWallFeature(new Date(2026, 3, 15))
+  const ids = new Set(cards.map(card => card.id))
+  for (const start of [first, wall.nextVisitorWallFeature(first, true)]) {
+    let pick = start
+    for (let n = 0; n < 4; n++) {
+      const { card } = pick
+      assert.ok(Object.isFrozen(pick) && Object.isFrozen(card))
+      assert.ok(!ids.has(card.id))
+      ids.add(card.id)
+      assert.ok(visitor.visitorMoods.some(mood => mood.value === card.mood))
+      assert.deepEqual(wall.createVisitorWallEntry(card.id), { template: card, reaction: null })
+      assert.equal(wall.createVisitorWallEntry({ ...card, text: 'forged' }), null)
+      assert.equal(wall.nextVisitorWallFeature({ ...pick, card: { ...card } }), null)
+      assert.equal(wall.nextVisitorWallFeature({ ...pick, other: { ...pick.other } }, true), null)
+      assert.equal(wall.nextVisitorWallFeature({ ...pick, holiday: !pick.holiday }), null)
+      pick = wall.nextVisitorWallFeature(pick)
+    }
+    assert.deepEqual(pick, start)
+    assert.notEqual(pick, start)
+  }
+  assert.equal(ids.size, 14)
+  assert.equal(wall.nextVisitorWallFeature(null), null)
+  assert.equal(wall.nextVisitorWallFeature(first, 'switch'), null)
 })
 
 test('local posting works without the scene and never implicitly greets or auto-retries', () => {
@@ -129,6 +193,110 @@ test('capacity is six even for greetings; remove by ID and reset invalidate the 
   assert.equal(state.selected.value, undefined)
 })
 
+test('rendered picks start at a title, switch and cycle manually, and retire captured buttons even on return', () => {
+  const { state, calls, doc, render } = component()
+  const first = state.feature.value
+  const initial = render()
+  const preview = initial.buttons.get(`预览「${first.card.label}」`).onClick
+  const next = initial.buttons.get('换一张').onClick
+  const switchGroup = initial.buttons.get('看节日纸条').onClick
+  assert.match(initial.text, /日常纸条精选/)
+  assert.ok(!initial.text.includes(first.card.text))
+  assert.ok(!initial.buttons.has('只贴纸条'))
+  for (const action of [preview, next, switchGroup]) {
+    action({ ...click, isTrusted: false })
+    action({ ...click, type: 'keydown' })
+    doc.hidden = true
+    action(click)
+    doc.hidden = false
+  }
+  state.featureClick({ ...first, card: { ...first.card, text: 'forged' } }, 'preview')(click)
+  state.select(click, first.card)
+  assert.equal(state.selected.value, undefined)
+  assert.equal(state.feature.value, first)
+  preview(click)
+  assert.ok(render().text.includes(first.card.text))
+  const stalePost = render().buttons.get('只贴纸条').onClick
+  const staleGreet = render().buttons.get(`贴上并招呼麦麦 · ${state.greeting.value}`).onClick
+  next(click)
+  assert.equal(state.selected.value, undefined)
+  assert.notEqual(state.feature.value.card, first.card)
+  for (let i = 0; i < 3; i++) render().buttons.get('换一张').onClick(click)
+  assert.equal(state.feature.value.card, first.card)
+  preview(click); switchGroup(click); next(click)
+  assert.equal(state.selected.value, undefined)
+  assert.equal(state.feature.value.card, first.card)
+  render().buttons.get(`预览「${first.card.label}」`).onClick(click)
+  stalePost(click); staleGreet(click)
+  assert.equal(state.selected.value.card, first.card)
+  const beforeSwitch = render().buttons.get('只贴纸条').onClick
+  render().buttons.get('看节日纸条').onClick(click)
+  assert.equal(state.selected.value, undefined)
+  assert.match(render().text, /节日纸条精选/)
+  render().buttons.get('换一张').onClick(click)
+  const holiday = state.feature.value.card
+  render().buttons.get('看日常纸条').onClick(click)
+  assert.equal(state.feature.value.card, first.card)
+  render().buttons.get('看节日纸条').onClick(click)
+  assert.equal(state.feature.value.card, holiday)
+  render().buttons.get(`预览「${holiday.label}」`).onClick(click)
+  beforeSwitch(click)
+  assert.equal(state.notes.value.length, 0)
+  render().buttons.get('只贴纸条').onClick(click)
+  render().buttons.get('看日常纸条').onClick(click)
+  assert.equal(state.notes.value[0].template, holiday)
+  assert.deepEqual(calls, [])
+})
+
+test('holiday greeting stays explicit, forwards one mood on cooldown and shares the six spaces', () => {
+  const { state, calls, render, choose } = component({ date: new Date(2026, 11, 25), result: 'cooldown' })
+  const preview = render().buttons.get('预览「圣诞节」').onClick
+  assert.equal(state.selected.value, undefined)
+  preview(click)
+  const label = `贴上并招呼麦麦 · ${state.greeting.value}`
+  const greet = render().buttons.get(label).onClick
+  greet({ ...click, isTrusted: false })
+  assert.deepEqual(calls, [])
+  greet(click); greet(click)
+  assert.deepEqual(calls, [['curious']])
+  assert.equal(state.notes.value.length, 1)
+  assert.match(render().text, /没有触发新的反应/)
+  for (const card of cards.slice(0, 5)) choose(card)(click)
+  preview(click)
+  assert.equal(render().buttons.get('只贴纸条').disabled, true)
+  assert.equal(render().buttons.get(label).disabled, true)
+  render().buttons.get(label).onClick(click)
+  assert.equal(state.notes.value.length, 6)
+  assert.deepEqual(calls, [['curious']])
+  const stale = render().buttons.get(label).onClick
+  render().buttons.get('清空纸条').onClick(click)
+  stale(click)
+  assert.equal(state.notes.value.length, 0)
+  assert.deepEqual(calls, [['curious']])
+})
+
+test('a holiday pick can be posted privately when greetings are unavailable and never carries over to a new dialog', () => {
+  const { render, calls, state, unmount } = component({ available: false })
+  render().buttons.get('看节日纸条').onClick(click)
+  render().buttons.get('换一张').onClick(click)
+  render().buttons.get('预览「情人节」').onClick(click)
+  const actions = render().buttons
+  const greet = actions.get(`贴上并招呼麦麦 · ${state.greeting.value}`)
+  assert.equal(greet.disabled, true)
+  greet.onClick(click)
+  assert.equal(state.notes.value.length, 0)
+  actions.get('只贴纸条').onClick(click)
+  assert.equal(state.notes.value[0].template.label, '情人节')
+  assert.equal(state.notes.value[0].reaction, null)
+  assert.deepEqual(calls, [])
+  unmount()
+  const fresh = component()
+  assert.equal(fresh.state.feature.value.holiday, false)
+  assert.equal(fresh.state.notes.value.length, 0)
+  assert.equal(fresh.state.selected.value, undefined)
+  assert.ok(!fresh.render().text.includes('情人节'))
+})
+
 test('Escape stays inside the dialog and closes it without any composition or implicit action', () => {
   const { state, events, calls, choose } = component()
   choose(cards[2], true)
@@ -142,15 +310,23 @@ test('Escape stays inside the dialog and closes it without any composition or im
 
 test('close, hiding and unmount clear notes and selection, restore scroll and focus, and retire detached actions', () => {
   for (const reason of ['close', 'hide', 'unmount']) {
-    const { state, app, doc, opener, choose, unmount, listeners, calls, events } = component()
+    const { state, app, doc, opener, choose, unmount, listeners, calls, events, render } = component()
     assert.equal(app.inert, true)
     assert.equal(doc.body.style.overflow, 'hidden')
     choose(cards[0])(click)
     const stale = choose(cards[2], true)
+    render().buttons.get('看节日纸条').onClick(click)
+    const actions = render().buttons
+    const preview = actions.get('预览「元旦」').onClick
+    preview(click)
+    const greet = render().buttons.get(`贴上并招呼麦麦 · ${state.greeting.value}`).onClick
     if (reason === 'hide') { doc.hidden = true; listeners.get('visibilitychange')(); doc.hidden = false }
     else if (reason === 'unmount') unmount()
     else state.close()
-    stale(click); state.close()
+    stale(click); preview(click); greet(click)
+    actions.get('换一张').onClick(click); actions.get('看日常纸条').onClick(click)
+    state.close()
+    assert.equal(state.feature.value, undefined)
     assert.equal(listeners.size, 0)
     assert.equal(doc.body.style.overflow, 'scroll')
     assert.equal(app.inert, false)
@@ -168,8 +344,7 @@ test('close, hiding and unmount clear notes and selection, restore scroll and fo
 })
 
 test('wall compiles with fixed stationery, no text entry, persistence or network APIs', () => {
-  const result = compileTemplate({ source: descriptor.template.content, filename: filename.pathname, id: 'visitor-wall-test', compilerOptions: { bindingMetadata: script.bindings } })
-  assert.deepEqual(result.errors, [])
+  assert.deepEqual(template.errors, [])
   assert.match(descriptor.template.content, /本次访问的本机留言墙/)
   assert.match(descriptor.template.content, /不会上传、发送给站主或共享给其他访客/)
   assert.match(descriptor.template.content, /\{\{ note\.template\.text \}\}/)

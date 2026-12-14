@@ -11,27 +11,26 @@ import {
   createDailyLightsRound, dailyGameDay, pressDailyLight, DAILY_LIGHTS_MAX_MOVES, type DailyLightsRound,
   createSlidingRound, moveSlidingTile, SLIDING_MAX_MOVES, type SlidingRound,
   createMazeRound, moveMazeCat, MAZE_SIZE, MAZE_MAX_MOVES, MAZE_WALLS, type MazeRound,
-  type CatGameId, type PuzzleGameId, PUZZLE_GAMES, puzzleBestKey, parsePuzzleBest, isPuzzleScore,
+  type CatGameId, type PuzzleGameId, PUZZLE_GAMES, puzzleBestKey, parsePuzzleBest, isPuzzleScore, deriveGameAchievementWall,
 } from '@/nest/cat-games'
 import { safeStorage } from '@/utils'
-import { createGameRecord, isGameRecord, type GameRecord } from '@/nest/game-record'
+import { createGameRecord, type GameRecord } from '@/nest/game-record'
 
 // The owner guards the scene session and owns four-pair history and achievements.
 const props = withDefaults(defineProps<{ available?: boolean; isCurrentGame: () => boolean; record?: GameRecord; recordStorageAvailable?: boolean; memoryWon?: boolean; challengeBestMoves?: number | null }>(), {
   available: true, record: () => createGameRecord(), recordStorageAvailable: false, memoryWon: false, challengeBestMoves: null,
 })
 const emit = defineEmits<{ close: []; completed: [game: CatGameId, moves: number]; resetRecord: [] }>()
-const bestMoves = computed(() => isGameRecord(props.record) ? props.record.memoryBestMoves : null)
 type PanelGameId = 'memory' | PuzzleGameId
 const catalog = {
-  memory: { label: '记忆翻牌', start: '开始翻牌', unit: '次尝试' },
-  'memory-challenge': { label: '六对挑战', start: '开始挑战', unit: '次尝试' },
-  sequence: { label: '日常排序', start: '开始排序', unit: '次尝试' },
-  'daily-lights': { label: '每日熄灯', start: '开始每日熄灯', unit: '步' },
-  sliding: { label: '数字滑块', start: '开始滑块', unit: '步' },
-  maze: { label: '毛线球迷宫', start: '开始寻宝', unit: '步' },
-  'yarn-sort': { label: '毛线归筐', start: '开始归筐', unit: '步' },
-} satisfies Record<PanelGameId, { label: string; start: string; unit: string }>
+  memory: { label: '记忆翻牌', start: '开始翻牌', unit: '次尝试', badge: '记忆搭档', goal: '一局找齐四对卡片' },
+  'memory-challenge': { label: '六对挑战', start: '开始挑战', unit: '次尝试', badge: '六对巧手', goal: `${MEMORY_CHALLENGE_MAX_MOVES} 次尝试内找齐六对` },
+  sequence: { label: '日常排序', start: '开始排序', unit: '次尝试', badge: '日常编排师', goal: '从第一关连续排对三关，中途不重开' },
+  'daily-lights': { label: '每日熄灯', start: '开始每日熄灯', unit: '步', badge: '晚安小屋', goal: `${DAILY_LIGHTS_MAX_MOVES} 步内熄灭所有灯` },
+  sliding: { label: '数字滑块', start: '开始滑块', unit: '步', badge: '拼图巧匠', goal: `${SLIDING_MAX_MOVES} 步内排好 1–8，空格在末尾` },
+  maze: { label: '毛线球迷宫', start: '开始寻宝', unit: '步', badge: '寻宝向导', goal: `${MAZE_MAX_MOVES} 步内找齐三个毛线球` },
+  'yarn-sort': { label: '毛线归筐', start: '开始归筐', unit: '步', badge: '收纳能手', goal: '从第一关连续完成三关归筐，中途不重开' },
+} satisfies Record<PanelGameId, { label: string; start: string; unit: string; badge: string; goal: string }>
 const puzzleBests = ref<Partial<Record<PuzzleGameId, number>>>({})
 const unsaved = ref(new Set<PuzzleGameId>())
 function readBest(game: PuzzleGameId) {
@@ -41,11 +40,12 @@ for (const game of PUZZLE_GAMES) {
   const score = readBest(game)
   if (score !== null) puzzleBests.value[game] = score
 }
-function bestLabel(game: PanelGameId): string {
-  const score = game === 'memory' ? bestMoves.value : puzzleBests.value[game]
-  if (score == null) return '暂无纪录'
-  const temporary = game !== 'memory' && unsaved.value.has(game)
-  return `${temporary ? '本弹窗' : '最佳'} ${score} ${catalog[game].unit}`
+const wall = computed(() => deriveGameAchievementWall(props, puzzleBests.value, unsaved.value))
+const bestMoves = computed(() => wall.value.memory.best)
+function bestLabel(row: (typeof wall.value.rows)[number], showScope = false): string {
+  if (row.best === null) return '暂无纪录'
+  const prefix = showScope || row.scope === '本弹窗' ? row.scope : '最佳'
+  return `${prefix} ${row.best} ${catalog[row.id].unit}`
 }
 function recordPuzzleBest(game: PuzzleGameId, score: number): void {
   if (!usable() || !props.isCurrentGame() || gameId.value !== game || !isPuzzleScore(game, score)) return
@@ -466,12 +466,26 @@ onBeforeUnmount(() => {
       </header>
       <div class="game-content">
         <div class="game-picker" role="group" aria-label="选择游戏" data-game-library>
-          <button v-for="(game, key) in catalog" :key="key" type="button" :data-game-select="key"
-            :aria-pressed="gameId === key" :disabled="!ready || !available || composing" @click="selectGame(key)">
-            <strong>{{ game.label }}</strong>
-            <small :data-game-best="key">{{ bestLabel(key) }}</small>
+          <button v-for="row in wall.rows" :key="row.id" type="button" :data-game-select="row.id"
+            :aria-pressed="gameId === row.id" :disabled="!ready || !available || composing" @click="selectGame(row.id)">
+            <strong>{{ catalog[row.id].label }}</strong>
+            <small :data-game-best="row.id">{{ bestLabel(row) }}</small>
           </button>
         </div>
+        <details class="game-wall" data-game-achievement-wall>
+          <summary :id="`${id}-wall`">游戏成就墙 · 有纪录 {{ wall.bestCount }} / {{ wall.rows.length }} · 已获徽章 {{ wall.earnedCount }} / {{ wall.rows.length }}{{ unsaved.size ? '（含本弹窗成绩）' : '' }}</summary>
+          <p :id="`${id}-wall-note`">这里列出各项最佳成绩，查看不打断游戏。记忆搭档沿用访客徽章，与四对最佳分别记录。其余徽章随最佳显示，不另存，也不计入访客成就。</p>
+          <ul :aria-labelledby="`${id}-wall`" :aria-describedby="`${id}-wall-note`">
+            <li v-for="row in wall.rows" :key="row.id" :data-game-achievement="row.id" :class="{ earned: row.earned }">
+              <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="9" r="7" :stroke-dasharray="row.earned ? undefined : '2 2'" />
+                <path v-if="row.earned" d="m9 9 2 2 4-4M8 15l-2 7 6-3 6 3-2-7" />
+              </svg>
+              <span><strong>{{ catalog[row.id].label }}</strong><small>{{ bestLabel(row, true) }}</small></span>
+              <span>{{ catalog[row.id].badge }}<small>{{ row.earned ? '已获得' : `尚未获得 · ${catalog[row.id].goal}` }}</small></span>
+            </li>
+          </ul>
+        </details>
         <p class="score-note">本机最佳取最低分。排序和归筐按连续三关合计；重开本关会作废本次合计，可切换游戏后从第一关重试。每日熄灯跨日期比较。切换游戏会清空当前棋局。</p>
         <p v-if="unsaved.size" class="score-note" data-puzzle-fallback>保存失败，标有「本弹窗」的成绩只保留到关闭。</p>
         <p :id="`${id}-rules`">{{ gameId === 'memory' ? '翻开两张卡片，找齐四对相同的猫咪小物。不同的卡片会等你确认后再盖回，没有计时或失败惩罚。可用 Tab 选择按钮、Enter 或空格翻牌。' : gameId === 'sequence' ? '三关排序：按提示排列四步并提交。正确后可展开本轮纸签，再手动进入下一关。重开只重算本关。无计时，支持 Tab、Enter 或空格。' : gameId === 'memory-challenge' ? '六对挑战：限 24 次配对尝试，不限时间。错牌需手动确认盖回。连对纸饰只在本轮生效。' : gameId === 'sliding' ? '滑动相邻数字，排成 1–8 和末尾空格。题目由合法移动生成，120 步封顶，无倒计时。' : gameId === 'maze' ? '在 5×5 小屋地图里用方向键寻三个毛线球，避开家具。24 步封顶，不计时。' : gameId === 'yarn-sort' ? yarnRules : dailyRules }}</p>
@@ -540,7 +554,7 @@ onBeforeUnmount(() => {
         </section>
         <section v-if="gameId === 'memory'" class="game-record" data-game-record>
           <p>本机历史最佳：<strong>{{ bestMoves === null ? '暂无完整胜局' : `${bestMoves} 次尝试` }}</strong></p>
-          <p data-game-badge>记忆搭档 · {{ memoryWon ? '本机已获得' : '尚未获得，完整赢一局才记录' }}</p>
+          <p data-game-badge>{{ catalog.memory.badge }} · {{ wall.memory.earned ? '本机已获得' : '尚未获得，完整赢一局才记录' }}</p>
           <p v-if="!recordStorageAvailable" data-game-record-fallback>尚未确认可保存；新成绩暂留本页，保存失败时刷新可能丢失。</p>
           <div v-if="confirmingRecordReset" class="form-row" role="group" aria-label="确认清空历史最佳">
             <span>只清空历史最佳，不影响徽章、本次排行或牌局。</span>
@@ -642,6 +656,14 @@ p { margin: 0 0 14px; overflow-wrap: anywhere; }
 .game-picker button { flex-direction: column; align-items: start; text-align: start; padding: 8px 10px; overflow-wrap: anywhere; }
 .game-picker small, .score-note { font-size: 12px; color: #d3dfd6; }
 .game-picker button[aria-pressed="true"] { background: #385445; border-style: dashed; }
+.game-wall { margin: 0 0 8px; border: 1px solid #ffffff40; border-radius: 6px; padding: 0 10px; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.game-wall summary { padding: 11px 0; font-weight: 600; cursor: pointer; }
+.game-wall summary:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.game-wall ul { margin: 0; padding: 0; list-style: none; }
+.game-wall li { display: grid; grid-template-columns: 24px minmax(0, 1fr) minmax(0, 1.25fr); gap: 8px; align-items: center; padding: 7px 0; border-top: 1px solid #ffffff26; }
+.game-wall p, .game-wall small { display: block; color: #d3dfd6; font-size: 12px; }
+.game-wall p { margin-bottom: 8px; }
+.game-wall .earned svg { border-radius: 50%; background: #385445; color: #fff; }
 .status { margin-top: 14px; }
 .game-record { padding: 12px; margin-bottom: 14px; border: 1px dashed #ffffff55; border-radius: 6px; }
 .game-record p, .memory-streak p { margin-bottom: 8px; }
