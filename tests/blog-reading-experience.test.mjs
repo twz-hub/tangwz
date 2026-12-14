@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import vm from 'node:vm'
-import { compileScript, parse } from '@vue/compiler-sfc'
+import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc'
 import MarkdownIt from 'markdown-it/browser'
 import ts from 'typescript'
 import * as vue from 'vue'
@@ -99,6 +99,32 @@ function articleHarness({ fetchPost, fetchPosts = async () => ({ posts: [], hasM
     unmount() { if (disposed) return; disposed = true; for (const fn of unmounted) fn(); scope.stop() },
   }
 }
+
+test('adjacent and related links keep reserved characters inside the exact article slug', () => {
+  const template = parse(source).descriptor.template.content
+  const snippets = ['pn-nav', 'related-reading'].map(name => {
+    const tag = name === 'pn-nav' ? 'nav' : 'section'
+    return template.match(new RegExp(`<${tag}[^>]*class="${name}[^>]*>[\\s\\S]*?<\\/${tag}>`))[0]
+  })
+  const output = compileTemplate({ source: snippets.join('\n'), filename: 'BlogPostView.vue', id: 'post-link-targets' })
+  assert.deepEqual(output.errors, [])
+  const targets = []
+  const module = { exports: {} }
+  vm.runInNewContext(ts.transpileModule(output.code, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, {
+    module, exports: module.exports, require: () => ({ ...vue, resolveComponent: () => 'a' }),
+  })
+  const record = (slug) => ({ slug, title: slug, created_at: 1, tags: 'Note' })
+  const state = { prevPost: record('next?draft=1'), nextPostNav: record('older#part'), post: record('current'), loading: false,
+    relatedLoading: false, relatedError: false, relatedPosts: [record('folder/chapter%20')], formatDate: () => '', articleTags: () => new Set(['Note']) }
+  const tree = module.exports.render(state, [])
+  const walk = node => {
+    if (!node || typeof node !== 'object') return
+    if (node.props?.to) targets.push(node.props.to)
+    if (Array.isArray(node.children)) node.children.forEach(walk)
+  }
+  walk(tree)
+  assert.deepEqual(JSON.parse(JSON.stringify(targets)), ['next?draft=1', 'older#part', 'folder/chapter%20'].map(slug => ({ name: 'blog-post', params: { slug } })))
+})
 
 test('article loading preserves exact newer/older boundaries, including null and one-sided neighbors', async t => {
   const neighbors = [

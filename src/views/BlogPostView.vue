@@ -2,7 +2,7 @@
 import { computed, defineAsyncComponent, h, nextTick, onMounted, onUnmounted, ref, shallowRef, watch, type Component } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
-import MarkdownIt from 'markdown-it/browser'
+import type { MarkdownIt as MarkdownItType } from 'markdown-it/browser'
 
 import { ApiError, fetchPost, fetchPosts, type PostFull, type PostSummary } from '@/lib/api'
 import { applyMarkdownImageDimensions } from '@/lib/markdown-image-size'
@@ -174,7 +174,11 @@ let disposed = false
 let relatedRequestedId = -1
 const copyTimers = new Map<HTMLButtonElement, number>()
 
-const md = new MarkdownIt({ html: false, linkify: true, breaks: true })
+// Error/404 article routes need no parser. Load it only after a valid post arrives.
+const markdownParser = shallowRef<MarkdownItType>()
+async function prepareMarkdown(): Promise<MarkdownItType> {
+  const { default: MarkdownIt } = await import('markdown-it/browser')
+  const md = new MarkdownIt({ html: false, linkify: true, breaks: true })
 
 // Built-in reference links ([label][source] + [source]: URL) and blockquotes only.
 // No footnote syntax/plugin: unresolved [^notes] remain ordinary Markdown text.
@@ -195,9 +199,11 @@ md.renderer.rules.image = (tokens, idx, options, env, self) => {
   const caption = (token.content || '').trim()
   return `<span class="article-image">${image}${caption ? `<span class="image-caption" aria-hidden="true">${md.utils.escapeHtml(caption)}</span>` : ''}</span>`
 }
+  return md
+}
 
 // Match visible inline text, not Markdown destinations, titles or embedded image bytes.
-function inlineText(children: ReturnType<typeof md.parse>[number][]): string {
+function inlineText(children: ReturnType<MarkdownItType['parse']>[number][]): string {
   return children.map(child => {
     if (child.type === 'image') return inlineText(child.children ?? [])
     if (child.type === 'text' || child.type === 'code_inline') return child.content
@@ -206,7 +212,8 @@ function inlineText(children: ReturnType<typeof md.parse>[number][]): string {
 }
 
 const renderedArticle = computed(() => {
-  if (!post.value) return {
+  const md = markdownParser.value
+  if (!post.value || !md) return {
     html: '',
     headings: [] as Array<{ id: string; title: string; level: number }>,
     stats: { hanCharacters: 0, latinWords: 0 },
@@ -220,9 +227,7 @@ const renderedArticle = computed(() => {
     if (token.type === 'inline') visibleText.push(inlineText(token.children ?? []))
     if (token.type !== 'heading_open' || !/^h[1-4]$/.test(token.tag)) continue
     const inline = tokens[index + 1]
-    const title = (inline?.children?.filter((child) =>
-      child.type === 'text' || child.type === 'code_inline' || child.type === 'image',
-    ).map((child) => child.content).join('') || inline?.content || '').trim()
+    const title = (inlineText(inline?.children ?? []) || inline?.content || '').trim()
     const base = title.toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, '').trim().replace(/\s+/g, '-') || 'section'
     let id = base
     let suffix = 2
@@ -301,6 +306,9 @@ async function loadPost(slug: string): Promise<void> {
   try {
     const result = await fetchPost(slug, loadController.signal)
     if (id !== loadId) return
+    const parser = markdownParser.value ?? await prepareMarkdown()
+    if (id !== loadId || disposed) return
+    markdownParser.value = parser
     post.value = result.post
     const memory = readReadingMemory(result.post.slug)
     rememberedReading.value = memory.record
@@ -768,12 +776,12 @@ const readMinutes = computed(() => {
 
       <!-- 上一篇 / 下一篇导航 -->
       <nav v-if="prevPost || nextPostNav" class="pn-nav enter" style="--d: 0.16s" aria-label="相邻文章">
-        <RouterLink v-if="prevPost" class="pn-link" :to="`/blog/${prevPost.slug}`">
+        <RouterLink v-if="prevPost" class="pn-link" :to="{ name: 'blog-post', params: { slug: prevPost.slug } }">
           <span class="pn-dir">← 上一篇 · 发布时间较新</span>
           <span class="pn-title">{{ prevPost.title }}</span>
         </RouterLink>
         <span v-else class="pn-spacer" aria-hidden="true"></span>
-        <RouterLink v-if="nextPostNav" class="pn-link is-next" :to="`/blog/${nextPostNav.slug}`">
+        <RouterLink v-if="nextPostNav" class="pn-link is-next" :to="{ name: 'blog-post', params: { slug: nextPostNav.slug } }">
           <span class="pn-dir">下一篇 · 发布时间较旧 →</span>
           <span class="pn-title">{{ nextPostNav.title }}</span>
         </RouterLink>
@@ -792,7 +800,7 @@ const readMinutes = computed(() => {
           <p v-if="relatedLoading" class="related-state" role="status">正在寻找近期同主题文章…</p>
           <p v-else-if="relatedError" class="related-state" role="status">近期文章暂时无法加载，不影响当前正文阅读。</p>
           <ul v-else-if="relatedPosts.length" class="related-list">
-            <li v-for="related in relatedPosts" :key="related.slug"><RouterLink :to="`/blog/${related.slug}`" class="related-link"><span class="related-date">{{ formatDate(related.created_at) }}</span><h3>{{ related.title }}</h3><p v-if="related.summary">{{ related.summary }}</p></RouterLink></li>
+            <li v-for="related in relatedPosts" :key="related.slug"><RouterLink :to="{ name: 'blog-post', params: { slug: related.slug } }" class="related-link"><span class="related-date">{{ formatDate(related.created_at) }}</span><h3>{{ related.title }}</h3><p v-if="related.summary">{{ related.summary }}</p></RouterLink></li>
           </ul>
           <p v-else class="related-state">{{ articleTags(post.tags).size ? '最近 12 篇中暂无其他同标签文章。' : '本文尚无标签，暂不推荐同主题文章。' }}</p>
       </section>

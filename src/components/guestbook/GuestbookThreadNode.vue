@@ -60,14 +60,17 @@ const props = withDefaults(
     replies: GuestbookMessage[]
     timeAgo: (ts: number) => string
     activeReplyId?: number | null
+    expanded?: boolean
   }>(),
   {
     activeReplyId: null,
+    expanded: true,
   },
 )
 
 const emit = defineEmits<{
   reply: [message: GuestbookMessage, isNested: boolean]
+  'toggle-expand': []
 }>()
 
 const BOOKMARK_STORAGE_KEY = 'tangwz:gb-thread-bookmarks'
@@ -119,6 +122,7 @@ const DEFAULT_COLLAPSED_THRESHOLD = 3
 const sortMode = ref<ThreadSortMode>('oldest')
 const selectedAuthor = ref<string | null>(null)
 const onlyOpReplies = ref(false)
+const onlyUnread = ref(false)
 const onlyBookmarked = ref(false)
 const threadQuery = ref('')
 const bookmarkedIds = ref<number[]>(loadBookmarkedIds())
@@ -186,8 +190,8 @@ const threadTree = computed(() =>
   buildGuestbookThreadTree(combinedMessages.value, props.rootMessage.id),
 )
 
-const flattenedReplies = computed(() =>
-  flattenThreadReplies(threadTree.value, {
+const flattenedReplies = computed(() => {
+  const base = flattenThreadReplies(threadTree.value, {
     sort: sortMode.value,
     filterAuthor: selectedAuthor.value,
     collapseIds: collapsedBranchIds.value,
@@ -196,8 +200,10 @@ const flattenedReplies = computed(() =>
     onlyOpReplies: onlyOpReplies.value,
     onlyBookmarkedIds: onlyBookmarked.value ? bookmarkedSet.value : null,
     searchQuery: threadQuery.value,
-  }),
-)
+  })
+  if (!onlyUnread.value) return base
+  return base.filter((node) => countUnreadReplies([node], lastReadAt.value) > 0)
+})
 
 const depthSummary = computed(() => formatThreadDepthSummary(flattenedReplies.value))
 const collapsedBranchSummary = computed(() => formatCollapsedBranchSummary(flattenedReplies.value))
@@ -231,6 +237,7 @@ const hasThreadFilter = computed(() =>
   Boolean(
     selectedAuthor.value ||
       onlyOpReplies.value ||
+      onlyUnread.value ||
       onlyBookmarked.value ||
       threadQuery.value.trim(),
   ),
@@ -284,6 +291,7 @@ watch(
   (rootId) => {
     selectedAuthor.value = null
     onlyOpReplies.value = false
+  onlyUnread.value = false
     onlyBookmarked.value = false
     threadQuery.value = ''
     contextTargetId.value = null
@@ -429,6 +437,7 @@ function focusParentMessage(parentId: number, currentId: number): void {
 function resetThreadFilters(): void {
   selectedAuthor.value = null
   onlyOpReplies.value = false
+  onlyUnread.value = false
   onlyBookmarked.value = false
   threadQuery.value = ''
 }
@@ -452,6 +461,16 @@ const SORT_OPTIONS: ReadonlyArray<{ id: ThreadSortMode; label: string }> = [
         <span class="gb-stat-pill" :title="participantOverview || participantChainDigest || undefined">
           共 {{ threadSummary.totalReplies }} 条回复 · {{ threadSummary.participantCount }} 人参与
         </span>
+        <span v-if="unreadCount === 0" class="gb-stat-pill">已全部阅读</span>
+        <button
+          v-if="selectedAuthor"
+          type="button"
+          class="gb-stat-pill"
+          title="点击清除作者筛选"
+          @click="selectedAuthor = null"
+        >
+          仅看 {{ selectedAuthor }} ×
+        </button>
         <span v-if="unreadCount > 0 && unreadDepthBreakdown.nested > 0" class="gb-stat-pill">
           含 {{ unreadDepthBreakdown.nested }} 条嵌套未读
         </span>
@@ -530,6 +549,16 @@ const SORT_OPTIONS: ReadonlyArray<{ id: ThreadSortMode; label: string }> = [
           只看楼主
         </button>
         <button
+          v-if="unreadCount > 0 || onlyUnread"
+          type="button"
+          class="gb-ctrl-chip"
+          :class="{ 'is-active': onlyUnread }"
+          :aria-pressed="onlyUnread"
+          @click="onlyUnread = !onlyUnread"
+        >
+          只看未读 ({{ unreadCount }})
+        </button>
+        <button
           type="button"
           class="gb-ctrl-chip"
           :class="{ 'is-active': onlyBookmarked }"
@@ -539,7 +568,15 @@ const SORT_OPTIONS: ReadonlyArray<{ id: ThreadSortMode; label: string }> = [
           ★ 书签楼层
         </button>
         <button
-          v-if="threadSummary.hasSubThreads"
+          type="button"
+          class="gb-ctrl-chip"
+          :aria-expanded="props.expanded"
+          @click="emit('toggle-expand')"
+        >
+          {{ props.expanded ? '收起楼中楼' : `展开楼中楼 (${replies.length})` }}
+        </button>
+        <button
+          v-if="props.expanded && threadSummary.hasSubThreads"
           type="button"
           class="gb-ctrl-chip"
           :class="{ 'is-active': hasCollapsedBranches }"

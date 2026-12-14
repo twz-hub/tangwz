@@ -40,6 +40,65 @@ const REMINDERS_KEY = 'tangwz:todo-reminders'
 const QUADRANTS_KEY = 'tangwz:todo-quadrants'
 const VIEW_MODE_KEY = 'tangwz:todos-view-mode'
 const HABITS_KEY = 'tangwz:habit-checkins'
+const RECURRENCE_KEY = 'tangwz:todo-recurrence'
+
+type TodoRecurrenceRule = 'none' | 'daily' | 'weekly' | 'monthly'
+
+const RECURRENCE_LABELS: Record<TodoRecurrenceRule, string> = {
+  none: '不重复',
+  daily: '每天',
+  weekly: '每周',
+  monthly: '每月',
+}
+
+function isTodoRecurrenceRule(value: unknown): value is TodoRecurrenceRule {
+  return value === 'none' || value === 'daily' || value === 'weekly' || value === 'monthly'
+}
+
+function loadTodoRecurrences(): Record<number, TodoRecurrenceRule> {
+  try {
+    const raw = safeStorage.get(RECURRENCE_KEY)
+    if (!raw) return {}
+    const parsed = JSON.parse(raw) as unknown
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
+    const result: Record<number, TodoRecurrenceRule> = {}
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      const id = Number(k)
+      if (Number.isFinite(id) && isTodoRecurrenceRule(v) && v !== 'none') {
+        result[id] = v
+      }
+    }
+    return result
+  } catch {
+    return {}
+  }
+}
+
+function saveTodoRecurrences(map: Record<number, TodoRecurrenceRule>): void {
+  safeStorage.set(RECURRENCE_KEY, JSON.stringify(map))
+}
+
+function computeNextDueDate(
+  baseDateStr: string | null | undefined,
+  rule: TodoRecurrenceRule,
+  now = new Date(),
+): string {
+  let base = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+  if (typeof baseDateStr === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(baseDateStr)) {
+    const [y, m, d] = baseDateStr.split('-').map(Number)
+    if (y && m && d) {
+      base = new Date(y, m - 1, d)
+    }
+  }
+  if (rule === 'daily') {
+    base.setDate(base.getDate() + 1)
+  } else if (rule === 'weekly') {
+    base.setDate(base.getDate() + 7)
+  } else if (rule === 'monthly') {
+    base.setMonth(base.getMonth() + 1)
+  }
+  return formatLocalDateKey(base)
+}
 
 interface HabitItem {
   id: string
@@ -93,6 +152,24 @@ function loadHabits(): HabitItem[] {
 
 const habits = ref<HabitItem[]>(loadHabits())
 const newHabitName = ref('')
+const todoRecurrences = ref<Record<number, TodoRecurrenceRule>>(loadTodoRecurrences())
+const newTodoRecurrence = ref<TodoRecurrenceRule>('none')
+const recurrenceNotice = ref('')
+
+function getTodoRecurrence(id: number): TodoRecurrenceRule {
+  return todoRecurrences.value[id] ?? 'none'
+}
+
+function setTodoRecurrence(id: number, rule: TodoRecurrenceRule): void {
+  const next = { ...todoRecurrences.value }
+  if (rule === 'none') {
+    delete next[id]
+  } else {
+    next[id] = rule
+  }
+  todoRecurrences.value = next
+  saveTodoRecurrences(next)
+}
 
 function saveHabits(): void {
   safeStorage.set(HABITS_KEY, JSON.stringify(habits.value))
@@ -848,11 +925,21 @@ async function add(): Promise<void> {
   adding.value = true
   composerError.value = ''
   try {
+    const pendingRecurrence = newTodoRecurrence.value
     await coupleCreateTodo(token.value, submitted)
     if (currentSession !== sessionId) return
     if (content.value === submitted) content.value = ''
+    newTodoRecurrence.value = 'none'
     try {
       await refreshTodos(currentSession)
+      if (pendingRecurrence !== 'none') {
+        const created = [...todos.value]
+          .filter((item) => item.content === submitted.trim())
+          .sort((a, b) => b.id - a.id)[0]
+        if (created) {
+          setTodoRecurrence(created.id, pendingRecurrence)
+        }
+      }
     } catch {
       if (currentSession === sessionId) actionError.value = '已添加，列表刷新失败，请重新解锁后查看'
     }
@@ -886,6 +973,20 @@ async function toggle(id: number): Promise<void> {
     if (currentSession !== sessionId) return
     ++listRevision
     todos.value = todos.value.map((item) => item.id === id ? { ...item, done: !todo.done } : item)
+    const rule = getTodoRecurrence(id)
+    if (!todo.done && rule !== 'none') {
+      const nextDue = computeNextDueDate(reminders.value[id]?.dueAt, rule, new Date(nowMs.value))
+      const existing = reminders.value[id]
+      reminders.value = {
+        ...reminders.value,
+        [id]: {
+          dueAt: nextDue,
+          priority: existing?.priority ?? 'medium',
+        },
+      }
+      safeStorage.set(REMINDERS_KEY, JSON.stringify(reminders.value))
+      recurrenceNotice.value = `已完成重复任务「${todo.content}」（${RECURRENCE_LABELS[rule]}），下次到期：${nextDue}`
+    }
   } catch (error) {
     if (currentSession === sessionId) actionError.value = error instanceof Error ? error.message : '更新失败，请稍后再试'
   } finally {
@@ -971,7 +1072,7 @@ function authorName(key: string): string {
         <section class="summary glass enter" style="--d: 0.13s">
           <div class="progress-head">
             <span>愿望进度</span>
-            <span class="progress-stats">已完成 {{ done.length }} / {{ todos.length }} 项 · {{ progressPct }}%</span>
+            <span class="progress-stats">已完成 {{ done.length }} / {{ todos.length }} 项 · 待办 {{ todos.length - done.length }} 项 · {{ progressPct }}%<template v-if="progressPct >= 80 && progressPct < 100"> · 即将完成</template><template v-else-if="progressPct === 100 && todos.length > 0"> · 全部达成</template><template v-else-if="todos.length === 0"> · 暂无愿望</template><template v-else> · 继续加油</template></span>
           </div>
           <div
             class="progress-track"
@@ -1065,7 +1166,7 @@ function authorName(key: string): string {
                 :aria-pressed="selectedTag === 'all'"
                 @click="selectedTag = 'all'"
               >
-                全部标签
+                全部标签 ({{ allTodoTags.length }})
               </button>
               <button
                 v-for="item in allTodoTags"
@@ -1076,6 +1177,14 @@ function authorName(key: string): string {
                 @click="selectedTag = selectedTag === item.tag ? 'all' : item.tag"
               >
                 #{{ item.tag }} ({{ item.count }})
+              </button>
+              <button
+                v-if="selectedTag !== 'all'"
+                class="filter-pill"
+                type="button"
+                @click="selectedTag = 'all'"
+              >
+                × 清除标签
               </button>
             </div>
             <div class="filter-pills view-toggle" role="group" aria-label="视图切换">
@@ -1220,9 +1329,20 @@ function authorName(key: string): string {
               placeholder="想去做什么？比如：一起去看一次极光"
               @keydown.enter="onComposerEnter"
             />
+            <select
+              v-model="newTodoRecurrence"
+              class="field recurrence-select"
+              aria-label="重复周期"
+            >
+              <option value="none">不重复</option>
+              <option value="daily">每天</option>
+              <option value="weekly">每周</option>
+              <option value="monthly">每月</option>
+            </select>
             <button class="btn primary" type="button" :disabled="adding" @click="add">加进去</button>
           </div>
         </section>
+        <p v-if="recurrenceNotice" class="recurrence-notice" role="status">{{ recurrenceNotice }}</p>
         <p v-if="composerError" class="error enter" role="alert">{{ composerError }}</p>
         <p v-if="actionError" class="error enter" role="alert">{{ actionError }}</p>
 
@@ -1333,6 +1453,23 @@ function authorName(key: string): string {
                 >
                   {{ editingReminderId === todo.id ? '收起' : '提醒' }}
                 </button>
+                <span
+                  v-if="getTodoRecurrence(todo.id) !== 'none'"
+                  class="recurrence-badge"
+                >
+                  {{ RECURRENCE_LABELS[getTodoRecurrence(todo.id)] }}
+                </span>
+                <select
+                  :value="getTodoRecurrence(todo.id)"
+                  class="mini recurrence-inline"
+                  aria-label="修改重复周期"
+                  @change="setTodoRecurrence(todo.id, ($event.target as HTMLSelectElement).value as TodoRecurrenceRule)"
+                >
+                  <option value="none">不重复</option>
+                  <option value="daily">每天</option>
+                  <option value="weekly">每周</option>
+                  <option value="monthly">每月</option>
+                </select>
                 <button v-if="isMine(todo)" class="mini danger" type="button" :aria-label="`删除待办：${todo.content}`" :disabled="removing.has(todo.id)" @click="remove(todo.id)">
                   删除
                 </button>

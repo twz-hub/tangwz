@@ -11,7 +11,11 @@ const emit = defineEmits<{ navigate: [id: string] }>()
 const helpId = useId()
 
 function headingLabel(heading?: Heading): string {
-  return heading?.title.replace(/[​⁠]+/g, ' ').trim() || heading?.id || ''
+  const title = heading?.title.replace(/[\t-\r\u0085​⁠﻿]+/g, ' ')
+    .replace(/[\u0000-\u0008\u000e-\u001f\u007f-\u009f\p{Bidi_Control}­\ud800-\udfff]/gu, '').trim()
+  if (title) return title
+  const id = heading?.id.replace(/[\u0000-\u001f\u007f-\u009f\p{Bidi_Control}­​⁠﻿\ud800-\udfff]/gu, '').trim()
+  return id || '未命名标题'
 }
 
 // Choosing an option never moves the reader; only the explicit action navigates.

@@ -55,7 +55,9 @@ const searchSummary = computed(() => {
       ? '最早优先'
       : props.sortMode === 'photos-desc'
         ? '照片最多'
-        : '最新优先'
+        : props.sortMode === 'relevance'
+          ? '相关度'
+          : '最新优先'
   return {
     hasQuery,
     hitRate,
@@ -435,6 +437,9 @@ const activeFilterPills = computed(() => {
 
 <template>
   <section class="yb-search-bar glass" aria-label="年鉴高级搜索与排序">
+    <div v-if="totalCount > 0" class="yb-sb-meta" aria-label="年鉴搜索命中概览">
+      <span>命中 {{ matchedCount }}/{{ totalCount }} · {{ searchSummary.hitRate }}% · {{ searchSummary.sortLabel }}</span>
+    </div>
     <div class="yb-sb-main">
       <div class="yb-sb-input-wrap">
         <svg class="yb-sb-icon" viewBox="0 0 24 24" aria-hidden="true">
@@ -461,6 +466,44 @@ const activeFilterPills = computed(() => {
           </template>
           <template v-else>共 {{ totalCount }} 条</template>
         </span>
+        <button
+          type="button"
+          class="yb-sb-clear"
+          :class="{ 'is-active': sortMode === 'date-asc' }"
+          :aria-pressed="sortMode === 'date-asc'"
+          title="切换年鉴时间线正序/倒序"
+          @click="emit('update:sortMode', sortMode === 'date-asc' ? 'date-desc' : 'date-asc')"
+        >
+          {{ sortMode === 'date-asc' ? '时间线：正序' : '时间线：倒序' }}
+        </button>
+        <span class="yb-sb-count" title="当前排序方式">
+          排序：{{ searchSummary.sortLabel }}
+        </span>
+        <span v-if="activeFilterChips.length > 0" class="yb-sb-count" title="已启用筛选条件数">
+          已选 {{ activeFilterChips.length }} 项筛选
+        </span>
+        <span v-if="savedSearches.length > 0" class="yb-sb-count" title="已保存的检索条件">
+          已存 {{ savedSearches.length }} 条
+        </span>
+        <span v-if="searchHistory.length > 0" class="yb-sb-count" title="最近搜索历史条数">
+          历史 {{ searchHistory.length }} 条
+        </span>
+        <span v-if="hasQuery && matchedCount > 0 && matchedCount < totalCount" class="yb-sb-count" title="当前筛选之外的条目数">
+          未匹配 {{ totalCount - matchedCount }} 条
+        </span>
+        <span v-if="hasQuery && matchedCount === 0" class="yb-sb-count" title="当前搜索无匹配">
+          无匹配结果
+        </span>
+        <button
+          type="button"
+          class="yb-sb-clear"
+          :class="{ 'is-active': isTokenActive('has:photo') }"
+          :aria-pressed="isTokenActive('has:photo')"
+          title="快速筛选包含照片的回忆"
+          @click="toggleSyntaxToken('has:photo')"
+        >
+          📷 含图
+        </button>
         <button
           v-if="hasQuery"
           type="button"

@@ -43,6 +43,16 @@ test('month options and filtering stay within valid normalized items and use loc
   assert.deepEqual(Array.from(helper.homeActivityWallMonths([])), [])
 })
 
+test('mixed four- and five-digit years keep month bounds in chronological order', () => {
+  const items = helper.buildHomeActivityWall([
+    post('future', localDate(10000, 2)), post('earlier', localDate(9999, 12)), post('present', localDate(2026, 1)),
+  ], [])
+  assert.deepEqual(Array.from(helper.homeActivityWallMonths(items)), ['10000-02', '9999-12', '2026-01'])
+  assert.deepEqual(Array.from(helper.filterHomeActivityWall(items, {
+    kind: 'all', author: 'all', month: '10000-02',
+  }), item => item.key), ['post:future'])
+})
+
 test('month helpers omit out-of-range item dates instead of exposing a nonselectable month', () => {
   const invalid = [{ createdAt: 8.64e15 + 1, key: 'outside' }]
   assert.deepEqual(Array.from(helper.homeActivityWallMonths(invalid)), [])

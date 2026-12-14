@@ -32,6 +32,8 @@ const opmlField = shallowRef<HTMLTextAreaElement | null>(null)
 const opmlToggle = shallowRef<HTMLButtonElement | null>(null)
 const opmlRegion = shallowRef<HTMLDivElement | null>(null)
 const opmlRetry = shallowRef<HTMLButtonElement | null>(null)
+const addressRetry = shallowRef<HTMLButtonElement | null>(null)
+const exportRetry = shallowRef<HTMLButtonElement | null>(null)
 const feed = computed(() => visible.value ? createBlogSubscription(pageUrl.value, format.value) : null)
 const opmlPreview = computed(() => {
   if (!visible.value || !opmlOpen.value || !feed.value) return ''
@@ -54,6 +56,15 @@ const opmlRecoveryNotice = computed(() => {
   if (!opmlPreview.value) return '自动复制 OPML 未成功，文本暂时无法生成，请收起后重新展开。'
   return '自动复制 OPML 未成功，请点选上方只读文本手动复制，或重试。'
 })
+const addressDescription = computed(() => [
+  addressRecoveryNotice.value && `${id}-address-recovery`,
+  exportRecoveryNotice.value && `${id}-export-recovery`,
+].filter(Boolean).join(' ') || undefined)
+const opmlDescription = computed(() => [
+  `${id}-opml-help`,
+  opmlRecoveryNotice.value && `${id}-opml-recovery`,
+  exportRecoveryNotice.value && `${id}-export-recovery`,
+].filter(Boolean).join(' '))
 let disposed = false
 let generation = 0
 let objectUrl: string | null = null
@@ -126,8 +137,13 @@ function dismiss(event: KeyboardEvent): void {
 
 function chooseFormat(event: Event): void {
   if (!current(generation) || copying.value || copyingOpml.value || exporting.value) return
-  const value = (event.currentTarget as HTMLSelectElement).value
+  const field = event.currentTarget as HTMLSelectElement
+  const value = field.value
   if (value !== 'rss' && value !== 'atom') return
+  // Format changes clear every retry; pointer selection need not take focus.
+  for (const retry of [addressRetry.value, opmlRetry.value, exportRetry.value]) {
+    focusRetryFallback(retry, field)
+  }
   format.value = value
   notice.value = ''
   exportNotice.value = ''
@@ -153,13 +169,13 @@ function saveChoice(): void {
   }
 }
 
-function focusRetryFallback(event: Event | undefined, retry: boolean, field: HTMLElement | null): void {
-  // Move focus before clearing the failure flag removes the focused retry button.
-  // A pointer action that does not own focus must not disturb manual selection.
-  if (retry && event?.currentTarget === document.activeElement) field?.focus({ preventScroll: true })
+function focusRetryFallback(retry: HTMLButtonElement | null, field: HTMLElement | null): void {
+  // Either copy/export entry point clears its retry. Pointer activation need not
+  // focus the clicked button, so rescue the removed owner, not the event target.
+  if (retry && retry === document.activeElement) field?.focus({ preventScroll: true })
 }
 
-async function copyAddress(event?: Event, retry = false): Promise<void> {
+async function copyAddress(): Promise<void> {
   const epoch = generation
   const selected = feed.value
   if (!current(epoch) || !selected || copying.value) return
@@ -169,7 +185,7 @@ async function copyAddress(event?: Event, retry = false): Promise<void> {
     notice.value = '上一次复制仍在处理中，请稍后重试或手动复制上方地址。'
     return
   }
-  focusRetryFallback(event, retry, addressField.value)
+  focusRetryFallback(addressRetry.value, addressField.value)
   copying.value = true
   copyFailed.value = false
   notice.value = '正在复制地址…'
@@ -215,7 +231,7 @@ function selectOpml(event: Event): void {
   field.select()
 }
 
-async function copyOpml(event?: Event, retry = false): Promise<void> {
+async function copyOpml(): Promise<void> {
   const epoch = generation
   const xml = opmlPreview.value
   if (!current(epoch) || !xml || copyingOpml.value) return
@@ -223,7 +239,7 @@ async function copyOpml(event?: Event, retry = false): Promise<void> {
     notice.value = '上一次复制仍在处理中，请稍后重试。也可展开 OPML 文本后手动复制。'
     return
   }
-  focusRetryFallback(event, retry, opmlField.value)
+  focusRetryFallback(opmlRetry.value, opmlField.value)
   copyingOpml.value = true
   copyOpmlFailed.value = false
   notice.value = '正在复制 OPML 文本…'
@@ -241,10 +257,10 @@ async function copyOpml(event?: Event, retry = false): Promise<void> {
   }
 }
 
-async function exportOpml(event?: Event, retry = false): Promise<void> {
+async function exportOpml(): Promise<void> {
   const epoch = generation
   if (!current(epoch) || !feed.value || exporting.value) return
-  focusRetryFallback(event, retry, addressField.value)
+  focusRetryFallback(exportRetry.value, addressField.value)
   exporting.value = true
   exportFailed.value = false
   exportNotice.value = ''
@@ -305,7 +321,7 @@ onBeforeUnmount(() => { disposed = true; reset() })
     <template v-if="feed">
       <label class="blog-subscription-panel__address" :for="`${id}-address`">
         {{ format === 'rss' ? 'RSS' : 'Atom' }} 地址（只读，聚焦或点击全选后可手动复制）
-        <input :id="`${id}-address`" ref="addressField" type="text" :value="feed.url" :aria-describedby="addressRecoveryNotice ? `${id}-address-recovery` : undefined" readonly spellcheck="false" autocomplete="off" @focus="selectAddress" @click="selectAddress" />
+        <input :id="`${id}-address`" ref="addressField" type="text" :value="feed.url" :aria-describedby="addressDescription" readonly spellcheck="false" autocomplete="off" @focus="selectAddress" @click="selectAddress" />
       </label>
       <a :href="feed.url" :type="feed.type">打开 {{ format === 'rss' ? 'RSS' : 'Atom' }} 文件</a>
       <p>打开链接可能显示 XML，这是正常的订阅文件。OPML 只包含本站所选格式的订阅地址，不包含文章内容或其他网站订阅。</p>
@@ -315,7 +331,7 @@ onBeforeUnmount(() => { disposed = true; reset() })
         <template v-if="opmlPreview">
           <button type="button" :disabled="copying || copyingOpml" @click="copyOpml">{{ copyingOpml ? '正在复制 OPML…' : '复制 OPML 文本' }}</button>
           <label :for="`${id}-opml-text`">{{ format === 'rss' ? 'RSS' : 'Atom' }} OPML 文本（只读，聚焦或点击全选）</label>
-          <textarea :id="`${id}-opml-text`" ref="opmlField" :value="opmlPreview" :aria-describedby="opmlRecoveryNotice ? `${id}-opml-help ${id}-opml-recovery` : `${id}-opml-help`" rows="8" readonly spellcheck="false" autocomplete="off" @focus="selectOpml" @click="selectOpml" />
+          <textarea :id="`${id}-opml-text`" ref="opmlField" :value="opmlPreview" :aria-describedby="opmlDescription" rows="8" readonly spellcheck="false" autocomplete="off" @focus="selectOpml" @click="selectOpml" />
         </template>
         <p v-else role="status">OPML 文本暂时无法生成，请收起后重试，或手动复制上方订阅地址。</p>
       </div>
@@ -325,11 +341,11 @@ onBeforeUnmount(() => { disposed = true; reset() })
     <p v-if="addressRecoveryNotice" :id="`${id}-address-recovery`" class="blog-subscription-panel__status" role="status" aria-live="polite">{{ addressRecoveryNotice }}</p>
     <p v-if="opmlRecoveryNotice" :id="`${id}-opml-recovery`" class="blog-subscription-panel__status" role="status" aria-live="polite">{{ opmlRecoveryNotice }}</p>
     <p class="blog-subscription-panel__status" role="status" aria-live="polite">{{ exportNotice }}</p>
-    <p v-if="exportRecoveryNotice" class="blog-subscription-panel__status" role="status" aria-live="polite">{{ exportRecoveryNotice }}</p>
+    <p v-if="exportRecoveryNotice" :id="`${id}-export-recovery`" class="blog-subscription-panel__status" role="status" aria-live="polite">{{ exportRecoveryNotice }}</p>
     <div v-if="copyFailed || canRetryOpmlCopy || exportFailed" class="blog-subscription-panel__retry-actions" aria-label="重试订阅操作">
-      <button v-if="copyFailed" type="button" :disabled="copying || copyingOpml" @click="copyAddress($event, true)">重试复制地址</button>
-      <button v-if="canRetryOpmlCopy" ref="opmlRetry" type="button" :disabled="copying || copyingOpml" @click="copyOpml($event, true)">重试复制 OPML 文本</button>
-      <button v-if="exportFailed" type="button" :disabled="exporting" @click="exportOpml($event, true)">重试导出 OPML</button>
+      <button v-if="copyFailed" ref="addressRetry" type="button" :disabled="copying || copyingOpml" @click="copyAddress">重试复制地址</button>
+      <button v-if="canRetryOpmlCopy" ref="opmlRetry" type="button" :disabled="copying || copyingOpml" @click="copyOpml">重试复制 OPML 文本</button>
+      <button v-if="exportFailed" ref="exportRetry" type="button" :disabled="exporting" @click="exportOpml">重试导出 OPML</button>
     </div>
   </section>
 </template>

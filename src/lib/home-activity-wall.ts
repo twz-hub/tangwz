@@ -46,7 +46,7 @@ function isTimestamp(value: unknown): value is number {
 
 function cleanText(value: unknown, limit: number): string | null {
   if (typeof value !== 'string') return null
-  const trimmed = value.replace(/[\t-\r\u0085​⁠]+/g, ' ').replace(/[\u0000-\u0008\u000e-\u001f\u007f-\u009f\ud800-\udfff؜‎‏‪-‮⁦-⁩­]/gu, '').trim()
+  const trimmed = value.replace(/[\t-\r\u0085​⁠﻿]+/g, ' ').replace(/[\u0000-\u0008\u000e-\u001f\u007f-\u009f\ud800-\udfff؜‎‏‪-‮⁦-⁩­]/gu, '').replace(/ {2,}/g, ' ').trim()
   if (!trimmed) return null
   const chars: string[] = []
   for (const char of trimmed) {
@@ -127,7 +127,7 @@ export function buildHomeActivityWall(
 }
 
 function searchText(value: string): string {
-  return value.normalize('NFKC').toLowerCase().replace(/[\s\u0085]+/gu, ' ').trim()
+  return value.normalize('NFKC').toLowerCase().replaceAll('ς', 'σ').replace(/[\s\u0085]+/gu, ' ').trim()
 }
 
 function monthKey(timestamp: number): string | null {
@@ -140,7 +140,7 @@ function monthKey(timestamp: number): string | null {
 /** Distinct local publication months represented by the already-loaded items. */
 export function homeActivityWallMonths(items: readonly HomeActivityItem[]): string[] {
   return Array.isArray(items)
-    ? [...new Set(items.map(item => monthKey(item.createdAt)).filter((month): month is string => month !== null))].sort((a, b) => b.localeCompare(a))
+    ? [...new Set(items.map(item => monthKey(item.createdAt)).filter((month): month is string => month !== null))].sort((a, b) => Number(b.replace('-', '')) - Number(a.replace('-', '')))
     : []
 }
 

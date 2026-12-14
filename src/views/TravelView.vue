@@ -78,6 +78,43 @@ const sharePreviewText = computed(() => selectedTrip.value
   : '')
 const placesYear = ref('all')
 const placesCity = ref('all')
+const LINKED_CITY_KEY = 'tangwz:travel-linked-city'
+function readLinkedCity(): string {
+  try {
+    if (typeof sessionStorage === 'undefined') return 'all'
+    const saved = sessionStorage.getItem(LINKED_CITY_KEY)?.trim()
+    return saved || 'all'
+  } catch {
+    return 'all'
+  }
+}
+const linkedCity = ref<string>(readLinkedCity())
+function setLinkedCity(city: string) {
+  const next = city.trim() || 'all'
+  linkedCity.value = next
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      if (next === 'all') sessionStorage.removeItem(LINKED_CITY_KEY)
+      else sessionStorage.setItem(LINKED_CITY_KEY, next)
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+function clearLinkedCity() {
+  setLinkedCity('all')
+}
+const linkedTrips = computed(() => {
+  if (linkedCity.value === 'all') return trips.value
+  const target = linkedCity.value.trim().toLowerCase()
+  return trips.value.filter((trip) => trip.destination.trim().toLowerCase() === target)
+})
+function locateTripOnMap(trip: Trip) {
+  chooseTrip(trip)
+  if (trip.destination.trim()) {
+    setLinkedCity(trip.destination.trim())
+  }
+}
 const dragTarget = ref<'place' | 'archive' | null>(null)
 const deleteTarget = ref<'trip' | 'place' | null>(null)
 const tripBaseline = ref('')
@@ -718,7 +755,18 @@ onBeforeUnmount(() => { alive = false; clearPrivate(); window.removeEventListene
           </form>
 
           <div v-else class="travel-workspace">
-            <aside class="travel-index" aria-label="行程列表"><button v-for="trip in trips" :key="trip.id" type="button" class="travel-index-item" :aria-current="trip.id === selectedTripId ? 'true' : undefined" :disabled="working" @click="chooseTrip(trip)"><span>{{ trip.title }}</span><small>{{ trip.destination }} · {{ trip.status === 'planning' ? '计划中' : '已完成' }}</small><time>{{ trip.start_date }}</time></button><p v-if="!trips.length && !loading" class="travel-state">还没有行程。</p><button v-if="tripsMore" class="travel-link" type="button" :disabled="working" @click="loadTripList(true)">更早的行程</button></aside>
+            <div v-if="linkedCity !== 'all'" class="travel-linkage-banner" role="status">
+              <span>已联动城市：<strong>{{ linkedCity }}</strong>（{{ linkedTrips.length }} 个匹配行程）</span>
+              <button class="travel-link" type="button" @click="clearLinkedCity">清除联动</button>
+            </div>
+            <aside class="travel-index" aria-label="行程列表">
+              <div v-for="trip in linkedTrips" :key="trip.id" class="travel-index-card" :class="{ 'is-linked': linkedCity !== 'all' && trip.destination.trim().toLowerCase() === linkedCity.toLowerCase(), 'is-active': trip.id === selectedTripId }">
+                <button type="button" class="travel-index-item" :aria-current="trip.id === selectedTripId ? 'true' : undefined" :disabled="working" @click="locateTripOnMap(trip)"><span>{{ trip.title }}</span><small>{{ trip.destination }} · {{ trip.status === 'planning' ? '计划中' : '已完成' }}</small><time>{{ trip.start_date }}</time></button>
+                <button v-if="trip.destination.trim()" type="button" class="travel-link travel-locate-btn" :disabled="working" @click.stop="locateTripOnMap(trip)">在地图中定位</button>
+              </div>
+              <p v-if="!linkedTrips.length && !loading" class="travel-state">{{ linkedCity !== 'all' ? `「${linkedCity}」暂无匹配行程。` : '还没有行程。' }}<button v-if="linkedCity !== 'all'" class="travel-link" type="button" @click="clearLinkedCity">查看全部</button></p>
+              <button v-if="tripsMore" class="travel-link" type="button" :disabled="working" @click="loadTripList(true)">更早的行程</button>
+            </aside>
             <article v-if="selectedTrip" class="travel-detail">
               <header class="travel-detail-heading"><div><span class="travel-status" :class="selectedTrip.status === 'planning' ? 'is-planning' : 'is-done'">{{ selectedTrip.status === 'planning' ? '计划中' : '已完成' }}</span><h3>{{ selectedTrip.title }}</h3><p>{{ selectedTrip.destination }}<span> · </span>{{ selectedTrip.start_date }} — {{ selectedTrip.end_date }}</p></div><div class="travel-detail-tools"><button class="travel-link" type="button" :disabled="working" @click="openShareCard">分享卡</button><button class="travel-link" type="button" :disabled="working" @click="downloadTravelOfflinePack({ trip: selectedTrip })">离线包</button><button class="travel-icon" type="button" aria-label="编辑行程" title="编辑行程" :disabled="working" @click="editTrip(selectedTrip)"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.edit" /></svg></button><button v-if="selectedTrip.author === author" class="travel-icon" type="button" aria-label="删除行程" title="删除行程" :disabled="working" @click="deleteTarget = 'trip'"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.trash" /></svg></button></div></header>
               <div class="travel-overview">
@@ -738,6 +786,7 @@ onBeforeUnmount(() => { alive = false; clearPrivate(); window.removeEventListene
             </article>
             <div v-else class="travel-empty"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.map" /></svg><h3>下一站，去哪里？</h3><button class="travel-link" type="button" :disabled="working" @click="editTrip(null)">写下第一个计划</button></div>
           </div>
+          <TravelMapAggregation v-if="!tripEditor" :trips="trips" :places="places" :active-city="linkedCity" @filter-city="setLinkedCity($event)" />
         </section>
 
         <TripPlannerPanel v-else-if="tab === 'planner'" id="planner-panel" role="tabpanel" aria-labelledby="planner-tab" />

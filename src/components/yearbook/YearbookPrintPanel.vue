@@ -363,6 +363,7 @@ const COLUMN_LAYOUTS: Array<{ key: YearbookColumnLayout; label: string }> = [
     </div>
 
     <div class="ybp-status-strip glass-chip" role="status" aria-label="当前排版与装帧摘要">
+      <span>共 {{ records.length }} 条记录</span>
       <span>{{ config.paperSize }} · {{ config.orientation === 'landscape' ? '横向' : '纵向' }}</span>
       <span>边距：{{ config.marginPreset }}</span>
       <span>{{ COLOR_MODES.find((c) => c.key === config.colorMode)?.label || config.colorMode }} · {{ config.columnLayout === 'two-column' ? '双栏' : '单栏' }}</span>
@@ -372,6 +373,7 @@ const COLUMN_LAYOUTS: Array<{ key: YearbookColumnLayout; label: string }> = [
       <span :class="layoutValidation.valid ? 'is-ok' : 'is-warn'">
         {{ layoutValidation.valid ? '版式校验通过' : '需调整版式' }}
       </span>
+      <span>主题：{{ getYearbookPrintThemePreset(selectedThemeId).label }}</span>
       <button
         type="button"
         class="ybp-chip"
@@ -631,6 +633,37 @@ const COLUMN_LAYOUTS: Array<{ key: YearbookColumnLayout; label: string }> = [
         <span class="ybp-v16-badge">{{ printBindingAndExportSummary.editionTag }}</span>
         <span>{{ printBindingAndExportSummary.summaryLine }}</span>
       </div>
+    </div>
+
+    <div class="ybp-quick-editions" role="group" aria-label="快速印前方案">
+      <span class="ybp-quick-label">快速方案</span>
+      <button
+        type="button"
+        class="ybp-chip"
+        :class="{ 'is-active': config.paperSize === 'A4' && config.marginPreset === 'standard' }"
+        @click="config = { ...config, paperSize: 'A4', marginPreset: 'standard' }"
+      >
+        精装纪念册 (A4)
+      </button>
+      <button
+        type="button"
+        class="ybp-chip"
+        :class="{ 'is-active': config.paperSize === 'A5' && config.bindingStyle === 'saddle-stitch' }"
+        @click="config = { ...config, paperSize: 'A5', bindingStyle: 'saddle-stitch', marginPreset: 'compact' }"
+      >
+        便携小册子 (A5)
+      </button>
+      <button
+        type="button"
+        class="ybp-chip"
+        :class="{ 'is-active': config.marginPreset === 'compact' && config.paperSize === 'A4' }"
+        @click="config = { ...config, paperSize: 'A4', marginPreset: 'compact' }"
+      >
+        紧凑省纸版
+      </button>
+      <span class="ybp-quick-meta">
+        约 {{ readiness.estimate.estimatedPages }} 页 · {{ bookletSheets.length }} 张双面纸
+      </span>
     </div>
 
     <footer class="ybp-foot">
@@ -901,5 +934,24 @@ const COLUMN_LAYOUTS: Array<{ key: YearbookColumnLayout; label: string }> = [
 .ybp-status-strip .is-warn {
   color: #fde68a;
   font-weight: 600;
+}
+.ybp-quick-editions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  font-size: 0.78rem;
+}
+.ybp-quick-label {
+  font-weight: 600;
+  opacity: 0.8;
+}
+.ybp-quick-meta {
+  margin-left: auto;
+  opacity: 0.75;
 }
 </style>
