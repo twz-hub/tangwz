@@ -13,7 +13,7 @@ let segmenter: Intl.Segmenter | undefined
 export function highlightSearchText(text: string, query: string): SearchTextPart[] {
   const plain = () => [{ text, matched: false }]
   if (!query || query.length > SEARCH_QUERY_LIMIT) return plain()
-  const needle = query.trim().normalize('NFKC').toLowerCase()
+  const needle = query.trim().normalize('NFKC').toLowerCase().replaceAll('ς', 'σ')
   if (!needle) return plain()
   // UTF-16 substring matching must not turn a lone surrogate into a full mark.
   for (const character of needle) {
@@ -27,7 +27,7 @@ export function highlightSearchText(text: string, query: string): SearchTextPart
   if (last >= 0xd800 && last <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) prefix = prefix.slice(0, -1)
   if (typeof Intl.Segmenter !== 'function') return plain()
   const normalized = prefix.normalize('NFKC')
-  const folded = normalized.toLowerCase()
+  const folded = normalized.toLowerCase().replaceAll('ς', 'σ')
   if (!folded.includes(needle)) return plain()
   segmenter ??= new Intl.Segmenter(undefined, { granularity: 'grapheme' })
   const starts: number[] = []
@@ -42,7 +42,7 @@ export function highlightSearchText(text: string, query: string): SearchTextPart
     if (!normalized.startsWith(part, offset)) continue
     offset += part.length
     // Contextual sigma can change the letter but preserves its folded length.
-    const foldedLength = part.toLowerCase().length
+    const foldedLength = part.toLowerCase().replaceAll('ς', 'σ').length
     for (let i = 0; i < foldedLength; i++) {
       starts.push(sourceStart)
       ends.push(end)

@@ -199,13 +199,13 @@ function articleAuthor(author: string): string {
 }
 
 function publicArticleText(value: unknown, fallback = ''): string {
-  if (typeof value !== 'string') return fallback
-  return value.replace(/[\t-\r\u0085​⁠]+/g, ' ').replace(/[\u0000-\u0008\u000e-\u001f\u007f-\u009f\p{Bidi_Control}­\ud800-\udfff]/gu, '')
-    .replace(/ {2,}/g, ' ').trim() || fallback
+  const text = typeof value === 'string' ? value : ''
+  return text.replace(/[\t-\r\u0085​⁠﻿]+/g, ' ').replace(/[\u0000-\u0008\u000e-\u001f\u007f-\u009f\p{Bidi_Control}­\ud800-\udfff]/gu, '')
+    .replace(/ {2,}/g, ' ').trim() || (fallback ? publicArticleText(fallback) || '未命名文章' : '')
 }
 
 function articleDate(timestamp: number): string {
-  if (!Number.isFinite(timestamp) || timestamp <= 0) return ''
+  if (!Number.isFinite(timestamp) || timestamp < 0) return ''
   const date = new Date(timestamp)
   if (!Number.isFinite(date.getTime())) return ''
   return `${date.getFullYear()}.${String(date.getMonth() + 1).padStart(2, '0')}.${String(date.getDate()).padStart(2, '0')}`

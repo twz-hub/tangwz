@@ -122,7 +122,10 @@ test('feedback chunk failure offers retry, and navigation or unmount cannot atta
 test('article keeps direct Markdown, lazy image Lightbox, accessible feedback scope and existing body measurement', () => {
   const result = compileTemplate({ source: descriptor.template.content, filename: 'BlogPostView.vue', id: 'post-budget10', compilerOptions: { bindingMetadata: compileScript(descriptor, { id: 'post-budget10' }).bindings } })
   assert.deepEqual(result.errors, [])
-  assert.match(source, /^import MarkdownIt from 'markdown-it\/browser'/m)
+  assert.match(source, /^\s*const \{ default: MarkdownIt \} = await import\('markdown-it\/browser'\)/m)
+  assert.match(source, /const markdownParser = shallowRef<MarkdownItType>\(\)/)
+  assert.match(source, /if \(!post\.value \|\| !md\) return/)
+  assert.doesNotMatch(source, /^import MarkdownIt(?:\s|\{).*from 'markdown-it\/browser'/m)
   assert.doesNotMatch(source, /^import Lightbox from '@\/components\/Lightbox.vue'/m)
   assert.match(source, /await import\('@\/components\/Lightbox\.vue'\)/)
   assert.match(descriptor.template.content, /<ArticleLightbox\s+v-if="lightbox && ArticleLightbox"/)

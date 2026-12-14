@@ -37,12 +37,12 @@ const selectedPosition = computed(() => {
   }
 })
 
-watch(() => [props.slug, props.tags] as const, () => {
+watch(() => props.slug, () => {
   selectedTag.value = ''
 }, { flush: 'sync' })
 watch(groups, value => {
-  if (!value.some(group => group.tag === selectedTag.value)) selectedTag.value = ''
-})
+  if (!value.some(group => group.tag === selectedTag.value)) selectedTag.value = value[0]?.tag ?? ''
+}, { immediate: true })
 
 function selectSeries(event: Event): void {
   const input = event.target as HTMLSelectElement

@@ -20,6 +20,18 @@ const moment = (id, created_at, extra = {}) => ({
   id, author: 'lixq', content: `Moment ${id}`, created_at, ...extra,
 })
 
+test('interior BOM separators preserve activity word boundaries in display and search', () => {
+  const items = buildHomeActivityWall([post('copied', 1, { title: 'First﻿Second', summary: 'One﻿Two' })],
+    [moment(1, 2, { content: 'Morning﻿Walk' })])
+  assert.equal(items.find(item => item.kind === 'post').title, 'First Second')
+  assert.equal(items.find(item => item.kind === 'post').text, 'One Two')
+  assert.equal(items.find(item => item.kind === 'moment').text, 'Morning Walk')
+  for (const query of ['First Second', 'One Two', 'Morning Walk']) {
+    assert.equal(filterHomeActivityWall(items, { kind: 'all', author: 'all', query }).length, 1)
+  }
+  assert.equal(filterHomeActivityWall(items, { kind: 'all', author: 'all', query: 'FirstSecond' }).length, 0)
+})
+
 test('activity search rejects incomplete surrogate queries without excluding complete emoji', () => {
   const items = buildHomeActivityWall([post('emoji', 1, { title: 'A 🐈 B', summary: '🌙' })], [])
   for (const query of ['\ud83d', '\udc08', '\udf19', 'A \ud83d']) {
@@ -27,6 +39,16 @@ test('activity search rejects incomplete surrogate queries without excluding com
   }
   assert.equal(filterHomeActivityWall(items, { kind: 'all', author: 'all', query: '🐈' }).length, 1)
   assert.equal(filterHomeActivityWall(items, { kind: 'all', author: 'all', query: '🌙' }).length, 1)
+})
+
+test('activity search treats Greek final sigma as the same letter in titles and excerpts', () => {
+  const items = buildHomeActivityWall([post('greek', 1, { title: 'ΛΟΓΟΣ', summary: 'τέλος' })],
+    [moment(1, 2, { content: 'ΚΟΣΜΟΣ' })])
+  const find = query => Array.from(filterHomeActivityWall(items, { kind: 'all', author: 'all', query }), item => item.key)
+  assert.deepEqual(find('λογοσ'), ['post:greek'])
+  assert.deepEqual(find('τέλοσ'), ['post:greek'])
+  assert.deepEqual(find('κοσμος'), ['moment:1'])
+  assert.deepEqual(find('κοσμοσ'), ['moment:1'])
 })
 
 test('zero-width spaces cannot create blank activity titles or hide placeholder status', () => {
@@ -89,6 +111,16 @@ test('rejects malformed entries, invalid timestamps, and unsupported authors saf
   ]
   assert.deepEqual(Array.from(buildHomeActivityWall(posts, moments), item => item.key), ['moment:5', 'post:valid'])
   assert.deepEqual(Array.from(buildHomeActivityWall(null, undefined)), [])
+})
+
+test('display whitespace is folded before excerpt limits so readable suffixes remain searchable', () => {
+  const [item] = buildHomeActivityWall([post('spaced', 1, {
+    title: 'First' + ' '.repeat(120) + 'Last',
+    summary: 'One' + ' '.repeat(280) + 'Two',
+  })], [])
+  assert.equal(item.title, 'First Last')
+  assert.equal(item.text, 'One Two')
+  assert.equal(filterHomeActivityWall([item], { kind: 'all', author: 'all', query: 'Two' }).length, 1)
 })
 
 test('control whitespace separates excerpt words instead of inventing joined search tokens', () => {

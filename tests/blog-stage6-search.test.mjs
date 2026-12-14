@@ -57,8 +57,9 @@ function harness({ history = ['Alpha', 'Beta', 'Gamma'], mobile = false, query =
   if (loadHighlight) Object.defineProperty(imports, '@/components/BlogSearchHighlight.vue', { get: loadHighlight })
   const media = { matches: mobile, addEventListener: noop, removeEventListener: noop }
   const document = { activeElement: null, addEventListener: noop, removeEventListener: noop }
+  class TestNode {}
   const component = evaluate(script.content, imports, {
-    AbortController, Date, setTimeout: () => 1, clearTimeout: noop,
+    AbortController, Date, Node: TestNode, setTimeout: () => 1, clearTimeout: noop,
     document,
     window: { matchMedia: () => media, localStorage: { getItem: name => storage.get(name), setItem: (name, text) => storage.set(name, text), removeItem: name => storage.delete(name) } },
   }).default
@@ -66,7 +67,7 @@ function harness({ history = ['Alpha', 'Beta', 'Gamma'], mobile = false, query =
   state.searchInput.value = { focus() { focus.push('input'); document.activeElement = this } }
   state.historyList.value = { querySelectorAll: () => state.searchHistory.value.map(text => ({ focus() { focus.push(text); document.activeElement = this } })) }
   for (const fn of mounted) fn()
-  return { state, focus, calls, storage, savedSlugs, route, media, document, stop() { for (const fn of unmounted) fn(); scope.stop() } }
+  return { state, focus, calls, storage, savedSlugs, route, media, document, TestNode, stop() { for (const fn of unmounted) fn(); scope.stop() } }
 }
 function keyEvent(key, extra = {}) {
   return { key, prevented: false, stopped: false, preventDefault() { this.prevented = true }, stopPropagation() { this.stopped = true }, ...extra }
@@ -194,6 +195,68 @@ test('search history restores six distinct NFKC-equivalent terms without rewriti
     assert.equal(h.state.search.value, '  Café  ')
     assert.equal(h.calls.length, 0)
   } finally { h.stop() }
+})
+
+test('search history treats Greek final sigma variants as equivalent while retaining display spelling', async () => {
+  const stored = ['ΟΣ', 'οσ', 'Other']
+  const restored = harness({ history: stored })
+  try {
+    assert.deepEqual(Array.from(restored.state.searchHistory.value), ['ΟΣ', 'Other'])
+    assert.deepEqual(JSON.parse(restored.storage.get(key)), stored, 'restoring history must not rewrite stored spelling')
+  } finally { restored.stop() }
+
+  const submitted = harness({ history: ['Other', 'ΟΣ', 'Notes'] })
+  try {
+    submitted.state.hasMore.value = false
+    submitted.state.search.value = 'οσ'
+    submitted.state.submitSearch(keyEvent('Enter'))
+    await settle()
+    const expected = ['οσ', 'Other', 'Notes']
+    assert.deepEqual(Array.from(submitted.state.searchHistory.value), expected)
+    assert.deepEqual(JSON.parse(submitted.storage.get(key)), expected)
+    assert.equal(submitted.state.search.value, 'οσ', 'folding must not rewrite the active query')
+    assert.equal(submitted.route.query.q, 'οσ')
+    assert.equal(submitted.calls.length, 0)
+  } finally { submitted.stop() }
+})
+
+test('restoring search history skips malformed UTF-16 terms without dropping complete supplementary characters', () => {
+  const stored = ['before \ud83d after', '\ude00', '😀', '𐐀', 'Alpha']
+  const h = harness({ history: stored })
+  try {
+    assert.deepEqual(Array.from(h.state.searchHistory.value), ['😀', '𐐀', 'Alpha'])
+    assert.deepEqual(JSON.parse(h.storage.get(key)), stored, 'restoring must not rewrite persisted history')
+    assert.equal(h.calls.length, 0)
+  } finally { h.stop() }
+})
+
+test('Enter on malformed UTF-16 search neither records an impossible query nor discovers more pages', async () => {
+  for (const query of ['\ud83d', '\ude00', 'before \ud83d after', '😀\ud83d']) {
+    const h = harness()
+    try {
+      h.state.search.value = query
+      const enter = keyEvent('Enter')
+      h.state.submitSearch(enter)
+      await settle()
+      assert.deepEqual(Array.from(h.state.filteredPosts.value), [])
+      assert.deepEqual(h.calls, [], `Impossible query ${JSON.stringify(query)} must not fetch summaries`)
+      assert.deepEqual(JSON.parse(h.storage.get(key)), ['Alpha', 'Beta', 'Gamma'])
+      assert.equal(h.state.search.value, query, 'validation must not erase the draft query')
+    } finally { h.stop() }
+  }
+})
+
+test('Enter still records and discovers complete supplementary-character searches', async () => {
+  for (const query of ['😀', '𐐀']) {
+    const h = harness()
+    try {
+      h.state.search.value = query
+      h.state.submitSearch(keyEvent('Enter'))
+      await settle()
+      assert.deepEqual(h.calls, [1, 2, 3])
+      assert.deepEqual(JSON.parse(h.storage.get(key)), [query, 'Alpha', 'Beta', 'Gamma'])
+    } finally { h.stop() }
+  }
 })
 
 test('submitting an equivalent search moves one history entry to the front and retains the latest spelling', async () => {
@@ -391,6 +454,46 @@ test('desktop-to-mobile layout change rescues focus from search history hidden b
   } finally { h.stop() }
 })
 
+test('desktop-to-mobile layout change cancels history focus queued from the search input', async () => {
+  for (const key of ['ArrowDown', 'ArrowUp']) {
+    const h = harness()
+    try {
+      const s = h.state
+      s.search.value = 'keep this'
+      h.document.activeElement = s.searchInput.value
+      s.sidebar.value = { contains: node => node !== s.searchInput.value }
+      s.onSearchKeydown(keyEvent(key))
+      // Cross the breakpoint before focusHistory resumes after the Vue render.
+      h.media.matches = true
+      s.syncLayout()
+      await settle()
+      assert.deepEqual(h.focus, [], 'history in a closed mobile sidebar must not receive queued focus')
+      assert.equal(h.document.activeElement, s.searchInput.value)
+      assert.equal(s.filtersOpen.value, false)
+      assert.equal(s.focusedHistory.value, '')
+      assert.equal(s.search.value, 'keep this')
+      assert.equal(h.calls.length, 0)
+      assert.equal(h.storage.has(key), false, 'breakpoint changes must not persist or rewrite search history')
+    } finally { h.stop() }
+  }
+})
+
+test('desktop-to-mobile layout change retains queued history focus when the mobile panel is open', async () => {
+  const h = harness()
+  try {
+    const s = h.state
+    s.filtersOpen.value = true
+    s.onSearchKeydown(keyEvent('ArrowDown'))
+    h.media.matches = true
+    s.syncLayout()
+    await settle()
+    assert.deepEqual(h.focus, ['Alpha'])
+    assert.equal(s.filtersOpen.value, true)
+    assert.equal(s.focusedHistory.value, 'Alpha')
+    assert.equal(h.calls.length, 0)
+  } finally { h.stop() }
+})
+
 test('mobile layout changes leave focus outside the sidebar or inside its visible panel alone', async () => {
   for (const [inside, open] of [[false, false], [true, true]]) {
     const h = harness()
@@ -405,6 +508,37 @@ test('mobile layout changes leave focus outside the sidebar or inside its visibl
       assert.deepEqual(h.focus, [])
       assert.equal(h.state.filtersOpen.value, open)
       assert.equal(h.calls.length, 0)
+    } finally { h.stop() }
+  }
+})
+
+test('outside dismissal of mobile search filters rescues hidden history focus without stealing external focus', async () => {
+  for (const focusInside of [true, false]) {
+    const h = harness({ mobile: true })
+    try {
+      const s = h.state
+      const historyButton = new h.TestNode()
+      const outside = new h.TestNode()
+      const toggle = new h.TestNode()
+      toggle.contains = node => node === toggle
+      toggle.focus = () => { h.focus.push('toggle'); h.document.activeElement = toggle }
+      s.filterToggle.value = toggle
+      s.sidebar.value = { contains: node => node === historyButton }
+      s.filtersOpen.value = true
+      s.search.value = 'keep this'
+      h.document.activeElement = focusInside ? historyButton : outside
+      // A history navigation can still be queued when a pointer/focus event dismisses the panel.
+      s.onHistoryKeydown(keyEvent('ArrowDown'), 0)
+      s.closeOutside({ target: outside })
+      await settle()
+      assert.equal(s.filtersOpen.value, false)
+      assert.equal(s.focusedHistory.value, '')
+      assert.equal(h.document.activeElement, focusInside ? toggle : outside,
+        'dismissal must not leave focus on a display:none history button or steal it from an outside control')
+      assert.deepEqual(h.focus, focusInside ? ['toggle'] : [])
+      assert.equal(s.search.value, 'keep this')
+      assert.equal(h.calls.length, 0)
+      assert.deepEqual(JSON.parse(h.storage.get(key)), ['Alpha', 'Beta', 'Gamma'])
     } finally { h.stop() }
   }
 })
