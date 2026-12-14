@@ -793,7 +793,7 @@ onBeforeUnmount(() => {
               <button v-for="tab in filterTabs" :key="tab.key" type="button" class="yb-chip" :class="{ active: sourceFilter === tab.key }" :aria-pressed="sourceFilter === tab.key" @click="sourceFilter = tab.key; monthFilter = 'all'">{{ tab.label }} {{ sourceCounts[tab.key] }}</button>
             </div>
             <div v-if="monthTimeline.length > 1" class="yb-chips" role="group" aria-label="月份时间线">
-              <button type="button" class="yb-chip" :class="{ active: monthFilter === 'all' }" :aria-pressed="monthFilter === 'all'" @click="monthFilter = 'all'">全部月份</button>
+              <button type="button" class="yb-chip" :class="{ active: monthFilter === 'all' }" :aria-pressed="monthFilter === 'all'" @click="monthFilter = 'all'">全部月份 {{ sourceCounts[sourceFilter] }}</button>
               <button v-for="m in monthTimeline" :key="m.month" type="button" class="yb-chip" :class="{ active: monthFilter === m.month }" :aria-pressed="monthFilter === m.month" @click="monthFilter = monthFilter === m.month ? 'all' : m.month">{{ m.label }} {{ m.count }}</button>
             </div>
             <button class="yb-text-button" type="button" :disabled="!filteredCandidates.length || previewLoading || loading" @click="selectVisible">一键全选当前（最多 {{ YEARBOOK_SELECTION_LIMIT }} 条）</button>

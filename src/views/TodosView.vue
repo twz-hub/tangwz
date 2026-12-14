@@ -1077,6 +1077,14 @@ function authorName(key: string): string {
               >
                 #{{ item.tag }} ({{ item.count }})
               </button>
+              <button
+                v-if="selectedTag !== 'all'"
+                class="filter-pill"
+                type="button"
+                @click="selectedTag = 'all'"
+              >
+                × 清除标签
+              </button>
             </div>
             <div class="filter-pills view-toggle" role="group" aria-label="视图切换">
               <button

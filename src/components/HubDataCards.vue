@@ -333,7 +333,13 @@ async function copyPulseJson() {
         <span class="hub-health-pill" :data-attention="healthOverview.attentionCount > 0">
           {{ healthOverview.statusLabel }}
         </span>
-        <span v-if="healthOverview.attentionCount > 0" class="hub-health-pill" data-attention="true">
+        <span
+          v-if="healthOverview.attentionCount > 0"
+          class="hub-health-pill"
+          data-attention="true"
+          role="status"
+          :title="`当前有 ${healthOverview.attentionCount} 项待关注通知`"
+        >
           通知：需关注 {{ healthOverview.attentionCount }} 项
         </span>
         <span v-else-if="!loading" class="hub-health-pill" title="当前无待处理通知">

@@ -634,9 +634,10 @@ function timeAgo(ts: number): string {
             type="search"
             aria-label="搜索留言"
             placeholder="搜索留言、昵称或回复…"
+            title="支持按留言正文、昵称与回复内容实时搜索"
           />
           <span v-if="filterQuery.trim()" class="count" role="status" aria-live="polite">
-            匹配 {{ filteredMessages.length }} / {{ messages.length }} 条
+            {{ filteredMessages.length > 0 ? `匹配 ${filteredMessages.length} / ${messages.length} 条` : '无匹配留言' }}
           </span>
           <button v-if="filterQuery" class="clear-btn" type="button" @click="filterQuery = ''">清除</button>
         </div>
