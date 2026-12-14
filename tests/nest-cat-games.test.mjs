@@ -1122,6 +1122,72 @@ test('sliding puzzle is deterministic, solvable, immutable and bounded without r
   assert.equal(games.moveSlidingTile(edge,3),edge)
   assert.equal(games.moveSlidingTile({...edge,moves:119},1).phase,'exhausted')
 })
+test('maze targets are stable distinct cells outside walls and the move cap seals the round', () => {
+  for (const seed of [0, 1, 42]) {
+    const round = games.createMazeRound(seed)
+    assert.deepEqual(round, games.createMazeRound(seed))
+    assert.equal(round.position, games.MAZE_START)
+    assert.equal(round.treats.length, 3)
+    assert.equal(new Set(round.treats).size, 3)
+    assert.ok(round.treats.every(cell => cell >= 0 && cell < 25 && ![2, 7, 12, 17, 20].includes(cell)))
+    assert.ok(Object.isFrozen(round) && Object.isFrozen(round.treats))
+    assert.notEqual(games.moveMazeCat(round, 'up'), round, 'entrance has a valid route north')
+    let wall = { ...round, position: 1 }
+    assert.equal(games.moveMazeCat(wall, 'right'), wall, 'walls are impassable')
+    let edge = { ...round, position: 4 }
+    assert.equal(games.moveMazeCat(edge, 'right'), edge, 'the right edge does not wrap into the next row')
+  }
+  assert.throws(() => games.createMazeRound(-1), RangeError)
+  const grid = games.createMazeRound(1)
+  let round = { ...grid, position: 0 }
+  const trapped = games.moveMazeCat(round, 'up')
+  assert.equal(trapped, round)
+  round = { ...round, moves: games.MAZE_MAX_MOVES - 1 }
+  const edge = games.moveMazeCat(round, 'right')
+  assert.equal(edge.phase, 'exhausted')
+  assert.equal(edge.moves, games.MAZE_MAX_MOVES)
+  const sealed = games.moveMazeCat(edge, 'down')
+  assert.equal(sealed, edge)
+  const repeat = games.moveMazeCat({ ...grid, position: grid.treats[0], collected: [grid.treats[0]], moves: 1, phase: 'playing' }, 'left')
+  assert.equal(repeat.collected.length, 1, 'crossing an already collected treat does not duplicate it')
+})
+
+test('actual maze UI collects visit-local treats, rejects stale moves and avoids canonical progress', async () => {
+  const c = component()
+  await c.selectGame('maze'); await c.start()
+  assert.equal(c.find(node => node.props['data-maze-cell'] !== undefined).parent.children.filter(node => node.props['data-maze-cell'] !== undefined).length, 25)
+  const original = games.createMazeRound(1)
+  const path = []
+  function findPath(position, target, seen = new Set([position])) {
+    if (position === target) return []
+    for (const [direction, delta] of [['left', -1], ['right', 1], ['up', -5], ['down', 5]]) {
+      const next = position + delta
+      if (next < 0 || next >= 25 || ([2, 7, 12, 17].includes(next)) || (Math.abs(delta) === 1 && Math.floor(next / 5) !== Math.floor(position / 5)) || seen.has(next)) continue
+      const result = findPath(next, target, new Set([...seen, next]))
+      if (result) return [direction, ...result]
+    }
+    return null
+  }
+  let pos = original.position
+  for (const target of original.treats) { const route = findPath(pos, target); assert.ok(route); path.push(...route); pos = target }
+  let stale = c.find(node => node.props['data-maze-move'] === 'left').props.onClick
+  let current = original
+  for (const direction of path) {
+    current = games.moveMazeCat(current, direction)
+    const button = c.find(node => node.props['data-maze-move'] === direction)
+    stale = button.props.onClick
+    await c.click(button)
+  }
+  assert.match(c.text(), /找齐毛线球了/)
+  assert.equal(c.events.filter(event => event[0] === 'completed').length, 0)
+  await c.start(); stale(); await vue.nextTick()
+  assert.match(c.text(), /已收集 0 \/ 3 个毛线球/)
+  c.document.hidden = true; c.listeners.get('visibilitychange')(); await vue.nextTick()
+  assert.equal(c.find(node => node.props['data-maze-cell'] !== undefined), undefined)
+  assert.deepEqual(c.events, [['close']])
+  c.unmount()
+})
+
 test('actual sliding UI grows local paper garden only after win and rejects stale callbacks', async () => {
   const c=component(); await c.selectGame('sliding'); await c.start()
   const board=()=>c.find(n=>n.props['data-sliding-cell']===0)?.parent.children.filter(n=>n.type==='button')

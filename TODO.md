@@ -6,6 +6,13 @@ Shared project backlog. Agents should update this file when an item is completed
 
 ## Nest Cartoon Redesign (2026-12-12, Branch Only)
 
+### 第七十八块 Nest（2026-12-14，本地验证中）
+- 从已评审 `4c5e73d` 开始，先用远端专用 SSH 身份核实 origin/alt 均在该提交；本块最多2个实现代理，分别深化节日主题和装饰预设，协调者实现新的访客互动玩法。只改 Nest 专属源/测试和本块 TODO/证据，不做 aria 微调，不动共享文件、生产 TODO 或预算配置。
+- [x] 互动新增本地确定性 5×5 毛线球迷宫：固定起点、allowlist 墙格、合法四向移动和24步封顶；仅弹窗会话内收集，不产生记忆徽章、canonical 成长、持久记录、场景完成或网络/存储写入。关闭、后台和旧回调清理保持。
+- [x] 节日主题在既有春/冬合批对象上加入一次性短暂弹性落定；不新增对象、纹理、灯光、计时器或资源，切换/离屋/隐藏/减少动态效果均恢复原始比例。
+- [x] 装饰目录新增第五个 allowlist 安全预设“平衡相望”，只移动既有已摆放墙饰，仍须预演后可信确认，不改变解锁、进度、存储坐标或资源身份。
+- 聚焦回归最终为 121/121（游戏72、装饰/规划39、节日场景10）；完整串行 Node 测试退出0：2368项（2361通过、0失败/取消、7项按既有集成条件跳过、todo0），日志 `output/nest-seventyeighth-performance-tests.log`。随后API/Functions类型、Vue类型与生产构建、资源扫描、包体预算均依序退出0；资源165项/91文件，缺失/孤儿0。最终预算 `output/nest-seventyeighth-performance-budget.json`：Nest chunk gzip 50,838 B（≤57,000目标，原60,000限额余9,162 B）；Nest静态闭包JS/CSS 269,660/11,210 B，首包JS/CSS 53,342/3,793 B，Three 159,441 B；预算未改。构建保留既存 `INEFFECTIVE_DYNAMIC_IMPORT` 与 `PLUGIN_TIMINGS` 提示。证据日志留在 `output/`，未做Ego/浏览器/实体设备视觉验收。
+
 ### 第七十七块 Nest（2026-12-14，本地验证中）
 - 从已评审 `0ad8dd3` 开始，先 fetch/merge `origin/main`（`695fb4f`）已 up-to-date。严格最多2个实现代理：房间灯光氛围已完成；麦麦日常代理中途停止后仅集成其确定性例行动作采样与测试，未使用其不完整场景补丁。协调者实现小游戏、收藏夹和父级接线。工作范围只限 Nest 与本块 TODO/证据；无纯 aria/措辞改动，不改共享配置/预算、生产 TODO 或主线。
 - [x] 麦麦日常行为按传入的场景同帧本地时间，在已有静坐/窗边安全站姿中交替呈现观察、理毛、休息、伸展；当前会话已完成的真实照料类型可影响后续短段动作。即时互动/睡眠/移动和 reduced-motion/低性能原有优先级保持；无访客文本/身份、随机数、新存储或新增完成事件。

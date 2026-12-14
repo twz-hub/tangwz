@@ -95,6 +95,44 @@ export function concealMemoryChallengeMismatch(round: MemoryChallengeRound): Mem
   return next === round ? round : challengeSnapshot({ ...next, maxMoves: round.maxMoves })
 }
 
+export const MAZE_SIZE = 5
+export const MAZE_START = 20
+export const MAZE_MAX_MOVES = 24
+export const MAZE_WALLS: ReadonlySet<number> = new Set([2, 7, 12, 17])
+export interface MazeRound {
+  readonly position: number
+  readonly treats: readonly number[]
+  readonly collected: readonly number[]
+  readonly moves: number
+  readonly phase: 'playing' | 'won' | 'exhausted'
+}
+function mazeSnapshot(round: MazeRound): MazeRound {
+  return Object.freeze({ ...round, treats: Object.freeze([...round.treats]), collected: Object.freeze([...round.collected]) })
+}
+/** Three deterministic targets in the existing room grid; no random source or stored record. */
+export function createMazeRound(seed = 1): MazeRound {
+  if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) throw new RangeError('Maze seed must be a uint32')
+  const candidates = Array.from({ length: MAZE_SIZE * MAZE_SIZE }, (_, index) => index)
+    .filter(index => index !== MAZE_START && !MAZE_WALLS.has(index))
+  let state = seed >>> 0
+  for (let index = candidates.length - 1; index > 0; index--) {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0
+    const other = state % (index + 1)
+    ;[candidates[index], candidates[other]] = [candidates[other]!, candidates[index]!]
+  }
+  return mazeSnapshot({ position: MAZE_START, treats: candidates.slice(0, 3), collected: [], moves: 0, phase: 'playing' })
+}
+export function moveMazeCat(round: MazeRound, direction: 'up' | 'right' | 'down' | 'left'): MazeRound {
+  if (round.phase !== 'playing') return round
+  const delta = direction === 'up' ? -MAZE_SIZE : direction === 'right' ? 1 : direction === 'down' ? MAZE_SIZE : direction === 'left' ? -1 : 0
+  const next = round.position + delta
+  if (!delta || next < 0 || next >= MAZE_SIZE * MAZE_SIZE || (Math.abs(delta) === 1 && Math.floor(next / MAZE_SIZE) !== Math.floor(round.position / MAZE_SIZE)) || MAZE_WALLS.has(next)) return round
+  const moves = round.moves + 1
+  const collected = round.treats.includes(next) && !round.collected.includes(next) ? [...round.collected, next] : [...round.collected]
+  return mazeSnapshot({ position: next, treats: [...round.treats], collected, moves,
+    phase: collected.length === round.treats.length ? 'won' : moves >= MAZE_MAX_MOVES ? 'exhausted' : 'playing' })
+}
+
 export interface SlidingRound {
   readonly tiles: readonly number[]
   readonly moves: number
