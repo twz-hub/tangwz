@@ -206,34 +206,74 @@ test('session state has no ambient browser storage/network dependency or seriali
   }
 })
 
+test('share codes round-trip only versioned safe preset IDs and explicitly classify every current/conflict pair', () => {
+  for (const candidate of layouts) {
+    const code = editor.createFurnitureShareCode(candidate)
+    assert.equal(code, `nest-layout:1:${candidate}`)
+    for (const current of layouts) {
+      const preview = editor.previewFurnitureShare(` \n${code}\t`, current)
+      assert.ok(Object.isFrozen(preview))
+      assert.deepEqual(preview, { status: current === candidate ? 'current' : 'conflict', layoutId: candidate, currentId: current })
+      assert.equal(editor.furnitureShareCommitId(preview, current), current === candidate ? null : candidate)
+      assert.equal(editor.selectFurnitureLayout(editor.createFurnitureEditorState(), code).selected, 'original', 'share input is never a selection')
+      for (const changedCurrent of layouts.filter(id => id !== current)) {
+        assert.equal(editor.furnitureShareCommitId(preview, changedCurrent), null, 'baseline conflict never silently overwrites a changed layout')
+      }
+    }
+  }
+  for (const invalid of [null, undefined, 'sofa', '__proto__', ['airy'], { selected: 'airy' }]) assert.equal(editor.createFurnitureShareCode(invalid), null)
+  assert.equal(editor.furnitureShareCommitId(null, 'original'), null)
+})
+
+test('share parser rejects malformed, arbitrary coordinates, spoofed IDs, unknown layouts and unsupported versions distinctly', () => {
+  for (const code of [null, undefined, 1, {}, ['nest-layout:1:airy'], '', 'airy', 'nest-layout:1:',
+    'nest-layout:1:Airy', 'nest-layout:1:__proto__', 'nest-layout:1:airy\0', 'nest-layout:1:airy:0,1,2',
+    'nest-layout:1:airy\ncompact', 'nest-layout:1:airy\n<script>', '{"version":1,"selected":"airy","position":[0,0,0]}',
+    'nest-layout:1:airy?x=1', 'nest-layout:1:airy#compact', 'nest-layout:1:airy'.padEnd(65), 'nest-layout:123456789:airy']) {
+    assert.equal(editor.previewFurnitureShare(code, 'compact').status, 'malformed', String(code))
+  }
+  for (const candidate of ['sofa', 'constructor', 'prototype', 'future-preset']) {
+    assert.equal(editor.previewFurnitureShare(`nest-layout:1:${candidate}`, 'original').status, 'unknown-layout')
+  }
+  for (const version of ['0', '2', '01', '99999999']) {
+    assert.equal(editor.previewFurnitureShare(`nest-layout:${version}:airy`, 'original').status, 'version-mismatch')
+  }
+  for (const status of ['malformed', 'version-mismatch', 'unknown-layout']) assert.equal(editor.furnitureShareCommitId({ status }, 'original'), null)
+  assert.equal(editor.furnitureShareCommitId({ status: 'conflict', currentId: 'original', layoutId: 'sofa' }, 'original'), null)
+})
+
 const filename = new URL('../src/components/NestFurnitureEditor.vue', import.meta.url)
 const source = readFileSync(filename, 'utf8')
 const { descriptor } = parse(source)
 const script = compileScript(descriptor, { id: 'furniture-test' })
 const compiled = ts.transpileModule(script.content, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
+class TestMouseEvent extends Event {
+  constructor(type = 'click', trusted = false) {
+    super(type)
+    if (trusted) Object.defineProperty(this, 'isTrusted', { value: true })
+  }
+}
+const click = () => new TestMouseEvent('click', true)
+
 function component(selected = 'original', disabled = false) {
-  const module = { exports: {} }, events = []
-  const imports = { vue: { ...vue, useId: () => 'furniture-test' }, '@/nest/furniture-editor': editor }
-  vm.runInNewContext(compiled, { module, exports: module.exports,
+  const module = { exports: {} }, events = [], mounted = [], cleanup = [], listeners = new Map()
+  const document = {
+    hidden: false,
+    addEventListener(name, callback) { listeners.set(name, callback) },
+    removeEventListener(name, callback) { if (listeners.get(name) === callback) listeners.delete(name) },
+  }
+  const imports = { vue: { ...vue, useId: () => 'furniture-test',
+    onMounted: callback => mounted.push(callback), onBeforeUnmount: callback => cleanup.push(callback),
+  }, '@/nest/furniture-editor': editor }
+  vm.runInNewContext(compiled, { module, exports: module.exports, document, MouseEvent: TestMouseEvent,
     require(id) { assert.ok(id in imports, id); return imports[id] },
   })
-  const props = Object.freeze({ selected, disabled })
-  const result = module.exports.default.setup(props, { expose() {}, emit: (...args) => events.push(args) })
-  return { state: result, events, props }
+  const props = vue.reactive({ selected, disabled })
+  const scope = vue.effectScope()
+  const result = scope.run(() => module.exports.default.setup(props, { expose() {}, emit: (...args) => events.push(args) }))
+  const dispose = () => { cleanup.forEach(callback => callback()); scope.stop() }
+  return { state: result, events, props, mounted, dispose, listeners, document }
 }
-
-test('preset sketches use exact canonical coordinates and have no independent placement state', () => {
-  const { state, events } = component()
-  assert.deepEqual(state.sketches.map(item => item.id), layouts)
-  for (const sketch of state.sketches) {
-    assert.equal(sketch.placements, editor.sampleFurnitureLayout(sketch.id))
-    for (const pose of sketch.placements) {
-      const [, y, z] = pose.position
-      assert.equal(state.sketchPoint(pose.position), `translate(${18 + (z + 2.1) / 2.6 * 112} ${43 - (y - 2.1) / .7 * 28})`)
-    }
-  }
-  assert.deepEqual(events, [])
-})
 
 function key(overrides = {}) {
   return { key: 'Enter', keyCode: 13, isComposing: false, repeat: false, stopped: false, prevented: false,
@@ -282,17 +322,133 @@ test('keyboard guard stops room movement but keeps native Tab/arrows/buttons; co
   assert.deepEqual(control.events, [['reset']])
 })
 
+test('share import requires separate trusted preview/confirm and emits only existing select, never reset or arbitrary data', () => {
+  const control = component()
+  try {
+    const state = control.state
+    state.editShare({ target: { value: 'nest-layout:1:compact' } })
+    state.applyShare(click())
+    state.previewShare(new TestMouseEvent())
+    state.previewShare(new TestMouseEvent('pointerdown', true))
+    state.previewShare({ type: 'click', isTrusted: true })
+    assert.equal(state.sharePreview.value, null)
+    assert.deepEqual(control.events, [])
+    state.previewShare(click())
+    assert.equal(state.sharePreview.value.status, 'conflict')
+    assert.match(state.shareMessage.value, /布局冲突.*原来位置.*紧凑相伴.*尚未采用/)
+    assert.deepEqual(control.events, [], 'preview does not call the parent')
+    state.applyShare(new TestMouseEvent())
+    assert.deepEqual(control.events, [])
+    state.applyShare(click())
+    state.applyShare(click())
+    assert.deepEqual(control.events, [['select', 'compact']])
+    assert.equal(control.props.selected, 'original', 'parent remains owner')
+    assert.equal(state.shareInput.value, '')
+    assert.equal(state.sharePreview.value, null)
+  } finally { control.dispose() }
+})
+
+test('share status distinguishes invalid, unknown, version mismatch and already-current codes without emitting', () => {
+  const control = component('airy')
+  try {
+    for (const [code, status, message] of [
+      ['{bad}', 'malformed', /格式无效/], ['nest-layout:2:airy', 'version-mismatch', /版本不兼容/],
+      ['nest-layout:1:sofa', 'unknown-layout', /不在安全目录/], ['nest-layout:1:airy', 'current', /相同，无需采用/],
+    ]) {
+      control.state.editShare({ target: { value: code } })
+      control.state.previewShare(click())
+      assert.equal(control.state.sharePreview.value.status, status)
+      assert.match(control.state.shareMessage.value, message)
+      control.state.applyShare(click())
+    }
+    assert.deepEqual(control.events, [])
+    assert.equal(control.state.shareCode.value, 'nest-layout:1:airy')
+    control.props.selected = 'compact'
+    assert.equal(control.state.shareCode.value, 'nest-layout:1:compact')
+  } finally { control.dispose() }
+})
+
+test('share previews clear synchronously on selection, disabled, composition, input edits, reset, hidden, cancel and unmount', () => {
+  const control = component('airy')
+  const state = control.state
+  const prepare = () => {
+    state.editShare({ target: { value: 'nest-layout:1:compact' } })
+    state.previewShare(click())
+    assert.equal(state.sharePreview.value.status, 'conflict')
+  }
+  try {
+    control.mounted.forEach(callback => callback())
+    assert.equal(control.listeners.has('visibilitychange'), true)
+    prepare()
+    control.props.selected = 'original'
+    state.applyShare(click())
+    assert.equal(state.sharePreview.value, null)
+    assert.deepEqual(control.events, [], 'a stale preview cannot overwrite a new parent state')
+    prepare()
+    control.props.disabled = true
+    state.applyShare(click())
+    state.previewShare(click())
+    assert.equal(state.sharePreview.value, null)
+    control.props.disabled = false
+    prepare()
+    state.startComposition()
+    state.previewShare(click())
+    state.applyShare(click())
+    assert.equal(state.sharePreview.value, null)
+    state.composing.value = false
+    prepare()
+    state.editShare({ target: { value: 'nest-layout:1:airy' } })
+    state.applyShare(click())
+    assert.equal(state.sharePreview.value, null)
+    prepare()
+    control.document.hidden = true
+    state.applyShare(click())
+    control.listeners.get('visibilitychange')()
+    assert.equal(state.shareInput.value, '')
+    assert.equal(state.sharePreview.value, null)
+    control.document.hidden = false
+    state.applyShare(click())
+    assert.deepEqual(control.events, [])
+    prepare()
+    const escape = key({ key: 'Escape', keyCode: 27 })
+    state.guardKeyboard(escape)
+    assert.equal(escape.prevented, true)
+    assert.equal(state.sharePreview.value, null)
+    prepare()
+    state.clearShare()
+    assert.equal(state.sharePreview.value, null)
+    prepare()
+    state.choose('airy')
+    assert.equal(state.sharePreview.value, null)
+    assert.deepEqual(control.events, [['select', 'airy']])
+    control.props.selected = 'airy'
+    prepare()
+    state.reset()
+    assert.equal(state.sharePreview.value, null)
+    assert.deepEqual(control.events, [['select', 'airy'], ['reset']], 'reset retains its independent original event')
+    prepare()
+    control.dispose()
+    assert.equal(state.sharePreview.value, null)
+    assert.equal(state.shareInput.value, '')
+    assert.equal(control.listeners.size, 0)
+  } finally { control.dispose() }
+})
+
 test('template compiles with honest visit-only copy, native ARIA controls, 44px targets and white SVG', () => {
   const result = compileTemplate({ source: descriptor.template.content, filename: filename.pathname, id: 'furniture-test', compilerOptions: { bindingMetadata: script.bindings } })
   assert.deepEqual(result.errors, [])
   assert.match(source, /本次访问不保存/)
+  assert.match(source, /data-furniture-share-export/)
+  assert.match(source, /data-furniture-share-input/)
+  assert.match(source, /data-furniture-share-preview/)
+  assert.match(source, /data-furniture-share-apply/)
+  assert.match(source, /确认替换为/)
+  assert.match(source, /分享码仅含版本和布局名/)
+  assert.doesNotMatch(source, /navigator\.clipboard|writeText\(|fetch\(|localStorage|sessionStorage/)
+  assert.match(readFileSync(new URL('../src/nest/furniture-editor.ts', import.meta.url), 'utf8'), /FURNITURE_SHARE_MAX_LENGTH/)
   assert.match(source, /只调整已解锁并摆放的三件墙饰/)
   assert.match(source, /刷新或离页后恢复原位/)
   assert.match(source, /aria-pressed/)
-  assert.match(source, /class="preset-sketch"/)
-  assert.match(source, /sampleFurnitureLayout\(option\.id\)/)
-  assert.match(source, /data-preset-item/)
-  assert.match(source, /收起项保持收起/)
   assert.match(source, /role="group"/)
   assert.match(source, /@keydown="guardKeyboard"/)
   assert.match(source, /@keyup="guardKeyboard"/)
@@ -303,4 +459,17 @@ test('template compiles with honest visit-only copy, native ARIA controls, 44px 
   assert.doesNotMatch(source, /v-html|localStorage|sessionStorage|fetch\(|telemetry|Teleport|setInterval|setTimeout/)
   const helper = readFileSync(new URL('../src/nest/furniture-editor.ts', import.meta.url), 'utf8')
   assert.doesNotMatch(helper, /localStorage|sessionStorage|fetch\(|JSON\.parse|Date\(|setInterval|setTimeout/)
+})
+
+test('preset sketches use exact canonical coordinates and have no independent placement state', () => {
+  const { state, events } = component()
+  assert.deepEqual(state.sketches.map(item => item.id), layouts)
+  for (const sketch of state.sketches) {
+    assert.equal(sketch.placements, editor.sampleFurnitureLayout(sketch.id))
+    for (const pose of sketch.placements) {
+      const [, y, z] = pose.position
+      assert.equal(state.sketchPoint(pose.position), `translate(${18 + (z + 2.1) / 2.6 * 112} ${43 - (y - 2.1) / .7 * 28})`)
+    }
+  }
+  assert.deepEqual(events, [])
 })

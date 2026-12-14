@@ -6,6 +6,7 @@ import { compileScript, compileStyle, compileTemplate, parse } from '@vue/compil
 import ts from 'typescript'
 import * as vue from 'vue'
 import * as games from '../src/nest/cat-games.ts'
+import * as records from '../src/nest/game-record.ts'
 
 function pairs(round) {
   return games.MEMORY_PAIRS.map(pair => round.cards.flatMap((card, index) => card.pair === pair.id ? [index] : []))
@@ -132,6 +133,7 @@ function component(settings = {}) {
     require(id) {
       if (id === 'vue') return vue
       if (id === '@/nest/cat-games') return games
+      if (id === '@/nest/game-record') return records
       throw new Error(`Unexpected game dependency: ${id}`)
     },
   })
@@ -139,7 +141,7 @@ function component(settings = {}) {
   let available = settings.available ?? true
   function render(value = available) {
     available = value
-    renderer.render(vue.h(Component, { available, onClose: () => events.push(['close']), onCompleted: (game, moves) => events.push(['completed', game, moves]) }), root)
+    renderer.render(vue.h(Component, { available, ...settings.props, onResetRecord: () => events.push(['resetRecord']), onClose: () => events.push(['close']), onCompleted: (game, moves) => events.push(['completed', game, moves]) }), root)
   }
   function all() {
     const result = []
@@ -783,6 +785,121 @@ test('preexisting scroll lock is restored exactly and close never publishes unfi
   c.dialog().close()
   assert.equal(c.document.body.style.overflow, 'clip')
   assert.deepEqual(c.events, [['close']])
+  c.unmount()
+})
+
+test('correct pairs alone grow immutable round-local streaks; mismatch resets current but retains peak', () => {
+  let round = games.createMemoryRound(19)
+  const groups = pairs(round)
+  assert.equal(round.streak, 0)
+  assert.equal(round.bestStreak, 0)
+  for (const [index, pair] of groups.slice(0, 2).entries()) {
+    const before = round
+    round = games.flipMemoryCard(round, pair[0])
+    assert.equal(round.streak, index)
+    assert.equal(games.flipMemoryCard(round, pair[0]), round)
+    round = games.flipMemoryCard(round, pair[1])
+    assert.equal(round.streak, index + 1)
+    assert.equal(round.bestStreak, index + 1)
+    assert.equal(before.streak, index)
+  }
+  round = games.flipMemoryCard(games.flipMemoryCard(round, groups[2][0]), groups[3][0])
+  assert.equal(round.streak, 0)
+  assert.equal(round.bestStreak, 2)
+  round = games.concealMemoryMismatch(round)
+  assert.equal(round.streak, 0)
+  for (const pair of groups.slice(2)) for (const index of pair) round = games.flipMemoryCard(round, index)
+  assert.equal(round.phase, 'won')
+  assert.equal(round.bestStreak, 2)
+  assert.equal(won().streak, 4)
+  assert.equal(won().bestStreak, 4)
+})
+
+const gameControl = (c, name) => c.find(node => node.props[`data-game-record-${name}`] !== undefined)
+test('round-local progressive paper rewards do not award a badge before a real win', async () => {
+  const c = component()
+  await c.start()
+  const groups = pairs(games.createMemoryRound(1))
+  const reward = () => c.find(node => node.props['data-memory-reward'] !== undefined)
+  for (let index = 0; index < 4; index++) {
+    for (const card of groups[index]) await c.flip(card)
+    if (!index) assert.equal(reward(), undefined)
+    else {
+      assert.equal(reward().props['data-memory-reward'], index + 1)
+      const svg = reward().children.find(node => node.type === 'svg')
+      assert.equal(svg.children.filter(node => node.type === 'path').length, index)
+    }
+    if (index < 3) assert.deepEqual(c.events, [])
+  }
+  assert.deepEqual(c.events, [['completed', 'memory', 4]])
+  assert.match(c.text(), /尚未获得，完整赢一局才记录/, 'the child cannot replace authoritative parent badge state')
+  await c.start()
+  assert.equal(reward(), undefined)
+  assert.match(c.text(), /连续配对 0 对/)
+  c.unmount()
+})
+
+test('best and badge are independent read-only owner props, reset requires fresh explicit confirmation', async () => {
+  const props = { record: records.recordGameWin(records.createGameRecord(), 'memory', 6), memoryWon: false, recordStorageAvailable: true }
+  const c = component({ props })
+  assert.match(c.text(), /6 次尝试/)
+  assert.match(c.text(), /尚未获得/)
+  assert.equal(c.find(node => node.props['data-game-record-fallback'] !== undefined), undefined)
+  await c.click(gameControl(c, 'reset'))
+  const stale = gameControl(c, 'confirm').props.onClick
+  await c.click(gameControl(c, 'cancel'))
+  await c.click(gameControl(c, 'reset'))
+  stale({}); await vue.nextTick()
+  assert.deepEqual(c.events, [])
+  const confirm = gameControl(c, 'confirm').props.onClick
+  await c.click(gameControl(c, 'confirm'))
+  confirm({}); await vue.nextTick()
+  assert.deepEqual(c.events, [['resetRecord']])
+  assert.equal(props.record.memoryBestMoves, 6)
+  props.record = records.createGameRecord(); props.memoryWon = true; props.recordStorageAvailable = false
+  c.render(); await vue.nextTick()
+  assert.match(c.text(), /暂无完整胜局/)
+  assert.match(c.text(), /本机已获得/)
+  assert.match(c.text(), /尚未确认可保存.*保存失败时刷新可能丢失/)
+  assert.equal(gameControl(c, 'reset').props.disabled, true)
+  c.unmount()
+})
+
+test('record reset confirmation expires across round, game, owner, close and visibility changes', async t => {
+  for (const mode of ['restart', 'game', 'owner', 'close', 'hidden', 'unavailable', 'unmount']) await t.test(mode, async () => {
+    const props = { record: records.recordGameWin(records.createGameRecord(), 'memory', 8) }
+    const c = component({ props })
+    await c.click(gameControl(c, 'reset'))
+    const stale = gameControl(c, 'confirm').props.onClick
+    if (mode === 'restart') await c.start()
+    if (mode === 'game') { await c.selectGame('sequence'); await c.selectGame('memory') }
+    if (mode === 'owner') { props.record = records.recordGameWin(props.record, 'memory', 6); c.render() }
+    if (mode === 'close') c.dialog().close()
+    if (mode === 'hidden') { c.document.hidden = true; c.listeners.get('visibilitychange')(); c.document.hidden = false }
+    if (mode === 'unavailable') { c.render(false); c.render(true) }
+    if (mode === 'unmount') c.unmount()
+    await vue.nextTick()
+    if (['restart', 'game', 'owner'].includes(mode)) await c.click(gameControl(c, 'reset'))
+    stale({}); await vue.nextTick()
+    assert.equal(c.events.some(event => event[0] === 'resetRecord'), false)
+    c.unmount()
+  })
+})
+
+test('record confirmation cannot emit during IME or hidden state', async () => {
+  const c = component({ props: { record: records.recordGameWin(records.createGameRecord(), 'memory', 7) } })
+  await c.click(gameControl(c, 'reset'))
+  const confirm = gameControl(c, 'confirm').props.onClick
+  c.dialog().props.onCompositionstart(key('compositionstart'))
+  confirm({}); await vue.nextTick()
+  assert.deepEqual(c.events, [])
+  c.dialog().props.onCompositionend(key('compositionend'))
+  c.document.hidden = true
+  confirm({}); await vue.nextTick()
+  assert.deepEqual(c.events, [])
+  c.document.hidden = false
+  confirm({}); await vue.nextTick()
+  assert.deepEqual(c.events, [['resetRecord']])
   c.unmount()
 })
 

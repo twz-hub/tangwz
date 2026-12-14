@@ -1,6 +1,9 @@
 <script setup lang="ts">
-import { ref, useId } from 'vue'
-import { FURNITURE_LAYOUTS, isFurnitureLayoutId, sampleFurnitureLayout, type FurnitureLayoutId } from '@/nest/furniture-editor'
+import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
+import {
+  FURNITURE_LAYOUTS, FURNITURE_SHARE_MAX_LENGTH, createFurnitureShareCode, furnitureShareCommitId,
+  isFurnitureLayoutId, sampleFurnitureLayout, previewFurnitureShare, type FurnitureLayoutId, type FurnitureSharePreview,
+} from '@/nest/furniture-editor'
 
 const props = defineProps<{ selected: FurnitureLayoutId; disabled?: boolean }>()
 const emit = defineEmits<{ select: [id: FurnitureLayoutId]; reset: [] }>()
@@ -12,24 +15,92 @@ function sketchPoint(position: readonly [number, number, number]): string {
   return `translate(${18 + (position[2] + 2.1) / 2.6 * 112} ${43 - (position[1] - 2.1) / .7 * 28})`
 }
 
+const shareInput = ref('')
+const sharePreview = ref<FurnitureSharePreview | null>(null)
+const shareCode = computed(() => createFurnitureShareCode(props.selected))
+const layoutLabel = (value: FurnitureLayoutId) => FURNITURE_LAYOUTS.find(layout => layout.id === value)!.label
+const shareMessage = computed(() => {
+  const preview = sharePreview.value
+  if (!preview) return ''
+  switch (preview.status) {
+    case 'malformed': return '分享码格式无效；请粘贴完整的 nest-layout 分享码，不接受坐标或额外字段。'
+    case 'version-mismatch': return '分享码版本不兼容，未更改当前布局。'
+    case 'unknown-layout': return '分享码中的布局不在安全目录内，未更改当前布局。'
+    case 'current': return `分享码与当前「${layoutLabel(preview.layoutId)}」相同，无需采用。`
+    case 'conflict': return `布局冲突：当前「${layoutLabel(preview.currentId)}」→ 导入「${layoutLabel(preview.layoutId)}」。尚未采用；确认后替换本次布局，不合并、不解锁或自动摆放墙饰。`
+  }
+})
+
+function clearShare(): void {
+  shareInput.value = ''
+  sharePreview.value = null
+}
+function startComposition(): void {
+  composing.value = true
+  sharePreview.value = null
+}
+function editShare(event: Event): void {
+  shareInput.value = (event.target as HTMLInputElement).value.slice(0, FURNITURE_SHARE_MAX_LENGTH + 1)
+  sharePreview.value = null
+}
+function trustedShareClick(event: MouseEvent): boolean {
+  return !props.disabled && !composing.value && !document.hidden
+    && event instanceof MouseEvent && event.type === 'click' && event.isTrusted
+}
+function previewShare(event: MouseEvent): void {
+  if (!trustedShareClick(event)) return
+  sharePreview.value = previewFurnitureShare(shareInput.value, props.selected)
+}
+function applyShare(event: MouseEvent): void {
+  if (!trustedShareClick(event)) return
+  const candidate = furnitureShareCommitId(sharePreview.value, props.selected)
+  if (!candidate) return
+  clearShare()
+  emit('select', candidate)
+}
+function visibilityChanged(): void {
+  if (document.hidden) clearShare()
+}
+watch(() => [props.selected, props.disabled], clearShare, { flush: 'sync' })
+onMounted(() => {
+  document.addEventListener('visibilitychange', visibilityChanged)
+  visibilityChanged()
+})
+onBeforeUnmount(() => {
+  clearShare()
+  document.removeEventListener('visibilitychange', visibilityChanged)
+})
+
 function guardKeyboard(event: KeyboardEvent): void {
+  if (event.key === 'Escape' && (shareInput.value || sharePreview.value)) {
+    clearShare()
+    event.preventDefault()
+    event.stopPropagation()
+    return
+  }
   // Do not drive the room's WASD/arrow controls. Keep native Tab/button behavior.
   event.stopPropagation()
   if ((event.isComposing || event.keyCode === 229 || composing.value || event.repeat)
     && (event.key === 'Enter' || event.key === ' ' || event.keyCode === 229)) event.preventDefault()
 }
 function choose(value: unknown): void {
-  if (!props.disabled && !composing.value && isFurnitureLayoutId(value) && value !== props.selected) emit('select', value)
+  if (!props.disabled && !composing.value && isFurnitureLayoutId(value) && value !== props.selected) {
+    clearShare()
+    emit('select', value)
+  }
 }
 function reset(): void {
-  if (!props.disabled && !composing.value && props.selected !== 'original') emit('reset')
+  if (!props.disabled && !composing.value && props.selected !== 'original') {
+    clearShare()
+    emit('reset')
+  }
 }
 </script>
 
 <template>
   <section class="furniture-editor" :aria-labelledby="`${id}-title`" :aria-describedby="`${id}-hint`"
     data-furniture-editor @keydown="guardKeyboard" @keyup="guardKeyboard" @click.stop
-    @compositionstart.stop="composing = true" @compositionend.stop="composing = false">
+    @compositionstart.stop="startComposition" @compositionend.stop="composing = false">
     <h3 :id="`${id}-title`">墙饰摆位</h3>
     <p :id="`${id}-hint`" class="hint">只调整已解锁并摆放的三件墙饰；不会移动家具、书架或书本。</p>
     <div class="layouts" role="group" aria-label="选择安全墙饰布局">
@@ -53,6 +124,23 @@ function reset(): void {
       <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 10a8 8 0 1 1 1 8M4 4v6h6" /></svg>
       恢复原位
     </button>
+    <details class="share" data-furniture-share @toggle="event => { if (!(event.target as HTMLDetailsElement).open) clearShare() }">
+      <summary>分享或导入安全布局</summary>
+      <p :id="`${id}-share-hint`" class="hint">分享码仅含版本和布局名，不含照片、坐标、解锁记录；请手动复制。导入先预演，再单独确认替换，不会自动采用。</p>
+      <label :for="`${id}-export`">当前布局分享码</label>
+      <input :id="`${id}-export`" class="field" data-furniture-share-export :value="shareCode" readonly aria-label="当前布局分享码（手动复制）" />
+      <label :for="`${id}-import`">粘贴布局分享码</label>
+      <div class="form-row">
+        <input :id="`${id}-import`" class="field" data-furniture-share-input :value="shareInput"
+          :maxlength="FURNITURE_SHARE_MAX_LENGTH + 1" :disabled="disabled" :aria-describedby="`${id}-share-hint ${id}-share-status`"
+          autocomplete="off" spellcheck="false" @input="editShare" />
+        <button type="button" data-furniture-share-preview :disabled="disabled || !shareInput" @click="previewShare">预演导入</button>
+      </div>
+      <p :id="`${id}-share-status`" class="hint" role="status" aria-live="polite" aria-atomic="true" data-furniture-share-status>{{ shareMessage }}</p>
+      <button v-if="sharePreview?.status === 'conflict'" type="button" data-furniture-share-apply
+        :disabled="disabled" :aria-describedby="`${id}-share-status`" @click="applyShare">确认替换为「{{ layoutLabel(sharePreview.layoutId) }}」</button>
+      <button v-if="shareInput || sharePreview" type="button" data-furniture-share-cancel @click="clearShare">取消导入</button>
+    </details>
     <p class="privacy">本次访问不保存，不上传、不同步；刷新或离页后恢复原位。</p>
   </section>
 </template>
@@ -75,4 +163,11 @@ svg { flex: 0 0 22px; width: 22px; height: 22px; fill: none; stroke: #fff; strok
 .selected-mark { margin-left: auto; flex-shrink: 0; font-size: 11px; }
 @media (max-width: 400px) { .preset-sketch { flex-basis: 60px; width: 60px; } }
 .reset { margin-top: 5px; }
+.share { margin-top: 10px; font-size: 12px; }
+.share summary { min-height: 44px; align-content: center; cursor: pointer; }
+.share summary:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.share label { display: block; margin-top: 10px; }
+.share input { box-sizing: border-box; width: 100%; min-width: 0; min-height: 44px; margin-top: 5px; font-size: 12px; }
+.share .form-row { flex-wrap: wrap; gap: 4px; }
+.share .form-row input { flex-basis: 160px; }
 </style>

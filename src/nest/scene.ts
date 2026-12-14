@@ -8,6 +8,7 @@ import { ROOM_WEATHER_LABEL, sampleRoomWeather, updateRoomWeather, updateRoomSea
 import { sampleRoomWeatherLink } from './room-weather-link.ts'
 import { sampleRoomLightDetail, type RoomLightDetailOut } from './room-light-detail.ts'
 import type { CatSeasonalActivity } from './cat-seasonal-activity.ts'
+import { catPresentationWindowScale, type CatPresentationCue } from './cat-routine.ts'
 import { detectDeviceCapabilities, getRenderPixelRatio, getRenderResourceBudget, selectPreset } from './device-detection.ts'
 import type { DeviceCapabilities } from './types.ts'
 import { buildRoom, type CatFactory } from './build-room.ts'
@@ -115,6 +116,7 @@ export class NestScene {
   /** Visit-local illustration override; manual choices never drive window light. */
   private weatherPreviewMode: 'auto' | RoomWeatherKind = 'auto'
   private roomLightDetailEnabled = false
+  private catPresentationCue: CatPresentationCue | null = null
   private readonly roomLightDetailSample: RoomLightDetailOut = { windowScale: 1, contactOpacity: 1, warmth: 0 }
   private catSeasonalActivity: CatSeasonalActivity | null = null
   private emittedMusicPhase?: 'day' | 'night'
@@ -447,8 +449,10 @@ export class NestScene {
     const actualWeatherKind = weather.kind
     const detail = sampleRoomLightDetail(atmosphere, this.view === 'inside' && this.roomLightDetailEnabled, this.roomTimeMode, this.roomLightDetailSample)
     this.room.contactMaterial.opacity = 0.42 * detail.contactOpacity
+    const presentationScale = this.view === 'inside'
+      ? catPresentationWindowScale(this.catPresentationCue) : 1
     const transmission = (1 - this.curtainProgress)
-      * sampleRoomWeatherLink(weather, this.weatherLinked, this.roomTimeMode) * detail.windowScale
+      * sampleRoomWeatherLink(weather, this.weatherLinked, this.roomTimeMode) * detail.windowScale * presentationScale
     if (this.view === 'inside') {
       intensity(this.hemi, atmosphere.hemiIntensity + atmosphere.hemiWindowIntensity * transmission)
       intensity(this.key, atmosphere.keyIntensity + atmosphere.keyWindowIntensity * transmission)
@@ -994,6 +998,16 @@ export class NestScene {
     this.roomLightDetailEnabled = enabled
     this.updateAtmosphere(this.clockDate, 0, true)
     this.requestRender()
+  }
+
+  setCatPresentationCue(cue: CatPresentationCue | null): void {
+    if (this.disposed || (cue !== null && !['rest', 'observe', 'play', 'feed', 'pet', 'after-feed', 'after-play'].includes(cue))) return
+    if (this.catPresentationCue === cue) return
+    this.catPresentationCue = cue
+    if (this.view === 'inside') {
+      this.updateAtmosphere(this.clockDate, 0)
+      this.requestRender()
+    }
   }
 
   getRoomContactShadowScale(): number { return this.roomLightDetailSample.contactOpacity }
@@ -1716,6 +1730,7 @@ export class NestScene {
     this.decor.artworks.forEach(({ map }) => textures.add(map))
     Object.values(this.decor.windowPhaseMaps).forEach((texture) => textures.add(texture))
     this.catFurnitureInteractions.length = 0
+    this.catPresentationCue = null
     geometries.forEach((geometry) => geometry.dispose())
     materials.forEach((material) => material.dispose())
     textures.forEach((texture) => texture.dispose())
@@ -1732,6 +1747,7 @@ export class NestScene {
   getView(): View { return this.view }
   getMode(): NestMode { return this.mode }
   getFrameDate(): Date { return this.clockDate }
+  getInteractionRevision(): number { return this.interaction?.revision ?? 0 }
   getFrameInterval(): number { return this.frameInterval }
   isReducedMotion(): boolean { return this.reducedMotion }
 }

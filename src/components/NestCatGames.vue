@@ -2,9 +2,17 @@
 import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import { MEMORY_PAIRS, MEMORY_PAIR_COUNT, SEQUENCE_LEVELS, SEQUENCE_MAX_ATTEMPTS, SEQUENCE_STEPS, sequenceKeepsake, nextSequenceLevel, checkSequenceOrder, chooseSequenceStep, concealMemoryMismatch, createMemoryRound, createSequenceRound, flipMemoryCard, retrySequenceRound, undoSequenceStep, type CatGameId, type MemoryRound, type SequenceRound, type SequenceStepId } from '@/nest/cat-games'
 
-// Caller owns modal mutual exclusion, room pause/resume and unmounting after close.
-const props = withDefaults(defineProps<{ available?: boolean }>(), { available: true })
-const emit = defineEmits<{ close: []; completed: [game: CatGameId, moves: number] }>()
+import { createGameRecord, isGameRecord, type GameRecord } from '@/nest/game-record'
+
+// Caller owns modal lifecycle and authoritative session-guarded record/achievement writes.
+const props = withDefaults(defineProps<{ available?: boolean; record?: GameRecord; recordStorageAvailable?: boolean; memoryWon?: boolean }>(), {
+  available: true, record: () => createGameRecord(), recordStorageAvailable: false, memoryWon: false,
+})
+const emit = defineEmits<{ close: []; completed: [game: CatGameId, moves: number]; resetRecord: [] }>()
+const bestMoves = computed(() => isGameRecord(props.record) ? props.record.memoryBestMoves : null)
+const confirmingRecordReset = ref(false)
+let resetGeneration = 0
+function cancelRecordReset(): void { confirmingRecordReset.value = false; resetGeneration++ }
 const id = useId()
 const panel = ref<HTMLDialogElement>()
 const gameId = ref<CatGameId>('memory')
@@ -36,7 +44,7 @@ const status = computed(() => {
 })
 const privacy = computed(() => gameId.value === 'sequence'
   ? '仅当前弹窗，不上传。排序不记翻牌徽章或排行；纸签仅本轮展示，不解锁物品、不记成就、不触发场景动作。重玩、下一关、换游戏、关闭、后台或离页即清空。'
-  : '只在当前弹窗内游玩，不上传。完整胜局会在本机徽章中记录是否完成，并在本页临时排行榜留下匿名尝试次数；刷新或离页清空排行，不保存牌局。关闭、切到后台或离开即清空本轮牌局；重新打开不会自动开始。')
+  : '只在当前弹窗内游玩，不上传。完整胜局会在本机徽章中记录是否完成，并在本页临时排行榜留下匿名尝试次数；刷新或离页清空排行，不保存牌局。本机历史最佳仅保存一个最低尝试次数，可独立清空；不跨设备同步。连对纸饰仅本轮展示，不是徽章或物品。关闭、切到后台或离开即清空本轮牌局；重新打开不会自动开始。')
 let seed = 1
 let completed = false
 let closed = false
@@ -46,6 +54,7 @@ let previousOverflow = ''
 
 function usable(): boolean { return ready.value && !closed && props.available && !composing.value && !document.hidden }
 function invalidateRound(): void {
+  cancelRecordReset()
   roundGeneration.value += 1
   round.value = null
   sequence.value = null
@@ -116,6 +125,19 @@ function keepsakeClick(generation: number): () => void {
     keepsakeOpen.value = !keepsakeOpen.value
   }
 }
+function requestRecordReset(): void {
+  if (!usable() || gameId.value !== 'memory' || bestMoves.value === null) return
+  resetGeneration++
+  confirmingRecordReset.value = true
+}
+function confirmRecordReset(generation: number): () => void {
+  return () => {
+    if (!usable() || gameId.value !== 'memory' || generation !== resetGeneration || !confirmingRecordReset.value || bestMoves.value === null) return
+    cancelRecordReset()
+    emit('resetRecord')
+  }
+}
+watch(() => props.record, cancelRecordReset, { flush: 'sync' })
 function startClick(generation: number): () => void { return () => start(generation) }
 function nextLevelClick(generation: number): () => void { return () => nextLevel(generation) }
 function memoryClick(index: number, generation: number): () => void { return () => flip(index, generation) }
@@ -217,6 +239,28 @@ onBeforeUnmount(() => {
           <button type="button" data-game-start :disabled="!ready || !available || composing" :onClick="startClick(roundGeneration)">{{ (gameId === 'memory' ? round : sequence) ? '重新开始（清空本轮）' : (gameId === 'memory' ? '开始翻牌' : '开始排序') }}</button>
         </div>
         <p :id="`${id}-status`" class="status" role="status" aria-live="polite" aria-atomic="true">{{ status }}</p>
+        <section v-if="gameId === 'memory'" class="game-record" data-game-record>
+          <p>本机历史最佳：<strong>{{ bestMoves === null ? '暂无完整胜局' : `${bestMoves} 次尝试` }}</strong></p>
+          <p data-game-badge>记忆搭档 · {{ memoryWon ? '本机已获得' : '尚未获得，完整赢一局才记录' }}</p>
+          <p v-if="!recordStorageAvailable" data-game-record-fallback>尚未确认可保存；新成绩暂留本页，保存失败时刷新可能丢失。</p>
+          <div v-if="confirmingRecordReset" class="form-row" role="group" aria-label="确认清空历史最佳">
+            <span>只清空历史最佳，不影响徽章、本次排行或牌局。</span>
+            <button type="button" data-game-record-cancel :disabled="!ready || !available || composing" @click="cancelRecordReset">取消清空</button>
+            <button type="button" data-game-record-confirm :disabled="!ready || !available || composing" :onClick="confirmRecordReset(resetGeneration)">确定清空历史最佳</button>
+          </div>
+          <button v-else type="button" data-game-record-reset :disabled="!ready || !available || composing || bestMoves === null" @click="requestRecordReset">清空历史最佳…</button>
+        </section>
+        <section v-if="gameId === 'memory' && round" class="memory-streak" data-memory-streak>
+          <p>连续配对 {{ round.streak }} 对 · 本轮最高 {{ round.bestStreak }} 对</p>
+          <div v-if="round.bestStreak >= 2" class="streak-reward" :data-memory-reward="round.bestStreak">
+            <svg viewBox="0 0 64 32" width="96" height="48" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true">
+              <path d="M8 7h14v23l-7-4-7 4V7Zm4 5h6m-6 5h6" />
+              <path v-if="round.bestStreak >= 3" d="M30 7h14v23l-7-4-7 4V7Zm3 7 3 3 5-6" />
+              <path v-if="round.bestStreak >= 4" d="m49 12 3-8 4 5 5-2-2 12H48l-2-11 3 4Zm0 11h10" />
+            </svg>
+            <span>{{ round.bestStreak === 4 ? '四连对 · 皇冠纸饰' : round.bestStreak === 3 ? '三连对 · 双书签纸饰' : '两连对 · 书签纸饰' }}<small>仅本轮奖励，不解锁徽章或物品。</small></span>
+          </div>
+        </section>
         <ol v-if="gameId === 'memory' && round" class="cards" aria-label="四对记忆卡片" :aria-describedby="`${id}-status`">
           <li v-for="(card, index) in round.cards" :key="card.id">
             <button type="button" class="card" :class="{ revealed: visible(index), matched: round.matched.includes(index) }" :data-memory-card="index" :aria-label="cardLabel(index)" :aria-pressed="visible(index)" :aria-disabled="!ready || !available || visible(index) || round.phase !== 'playing'" :onClick="memoryClick(index, roundGeneration)">
@@ -278,6 +322,13 @@ p { margin: 0 0 14px; overflow-wrap: anywhere; }
 .game-picker { margin-bottom: 12px; }
 .game-picker button[aria-pressed="true"] { background: #385445; border-style: dashed; }
 .status { margin-top: 14px; }
+.game-record { padding: 12px; margin-bottom: 14px; border: 1px dashed #ffffff55; border-radius: 6px; }
+.game-record p, .memory-streak p { margin-bottom: 8px; }
+.game-record .form-row { gap: 8px; }
+.memory-streak { margin-bottom: 12px; }
+.streak-reward { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; color: #fff; }
+.streak-reward svg { flex: 0 0 96px; }
+.streak-reward small { display: block; color: #c1d0c7; }
 .cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; padding: 4px; margin: 0 0 16px; list-style: none; }
 .cards li { min-width: 0; }
 .card { display: flex; flex-direction: column; gap: 2px; width: 100%; min-height: 116px; padding: 8px 2px; transition: background-color .15s ease; }

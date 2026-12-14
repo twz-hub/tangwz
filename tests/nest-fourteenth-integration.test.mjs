@@ -217,10 +217,14 @@ function fixture() {
       if (Array.isArray(node.children)) node.children.forEach(visit)
     }
     visit(renderView({}, [], {}, vue.proxyRefs(state), {}, {}))
-    return result.find(node => node.type === componentModule.default)
+    return result.find(node => node.type === componentModule.default || node.type === state.NestCatInteractionCards)
   }
   async function syncPanel() {
     await vue.nextTick()
+    const vnode = childVNode()
+    if (vnode?.type.__asyncLoader) {
+      assert.equal(await vnode.type.__asyncLoader(), componentModule.default, 'lazy loader resolves the registered real interaction card')
+    }
     renderer.render(childVNode() ?? null, root)
     await vue.nextTick()
   }

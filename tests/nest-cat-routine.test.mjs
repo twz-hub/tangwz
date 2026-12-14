@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import * as THREE from 'three'
-import { sampleCatRoutine } from '../src/nest/cat-routine.ts'
+import { sampleCatRoutine, sampleCatAftercare, catPresentationWindowScale } from '../src/nest/cat-routine.ts'
 import { CatNavigationController } from '../src/nest/cat-navigation.ts'
 import { applyCatLocomotion, applyCatMotion, applyCatRoutinePose } from '../src/nest/cat-motion.ts'
 import { buildCat } from '../src/nest/build-cat.ts'
@@ -43,6 +43,27 @@ test('local routine has explicit sleep, wake, play and feeding boundaries', () =
   assert.equal(play.behavior, 'play')
   assert.equal(feed.hold, true)
   assert.equal(wake.hold, false)
+})
+
+test('visit-local care aftertaste is allowlisted, delayed, bounded and stronger than scheduled cues', () => {
+  assert.equal(sampleCatAftercare('cat', 0), null, 'the immediate reaction is handled by the scene')
+  assert.deepEqual(sampleCatAftercare('cat', 2.4), { behavior: 'idle', mood: 'affectionate', cue: 'pet' })
+  assert.deepEqual(sampleCatAftercare('feed', 3), { behavior: 'groom', mood: 'calm', cue: 'after-feed' })
+  assert.deepEqual(sampleCatAftercare('wand', 4), { behavior: 'lookAround', mood: 'playful', cue: 'after-play' })
+  assert.deepEqual(sampleCatAftercare('yarn', 4), sampleCatAftercare('wand', 4))
+  for (const age of [-1, NaN, Infinity, 10]) assert.equal(sampleCatAftercare('cat', age), null)
+  assert.equal(sampleCatAftercare('secret', 4), null)
+  assert.ok(Object.isFrozen(sampleCatAftercare('feed', 3)))
+})
+
+test('bounded presentation light accents affect only the window factor', () => {
+  assert.equal(catPresentationWindowScale('rest'), 0.8)
+  assert.equal(catPresentationWindowScale('pet'), 0.9)
+  assert.equal(catPresentationWindowScale('after-feed'), 0.9)
+  assert.equal(catPresentationWindowScale('play'), 1.08)
+  assert.equal(catPresentationWindowScale('after-play'), 1.08)
+  assert.equal(catPresentationWindowScale('observe'), 1)
+  assert.equal(catPresentationWindowScale(null), 1)
 })
 
 test('sampler uses supplied local hours, is deterministic and has no mutable output', () => {

@@ -20,6 +20,7 @@ import * as care from '../src/nest/cat-growth.ts'
 import * as collection from '../src/nest/cat-collection.ts'
 import * as board from '../src/nest/visitor-board.ts'
 import * as games from '../src/nest/cat-games.ts'
+import * as gameRecord from '../src/nest/game-record.ts'
 import * as shop from '../src/nest/decoration-shop.ts'
 import * as catStatus from '../src/nest/cat-status.ts'
 import * as visitorActivity from '../src/nest/visitor-activity.ts'
@@ -71,6 +72,7 @@ function fixture(t, { storageFails = false, enhancedModule = {} } = {}) {
     vue,
     '@/nest/decoration-shop': shop,
     '@/nest/cat-games': games,
+    '@/nest/game-record': gameRecord,
     '@/nest/cat-status': catStatus,
     '@/nest/room-growth': growth,
     '@/nest/visitor-achievements': achievements,
@@ -115,7 +117,7 @@ function fixture(t, { storageFails = false, enhancedModule = {} } = {}) {
     return module.exports
   }
   const components = Object.fromEntries(Object.entries(code).map(([name, source]) => [name, load(source.script).default]))
-  for (const [name, component] of Object.entries(components)) shared[`@/components/${name}.vue`] = { default: component }
+  for (const [name, component] of Object.entries(components)) shared[`@/components/${name}.vue`] = { __esModule: true, default: component }
   const scope = vue.effectScope()
   const viewImports = { ...shared, vue: { ...vue,
     onMounted: callback => mounted.push(callback), onBeforeUnmount: callback => unmounted.push(callback),
@@ -185,10 +187,13 @@ function fixture(t, { storageFails = false, enhancedModule = {} } = {}) {
     visit(root); visit(body)
     return result
   }
-  function childVNode(name) { return parentNodes().find(value => value.type === components[name]) }
+  function childVNode(name) { return parentNodes().find(value => value.type === components[name] || value.type === state[name]) }
   async function sync(name) {
     await vue.nextTick()
     const vnode = childVNode(name)
+    if (vnode?.type.__asyncLoader) {
+      assert.equal(await vnode.type.__asyncLoader(), components[name], 'lazy loader resolves the registered real child')
+    }
     renderer.render(vnode && name === 'NestCatGames'
       ? vue.cloneVNode(vnode, { onCompleted: (...args) => events.push(args) })
       : vnode ?? null, root)
@@ -363,7 +368,7 @@ test('real sequence win emits its own id without awarding memory care, badges, r
   assert.deepEqual(f.events, [['sequence', 1], ['memory', 4]])
   assert.equal(f.state.achievements.value.memoryWon, true)
   assert.equal(f.state.leaderboard.value.entries.length, 1)
-  assert.deepEqual(f.writes.map(([key]) => key), [achievements.VISITOR_ACHIEVEMENTS_KEY])
+  assert.deepEqual(f.writes.map(([key]) => key), [achievements.VISITOR_ACHIEVEMENTS_KEY, gameRecord.GAME_RECORD_KEY])
 })
 
 test('game close, hide and unmount clear rounds, native modality and old child handlers', async t => {

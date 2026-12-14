@@ -1,3 +1,41 @@
+import type { CatBehavior, CatMood } from './types.ts'
+
+export type CatPresentationCue = 'rest' | 'observe' | 'play' | 'feed' | 'pet' | 'after-feed' | 'after-play'
+export type CatCareKind = 'cat' | 'feed' | 'wand' | 'yarn'
+export interface CatPresentationSnapshot {
+  readonly available: boolean
+  readonly routine: CatRoutineActivity
+  readonly behavior: CatBehavior
+  readonly mood: CatMood
+  readonly cause: 'routine' | 'interaction' | 'aftercare'
+  readonly cue: CatPresentationCue | null
+}
+
+export interface CatAftercare {
+  readonly behavior: CatBehavior
+  readonly mood: CatMood
+  readonly cue: CatPresentationCue
+}
+const AFTERCARE: Readonly<Record<CatCareKind, CatAftercare>> = Object.freeze({
+  cat: Object.freeze({ behavior: 'idle', mood: 'affectionate', cue: 'pet' }),
+  feed: Object.freeze({ behavior: 'groom', mood: 'calm', cue: 'after-feed' }),
+  wand: Object.freeze({ behavior: 'lookAround', mood: 'playful', cue: 'after-play' }),
+  yarn: Object.freeze({ behavior: 'lookAround', mood: 'playful', cue: 'after-play' }),
+})
+
+/** Presentation only: no care meter, completion event, clock read or retained log. */
+export function sampleCatAftercare(kind: unknown, ageSeconds: number): CatAftercare | null {
+  return typeof kind === 'string' && Object.hasOwn(AFTERCARE, kind)
+    && Number.isFinite(ageSeconds) && ageSeconds >= 2.4 && ageSeconds < 10
+    ? AFTERCARE[kind as CatCareKind] : null
+}
+
+/** A bounded accent for existing indoor window light, never domestic baselines. */
+export function catPresentationWindowScale(cue: CatPresentationCue | null): number {
+  return cue === 'rest' ? 0.8 : cue === 'pet' || cue === 'after-feed' ? 0.9
+    : cue === 'play' || cue === 'after-play' ? 1.08 : 1
+}
+
 export type CatRoutineActivity = 'sleep' | 'wake' | 'play' | 'feed'
 export interface CatRoutineSample {
   readonly activity: CatRoutineActivity

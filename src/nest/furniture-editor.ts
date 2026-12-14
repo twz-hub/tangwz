@@ -55,7 +55,35 @@ export function createFurnitureEditorState(): FurnitureEditorState {
   return Object.freeze({ version: 1, selected: 'original' })
 }
 
-/** No input coordinates, user text, identity, storage or serialized content. */
+/** Only a preset ID crosses the share boundary. Never encode positions or unlocks. */
+export const FURNITURE_SHARE_MAX_LENGTH = 64
+export type FurnitureSharePreview =
+  | { readonly status: 'malformed' | 'version-mismatch' | 'unknown-layout' }
+  | { readonly status: 'current' | 'conflict'; readonly layoutId: FurnitureLayoutId; readonly currentId: FurnitureLayoutId }
+
+export function createFurnitureShareCode(id: unknown): string | null {
+  return isFurnitureLayoutId(id) ? `nest-layout:1:${id}` : null
+}
+
+/** Strict, bounded ASCII format. Extra fields (including coordinates) are errors. */
+export function previewFurnitureShare(code: unknown, current: FurnitureLayoutId): FurnitureSharePreview {
+  if (typeof code !== 'string' || code.length > FURNITURE_SHARE_MAX_LENGTH) return Object.freeze({ status: 'malformed' })
+  const match = /^nest-layout:([0-9]{1,8}):([a-z][a-z0-9-]{0,31})$/.exec(code.trim())
+  if (!match) return Object.freeze({ status: 'malformed' })
+  if (match[1] !== '1') return Object.freeze({ status: 'version-mismatch' })
+  const layoutId = match[2]
+  if (!isFurnitureLayoutId(layoutId)) return Object.freeze({ status: 'unknown-layout' })
+  return Object.freeze({ status: layoutId === current ? 'current' : 'conflict', layoutId, currentId: current })
+}
+
+/** Compare against the preview baseline again at confirmation; never overwrite stale state. */
+export function furnitureShareCommitId(preview: FurnitureSharePreview | null, current: FurnitureLayoutId): FurnitureLayoutId | null {
+  if (!preview || preview.status !== 'conflict' || preview.currentId !== current
+    || !isFurnitureLayoutId(preview.layoutId) || preview.layoutId === current) return null
+  return preview.layoutId
+}
+
+/** Session selection still accepts only an allowlisted ID, never a share code. */
 export function selectFurnitureLayout(state: FurnitureEditorState, id: unknown): FurnitureEditorState {
   if (!isFurnitureLayoutId(id) || state.selected === id) return state
   return Object.freeze({ version: 1, selected: id })

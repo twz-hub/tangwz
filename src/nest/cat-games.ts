@@ -18,6 +18,9 @@ export interface MemoryRound {
   readonly revealed: readonly number[]
   readonly matched: readonly number[]
   readonly moves: number
+  /** Consecutive correct pairs within this round; a mismatch resets only this streak. */
+  readonly streak: number
+  readonly bestStreak: number
   readonly phase: 'playing' | 'mismatch' | 'won'
 }
 
@@ -40,7 +43,7 @@ export function createMemoryRound(seed: number): MemoryRound {
     const other = Math.floor(random() * (index + 1))
     ;[cards[index], cards[other]] = [cards[other]!, cards[index]!]
   }
-  return snapshot({ cards: Object.freeze(cards), revealed: [], matched: [], moves: 0, phase: 'playing' })
+  return snapshot({ cards: Object.freeze(cards), revealed: [], matched: [], moves: 0, streak: 0, bestStreak: 0, phase: 'playing' })
 }
 
 /** Invalid, already visible, matched, pending-mismatch and post-win flips are no-ops. */
@@ -49,9 +52,10 @@ export function flipMemoryCard(round: MemoryRound, index: number): MemoryRound {
   if (round.revealed.length === 0) return snapshot({ ...round, revealed: [index] })
   const first = round.revealed[0]!
   const moves = Math.min(Number.MAX_SAFE_INTEGER, round.moves + 1)
-  if (round.cards[first]!.pair !== round.cards[index]!.pair) return snapshot({ ...round, revealed: [first, index], moves, phase: 'mismatch' })
+  if (round.cards[first]!.pair !== round.cards[index]!.pair) return snapshot({ ...round, revealed: [first, index], moves, streak: 0, phase: 'mismatch' })
   const matched = [...round.matched, first, index]
-  return snapshot({ ...round, matched, revealed: [], moves, phase: matched.length === round.cards.length ? 'won' : 'playing' })
+  const streak = Math.min(MEMORY_PAIR_COUNT, round.streak + 1)
+  return snapshot({ ...round, matched, revealed: [], moves, streak, bestStreak: Math.max(round.bestStreak, streak), phase: matched.length === round.cards.length ? 'won' : 'playing' })
 }
 
 /** Mismatches stay face up until the player explicitly continues; no speed requirement. */

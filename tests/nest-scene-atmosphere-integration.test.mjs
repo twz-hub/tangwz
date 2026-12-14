@@ -154,6 +154,31 @@ test('optional indoor light detail scales only existing window and contact-shado
   near(scene.room.contactMaterial.opacity, 0.42)
 })
 
+test('routine/aftercare cue accents only indoor window transmission and restores neutral targets', async t => {
+  const { scene, expected } = await fixture(t, true, 17)
+  scene.applyView('inside')
+  scene.setRoomLightDetail(true)
+  const detail = sampleRoomLightDetail(expected(), true, 'auto')
+  const beforeDomestic = [scene.indoorTop.intensity, scene.decor.roomWarm.intensity]
+  scene.setCatPresentationCue('rest')
+  near(scene.key.intensity, expected().keyIntensity + expected().keyWindowIntensity * detail.windowScale * 0.8)
+  assert.deepEqual([scene.indoorTop.intensity, scene.decor.roomWarm.intensity], beforeDomestic)
+  scene.curtainsOpen = false
+  scene.frame(1000)
+  assert.equal(scene.curtainProgress, 1)
+  near(scene.key.intensity, expected().keyIntensity)
+  scene.curtainsOpen = true
+  scene.frame(1050)
+  scene.setCatPresentationCue(null)
+  near(scene.key.intensity, expected().keyIntensity + expected().keyWindowIntensity * detail.windowScale)
+  scene.setCatPresentationCue('after-play')
+  near(scene.key.intensity, expected().keyIntensity + expected().keyWindowIntensity * detail.windowScale * 1.08)
+  scene.setRoomTimeMode('night')
+  const manual = sampleRoomAtmosphere(new Date(2026, 11, 12, 23))
+  const manualDetail = sampleRoomLightDetail(manual, true, 'night')
+  near(scene.key.intensity, manual.keyIntensity + manual.keyWindowIntensity * manualDetail.windowScale * 1.08)
+})
+
 test('closed curtains remove only window contributions and retain domestic light', async t => {
   const { scene, expected } = await fixture(t)
   scene.curtainsOpen = false

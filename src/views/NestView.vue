@@ -5,10 +5,10 @@ import NestStation from '@/components/NestStation.vue'
 import NestVisitorNote from '@/components/NestVisitorNote.vue'
 // Keep the small companion panel in the lazy Nest route, without separate Pages asset routes.
 import NestVisitorGreetings from '@/components/NestVisitorGreetings.vue'
-import NestCatInteractionCards from '@/components/NestCatInteractionCards.vue'
+const NestCatInteractionCards = defineAsyncComponent({ loader: () => import('@/components/NestCatInteractionCards.vue'), errorComponent: { render: () => '互动卡暂时无法打开，请关闭后重试' } })
 import NestRoomGrowth from '@/components/NestRoomGrowth.vue'
 import NestDecorationShop from '@/components/NestDecorationShop.vue'
-import NestAchievementWall from '@/components/NestAchievementWall.vue'
+const NestAchievementWall = defineAsyncComponent({ loader: () => import('@/components/NestAchievementWall.vue'), errorComponent: { render: () => '徽章墙暂时无法打开，请关闭后重试' } })
 import NestCatStatus from '@/components/NestCatStatus.vue'
 import NestCatDiaryLane13 from '@/components/NestCatDiaryLane13.vue'
 import NestDecorationPlanner from '@/components/NestDecorationPlanner.vue'
@@ -67,6 +67,14 @@ const NestVisitorBoard = defineAsyncComponent({ loader: () => import('@/componen
 const catGrowthVisit = createCatGrowthVisit()
 const catGrowth = shallowRef(catGrowthVisit.getState())
 const catStatus = shallowRef<CatStatusSnapshot>(sampleCatStatus({ available: false }))
+const catPresentation = shallowRef<import('@/nest/cat-routine').CatPresentationSnapshot | null>(null)
+const dismissedCatCue = ref<string | null>(null)
+const catCueText = computed(() => {
+  const cue = catPresentation.value?.cue
+  if (!catPresentation.value?.available || !cue || dismissedCatCue.value === cue) return ''
+  return ({ rest: '眯一会儿，尾巴也要休息。', observe: '醒啦，看看窗外有什么。', play: '尾巴准备好了，想轻轻玩一会儿。', feed: '到我的安静饭点了。', pet: '刚才的摸摸，我记在这会儿的好心情里。', 'after-feed': '吃过啦，慢慢梳一梳毛。', 'after-play': '玩够一小会儿，抬头等你再来。' })[cue]
+})
+watch(() => catPresentation.value?.cue, () => { dismissedCatCue.value = null })
 const catCollection = shallowRef(createCatCollectionState())
 const visitorBoard = createVisitorBoard()
 const visitorActivityLog: VisitorActivityLog = createVisitorActivityLog()
@@ -108,6 +116,10 @@ const featureError = ref('')
 let featureGeneration = 0
 let gameSessionToken = 0
 let gameCompletionHandler: (game: unknown, moves?: unknown) => void = () => {}
+let gameRecordResetHandler: () => void = () => {}
+let gameRecordModule: typeof import('@/nest/game-record') | null = null
+const gameRecord = shallowRef<import('@/nest/game-record').GameRecord>({ version: 1, memoryBestMoves: null })
+const gameRecordStored = ref(false)
 let resumeAfterPhoto = false
 const inputOverlayBlocked = computed(() => visitorOpen.value || photoOpen.value || wallOpen.value || visitorPhotosOpen.value || gameOpen.value || featureLoading.value)
 const atlasLoading = ref(false)
@@ -169,6 +181,10 @@ const hotspotsEnabled = ref(false)
 const hotspotsAvailable = computed(() => ready.value && inside.value && !busy.value && !error.value
   && !state.value.bookOpen && !shelfSwitching.value && !atlasOpen.value && !atlasLoading.value && !stationOpen.value && !inputOverlayBlocked.value)
 const visitorReactionAvailable = computed(() => ready.value && inside.value && !busy.value && !error.value && !state.value.bookOpen && !shelfSwitching.value && !atlasOpen.value && !atlasLoading.value && !stationOpen.value && !visitorPhotosOpen.value)
+const catPresentationVisible = computed(() => visitorReactionAvailable.value && !inputOverlayBlocked.value && !visitorOpen.value)
+watch(catPresentationVisible, visible => {
+  if (!visible) { catPresentation.value = null; scene?.clearCatPresentation?.() }
+}, { flush: 'sync' })
 // Keep sound across room camera moves, but never across privacy overlays or exit.
 const audioPaused = computed(() => !ready.value || !inside.value || error.value || state.value.phase === 'leaving'
   || state.value.bookOpen || shelfSwitching.value || atlasOpen.value || atlasLoading.value || stationOpen.value || inputOverlayBlocked.value)
@@ -392,6 +408,8 @@ function clearLocalPanel(clearActivity = true): void {
 }
 
 function pageHidden(): void {
+  catPresentation.value = null
+  scene?.clearCatPresentation?.()
   catInteractionReceipt.value = null
   actionsOpen.value = false
   clearLocalPanel()
@@ -410,6 +428,7 @@ function visibilityChanged(): void {
     gameOpen.value = false
     gameSessionToken++
     gameCompletionHandler = () => {}
+    gameRecordResetHandler = () => {}
     resumeAfterPhoto = false
     // start() retains intent while hidden without scheduling frames.
     if (resume && ready.value) scene?.start()
@@ -537,6 +556,7 @@ function recordInteraction(interaction: NestState['interaction'], recordCare: Re
   lastInteractionRevision = interaction.revision
   const eligibleVisitInteraction = state.value.phase === 'inside' && !state.value.bookOpen && !busy.value && !document.hidden
   if (!eligibleVisitInteraction) return
+  if (!disposed && !error.value && (interaction.kind === 'cat' || interaction.kind === 'feed' || interaction.kind === 'wand' || interaction.kind === 'yarn')) scene?.noteCatPresentationInteraction?.(interaction.kind, interaction.revision)
   if (!disposed && !error.value && catInteractionReceiptEligible.value) {
     if (interaction.kind === 'cat') catInteractionReceipt.value = 'pet'
     else if (interaction.kind === 'wand' || interaction.kind === 'yarn') catInteractionReceipt.value = interaction.kind
@@ -582,10 +602,15 @@ function resetAchievements(): void {
 }
 
 function completeGame(game: unknown, moves?: unknown, expectedToken = gameSessionToken): void {
-  if (expectedToken !== gameSessionToken || game !== 'memory' || !gameOpen.value || disposed || !ready.value || error.value || document.hidden) return
+  if (expectedToken !== gameSessionToken || !gameRecordModule?.isMemoryWinScore(game, moves) || !gameOpen.value || disposed || !ready.value || error.value || document.hidden) return
   if (catGrowthVisit.recordMemoryWin(game)) catGrowth.value = catGrowthVisit.getState()
   recordAchievement({ type: 'game-won', game: 'memory' })
   leaderboard.value = recordVisitorLeaderboardScore(leaderboard.value, { challenge: 'memory', moves })
+  const next = gameRecordModule.recordGameWin(gameRecord.value, game, moves)
+  if (next !== gameRecord.value) {
+    gameRecord.value = next
+    gameRecordStored.value = safeStorage.set(gameRecordModule.GAME_RECORD_KEY, gameRecordModule.serializeGameRecord(next))
+  }
 }
 
 function toggleDiary(): void {
@@ -654,7 +679,15 @@ async function openFeature(kind: 'photo' | 'photos' | 'wall' | 'game'): Promise<
     if (kind === 'photo' && !NestPhotoMode.value) NestPhotoMode.value = (await import('@/components/NestPhotoMode.vue')).default
     if (kind === 'photos' && !NestVisitorPhotos.value) NestVisitorPhotos.value = (await import('@/components/NestVisitorPhotos.vue')).default
     if (kind === 'wall' && !NestVisitorWall.value) NestVisitorWall.value = (await import('@/components/NestVisitorWall.vue')).default
-    if (kind === 'game' && !NestCatGames.value) NestCatGames.value = (await import('@/components/NestCatGames.vue')).default
+    if (kind === 'game') {
+      if (!gameRecordModule) {
+        const loaded = await import('@/nest/game-record')
+        if (disposed || generation !== featureGeneration) return
+        gameRecordModule = loaded
+        gameRecord.value = loaded.parseGameRecord(safeStorage.get(loaded.GAME_RECORD_KEY))
+      }
+      if (!NestCatGames.value) NestCatGames.value = (await import('@/components/NestCatGames.vue')).default
+    }
     if (generation !== featureGeneration) return
     featureLoading.value = false
     if (!featureAvailable()) return
@@ -676,6 +709,11 @@ async function openFeature(kind: 'photo' | 'photos' | 'wall' | 'game'): Promise<
         gameCompletionHandler = (game, moves) => {
           if (scene === gameScene) completeGame(game, moves, token)
         }
+        gameRecordResetHandler = () => {
+          if (!gameRecordModule || scene !== gameScene || token !== gameSessionToken || !gameOpen.value || disposed || !ready.value || error.value || document.hidden) return
+          gameRecord.value = gameRecordModule.clearGameRecord(gameRecord.value)
+          gameRecordStored.value = safeStorage.set(gameRecordModule.GAME_RECORD_KEY, gameRecordModule.serializeGameRecord(gameRecord.value))
+        }
       }
     } else wallOpen.value = true
   } catch {
@@ -691,6 +729,7 @@ async function closeFeature(): Promise<void> {
   const generation = featureGeneration
   gameSessionToken++
   gameCompletionHandler = () => {}
+  gameRecordResetHandler = () => {}
   photoOpen.value = false
   visitorPhotosOpen.value = false
   wallOpen.value = false
@@ -906,6 +945,7 @@ function invalidateFeatures(): void {
   featureGeneration++
   gameSessionToken++
   gameCompletionHandler = () => {}
+  gameRecordResetHandler = () => {}
   featureLoading.value = false
   photoOpen.value = false
   visitorPhotosOpen.value = false
@@ -915,6 +955,7 @@ function invalidateFeatures(): void {
 }
 
 async function initialize(): Promise<void> {
+  catPresentation.value = null
   catInteractionReceipt.value = null
   const generation = ++sceneGeneration
   if (readyFrame) cancelAnimationFrame(readyFrame)
@@ -975,6 +1016,10 @@ async function initialize(): Promise<void> {
         if (actionsOpen.value && localPanel.value === 'status') sampleCatStatusSnapshot(next)
       },
       { autoConfig: true, adaptivePerformance: true },
+      snapshot => {
+        if (disposed || generation !== sceneGeneration || document.hidden || !catPresentationVisible.value) return
+        catPresentation.value = snapshot
+      },
     )
     if (desiredRoomMode !== 'auto') scene.setRoomTimeMode?.(desiredRoomMode)
     if (desiredWeatherPreview !== 'auto') scene.setRoomWeatherPreview?.(desiredWeatherPreview)
@@ -1185,6 +1230,11 @@ onBeforeUnmount(() => {
         @webglcontextlost="contextLost"
       ></canvas>
       <NestHotspots v-if="hotspotsAvailable" :enabled="hotspotsVisible" :sample="sampleHotspots" @activate="activateHotspot" />
+      <aside v-if="catPresentationVisible && catCueText && !actionsOpen" class="cat-rhythm-bubble" data-cat-rhythm-bubble>
+        <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M5 11 3 4l6 3h6l6-3-2 7v5c-2 5-12 5-14 0v-5Zm3 2h1m6 0h1m-6 4h4" /></svg>
+        <span><small>麦麦的小心情 · 本次场景创作</small>{{ catCueText }}</span>
+        <button type="button" aria-label="收起麦麦这句心情" @click="dismissedCatCue = catPresentation?.cue ?? null">×</button>
+      </aside>
       <button v-if="hotspotsAvailable" class="hotspots-toggle" type="button" :aria-pressed="hotspotsEnabled" aria-label="物件热点" @click="hotspotsEnabled = !hotspotsEnabled">
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="8" /><path d="M12 8v8M8 12h8" /></svg>
         <span>热点</span>
@@ -1444,12 +1494,13 @@ onBeforeUnmount(() => {
     <NestVisitorNote v-if="visitorOpen" :react="reactToVisitor" :available="visitorReactionAvailable" @close="closeVisitorNote" />
     <NestPhotoMode v-if="photoOpen && NestPhotoMode" :capture="capturePhoto" :available="ready && !error" @close="closeFeature" />
     <NestVisitorPhotos v-if="visitorPhotosOpen && NestVisitorPhotos" :capture="captureVisitorPhoto" :available="ready && !error" @close="closeFeature" />
-    <NestCatGames v-if="gameOpen && NestCatGames" :key="gameSessionToken" :available="ready && !error" @completed="gameCompletionHandler" @close="closeFeature" />
+    <NestCatGames v-if="gameOpen && NestCatGames" :key="gameSessionToken" :available="ready && !error" :record="gameRecord" :record-storage-available="gameRecordStored" :memory-won="achievements.memoryWon" @reset-record="gameRecordResetHandler" @completed="gameCompletionHandler" @close="closeFeature" />
     <NestVisitorWall v-if="wallOpen && NestVisitorWall" :react="reactFromWall" :available="visitorReactionAvailable" @close="closeFeature" />
   </div>
 </template>
 
 <style scoped>
+.cat-rhythm-bubble { position: absolute; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom)); z-index: 3; display: flex; align-items: center; gap: 10px; width: max-content; max-width: min(440px, calc(100% - 32px)); padding: 10px 12px; transform: translateX(-50%); border: 1px solid #e5edcf55; border-radius: 18px 18px 18px 5px; color: #f5f2df; background: #23372eea; box-shadow: 0 8px 24px #091a1340; font: 14px/1.5 'Songti SC', SimSun, serif; }.cat-rhythm-bubble > span { display: grid; min-width: 0; gap: 3px; }.cat-rhythm-bubble small { color: #c7d8be; font: 10px/1.4 system-ui, sans-serif; }.cat-rhythm-bubble button { flex: 0 0 36px; width: 36px; height: 36px; border: 0; border-radius: 50%; color: inherit; background: #ffffff12; font-size: 23px; }.cat-rhythm-bubble button:focus-visible { outline: 2px solid #dceacb; }
 .object-note { position: absolute; top: 16px; right: 16px; z-index: 3; display: flex; max-width: calc(100% - 32px); border: 1px solid #e2e7ce33; border-radius: 5px; color: #eeedde; background: #24362ee8; box-shadow: 0 8px 24px #091a1326; }
 .object-note button { border: 0; background: transparent; color: inherit; cursor: pointer; min-height: 44px; }
 .object-note-read { display: grid; gap: 3px; padding: 10px 13px; text-align: left; font: 13px/1.4 'Songti SC', SimSun, serif; }

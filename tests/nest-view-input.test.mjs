@@ -22,6 +22,7 @@ import * as visitorActivity from '../src/nest/visitor-activity.ts'
 import * as weatherPreview from '../src/nest/offline-weather-preview.ts'
 import * as planner from '../src/nest/decoration-planner.ts'
 import * as furniture from '../src/nest/furniture-editor.ts'
+import * as gameRecord from '../src/nest/game-record.ts'
 
 const { descriptor } = parse(readFileSync(new URL('../src/views/NestView.vue', import.meta.url), 'utf8'))
 const script = compileScript(descriptor, { id: 'nest-view-input' }).content.replaceAll('import.meta.env.DEV', 'false')
@@ -71,6 +72,7 @@ function view({ storageFails = false, atlasFails = false, catModule = {}, enhanc
     '@/nest/visitor-achievements': achievements,
     '@/nest/voice-bubbles': bubbles,
     '@/nest/visitor-leaderboard': rankings,
+    '@/nest/game-record': gameRecord,
     '@/lib/nest-object-discoveries': discoveries,
     '@/utils': { safeStorage: { get: key => stored[key] ?? null, set: (...args) => { writes.push(args); return !storageFails } } },
     '@/components/NestObjectAtlas.vue': { default: {} },
@@ -536,7 +538,7 @@ test('game intent load pauses scene, blocks movement and awards only completed v
   state.ready.value = true; state.settledInside.value = true
   state.scene = { stopMoving() {}, pointerCancel() {}, isRunning: () => true,
     stop: () => calls.push('stop'), start: () => calls.push('start') }
-  state.completeGame('memory')
+  state.completeGame('memory', 4)
   assert.equal(writes.length, 0)
   assert.ok(!loads.includes('@/components/NestCatGames.vue'))
   await state.openFeature('game')
@@ -545,13 +547,13 @@ test('game intent load pauses scene, blocks movement and awards only completed v
   state.onKey({ key: 'w', code: 'KeyW' }); down(1, 52, 20)
   await state.openFeature('photo'); state.openVisitorNote()
   assert.deepEqual(moves, []); assert.equal(state.photoOpen.value, false); assert.equal(state.visitorOpen.value, false)
-  state.completeGame('other'); assert.equal(writes.length, 0)
-  state.completeGame('memory'); state.completeGame('memory')
-  assert.equal(writes.length, 1); assert.equal(state.achievements.value.memoryWon, true)
+  state.completeGame('other', 4); assert.equal(writes.length, 0)
+  state.completeGame('memory', 4); state.completeGame('memory', 4)
+  assert.equal(writes.length, 2); assert.equal(state.achievements.value.memoryWon, true)
   assert.equal(state.achievementsStored.value, false)
   document.hidden = true; state.visibilityChanged()
   assert.equal(state.gameOpen.value, false); assert.deepEqual(calls, ['stop', 'start'])
-  state.completeGame('memory'); assert.equal(writes.length, 1)
+  state.completeGame('memory', 4); assert.equal(writes.length, 2)
 })
 
 test('achievements use fresh deduped interactions, preserve progress after write failure and reset explicitly', () => {
@@ -682,7 +684,10 @@ test('fresh completed interactions create only fixed bubble subtitles and winnin
   assert.deepEqual([...state.voiceBubbles.value].map(entry => entry.id), ['toy'])
   state.completeGame('memory', 4)
   assert.equal(state.leaderboard.value.entries.length, 0)
-  state.ready.value = true; state.gameOpen.value = true
+  state.ready.value = true; state.settledInside.value = true
+  state.scene = { stopMoving() {}, pointerCancel() {}, isRunning: () => true, stop() {}, start() {} }
+  await state.openFeature('game')
+  assert.equal(state.gameOpen.value, true)
   state.completeGame('memory', 8)
   state.completeGame('memory', 4)
   state.completeGame('memory', NaN)

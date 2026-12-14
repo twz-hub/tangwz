@@ -12,7 +12,7 @@ import type { CatFactory, RoomCore } from './build-room.ts'
 import { CatNavigationController, type CatNavigationSample } from './cat-navigation.ts'
 import { applyCatLocomotion, applyCatRoutinePose } from './cat-motion.ts'
 import { applyCatExpression } from './cat-expression.ts'
-import { sampleCatRoutine, type CatRoutineSample } from './cat-routine.ts'
+import { sampleCatRoutine, sampleCatAftercare, type CatCareKind, type CatPresentationSnapshot, type CatPresentationCue, type CatRoutineSample } from './cat-routine.ts'
 import { sampleCatSeasonalActivity, type CatSeasonalActivity } from './cat-seasonal-activity.ts'
 import type { ShelfBookId } from './bookshelf-catalog.ts'
 import { NestScene, type NestInteraction, type NestMode, type NestSpot, type NestState } from './scene.ts'
@@ -148,6 +148,13 @@ export class EnhancedNestScene {
   private catNavigationSample: CatNavigationSample = this.catNavigation.getSample()
   private catNavigationPrevious = { x: NaN, y: NaN, z: NaN, yaw: NaN, pose: '', blend: NaN }
   private disposed = false
+  private careKind: CatCareKind | null = null
+  private careAge = 10
+  private careRevision = 0
+  private presentation: CatPresentationSnapshot = Object.freeze({
+    available: false, routine: 'wake', behavior: 'idle', mood: 'calm', cause: 'routine', cue: null,
+  })
+  private readonly onCatPresentation: (snapshot: CatPresentationSnapshot) => void
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -155,7 +162,9 @@ export class EnhancedNestScene {
     catFactory: CatFactory,
     onState: (state: NestState) => void = () => {},
     options: EnhancedOptions = {},
+    onCatPresentation: (snapshot: CatPresentationSnapshot) => void = () => {},
   ) {
+    this.onCatPresentation = onCatPresentation
     this.options = { autoConfig: false, adaptivePerformance: false, debug: false, ...options }
     this.nest = new NestScene(canvas, reducedMotion, catFactory, onState, (deltaTime) => this.update(deltaTime))
     this.config = { ...DEFAULT_CONFIG }
@@ -275,6 +284,9 @@ export class EnhancedNestScene {
     }
     const date = this.nest.getFrameDate?.() ?? new Date()
     this.catRoutine = sampleCatRoutine(date)
+    if (!animate) { this.careKind = null; this.careAge = 10 }
+    else this.careAge = Math.min(10, (this.careAge ?? 10) + dt)
+    const aftercare = sampleCatAftercare(this.careKind, this.careAge)
     if (this.catNavigation) {
       this.catNavigationSample = this.catNavigation.update(dt, {
         active: navigationActive && this.config.enhancedCatAnimation,
@@ -285,13 +297,18 @@ export class EnhancedNestScene {
       })
       // The base sampler resets channels every frame; restore the frozen rig too.
       this.applyCatNavigation()
-      if (this.config.enhancedCatAnimation && !(this.catReactionRemaining > 0)) {
+      if (this.config.enhancedCatAnimation && !(this.catReactionRemaining > 0) && !aftercare) {
         applyCatRoutinePose(this.nest.getRoom(), this.catRoutine, this.catNavigationSample, this.elapsed, motion && this.presetName !== 'low')
       }
     }
     const furnitureMood: CatInteractionMood | null = furniture
       ? furniture === 'yarn' || furniture === 'wand' ? 'playful' : furniture === 'bed' || furniture === 'sofa' ? 'affectionate' : 'curious'
       : null
+    if ((interactionMood || furnitureMood) && (this.careAge ?? 10) > 0.1) {
+      // A newer unrelated scene reaction must not resurrect an older aftercare.
+      this.careKind = null
+      this.careAge = 10
+    }
     this.updateCat(dt, interactionMood ?? furnitureMood, animate)
     if (typeof this.nest.canShowCatExpression === 'function') {
       applyCatExpression(this.nest.getRoom(), this.catMood, this.catBehavior, this.elapsed,
@@ -300,7 +317,8 @@ export class EnhancedNestScene {
           reaction: this.catReactionRemaining > 0,
         })
     }
-    this.applySeasonalActivity(date, navigationActive && motion)
+    this.applySeasonalActivity(date, navigationActive && motion && !sampleCatAftercare(this.careKind, this.careAge))
+    this.publishCatPresentation()
     this.syncCatToyAvailability()
     if (this.catContactShadow) {
       const scale = this.nest.getRoomContactShadowScale?.() ?? 1
@@ -318,6 +336,63 @@ export class EnhancedNestScene {
       limited: this.governor.limited,
       preset: this.presetName,
     }
+  }
+
+  getCatPresentation(): CatPresentationSnapshot { return this.presentation }
+
+  /** Called only for a genuine eligible revision by the owning view. */
+  noteCatPresentationInteraction(kind: CatCareKind, revision: number): void {
+    if (this.disposed || !Number.isSafeInteger(revision) || revision <= (this.careRevision ?? 0)) return
+    this.careRevision = revision
+    if (!['cat', 'feed', 'wand', 'yarn'].includes(kind) || !(this.nest.canShowCatExpression?.() ?? false)
+      || document.hidden || !this.config.enhancedCatAnimation || this.nest.isReducedMotion?.() || this.presetName === 'low') {
+      this.careKind = null
+      this.careAge = 10
+      return
+    }
+    this.careKind = kind
+    this.careAge = 0
+  }
+
+  /** Clear on hide/modal/scene invalidation; never reset the revision watermark. */
+  clearCatPresentation(): void {
+    this.careKind = null
+    this.careAge = 10
+    this.catReactionRemaining = 0
+    this.catTimer = 0
+    this.careRevision = Math.max(this.careRevision ?? 0, this.nest.getInteractionRevision?.() ?? 0)
+    if (this.presentation?.available) {
+      this.presentation = Object.freeze({ ...this.presentation, available: false, cue: null })
+      this.onCatPresentation?.(this.presentation)
+    }
+    this.nest.setCatPresentationCue?.(null)
+  }
+
+  private publishCatPresentation(): void {
+    const available = !this.disposed && !document.hidden && this.config.enhancedCatAnimation
+      && (this.nest.canShowCatExpression?.() ?? false)
+    const aftercare = sampleCatAftercare(this.careKind, this.careAge)
+    const safe = !['walk', 'jump'].includes(this.catNavigationSample?.pose ?? 'walk')
+      && this.catNavigationSample?.support !== 'air'
+    const cause = this.careKind && this.careAge < 2.4 ? 'interaction'
+      : aftercare && safe && !(this.catReactionRemaining > 0) ? 'aftercare' : 'routine'
+    let cue: CatPresentationCue = this.catBehavior === 'sleep' && this.catNavigationSample?.routineActivity === 'sleep' ? 'rest'
+      : this.careKind === 'feed' && this.careAge < 2.4 ? 'feed'
+        : this.catRoutine?.activity === 'feed' && this.catNavigationSample?.routineActivity === 'feed' ? 'feed'
+          : this.catBehavior === 'play' ? 'play' : 'observe'
+    if (cause === 'aftercare' && aftercare) cue = aftercare.cue
+    else if (cause === 'interaction') cue = this.careKind === 'cat' ? 'pet' : this.careKind === 'feed' ? 'feed' : 'play'
+    const next: CatPresentationSnapshot = {
+      available, routine: this.catRoutine?.activity ?? 'wake', behavior: this.catBehavior,
+      mood: this.catMood, cause, cue: available ? cue : null,
+    }
+    const previous = this.presentation
+    if (previous && previous.available === next.available && previous.routine === next.routine
+      && previous.behavior === next.behavior && previous.mood === next.mood
+      && previous.cause === next.cause && previous.cue === next.cue) return
+    this.presentation = Object.freeze(next)
+    this.nest.setCatPresentationCue?.(next.cue)
+    this.onCatPresentation?.(this.presentation)
   }
 
   /** 当前猫咪情绪，供 UI 展示。 */
@@ -607,6 +682,21 @@ export class EnhancedNestScene {
       this.catMood = 'curious'
       this.catTimer = 0
       this.catBlend = 0
+      return
+    }
+    const aftercare = sampleCatAftercare(this.careKind, this.careAge)
+    if (!interactionMood && !(this.catReactionRemaining > 0) && aftercare
+      && this.catNavigationSample?.support !== 'air' && !['walk', 'jump'].includes(this.catNavigationSample?.pose ?? 'walk')) {
+      this.catBehavior = aftercare.behavior
+      this.catMood = aftercare.mood
+      this.catTimer = 0
+      this.catBlend = 1
+      applyCatPose(room, this.catBehavior, 0.65, this.elapsed, this.catNavigationSample)
+      if (aftercare.cue === 'pet') {
+        // A settled cheek tilt and relaxed tail outlive the initial nuzzle.
+        room.catHead.rotation.z += Math.sin(this.elapsed * 0.7) * 0.045
+        room.catTail.rotation.y *= 0.35
+      }
       return
     }
     if (!interactionMood && !(this.catReactionRemaining > 0) && this.catRoutine?.hold) {

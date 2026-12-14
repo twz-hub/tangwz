@@ -500,6 +500,42 @@ test('markers snap without a pulse only in reduced motion, not on a normal zero-
   } finally { sprite.material.dispose() }
 })
 
+test('presentation snapshots publish only visible state changes and revisions cannot replay', () => {
+  const emitted = []
+  const enhanced = Object.create(EnhancedNestScene.prototype)
+  Object.assign(enhanced, {
+    disposed: false, careKind: null, careAge: 10, careRevision: 0,
+    presentation: Object.freeze({ available: false, routine: 'wake', behavior: 'idle', mood: 'calm', cause: 'routine', cue: null }),
+    catRoutine: { activity: 'wake' }, catBehavior: 'idle', catMood: 'calm', catNavigationSample: { pose: 'sit', support: 'sofa' },
+    catReactionRemaining: 0, config: { enhancedCatAnimation: true }, presetName: 'high',
+    nest: { canShowCatExpression: () => true, isReducedMotion: () => false, setCatPresentationCue: cue => emitted.push(['light', cue]) },
+    onCatPresentation: snapshot => emitted.push(['snapshot', snapshot]),
+  })
+  enhanced.noteCatPresentationInteraction('cat', 1)
+  assert.equal(enhanced.careAge, 0)
+  enhanced.noteCatPresentationInteraction('feed', 1)
+  assert.equal(enhanced.careKind, 'cat', 'duplicate revision is ignored')
+  enhanced.publishCatPresentation()
+  assert.equal(enhanced.getCatPresentation().cue, 'pet')
+  assert.equal(enhanced.getCatPresentation().cause, 'interaction')
+  assert.ok(Object.isFrozen(enhanced.getCatPresentation()))
+  const count = emitted.length
+  enhanced.publishCatPresentation()
+  assert.equal(emitted.length, count, 'identical snapshot does not notify again')
+  enhanced.careAge = 3
+  enhanced.publishCatPresentation()
+  assert.equal(enhanced.getCatPresentation().cue, 'pet')
+  assert.equal(enhanced.getCatPresentation().cause, 'aftercare')
+  enhanced.noteCatPresentationInteraction('feed', 2)
+  enhanced.careAge = 3
+  enhanced.publishCatPresentation()
+  assert.equal(enhanced.getCatPresentation().cue, 'after-feed')
+  enhanced.clearCatPresentation()
+  assert.equal(enhanced.getCatPresentation().available, false)
+  assert.equal(enhanced.getCatPresentation().cue, null)
+  assert.equal(enhanced.careRevision, 2, 'clearing presentation does not reopen stale revisions')
+})
+
 test('the module exports the enhanced scene class', () => {
   assert.equal(typeof EnhancedNestScene, 'function')
 })
