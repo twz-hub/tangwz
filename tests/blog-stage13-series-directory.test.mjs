@@ -12,8 +12,9 @@ const helperCode = ts.transpileModule(readFileSync(new URL('../src/lib/blog-seri
 }).outputText
 const helperModule = { exports: {} }
 vm.runInNewContext(helperCode, { module: helperModule, exports: helperModule.exports, require(id) {
-  assert.equal(id, '@/lib/blog-collections')
-  return collections
+  if (id === '@/lib/blog-collections') return collections
+  if (id === './blog-recommendations.ts') return { rankLoadedBlogRecommendations: () => [] }
+  assert.fail(`Unexpected import ${id}`)
 } })
 const seriesNavigation = helperModule.exports
 const source = readFileSync(new URL('../src/components/BlogSeriesNavigation.vue', import.meta.url), 'utf8')

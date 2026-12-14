@@ -33,6 +33,13 @@ function setup(api = {}) {
       buildWeeklyReport: () => ({ weekLabel: '', addedCount: 0, completedCount: 0, completionRate: 0, byAuthor: {}, byTag: [], highlights: [] }),
       formatWeeklyReportMarkdown: () => '',
     },
+    '@/lib/todosCollaboration': {
+      addTodoComment: (map, id, c) => map,
+      deleteTodoComment: (map) => map,
+      appendTodoActivityLog: (logs) => logs,
+      sanitizeTodoCommentsMap: (v) => v || {},
+      sanitizeTodoActivityLogs: (v) => Array.isArray(v) ? v : [],
+    },
     '@/utils': { safeStorage: { get: () => null, set: noop, remove: noop } },
   }
   vm.runInNewContext(script, {

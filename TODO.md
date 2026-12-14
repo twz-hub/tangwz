@@ -4,6 +4,27 @@ Status checked: 2026-12-14 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
+## B lane Block69 — 系列、离线、动态与分享（2026-12-14，本地验收中）
+
+- [x] 博客系列与专栏：已加载合集可按名称／类型筛选、排序与分批展开；专题目录只使用已加载摘要。系列进度按需只读既有 `readReadingMemory`，无记录不等于未读、位置不等于完成。推荐按同系列／专栏、共同主题、日期及稳定 slug 排序，至多分析 12 篇已加载摘要并展示 3 篇；没有扩大请求范围。
+- [x] 离线阅读：新增本机快照比较、过期与应用容量预检、所选副本显式预览／确认移除；确认时重读并保留更新／新增／未选副本。区分应用 UTF-16 序列化估算和浏览器真实配额；写失败不驱逐有效副本。离线代理报告 80/80 通过。
+- [x] 主页动态：本次已加载公开片段增加本机日期聚合、上下文作者／类型计数、逐项解除筛选与结果汇总；保留身份限定去重和原摘要／手动加载边界。定向 65/65 通过。
+- [x] SEO／分享：文章 Markdown 解析后的安全公开图片 token 可用于客户端 OG/Twitter 与关联 JSON-LD；canonical、公开作者／日期及 noindex 边界保留。新增按需本机绘制、手动下载的 1200×630 PNG 文字分享卡，不读取正文或远程图片、不上传；不声称动态 OG 服务或非 JS 爬虫支持。定向 SEO 初轮 84 pass/0 fail/1 既有 build-gated skip；同集成套件不启用门控后全过。
+- [x] 四轨合并定向回归：124/124 通过，0 失败／取消／跳过／todo，日志 `output/home-redesign-20261213/block69-focused-final.log`；`git diff --check`、33 路径边界与 132 项既有／8 项额外保护指纹已通过。SEO 测试夹具曾因新 import 缺依赖而 2 项失败，补齐夹具后全套重跑通过；失败输出保留于同名日志前序终端任务记录。
+- [x] 最终串行 `npm run check` 退出 0：Node 2314 项／2307 pass／0 fail／0 cancelled／7 显式构建门控 skip／0 todo；Worker／Functions／Vue 类型、生产构建、资源与普通性能预算通过。新构建产物上显式 Stage4/5/6/10 与 Home 门控 24/24 通过，BlogList 冷 JS gzip 73,956 B（≤74,500 B，原 76,500 B 上限未改）；Pages 路由规则 100 条、132 项既有与 8 项额外保护指纹及 47 路径冻结范围复核通过。日志 `output/home-redesign-20261213/check-block69-final.log`、`block69-build-gates-final.log`、`block69-postcheck-scope.log`。
+- 最初四轨实现由四个实现子代理按文件所有权完成；本次重启续验仅一个只读诊断代理，无嵌套或额外代理。此前中断日志含一个已修复的系列 VM 夹具导入断言失败和 135 个 pending Promise 取消，不将取消统称代码失败或归因为资源争抢；系列三个夹具补齐后独立 42/42 通过。已 fetch `origin/main`，`695fb4f` 已是当前 HEAD 的祖先，merge 返回 Already up to date；alt 的独立 CI 提交也已包含。不等全局静默；不改预算、Nest／Worker／Functions／Admin／Travel 等保护路径，不部署或操作生产。OG 爬虫／实际浏览器 PNG 下载与视觉效果尚未验收。
+
+## B lane Block68 — 主页、搜索与阅读设置（2026-12-14，分支交付）
+
+- [x] 搜索结果支持命中巡游、F3／Shift+F3 与 Enter 打开精确文章；历史删除／清空可撤销，空态可解除冲突筛选并保留关键词与收藏范围。有效关键词通过 `find` 传入文章页，仅在显式定位时滚动正文；文本节点扫描最多 100,000 字符／200 处，不增加摘要请求或后台接口。
+- [x] 阅读设置提供字号、行距、原样／静夜／暖墨主题，本机白名单持久化；存储失败降级本次会话。偏好同步应用后再进行原阅读进度／hash／书签恢复；正文内修改尽量保留阅读比例，后续图片加载仍可能改变位置。
+- [x] 个人主页增加四区内容导航，区分自动摘要、手动公开片段、可选工具与解锁空间；活动墙类型／作者／月份／文本筛选联动，月份计数不被当前月份选择截断。页内定位不触发加载，公开数据请求上限不变。
+- [x] 文章依赖拆分保留同步阅读偏好水合，API、Markdown 图片尺寸／段落锚点与非必需面板按需加载。合并前最终构建冷静态闭包 JS／CSS gzip **67,207／6,380 B**，相对用户指定上一块 JS **70,310 B** 减少 **3,103 B**（大于 3,072 B）；合并后 fresh build **67,190／6,380 B**，仍达到目标。这是 manifest 静态依赖闭包，不是首篇文章所有后续动态下载量或浏览器性能。原预算不放宽。
+- [x] 重启前四个实现子代理分别承担包体、搜索、设置、主页；协调者集成并补正文定位与兼容测试。聚焦搜索／设置／主页 103/103、旧工具／主页 9/9，通过；合并前完整 `npm run check` 退出 0：Node 2,261 项中 2,254 通过、0 失败／取消、7 项显式构建门控跳过，类型／构建／资源／普通预算通过；对应文章构建门独立 4/4。
+- [x] 最终合并树验证：`npm run check` 退出 0，Node 2,273 项／2,266 pass／0 fail／0 cancelled／7 显式构建门禁 skip／0 todo；API／Functions／Vue 类型、生产构建通过，资源引用 166 项／92 文件／缺失孤儿 0，原性能预算所有检查通过。冷文章闭包 JS／CSS gzip 67,190／6,380 B；额外显式构建门禁 21/21 通过（含原先 7 个构建门控项），JS/CSS 预算及 13 路由隔离通过。日志 `output/home-redesign-20261213/check-block68-merged-final.log`、`block68-build-gates-final.log`；普通完整检查中的 7 个 skip 是需独立构建后执行的门禁，不是本地单项未验。
+- [x] 双推与远端核验：已将最新 `origin/main` 合入 B 分支，并合入 `alt/main` 的主分支限定 CI 策略，冲突保留 main 的逐步超时与手动浏览器门禁。提交 `d642ea7` 双推核实完成、工作区干净，外部 STATUS 已记录完整 SHA；用户于本轮明确评审通过。
+- 边界：仅 B 本地实现；上游合并带入其他 lane 既有功能，不在这些文件中另作实现。未向 main 合并、未部署、未操作生产／Cloudflare／D1／Worker；原始 IP 保留与状态缓存两条 TODO、错误 `0005_auth_rate_limit.sql` 不动。未做 Ego／浏览器／真机／Axe 验收；四区窄屏与真实键盘视觉待验。
+
 ## Nest Cartoon Redesign (2026-12-12, Branch Only)
 
 ### 第七十八块 Nest（2026-12-14，本地验证中）

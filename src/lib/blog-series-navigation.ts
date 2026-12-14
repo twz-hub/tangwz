@@ -1,5 +1,6 @@
 import type { PostFull, PostSummary } from '@/lib/api'
 import { parseBlogCollectionTag } from '@/lib/blog-collections'
+export { rankLoadedBlogRecommendations } from './blog-recommendations.ts'
 
 const MAX_LOADED_POSTS = 12
 const MAX_SERIES_GROUPS = 12

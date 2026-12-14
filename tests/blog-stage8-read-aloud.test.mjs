@@ -272,11 +272,12 @@ function articleHarness(loadPanel) {
     'markdown-it/browser': MarkdownIt,
     '@/lib/api': { ApiError: class extends Error {}, fetchPost: async slug => ({ post: { slug, title: slug, tags: '', created_at: 1, content_md: '' }, previous: null, next: null }) },
     '@/lib/markdown-image-size': { applyMarkdownImageDimensions },
+    '@/lib/blog-recommendations': { rankLoadedBlogRecommendations: () => [] },
     '@/lib/blog-paragraph-anchor': { paragraphAnchorId },
     '@/lib/blog-reading-memory': { readReadingMemory: () => ({ record: null, sessionOnly: false }), writeReadingMemory: () => false },
     '@/lib/site-metadata': { articleMetadata: noop, errorMetadata: noop }, '@/lib/seo': { applyMetadata: noop },
     '@/composables/useBlogBookmarks': { useBlogBookmarks: () => ({ savedSlugs: vue.ref(new Set()), sessionOnly: vue.ref(false), toggleBookmark: noop }) },
-    ...Object.fromEntries(['BlogReadingMode', 'BlogPostTags', 'BlogBookmarkButton', 'BackTop', 'BlogPostInteractions', 'PageNav', 'Lightbox'].map(name => [`@/components/${name}.vue`, {}])),
+    ...Object.fromEntries(['BlogReadingSettings', 'BlogArticleSearch', 'BlogReadingMode', 'BlogPostTags', 'BlogBookmarkButton', 'BackTop', 'BlogPostInteractions', 'PageNav', 'Lightbox'].map(name => [`@/components/${name}.vue`, {}])),
   }
   const compiled = compile(articleSource, false).replace(/Promise\.resolve\(\)\.then\(\(\) => __importStar\(require\('@\/components\/BlogReadAloud\.vue'\)\)\)/, '__loadPanel()')
   assert.ok(compiled.includes('__loadPanel()'))

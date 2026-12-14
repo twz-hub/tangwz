@@ -1,5 +1,18 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent } from 'vue'
+import { computed, defineAsyncComponent, ref } from 'vue'
+import { safeStorage } from '@/utils'
+import {
+  HUB_FAVORITE_ENTRIES_STORAGE_KEY,
+  HUB_WIDGET_CARDS_STORAGE_KEY,
+  moveHubWidgetCard,
+  sanitizeFavoriteEntries,
+  sanitizeHubWidgetCards,
+  sortEntriesWithFavorites,
+  toggleFavoriteEntry,
+  toggleHubWidgetCard,
+  type HubWidgetCardConfig,
+  type HubWidgetCardId,
+} from '@/lib/hubWidgetsConfig'
 
 import { lixqConfig, tangwzConfig, coupleConfig } from '@/config'
 import { useSiteSettings } from '@/composables/useSiteSettings'
@@ -19,6 +32,81 @@ const quickLinks = [
 ]
 const siteSettings = useSiteSettings()
 const coupleProfile = useCoupleProfile()
+
+const showWidgetConfig = ref(false)
+const widgetCards = ref<HubWidgetCardConfig[]>((() => {
+  try {
+    const raw = safeStorage.get(HUB_WIDGET_CARDS_STORAGE_KEY)
+    return raw ? sanitizeHubWidgetCards(JSON.parse(raw)) : sanitizeHubWidgetCards(null)
+  } catch {
+    return sanitizeHubWidgetCards(null)
+  }
+})())
+
+function toggleWidgetCardVisibility(id: HubWidgetCardId): void {
+  widgetCards.value = toggleHubWidgetCard(widgetCards.value, id)
+  safeStorage.set(HUB_WIDGET_CARDS_STORAGE_KEY, JSON.stringify(widgetCards.value))
+}
+
+function moveWidgetCardOrder(id: HubWidgetCardId, direction: 'up' | 'down'): void {
+  widgetCards.value = moveHubWidgetCard(widgetCards.value, id, direction)
+  safeStorage.set(HUB_WIDGET_CARDS_STORAGE_KEY, JSON.stringify(widgetCards.value))
+}
+
+type HubLayoutPresetId = 'panoramic' | 'minimal' | 'data-first'
+
+const HUB_LAYOUT_PRESETS: Array<{ id: HubLayoutPresetId; label: string }> = [
+  { id: 'panoramic', label: '默认全景' },
+  { id: 'minimal', label: '专注极简' },
+  { id: 'data-first', label: '数据优先' },
+]
+
+const activeLayoutPreset = ref<HubLayoutPresetId>('panoramic')
+const refreshTick = ref(0)
+const lastRefreshedAt = ref('')
+
+function applyLayoutPreset(presetId: HubLayoutPresetId): void {
+  activeLayoutPreset.value = presetId
+  const byId = new Map(widgetCards.value.map((c) => [c.id, c]))
+  const buildList = (order: HubWidgetCardId[], visibleSet: Set<HubWidgetCardId>): HubWidgetCardConfig[] => {
+    const rest = widgetCards.value.filter((c) => !order.includes(c.id))
+    const ordered = order.map((id) => byId.get(id)).filter((c): c is HubWidgetCardConfig => Boolean(c))
+    return [...ordered, ...rest].map((c) => ({ ...c, visible: visibleSet.has(c.id) }))
+  }
+  if (presetId === 'panoramic') {
+    widgetCards.value = buildList(['widgets-bar', 'data-cards', 'quick-links', 'command-bar'], new Set(['widgets-bar', 'data-cards', 'quick-links', 'command-bar']))
+  } else if (presetId === 'minimal') {
+    widgetCards.value = buildList(['command-bar', 'quick-links', 'widgets-bar', 'data-cards'], new Set(['command-bar', 'quick-links']))
+  } else {
+    widgetCards.value = buildList(['data-cards', 'widgets-bar', 'command-bar', 'quick-links'], new Set(['data-cards', 'widgets-bar', 'command-bar', 'quick-links']))
+  }
+  safeStorage.set(HUB_WIDGET_CARDS_STORAGE_KEY, JSON.stringify(widgetCards.value))
+}
+
+function refreshAllWidgets(): void {
+  refreshTick.value += 1
+  const now = new Date()
+  const hh = String(now.getHours()).padStart(2, '0')
+  const mm = String(now.getMinutes()).padStart(2, '0')
+  const ss = String(now.getSeconds()).padStart(2, '0')
+  lastRefreshedAt.value = `${hh}:${mm}:${ss}`
+}
+
+const favoriteEntries = ref<string[]>((() => {
+  try {
+    const raw = safeStorage.get(HUB_FAVORITE_ENTRIES_STORAGE_KEY)
+    return raw ? sanitizeFavoriteEntries(JSON.parse(raw)) : []
+  } catch {
+    return []
+  }
+})())
+
+function toggleQuickLinkFavorite(to: string): void {
+  favoriteEntries.value = toggleFavoriteEntry(favoriteEntries.value, to)
+  safeStorage.set(HUB_FAVORITE_ENTRIES_STORAGE_KEY, JSON.stringify(favoriteEntries.value))
+}
+
+const orderedQuickLinks = computed(() => sortEntriesWithFavorites(quickLinks, favoriteEntries.value))
 
 const daysTogether = computed(() => {
   const raw = coupleProfile.value?.anniversary || coupleConfig.anniversary
@@ -99,30 +187,140 @@ const profiles = computed(() => [
         </template>
       </div>
 
-      <HubWidgetsBar :anniversary="coupleProfile?.anniversary || coupleConfig.anniversary" />
-
-      <HubDataCards />
-
-      <nav class="quick-links enter" style="--d: 0.58s" aria-label="公开入口">
-        <RouterLink
-          v-for="item in quickLinks"
-          :key="item.to"
+      <div class="hub-config-bar enter" style="--d: 0.52s">
+        <button
+          type="button"
           class="quick-link glass-chip spotlight"
-          :to="item.to"
+          :aria-expanded="showWidgetConfig"
+          @click="showWidgetConfig = !showWidgetConfig"
         >
-          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path :d="item.icon" />
-          </svg>
-          <span>{{ item.label }}</span>
-        </RouterLink>
-      </nav>
+          <span>{{ showWidgetConfig ? '收起小组件配置' : '自定义小组件' }}</span>
+        </button>
+        <button
+          type="button"
+          class="quick-link glass-chip spotlight"
+          aria-label="刷新全部组件数据"
+          @click="refreshAllWidgets"
+        >
+          <span>刷新全部组件数据</span>
+        </button>
+        <span v-if="lastRefreshedAt" class="hub-refresh-status" role="status">
+          已于 {{ lastRefreshedAt }} 刷新
+        </span>
+      </div>
 
-      <HubCommandBar />
+      <div class="hub-preset-bar enter" style="--d: 0.54s" role="group" aria-label="布局预设切换">
+        <button
+          v-for="preset in HUB_LAYOUT_PRESETS"
+          :key="preset.id"
+          type="button"
+          class="quick-link glass-chip"
+          :class="{ 'is-active': activeLayoutPreset === preset.id }"
+          :aria-pressed="activeLayoutPreset === preset.id"
+          @click="applyLayoutPreset(preset.id)"
+        >
+          <span>{{ preset.label }}</span>
+        </button>
+      </div>
+
+      <section v-if="showWidgetConfig" class="hub-widget-config glass" aria-label="Hub 小组件配置">
+        <div
+          v-for="(card, idx) in widgetCards"
+          :key="card.id"
+          class="hub-widget-config-row"
+        >
+          <label class="hub-widget-config-label">
+            <input
+              type="checkbox"
+              :checked="card.visible"
+              @change="toggleWidgetCardVisibility(card.id)"
+            />
+            <span>{{ card.label }}</span>
+          </label>
+          <div class="hub-widget-config-actions">
+            <button
+              type="button"
+              class="quick-link glass-chip"
+              :disabled="idx === 0"
+              :aria-label="`上移 ${card.label}`"
+              @click="moveWidgetCardOrder(card.id, 'up')"
+            >
+              ↑
+            </button>
+            <button
+              type="button"
+              class="quick-link glass-chip"
+              :disabled="idx === widgetCards.length - 1"
+              :aria-label="`下移 ${card.label}`"
+              @click="moveWidgetCardOrder(card.id, 'down')"
+            >
+              ↓
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <template v-for="card in widgetCards" :key="card.id">
+        <HubWidgetsBar
+          v-if="card.id === 'widgets-bar' && card.visible"
+          :key="`widgets-${refreshTick}`"
+          :anniversary="coupleProfile?.anniversary || coupleConfig.anniversary"
+        />
+
+        <HubDataCards v-else-if="card.id === 'data-cards' && card.visible" :key="`data-${refreshTick}`" />
+
+        <nav
+          v-else-if="card.id === 'quick-links' && card.visible"
+          class="quick-links enter"
+          style="--d: 0.58s"
+          aria-label="公开入口"
+        >
+          <div
+            v-for="item in orderedQuickLinks"
+            :key="item.to"
+            class="quick-link-wrap"
+          >
+            <RouterLink
+              class="quick-link glass-chip spotlight"
+              :to="item.to"
+            >
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path :d="item.icon" />
+              </svg>
+              <span>{{ item.label }}</span>
+            </RouterLink>
+            <button
+              type="button"
+              class="quick-link-fav"
+              :aria-pressed="favoriteEntries.includes(item.to)"
+              :aria-label="`${favoriteEntries.includes(item.to) ? '取消收藏' : '收藏'} ${item.label}`"
+              @click="toggleQuickLinkFavorite(item.to)"
+            >
+              {{ favoriteEntries.includes(item.to) ? '★' : '☆' }}
+            </button>
+          </div>
+        </nav>
+
+        <HubCommandBar v-else-if="card.id === 'command-bar' && card.visible" />
+      </template>
     </main>
   </div>
 </template>
 
 <style scoped>
+.hub-page :deep(button:focus-visible),
+.hub-page :deep(a:focus-visible),
+.hub-page :deep(input:focus-visible) {
+  outline: 2px solid #a5b4fc;
+  outline-offset: 2px;
+}
+@media (max-width: 640px) {
+  .hub-page :deep(button),
+  .hub-page :deep(a) {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
 .hub-page {
   min-height: 100vh;
   min-height: 100dvh;

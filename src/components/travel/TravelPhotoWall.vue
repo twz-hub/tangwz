@@ -61,16 +61,20 @@ const props = withDefaults(defineProps<{
   token: string
   disabled?: boolean
   authorName?: (author: string) => string
+  linkedCity?: string
 }>(), {
   loadedPlaces: () => [],
   selectedPlace: null,
   disabled: false,
   authorName: (who: string) => (who === 'lixq' ? 'Lixq' : 'Tangwz'),
+  linkedCity: 'all',
 })
 
 const emit = defineEmits<{
   selectPlace: [place: PlaceSummary]
   openLightbox: [payload: { images: string[]; index: number }]
+  'update:linkedCity': [city: string]
+  switchToPlans: []
 }>()
 
 const FAV_STORAGE_KEY = 'tangwz:travel-wall-favs'
@@ -82,7 +86,17 @@ const loadError = ref('')
 const copyNotice = ref('')
 
 const yearFilter = ref('all')
-const cityFilter = ref('all')
+const cityFilter = ref(props.linkedCity || 'all')
+
+watch(() => props.linkedCity, (next) => {
+  const normalized = (next || '').trim() || 'all'
+  if (cityFilter.value !== normalized) cityFilter.value = normalized
+})
+
+watch(cityFilter, (next) => {
+  const normalized = (next || '').trim() || 'all'
+  if ((props.linkedCity || 'all') !== normalized) emit('update:linkedCity', normalized)
+})
 const seasonFilter = ref<'all' | TravelSeasonKey>('all')
 const tagFilter = ref('all')
 const authorFilter = ref<'all' | 'tangwz' | 'lixq'>('all')
@@ -1779,8 +1793,18 @@ onBeforeUnmount(() => {
           </button>
         </template>
         <template v-else-if="hasActiveFilter">
-          <p>当前筛选条件下没有匹配的照片。</p>
-          <button type="button" class="tpw-link" @click="resetFilters">查看全部照片</button>
+          <div class="tpw-linkage-empty" role="status">
+            <p v-if="cityFilter !== 'all'">
+              已联动城市「<strong>{{ cityFilter }}</strong>」，当前暂无匹配照片。
+            </p>
+            <p v-else>当前筛选条件下没有匹配的照片。</p>
+            <div class="tpw-linkage-actions">
+              <button type="button" class="tpw-link" @click="resetFilters">清除筛选 / 查看全部照片</button>
+              <button v-if="cityFilter !== 'all'" type="button" class="tpw-pill" @click="emit('switchToPlans')">
+                切回行程时间线
+              </button>
+            </div>
+          </div>
         </template>
         <template v-else>
           <p>还没有带照片的足迹记录，在足迹详情里上传照片后会呈现在这里。</p>

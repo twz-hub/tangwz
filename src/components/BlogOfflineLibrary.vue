@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId, watch } from 'vue'
 import {
   BLOG_OFFLINE_STORAGE_COUNT, BLOG_OFFLINE_STORAGE_LIMIT, BLOG_OFFLINE_STORAGE_TTL,
   cleanupExpiredBlogOfflineArticles, clearBlogOfflineArticles, listBlogOfflineArticles, removeBlogOfflineArticle, retrieveBlogOfflineArticleWithInventory,
-  saveBlogOfflineArticle, type BlogOfflineEntry,
+  saveBlogOfflineArticle, inspectBlogOfflineSave, planBlogOfflineRemoval, applyBlogOfflineRemoval,
+  type BlogOfflineEntry, type BlogOfflineRemovalPlan,
 } from '@/lib/blog-offline-storage'
 import type { BlogOfflinePackage } from '@/lib/blog-offline-package'
 
@@ -13,6 +14,60 @@ const entries = ref<BlogOfflineEntry[]>([])
 const estimatedBytes = ref(0)
 const notice = ref('')
 const loaded = ref(false)
+const inspection = shallowRef<ReturnType<typeof inspectBlogOfflineSave> | null>(null)
+const selected = ref<string[]>([])
+const removalPlan = shallowRef<(BlogOfflineRemovalPlan & { confirm: () => void }) | null>(null)
+const currentArticle = () => ({ slug: props.slug, title: props.title, content_md: props.content, author: props.author, created_at: props.createdAt })
+const megabytes = (bytes: number) => (bytes / 1_000_000).toFixed(3)
+function invalidatePlan(): void { removalPlan.value = null }
+function selectCopy(slug: string, checked: boolean): void {
+  invalidatePlan()
+  selected.value = checked ? [...new Set([...selected.value, slug])] : selected.value.filter(value => value !== slug)
+}
+function inspectSave(): void {
+  if (disposed) return
+  confirmation.value = false
+  invalidatePlan()
+  try {
+    inspection.value = inspectBlogOfflineSave(window.localStorage, window.location.origin, currentArticle())
+    entries.value = inspection.value.inventory.entries
+    estimatedBytes.value = inspection.value.inventory.estimatedBytes
+    loaded.value = true
+    notice.value = '已仅用本机快照与当前页面内容比较；未联网，也未写入。'
+  } catch (error) { inspection.value = null; failure(error) }
+}
+function previewRemoval(): void {
+  if (disposed) return
+  confirmation.value = false
+  try {
+    const plan: BlogOfflineRemovalPlan & { confirm: () => void } = {
+      ...planBlogOfflineRemoval(window.localStorage, window.location.origin, selected.value), confirm: () => confirmRemoval(plan),
+    }
+    removalPlan.value = plan
+    notice.value = plan.targets.length ? '请核对待移除副本；确认前不会删除。' : '所选副本已不存在，请刷新列表。'
+  } catch (error) { invalidatePlan(); failure(error) }
+}
+function confirmRemoval(plan: BlogOfflineRemovalPlan): void {
+  if (disposed || plan !== removalPlan.value) return
+  try {
+    const result = applyBlogOfflineRemoval(window.localStorage, window.location.origin, plan)
+    entries.value = result.entries
+    estimatedBytes.value = result.estimatedBytes
+    loaded.value = true
+    selected.value = []
+    inspection.value = null
+    invalidatePlan()
+    reader.value = null
+    revoke()
+    notice.value = `已移除 ${result.removedCount} 篇；${result.retainedCount} 篇已变化或不存在，未按旧预览删除。未选副本保持不变。`
+  } catch (error) { failure(error) }
+}
+watch([() => props.slug, () => props.title, () => props.content, () => props.author, () => props.createdAt], () => {
+  inspection.value = null
+  selected.value = []
+  invalidatePlan()
+  confirmation.value = false
+}, { flush: 'sync' })
 const confirmation = ref(false)
 const confirmationElement = ref<HTMLElement>()
 const reader = shallowRef<BlogOfflinePackage | null>(null)
@@ -35,6 +90,7 @@ const publishedDate = (value: number) => new Date(value).toLocaleDateString()
 function failure(error: unknown): void {
   const code = error && typeof error === 'object' && 'code' in error ? error.code : ''
   notice.value = code === 'full' ? '本机阅读库达到条数或估算容量上限；未删除现有未过期文章。请先移除条目，或使用独立 HTML 下载。'
+    : code === 'quota' ? '浏览器实际存储配额不足，旧副本保持不变。请显式选择要移除的副本并预览清理，或下载独立 HTML；不会自动重试或驱逐有效副本。'
     : code === 'corrupt' ? '本机阅读库格式损坏或来源不符，未读取内容。可清空本机阅读库后重试；其他站点数据不会被清除。'
     : code === 'expired' ? '该副本已过期，不能打开。请从原文重新保存；也可移除旧副本。'
     : code === 'missing' ? '该副本已被移除，请刷新列表。'
@@ -43,6 +99,9 @@ function failure(error: unknown): void {
 }
 function refresh(): void {
   if (disposed) return
+  inspection.value = null
+  selected.value = []
+  invalidatePlan()
   const restoreFocus = (reader.value !== null && (readerElement.value?.contains(document.activeElement) ?? false))
     || (confirmation.value && (confirmationElement.value?.contains(document.activeElement) ?? false))
   readerTrigger = null
@@ -67,6 +126,8 @@ function refresh(): void {
 }
 function save(): void {
   if (disposed) return
+  inspection.value = null
+  invalidatePlan()
   confirmation.value = false
   const replacing = entries.value.some(entry => entry.slug === props.slug)
   try {
@@ -87,6 +148,8 @@ function revoke(): void {
 }
 async function open(slug: string, event: Event): Promise<void> {
   if (disposed) return
+  inspection.value = null
+  invalidatePlan()
   confirmation.value = false
   reader.value = null
   try {
@@ -113,6 +176,8 @@ async function closeReader(): Promise<void> {
 }
 function download(slug: string): void {
   if (disposed) return
+  inspection.value = null
+  invalidatePlan()
   confirmation.value = false
   let link: HTMLAnchorElement | undefined
   try {
@@ -136,6 +201,8 @@ function download(slug: string): void {
 async function remove(entry: BlogOfflineEntry): Promise<void> {
   if (disposed) return
   confirmation.value = false
+  inspection.value = null
+  invalidatePlan()
   try {
     const result = removeBlogOfflineArticle(window.localStorage, window.location.origin, entry)
     entries.value = result.entries
@@ -151,6 +218,8 @@ async function remove(entry: BlogOfflineEntry): Promise<void> {
 }
 async function cleanupExpired(): Promise<void> {
   if (disposed) return
+  inspection.value = null
+  invalidatePlan()
   confirmation.value = false
   try {
     // Do not trust the displayed expiry flags: a different tab may have updated a copy.
@@ -166,6 +235,10 @@ async function cleanupExpired(): Promise<void> {
     await nextTick()
     if (!disposed && !reader.value && !confirmation.value) refreshButton.value?.focus()
   } catch (error) { failure(error) }
+}
+function toggleClear(): void {
+  invalidatePlan()
+  confirmation.value = !confirmation.value
 }
 function dismissWithEscape(event: KeyboardEvent, action: () => Promise<void>): void | Promise<void> {
   if (event.key !== 'Escape' || event.isComposing || event.keyCode === 229) return
@@ -233,17 +306,33 @@ onBeforeUnmount(() => {
       <button type="button" @click="save">{{ currentEntry ? '更新本机文章副本' : '保存当前文章到本机' }}</button>
       <button ref="refreshButton" type="button" @click="refresh">刷新本机列表</button>
       <button type="button" :disabled="!loaded" :aria-describedby="`${id}-cleanup`" @click="cleanupExpired">清理过期副本</button>
-      <button ref="clearButton" type="button" :aria-expanded="confirmation" :aria-controls="confirmation ? `${id}-clear` : undefined" @click="confirmation = !confirmation">清空本机阅读库</button>
+      <button ref="clearButton" type="button" :aria-expanded="confirmation" :aria-controls="confirmation ? `${id}-clear` : undefined" @click="toggleClear">清空本机阅读库</button>
     </div>
     <div v-if="confirmation" ref="confirmationElement" :id="`${id}-clear`" class="library-actions" role="group" aria-label="确认清空本机阅读库" @keydown="dismissWithEscape($event, cancelClear)">
       <p>仅删除此阅读库的全部副本，无法撤销；不会删除其他站点设置或已下载文件。</p>
       <button type="button" @click="clear">确认清空全部副本</button>
       <button type="button" @click="cancelClear">取消清空</button>
     </div>
+    <div class="library-actions">
+      <button type="button" @click="inspectSave">比较当前内容与保存容量</button>
+      <button type="button" :disabled="!loaded || !selected.length" @click="previewRemoval">预览移除所选副本（{{ selected.length }}）</button>
+    </div>
+    <section v-if="inspection" aria-label="本机保存检查">
+      <p>{{ inspection.comparison === 'missing' ? '尚无当前文章副本' : inspection.comparison === 'same' ? '本机副本与当前页面内容一致' : '本机副本与当前页面内容不同，可手动更新' }}。只比较已加载的正文与元信息，不代表已核实线上最新版本。</p>
+      <p>保存后预计 {{ inspection.projectedCount }} / {{ BLOG_OFFLINE_STORAGE_COUNT }} 篇，容量至多 {{ megabytes(inspection.projectedBytes) }} / {{ BLOG_OFFLINE_STORAGE_LIMIT / 1_000_000 }} MB；{{ inspection.fits ? '符合阅读库上限，但浏览器仍可能拒绝写入' : '超过阅读库上限，请先手动清理或下载独立 HTML' }}。</p>
+      <p>三天内到期 {{ inspection.expiringSoon }} 篇；已过期条目估算 {{ megabytes(inspection.expiredBytes) }} MB（不含信封开销）。仅按本次检查时间计算，不自动更新或清理。</p>
+    </section>
+    <section v-if="removalPlan" aria-label="所选副本移除预览">
+      <p>仅移除以下 {{ removalPlan.targets.length }} 篇，预计释放 {{ megabytes(removalPlan.estimatedFreedBytes) }} MB；无法撤销。确认时重新读取并保留已变化副本，不影响未选副本、其他设置或下载文件。</p>
+      <ul><li v-for="target in removalPlan.targets" :key="target.slug">{{ target.title }}</li></ul>
+      <button type="button" :disabled="!removalPlan.targets.length" v-bind="{ onClick: removalPlan.confirm }">确认移除所选副本</button>
+      <button type="button" @click="invalidatePlan">取消所选清理</button>
+    </section>
     <p role="status" aria-live="polite">{{ notice }}</p>
     <p v-if="loaded && !entries.length">本机阅读库为空。</p>
     <ul v-if="entries.length" class="library-list">
       <li v-for="entry in entries" :key="entry.slug">
+        <label class="library-selection"><input type="checkbox" :checked="selected.includes(entry.slug)" :aria-label="`选择清理副本：${entry.title}`" @change="selectCopy(entry.slug, ($event.target as HTMLInputElement).checked)" /> 选择清理</label>
         <strong>{{ entry.title }}</strong>
         <p>作者：{{ entry.author || '未署名' }} · 发布：<time :datetime="new Date(entry.createdAt).toISOString()">{{ publishedDate(entry.createdAt) }}</time></p>
         <p>保存：<time :datetime="new Date(entry.savedAt).toISOString()">{{ date(entry.savedAt) }}</time></p>
@@ -272,6 +361,8 @@ button { min-height: 44px; min-width: 44px; max-width: 100%; padding: 8px 12px; 
 button:focus-visible, iframe:focus-visible { outline: 2px solid var(--accent-soft); outline-offset: 3px; }
 button:hover:enabled { text-decoration: underline; }
 button:disabled { opacity: .65; cursor: default; }
+.library-selection { display: inline-flex; align-items: center; min-height: 44px; gap: 8px; margin-inline-end: 12px; cursor: pointer; }
+input:focus-visible { outline: 2px solid var(--accent-soft); outline-offset: 3px; }
 .library-list { padding-inline-start: 20px; }
 .library-list li { padding-block: 12px; border-bottom: 1px solid var(--blog-line); }
 iframe { display: block; margin-block: 12px; width: 100%; height: 65vh; min-height: 240px; border: 1px solid var(--blog-line); background: white; }

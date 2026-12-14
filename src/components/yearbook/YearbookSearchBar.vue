@@ -469,6 +469,16 @@ const activeFilterPills = computed(() => {
         <button
           type="button"
           class="yb-sb-clear"
+          :class="{ 'is-active': modelValue.toLowerCase().includes('has:photo') }"
+          :aria-pressed="modelValue.toLowerCase().includes('has:photo')"
+          title="快速筛选仅含照片的年鉴记录"
+          @click="toggleSyntaxToken('has:photo')"
+        >
+          仅看含图
+        </button>
+        <button
+          type="button"
+          class="yb-sb-clear"
           :class="{ 'is-active': sortMode === 'date-asc' }"
           :aria-pressed="sortMode === 'date-asc'"
           title="切换年鉴时间线正序/倒序"

@@ -52,6 +52,34 @@ let postsAbort: AbortController | null = null
 const PINNED_STORAGE_KEY = 'tangwz:hub-pinned-shortcuts'
 const RECENT_STORAGE_KEY = 'tangwz:hub-recent-routes'
 const SEARCH_HISTORY_KEY = 'tangwz:hub-search-history'
+const RECENT_COMMANDS_STORAGE_KEY = 'tangwz:hub-recent-commands'
+const PINNED_COMMANDS_STORAGE_KEY = 'tangwz:hub-pinned-commands'
+const COMMAND_HISTORY_STORAGE_KEY = 'tangwz:hub-command-history'
+
+interface HubCommandHistoryItem {
+  id: string
+  title: string
+  executedAt: string
+}
+
+function loadCommandHistory(): HubCommandHistoryItem[] {
+  const raw = safeStorage.get(COMMAND_HISTORY_STORAGE_KEY)
+  if (!raw) return []
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
+    return parsed.filter(
+      (item): item is HubCommandHistoryItem =>
+        Boolean(item) &&
+        typeof item === 'object' &&
+        typeof (item as HubCommandHistoryItem).id === 'string' &&
+        typeof (item as HubCommandHistoryItem).title === 'string' &&
+        typeof (item as HubCommandHistoryItem).executedAt === 'string',
+    )
+  } catch {
+    return []
+  }
+}
 
 type ShortcutCategory = 'all' | 'pinned' | 'core' | 'life'
 
@@ -82,6 +110,10 @@ function readStringArray(key: string, fallback: string[]): string[] {
 
 const pinnedIds = ref<string[]>(readStringArray(PINNED_STORAGE_KEY, DEFAULT_PINNED_IDS))
 const recentRoutes = ref<string[]>(readStringArray(RECENT_STORAGE_KEY, []))
+const recentCommands = ref<string[]>(readStringArray(RECENT_COMMANDS_STORAGE_KEY, []))
+const pinnedCommands = ref<string[]>(readStringArray(PINNED_COMMANDS_STORAGE_KEY, []))
+const commandHistory = ref<HubCommandHistoryItem[]>(loadCommandHistory())
+const hubStatusCopied = ref(false)
 const searchHistory = ref<string[]>(loadSearchHistory(6))
 const pinnedQueries = ref<string[]>(loadPinnedQueries(8))
 const usageCounts = ref<Record<string, number>>((() => {
@@ -193,6 +225,62 @@ function recordRecentRoute(to: string): void {
   safeStorage.set(RECENT_STORAGE_KEY, JSON.stringify(next))
 }
 
+function isCommandPinned(id: string): boolean {
+  return pinnedCommands.value.includes(id)
+}
+
+function toggleCommandPin(id: string): void {
+  const next = isCommandPinned(id)
+    ? pinnedCommands.value.filter((item) => item !== id)
+    : [...pinnedCommands.value, id]
+  pinnedCommands.value = next
+  safeStorage.set(PINNED_COMMANDS_STORAGE_KEY, JSON.stringify(next))
+}
+
+function recordRecentCommand(id: string, title = id): void {
+  const next = [id, ...recentCommands.value.filter((item) => item !== id)].slice(0, 8)
+  recentCommands.value = next
+  safeStorage.set(RECENT_COMMANDS_STORAGE_KEY, JSON.stringify(next))
+
+  const now = new Date()
+  const executedAt = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`
+  const nextHistory = [
+    { id, title, executedAt },
+    ...commandHistory.value.filter((item) => item.id !== id),
+  ].slice(0, 10)
+  commandHistory.value = nextHistory
+  safeStorage.set(COMMAND_HISTORY_STORAGE_KEY, JSON.stringify(nextHistory))
+}
+
+function replayCommandHistoryItem(item: HubCommandHistoryItem): void {
+  const target = searchEntries.value.find((e) => e.id === item.id)
+  if (target) {
+    executeEntry(target)
+  } else {
+    recordRecentCommand(item.id, item.title)
+  }
+}
+
+function clearCommandHistory(): void {
+  commandHistory.value = []
+  safeStorage.set(COMMAND_HISTORY_STORAGE_KEY, JSON.stringify([]))
+}
+
+async function copyHubStatus(): Promise<void> {
+  const summary = `Hub 状态: 置顶快捷 ${pinnedIds.value.length} 项 | 最近命令 ${recentCommands.value.length} 项 | 收藏命令 ${pinnedCommands.value.length} 项`
+  try {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(summary)
+    }
+    hubStatusCopied.value = true
+    setTimeout(() => {
+      hubStatusCopied.value = false
+    }, 1800)
+  } catch {
+    // 忽略无剪贴板权限环境
+  }
+}
+
 function saveQueryHistory(q: string): void {
   const next = recordSearchHistory(searchHistory.value, q, 6)
   searchHistory.value = next
@@ -259,9 +347,19 @@ async function ensurePostsLoaded(): Promise<void> {
   }
 }
 
+const extendedQuickActions: HubSearchEntry[] = [
+  { id: 'cmd-nav-travel', kind: 'action', title: '前往旅行足迹 (Travel)', subtitle: '/trips', to: '/trips', keywords: ['travel', 'trips', '旅行'] },
+  { id: 'cmd-nav-yearbook', kind: 'action', title: '前往年度回忆册 (Yearbook)', subtitle: '/memories', to: '/memories', keywords: ['yearbook', 'memories', '回忆'] },
+  { id: 'cmd-nav-couple', kind: 'action', title: '前往情侣空间 (Couple)', subtitle: '/love', to: '/love', keywords: ['couple', 'love', '情侣'] },
+  { id: 'cmd-nav-todos', kind: 'action', title: '前往待办清单 (Todos)', subtitle: '/todos', to: '/todos', keywords: ['todos', 'todo', '待办'] },
+  { id: 'cmd-nav-guestbook', kind: 'action', title: '前往留言板 (Guestbook)', subtitle: '/tangwz#guestbook', to: '/tangwz#guestbook', keywords: ['guestbook', '留言'] },
+  { id: 'cmd-copy-hub-status', kind: 'action', title: '复制 Hub 状态 (Copy Hub Status)', subtitle: '复制当前快捷入口与命令统计', to: '/', action: 'copy-hub-status' as HubSearchEntry['action'], keywords: ['status', 'copy', '状态'] },
+]
+
 const searchEntries = computed<HubSearchEntry[]>(() => [
   ...buildRouteEntries(tangwzConfig.name, lixqConfig.name),
   ...buildQuickActionEntries(),
+  ...extendedQuickActions,
   ...postEntries.value,
 ])
 
@@ -350,10 +448,17 @@ function rollPicker(): void {
 
 function executeEntry(entry: HubSearchEntry): void {
   usageCounts.value = recordEntryUsage(usageCounts.value, entry.id)
+  recordRecentCommand(entry.id, entry.title)
   if (searchQuery.value.trim()) {
     saveQueryHistory(searchQuery.value)
   }
   if (entry.kind === 'action') {
+    if ((entry.action as string) === 'copy-hub-status') {
+      void copyHubStatus()
+      searchQuery.value = ''
+      searchFocused.value = false
+      return
+    }
     if (entry.action === 'toggle-minimal') {
       toggleMinimal()
       searchQuery.value = ''
@@ -484,6 +589,17 @@ function onSearchKeydown(event: KeyboardEvent): void {
       <span v-if="postsLoaded && searchFocused" class="hub-search-kbd" title="已索引文章数">
         {{ postEntries.length }} 篇已索引
       </span>
+      <button
+        type="button"
+        class="hub-shortcut-tab"
+        :class="{ 'is-active': searchQuery.startsWith('>') }"
+        :aria-pressed="searchQuery.startsWith('>')"
+        aria-label="切换快捷指令模式"
+        title="输入 > 快捷指令"
+        @click="searchQuery = searchQuery.startsWith('>') ? '' : '>'; searchFocused = true; searchInputRef?.focus()"
+      >
+        &gt; 指令
+      </button>
       <button
         type="button"
         class="hub-shortcut-tab"
@@ -777,7 +893,17 @@ function onSearchKeydown(event: KeyboardEvent): void {
           <div class="hub-search-copy">
             <span class="hub-search-title">
               <span class="hub-search-kind" :data-kind="navItem.entry.kind">{{ kindBadgeLabel(navItem.entry.kind) }}</span>
-              <span v-if="isRecent(navItem.entry.to)" class="hub-shortcut-recent">最近</span>
+              <span v-if="isRecent(navItem.entry.to) || recentCommands.includes(navItem.entry.id)" class="hub-shortcut-recent">最近</span>
+              <button
+                v-if="navItem.entry.kind === 'action'"
+                type="button"
+                class="hub-pin-btn"
+                :aria-label="isCommandPinned(navItem.entry.id) ? '取消收藏命令' : '收藏命令'"
+                :aria-pressed="isCommandPinned(navItem.entry.id)"
+                @click.stop="toggleCommandPin(navItem.entry.id)"
+              >
+                {{ isCommandPinned(navItem.entry.id) ? '★' : '☆' }}
+              </button>
               <span>
                 <template v-for="(seg, sIdx) in highlightSearchMatch(navItem.entry.title, searchQuery)" :key="sIdx">
                   <mark v-if="seg.matched" class="hub-hl">{{ seg.text }}</mark>
@@ -925,6 +1051,27 @@ function onSearchKeydown(event: KeyboardEvent): void {
         <span class="hub-tool-title">字数速算（{{ quickNote.length }} 字）</span>
         <input v-model="quickNote" type="text" class="hub-tool-input" placeholder="粘贴或输入文本统计字数…" aria-label="字数统计输入框" />
       </div>
+    </div>
+    <div class="hub-command-history glass-chip" aria-label="命令执行历史">
+      <div class="hub-history-head">
+        <span class="hub-tool-title">命令执行历史（{{ commandHistory.length }}）</span>
+        <button
+          v-if="commandHistory.length"
+          type="button"
+          class="hub-tool-btn"
+          @click="clearCommandHistory"
+        >
+          清空
+        </button>
+      </div>
+      <ul v-if="commandHistory.length" class="hub-history-list">
+        <li v-for="item in commandHistory" :key="`${item.id}-${item.executedAt}`" class="hub-history-item">
+          <span class="hub-history-title">{{ item.title }}</span>
+          <span class="hub-history-time">{{ item.executedAt }}</span>
+          <button type="button" class="hub-tool-btn" @click="replayCommandHistoryItem(item)">重放</button>
+        </li>
+      </ul>
+      <p v-else class="hub-history-empty">暂无命令执行记录</p>
     </div>
   </section>
 </template>

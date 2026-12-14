@@ -32,6 +32,7 @@ import { usePausableInterval } from '@/composables/usePausableInterval'
 import BackTop from '@/components/BackTop.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import PageNav from '@/components/PageNav.vue'
+import { safeStorage } from '@/utils'
 
 const HEART_PATH =
   'M12 20.25C9.75 18 3 14.25 3 9c0-3.38 2.63-5.63 5.44-5.63 1.69 0 3 0.94 3.56 2.25 0.56-1.31 1.88-2.25 3.56-2.25C18.37 3.37 21 5.62 21 9c0 5.25-6.75 9-9 11.25Z'
@@ -84,6 +85,89 @@ const daysTogether = computed(() => Math.max(1, todayDay.value - calendarDay(ann
 const ymdBreakdown = computed(() => computeYearMonthDayBreakdown(anniversary.value, now.value))
 const nextAnniversary = computed(() => computeNextAnniversary(anniversary.value, now.value))
 const milestone = computed(() => computeMilestoneInfo(anniversary.value, daysTogether.value))
+const REMINDER_STORAGE_KEY = 'tangwz:couple-anniversary-reminder'
+const anniversaryReminderEnabled = ref(safeStorage.get(REMINDER_STORAGE_KEY) === '1')
+const anniversaryReminderActive = computed(
+  () => anniversaryReminderEnabled.value && nextAnniversary.value.daysRemaining <= 30,
+)
+
+function toggleAnniversaryReminder(): void {
+  anniversaryReminderEnabled.value = !anniversaryReminderEnabled.value
+  safeStorage.set(REMINDER_STORAGE_KEY, anniversaryReminderEnabled.value ? '1' : '0')
+}
+
+const hundredDayCycle = computed(() => {
+  const total = Math.max(1, daysTogether.value)
+  const cycleIndex = Math.floor((total - 1) / 100) + 1
+  const daysInCycle = ((total - 1) % 100) + 1
+  const nextMilestone = cycleIndex * 100
+  const daysRemaining = nextMilestone - total
+  const progressPct = Math.min(100, Math.max(0, Math.round((daysInCycle / 100) * 100)))
+  return {
+    cycleIndex,
+    daysInCycle,
+    nextMilestone,
+    daysRemaining,
+    progressPct,
+  }
+})
+
+const selectedCountdownKey = ref<string>('anniversary')
+
+interface LinkedCountdownItem {
+  key: string
+  title: string
+  daysRemaining: number
+  statusLabel: string
+  isCelebratory: boolean
+}
+
+const linkedCountdowns = computed<LinkedCountdownItem[]>(() => {
+  const items: LinkedCountdownItem[] = [
+    {
+      key: 'anniversary',
+      title: `第 ${nextAnniversary.value.yearsCount} 周年`,
+      daysRemaining: nextAnniversary.value.daysRemaining,
+      statusLabel: nextAnniversary.value.daysRemaining === 0
+        ? `今天是第 ${nextAnniversary.value.yearsCount} 周年！`
+        : nextAnniversary.value.daysRemaining <= 7
+          ? `周年庆倒计时 · 还有 ${nextAnniversary.value.daysRemaining} 天`
+          : `相伴周年蓄力中 · 还有 ${nextAnniversary.value.daysRemaining} 天`,
+      isCelebratory: nextAnniversary.value.daysRemaining <= 7,
+    },
+    {
+      key: 'hundred-day',
+      title: `第 ${hundredDayCycle.value.nextMilestone} 天`,
+      daysRemaining: hundredDayCycle.value.daysRemaining,
+      statusLabel: hundredDayCycle.value.daysRemaining === 0
+        ? `今天达成第 ${hundredDayCycle.value.nextMilestone} 天里程碑！`
+        : hundredDayCycle.value.daysRemaining <= 7
+          ? `百日里程碑将至 · 还有 ${hundredDayCycle.value.daysRemaining} 天`
+          : `第 ${hundredDayCycle.value.cycleIndex} 个百日周期 · 还有 ${hundredDayCycle.value.daysRemaining} 天`,
+      isCelebratory: hundredDayCycle.value.daysRemaining <= 7,
+    },
+  ]
+  for (const d of dateDisplays.value) {
+    if (d.status !== 'past') {
+      items.push({
+        key: `date:${d.title}:${d.date}`,
+        title: d.title,
+        daysRemaining: d.daysRemaining,
+        statusLabel: d.daysRemaining === 0
+          ? `就是今天 · ${d.title}快乐！`
+          : d.daysRemaining <= 7
+            ? `即将到来 · ${d.label}`
+            : `期待倒数 · ${d.label}`,
+        isCelebratory: d.daysRemaining <= 7,
+      })
+    }
+  }
+  return items
+})
+
+const activeLinkedCountdown = computed<LinkedCountdownItem>(() => {
+  return linkedCountdowns.value.find((item) => item.key === selectedCountdownKey.value) ?? linkedCountdowns.value[0]!
+})
 
 /** 天数进场从当前值数到目标：缓出曲线 1.1s；值变化时重新计数，冻结时自愈 */
 const animatedDays = ref(0)
@@ -290,6 +374,102 @@ const visibleAlbumPhotos = computed<AlbumPhoto[]>(() =>
   filterAlbumPhotos(allAlbumPhotos.value, albumAuthorFilter.value),
 )
 
+interface StoryFrame {
+  id: string
+  title: string
+  date: string
+  caption: string
+  src?: string
+}
+
+const storyFrames = computed<StoryFrame[]>(() => {
+  const photos = visibleAlbumPhotos.value
+  if (photos.length > 0) {
+    return photos.map((p, idx) => ({
+      id: `${p.momentId}-${idx}`,
+      title: `${p.author} 的瞬间 #${idx + 1}`,
+      date: formatAlbumDate(p.createdAt),
+      caption: p.content || '记录下这一刻的温柔风景',
+      src: p.src,
+    }))
+  }
+  return [
+    {
+      id: 'story-anniversary',
+      title: '故事的起点',
+      date: anniversaryText.value,
+      caption: `从 ${anniversaryText.value} 开始，一起走过 ${daysTogether.value} 天`,
+    },
+    {
+      id: 'story-cycle',
+      title: `第 ${hundredDayCycle.value.cycleIndex} 个百日周期`,
+      date: `第 ${hundredDayCycle.value.daysInCycle} / 100 天`,
+      caption: `距离第 ${hundredDayCycle.value.nextMilestone} 天还有 ${hundredDayCycle.value.daysRemaining} 天`,
+    },
+    {
+      id: 'story-next',
+      title: `下一个里程碑 · 第 ${milestone.value.next} 天`,
+      date: milestone.value.dateText,
+      caption: `还有 ${milestone.value.daysRemaining} 天，继续收集我们的日常`,
+    },
+  ]
+})
+
+const storyIndex = ref(0)
+const activeMilestoneIndex = ref(0)
+const storyAutoPlay = ref(false)
+const prefersReducedMotion =
+  typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+    ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    : false
+
+const currentStoryFrame = computed<StoryFrame>(
+  () => storyFrames.value[storyIndex.value % Math.max(1, storyFrames.value.length)] ?? storyFrames.value[0]!,
+)
+
+function prevStoryFrame(): void {
+  const len = storyFrames.value.length
+  if (len <= 0) return
+  storyIndex.value = (storyIndex.value - 1 + len) % len
+}
+
+function nextStoryFrame(): void {
+  const len = storyFrames.value.length
+  if (len <= 0) return
+  storyIndex.value = (storyIndex.value + 1) % len
+}
+
+function toggleStoryAutoPlay(): void {
+  if (prefersReducedMotion) {
+    storyAutoPlay.value = false
+    return
+  }
+  storyAutoPlay.value = !storyAutoPlay.value
+}
+
+usePausableInterval(() => {
+  if (storyAutoPlay.value && !prefersReducedMotion && storyFrames.value.length > 1) {
+    nextStoryFrame()
+  }
+}, 4500)
+
+const storyMilestones = computed(() => [
+  { id: 'ms-start', label: '相遇纪念日', date: anniversaryText.value, countdownKey: 'anniversary' },
+  { id: 'ms-hundred', label: `第 ${hundredDayCycle.value.nextMilestone} 天`, date: `还有 ${hundredDayCycle.value.daysRemaining} 天`, countdownKey: 'hundred' },
+  { id: 'ms-milestone', label: `第 ${milestone.value.next} 天里程碑`, date: milestone.value.dateText, countdownKey: 'anniversary' },
+])
+
+function selectMilestoneNode(index: number, countdownKey?: string): void {
+  activeMilestoneIndex.value = index
+  const len = storyFrames.value.length
+  if (len > 0) {
+    storyIndex.value = index % len
+  }
+  if (countdownKey && linkedCountdowns.value.some((item) => item.key === countdownKey)) {
+    selectedCountdownKey.value = countdownKey
+  }
+}
+
 function openAlbumLightbox(index: number): void {
   const photos = visibleAlbumPhotos.value
   if (!photos.length) return
@@ -337,7 +517,7 @@ function timeAgo(ts: number): string {
 
       <div class="love-layout">
         <div class="love-left">
-      <section class="love-card glass enter" style="--d: 0.1s">
+      <section class="love-card glass liquid-glass enter" style="--d: 0.1s">
         <div class="avatars">
           <div class="avatar enter-blur" style="--d: 0.2s">
             <img v-if="avatars[0]" :src="avatars[0]" alt="" />
@@ -383,15 +563,44 @@ function timeAgo(ts: number): string {
             <template v-if="nextAnniversary.daysRemaining === 0">今天是第 {{ nextAnniversary.yearsCount }} 周年！</template>
             <template v-else>距第 {{ nextAnniversary.yearsCount }} 周年还有 {{ nextAnniversary.daysRemaining }} 天</template>
           </span>
+          <button
+            type="button"
+            class="glass-chip couple-reminder-toggle"
+            :aria-pressed="anniversaryReminderEnabled"
+            @click="toggleAnniversaryReminder"
+          >
+            {{ anniversaryReminderEnabled ? '已开启周年提醒' : '开启周年提醒' }}
+          </button>
+          <span v-if="anniversaryReminderActive" class="couple-reminder-badge" role="status">
+            周年倒计时提醒（30天内）
+          </span>
         </p>
 
         <div class="milestone-box enter-blur" style="--d: 0.62s">
           <p class="milestone">
             <span>自 {{ anniversaryText }} 相遇 · 第 {{ milestone.next }} 天在 {{ milestone.dateText }}</span>
             <span class="milestone-gap">（还有 {{ milestone.daysRemaining }} 天）</span>
+            <RouterLink to="/love/album" class="glass-chip couple-album-link">查看对应相册回忆</RouterLink>
           </p>
           <div class="milestone-bar" role="progressbar" :aria-valuenow="milestone.progressPct" aria-valuemin="0" aria-valuemax="100" :aria-label="`距离第 ${milestone.next} 天里程碑进度 ${milestone.progressPct}%`">
             <div class="milestone-fill" :style="{ width: `${milestone.progressPct}%` }"></div>
+          </div>
+          <div class="hundred-cycle-box">
+            <div class="hundred-cycle-head">
+              <span>第 {{ hundredDayCycle.cycleIndex }} 个百日周期</span>
+              <span>已走过 {{ hundredDayCycle.daysInCycle }} / 100 天（{{ hundredDayCycle.progressPct }}%）</span>
+              <span>距第 {{ hundredDayCycle.nextMilestone }} 天还有 {{ hundredDayCycle.daysRemaining }} 天</span>
+            </div>
+            <div
+              class="milestone-bar hundred-cycle-bar"
+              role="progressbar"
+              :aria-valuenow="hundredDayCycle.progressPct"
+              aria-valuemin="0"
+              aria-valuemax="100"
+              :aria-label="`第 ${hundredDayCycle.cycleIndex} 个百日周期进度 ${hundredDayCycle.progressPct}%`"
+            >
+              <div class="milestone-fill hundred-cycle-fill" :style="{ width: `${hundredDayCycle.progressPct}%` }"></div>
+            </div>
           </div>
         </div>
 
@@ -399,7 +608,7 @@ function timeAgo(ts: number): string {
       </section>
 
       <!-- 心愿清单 -->
-      <section v-reveal class="wishes glass">
+      <section v-reveal class="wishes glass liquid-glass">
         <header class="moments-header">
           <h2 class="moments-title">心愿清单</h2>
           <span v-if="wishesLoaded" class="wish-done">已实现 {{ doneWishCount }} 个</span>
@@ -420,15 +629,35 @@ function timeAgo(ts: number): string {
       </section>
 
       <nav class="together-links" aria-label="两个人的生活">
-        <RouterLink to="/trips"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3V6Zm6-3v15m6-12v15" /></svg><span>一起出发</span><small>计划与足迹</small></RouterLink>
-        <RouterLink to="/memories"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5C8 2 3 3 2 4v15c4-2 7-1 10 1 3-2 6-3 10-1V4c-4-2-7-1-10 1Zm0 0v15" /></svg><span>年度回忆册</span><small>挑选并珍藏</small></RouterLink>
+        <RouterLink class="liquid-glass" to="/trips"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3V6Zm6-3v15m6-12v15" /></svg><span>一起出发</span><small>计划与足迹</small></RouterLink>
+        <RouterLink class="liquid-glass" to="/memories"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5C8 2 3 3 2 4v15c4-2 7-1 10 1 3-2 6-3 10-1V4c-4-2-7-1-10 1Zm0 0v15" /></svg><span>年度回忆册</span><small>挑选并珍藏</small></RouterLink>
       </nav>
         </div>
 
         <div class="love-right">
           <!-- 纪念日倒数：恋爱纪念日与"在一起天数"同源自动倒数，其余为手动添加 -->
-          <section v-reveal class="dates glass">
+          <section v-reveal class="dates glass liquid-glass">
             <h2 class="moments-title">纪念日</h2>
+            <div class="countdown-linkage" role="region" aria-label="纪念日联动倒数">
+              <div class="linkage-tabs" role="tablist" aria-label="选择联动倒数目标">
+                <button
+                  v-for="item in linkedCountdowns.slice(0, 4)"
+                  :key="item.key"
+                  type="button"
+                  role="tab"
+                  class="linkage-tab"
+                  :class="{ 'is-active': activeLinkedCountdown.key === item.key }"
+                  :aria-selected="activeLinkedCountdown.key === item.key"
+                  @click="selectedCountdownKey = item.key"
+                >
+                  {{ item.title }}
+                </button>
+              </div>
+              <div class="linkage-banner" :class="{ 'is-celebratory': activeLinkedCountdown.isCelebratory }">
+                <span class="linkage-days">{{ activeLinkedCountdown.daysRemaining === 0 ? 'TODAY' : `${activeLinkedCountdown.daysRemaining} 天` }}</span>
+                <span class="linkage-status">{{ activeLinkedCountdown.statusLabel }}</span>
+              </div>
+            </div>
             <p v-if="datesLoading" class="empty" role="status">其他纪念日加载中…</p>
             <p v-else-if="datesFailed" class="empty" role="alert">
               其他纪念日加载失败。
@@ -469,7 +698,7 @@ function timeAgo(ts: number): string {
           </section>
 
       <!-- 我们的动态：公开只读；写入在 /admin/love 管理台 -->
-      <section v-reveal class="moments glass">
+      <section v-reveal class="moments glass liquid-glass">
         <header class="feed-heading">
           <h2 class="moments-title">我们的动态</h2>
           <div v-if="moments.length" ref="momentFilter" class="moment-filter" role="group" aria-label="动态筛选">
@@ -530,7 +759,7 @@ function timeAgo(ts: number): string {
         </div>
       </div>
 
-      <section v-reveal class="album glass" aria-labelledby="couple-album-title">
+      <section v-reveal class="album glass liquid-glass" aria-labelledby="couple-album-title">
         <header class="feed-heading">
           <div class="album-heading-main">
             <h2 id="couple-album-title" class="moments-title">Couple 相册</h2>
@@ -558,6 +787,47 @@ function timeAgo(ts: number): string {
             </button>
           </div>
         </header>
+
+        <div class="story-mode-panel" aria-label="相册故事模式与里程碑时间线">
+          <div class="story-mode-head">
+            <div>
+              <h3 class="story-mode-title">{{ currentStoryFrame.title }}</h3>
+              <p class="story-mode-date">{{ currentStoryFrame.date }}</p>
+            </div>
+            <div class="story-mode-controls">
+              <button type="button" class="story-btn" aria-label="上一张故事帧" @click="prevStoryFrame">
+                上一张
+              </button>
+              <button
+                type="button"
+                class="story-btn"
+                :aria-pressed="storyAutoPlay"
+                :disabled="prefersReducedMotion"
+                @click="toggleStoryAutoPlay"
+              >
+                {{ storyAutoPlay ? '暂停自动轮播' : '开启自动轮播' }}
+              </button>
+              <button type="button" class="story-btn" aria-label="下一张故事帧" @click="nextStoryFrame">
+                下一张
+              </button>
+            </div>
+          </div>
+          <p class="story-mode-caption">{{ currentStoryFrame.caption }}</p>
+          <div class="story-timeline" role="list" aria-label="里程碑时间线">
+            <button
+              v-for="(node, idx) in storyMilestones"
+              :key="node.id"
+              type="button"
+              class="story-timeline-node"
+              :class="{ active: activeMilestoneIndex === idx }"
+              :aria-current="activeMilestoneIndex === idx ? 'step' : undefined"
+              @click="selectMilestoneNode(idx, node.countdownKey)"
+            >
+              <span class="story-timeline-label">{{ node.label }}</span>
+              <span class="story-timeline-date">{{ node.date }}</span>
+            </button>
+          </div>
+        </div>
 
         <p v-if="momentsLoading" class="empty" role="status">相册加载中…</p>
         <EmptyState v-else-if="allAlbumPhotos.length === 0" text="还没有照片，去管理台发一条带图动态吧" />
@@ -598,11 +868,83 @@ function timeAgo(ts: number): string {
 </template>
 
 <style scoped>
-.together-links { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; padding: 20px 4px; border-block: 1px solid #ffffff1a; }
-.together-links a { display: grid; grid-template-columns: 24px minmax(0, 1fr); align-items: center; gap: 7px 12px; min-height: 60px; padding: 8px; color: var(--text-strong); }
+.together-links { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.together-links a { display: grid; grid-template-columns: 24px minmax(0, 1fr); align-items: center; gap: 7px 12px; min-height: 68px; padding: 14px 16px; color: var(--text-strong); border-radius: 20px; text-decoration: none; transition: transform 0.2s var(--ease-spring), border-color 0.2s; }
+.together-links a:hover { transform: translateY(-2px); border-color: rgba(255, 255, 255, 0.24); }
 .together-links svg { grid-row: span 2; width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.6; }
 .together-links small { grid-column: 2; color: var(--text-dim); font-size: 11px; }
 .together-links a:focus-visible { outline: 2px solid #79c8b6; outline-offset: 3px; }
+.liquid-glass {
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border-radius: 20px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(18, 22, 36, 0.52);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.24);
+}
+.hundred-cycle-box {
+  width: min(360px, 100%);
+  display: grid;
+  gap: 6px;
+  margin-top: 6px;
+}
+.hundred-cycle-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 10px;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+.hundred-cycle-fill {
+  background: linear-gradient(90deg, #818cf8, #e879f9, #f472b6);
+}
+.countdown-linkage {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+.linkage-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.linkage-tab {
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-normal);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.linkage-tab.is-active {
+  background: rgba(244, 114, 182, 0.2);
+  border-color: rgba(244, 114, 182, 0.55);
+  color: #fff;
+  font-weight: 600;
+}
+.linkage-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 13px;
+  color: var(--text-normal);
+}
+.linkage-banner.is-celebratory .linkage-days {
+  color: #f472b6;
+}
+.linkage-days {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-strong);
+}
 .love-page {
   min-height: 100vh;
   min-height: 100dvh;
@@ -897,5 +1239,91 @@ function timeAgo(ts: number): string {
   .date-row { flex-wrap: wrap; }
   .date-count { width: 100%; }
   .album-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+}
+.story-mode-panel {
+  margin-bottom: 16px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.04);
+  display: grid;
+  gap: 10px;
+}
+
+.story-mode-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.story-mode-title {
+  margin: 0;
+  font-size: 15px;
+  color: var(--text-strong);
+}
+
+.story-mode-date,
+.story-mode-caption {
+  margin: 2px 0 0;
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.74);
+}
+
+.story-mode-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.story-btn {
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-strong);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.story-btn[aria-pressed='true'] {
+  border-color: rgba(244, 114, 182, 0.55);
+  background: rgba(244, 114, 182, 0.18);
+}
+
+.story-timeline {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.story-timeline-node {
+  flex: 1 1 140px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text-strong);
+  text-align: left;
+  display: grid;
+  gap: 2px;
+  cursor: pointer;
+}
+
+.story-timeline-node.active {
+  border-color: rgba(244, 114, 182, 0.65);
+  background: rgba(244, 114, 182, 0.14);
+}
+
+.story-timeline-label {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.story-timeline-date {
+  font-size: 11.5px;
+  opacity: 0.72;
 }
 </style>

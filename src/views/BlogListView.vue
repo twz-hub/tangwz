@@ -2,11 +2,11 @@
 import { computed, defineAsyncComponent, h, nextTick, onMounted, onUnmounted, ref, shallowRef, watch, type Component } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter, type LocationQueryValue } from 'vue-router'
 
-import SocialLinks from '@/components/SocialLinks.vue'
-import PageFooter from '@/components/PageFooter.vue'
-import EmptyState from '@/components/EmptyState.vue'
-import BlogPostTags from '@/components/BlogPostTags.vue'
-import BlogBookmarkButton from '@/components/BlogBookmarkButton.vue'
+const SocialLinks = defineAsyncComponent(() => import('@/components/SocialLinks.vue'))
+const PageFooter = defineAsyncComponent(() => import('@/components/PageFooter.vue'))
+const EmptyState = defineAsyncComponent(() => import('@/components/EmptyState.vue'))
+const BlogPostTags = defineAsyncComponent(() => import('@/components/BlogPostTags.vue'))
+const BlogBookmarkButton = defineAsyncComponent(() => import('@/components/BlogBookmarkButton.vue'))
 import { blogConfig, coupleConfig } from '@/config'
 import { useSiteConfig } from '@/composables/useSiteConfig'
 import { useProfileHome } from '@/composables/useProfileHome'
@@ -21,7 +21,8 @@ import {
   trackBlogBrowseNavigation,
 } from '@/composables/blogBrowseCache'
 import { fetchPosts, type PostSummary } from '@/lib/api'
-import { extractBlogCollections, parseBlogCollectionTag } from '@/lib/blog-collections'
+import { extractBlogCollections, parseBlogCollectionTag } from '@/lib/blog-collections-minimal'
+import { browseBlogCollections, loadedBlogCollectionDirectory } from '@/lib/blog-collection-browser'
 import { suggestLoadedBlogFilters } from '@/lib/blog-search-suggestions'
 import type { BlogArchiveFilter, matchesBlogArchiveFilter } from '@/lib/blog-archive'
 
@@ -82,7 +83,7 @@ const archiveFilter = ref<BlogArchiveFilter>({ year: null, month: null })
 const archivePanel = shallowRef<Component>()
 const archiveLoading = ref(false)
 const archiveError = ref(false)
-let matchArchive: typeof matchesBlogArchiveFilter | undefined
+const matchArchive = shallowRef<typeof matchesBlogArchiveFilter>()
 async function openArchive(event?: Event): Promise<void> {
   if ((event && !(event.currentTarget as HTMLDetailsElement).open) || archivePanel.value || archiveLoading.value || disposed) return
   archiveError.value = false
@@ -90,7 +91,7 @@ async function openArchive(event?: Event): Promise<void> {
   try {
     const [panel, dates] = await Promise.all([import('@/components/BlogAnnualArchive.vue'), import('@/lib/blog-archive')])
     if (disposed) return
-    matchArchive = dates.matchesBlogArchiveFilter
+    matchArchive.value = dates.matchesBlogArchiveFilter
     archivePanel.value = panel.default
   } catch {
     if (!disposed) archiveError.value = true
@@ -113,6 +114,8 @@ const HISTORY_LIMIT = 6
 const HISTORY_TEXT_LIMIT = 80
 const searchHistory = ref<string[]>([])
 const historySessionOnly = ref(false)
+const removedSearchHistory = shallowRef<string[]>([])
+let historyRemovalCurrent: string[] = []
 const historyList = ref<HTMLUListElement>()
 const focusedHistory = ref('')
 let historyFocusRevision = 0
@@ -247,12 +250,25 @@ function selectHistory(text: string): void {
 }
 
 async function removeHistory(text?: string): Promise<void> {
+  removedSearchHistory.value = [...searchHistory.value]
   searchHistory.value = text ? searchHistory.value.filter(entry => entry !== text) : []
+  historyRemovalCurrent = [...searchHistory.value]
   saveSearchHistory()
   cancelHistoryFocus()
   if (mobileLayout.value) closeMobileFilters()
   await nextTick()
   if (!disposed) searchInput.value?.focus()
+}
+
+function undoHistoryRemoval(): void {
+  if (!removedSearchHistory.value.length) return
+  const unchanged = searchHistory.value.length === historyRemovalCurrent.length
+    && searchHistory.value.every((entry, index) => entry === historyRemovalCurrent[index])
+  searchHistory.value = validHistory(unchanged ? removedSearchHistory.value : [...searchHistory.value, ...removedSearchHistory.value])
+  removedSearchHistory.value = []
+  saveSearchHistory()
+  cancelHistoryFocus()
+  searchInput.value?.focus()
 }
 
 function submitSearch(event: KeyboardEvent): void {
@@ -476,6 +492,8 @@ onBeforeRouteLeave((to, from) => {
 onUnmounted(() => {
   disposed = true
   cancelHistoryFocus()
+  resetSearchLocation()
+  searchLocations = []
   cancelQueryTimer()
   requests.abort()
   mobileQuery?.removeEventListener('change', syncLayout)
@@ -567,13 +585,26 @@ const savedPosts = computed(() => posts.value.filter(post => savedSlugs.value.ha
 const savedTags = computed(() => countTags(savedPosts.value))
 const savedCollections = computed(() => extractBlogCollections(savedPosts.value))
 const collectionGroups = computed(() => extractBlogCollections(posts.value))
-const visibleCollectionGroups = computed(() => collectionGroups.value.slice(0, COLLECTION_DISPLAY_LIMIT))
-const collectionGroupsTruncated = computed(() => collectionGroups.value.length > COLLECTION_DISPLAY_LIMIT)
+const collectionSearch = ref('')
+const collectionKind = ref<'all' | 'series' | 'column'>('all')
+const collectionOrder = ref<'loaded' | 'count'>('loaded')
+const collectionVisibleLimit = ref(COLLECTION_DISPLAY_LIMIT)
+const browsableCollectionGroups = computed(() => browseBlogCollections(collectionGroups.value, {
+  kind: collectionKind.value, query: collectionSearch.value, order: collectionOrder.value,
+}))
+const visibleCollectionGroups = computed(() => browsableCollectionGroups.value.slice(0, collectionVisibleLimit.value))
+const collectionGroupsTruncated = computed(() => browsableCollectionGroups.value.length > collectionVisibleLimit.value)
+watch([collectionSearch, collectionKind, collectionOrder], () => { collectionVisibleLimit.value = COLLECTION_DISPLAY_LIMIT })
 const selectedCollectionInfo = computed(() => {
   if (!selectedCollection.value) return null
   return collectionGroups.value.find(group => group.tag === selectedCollection.value)
     ?? parseBlogCollectionTag(selectedCollection.value)
 })
+
+const collectionDirectory = computed(() => loadedBlogCollectionDirectory(posts.value, selectedCollection.value))
+const collectionDirectoryLimit = ref(12)
+watch(selectedCollection, () => { collectionDirectoryLimit.value = 12 })
+const visibleCollectionDirectory = computed(() => collectionDirectory.value.slice(0, collectionDirectoryLimit.value))
 
 const searchIndex = new WeakMap<PostSummary, { tags: string[]; fields: string[]; author: string }>()
 function foldSearchText(value: string): string {
@@ -590,7 +621,7 @@ const filteredPosts = computed(() => {
   const collection = selectedCollection.value
   const alternateCollection = collection[2] ? collection.slice(0, 2) + (collection[2] === ':' ? '：' : ':') + collection.slice(3) : ''
   let source = savedOnly.value ? savedPosts.value : posts.value
-  const matchDate = matchArchive
+  const matchDate = matchArchive.value
   if (matchDate && archiveFiltering.value) source = source.filter(post => matchDate(post, archiveFilter.value))
   if (!keyword && !tag && !collection) return source
   return source.filter((post) => {
@@ -606,6 +637,103 @@ const filteredPosts = computed(() => {
       && (!keyword || entry.fields.some((field) => field.includes(keyword)))
   })
 })
+
+// Walk the marks actually rendered by the lazy literal highlighter. No second
+// text index, full-post fetch, or work outside the already-loaded result list.
+const searchLocationCount = ref(0)
+const activeSearchLocation = ref(-1)
+const searchLocationLabel = ref('')
+let searchLocations: HTMLElement[] = []
+let currentSearchLocation: HTMLElement | undefined
+let searchLocationRevision = 0
+let locationRefreshQueued = false
+function resetSearchLocation(): void {
+  searchLocationRevision++
+  currentSearchLocation?.removeAttribute('aria-current')
+  currentSearchLocation = undefined
+  activeSearchLocation.value = -1
+  searchLocationLabel.value = ''
+}
+function refreshSearchLocations(): void {
+  if (disposed) return
+  searchLocations = search.value.trim() && !searchTooLong.value
+    ? Array.from(postList.value?.querySelectorAll<HTMLElement>('[data-search-hit]') ?? []) : []
+  searchLocationCount.value = searchLocations.length
+  if (currentSearchLocation && !searchLocations.includes(currentSearchLocation)) resetSearchLocation()
+  else if (currentSearchLocation) activeSearchLocation.value = searchLocations.indexOf(currentSearchLocation)
+}
+function scheduleSearchLocations(): void {
+  if (locationRefreshQueued || disposed) return
+  locationRefreshQueued = true
+  void nextTick(() => {
+    locationRefreshQueued = false
+    refreshSearchLocations()
+  })
+}
+async function navigateSearchLocation(direction: number): Promise<void> {
+  const revision = ++searchLocationRevision
+  cancelHistoryFocus()
+  await nextTick()
+  if (disposed || revision !== searchLocationRevision) return
+  refreshSearchLocations()
+  if (!searchLocations.length) return
+  const index = activeSearchLocation.value < 0 ? (direction > 0 ? 0 : searchLocations.length - 1)
+    : (activeSearchLocation.value + direction + searchLocations.length) % searchLocations.length
+  currentSearchLocation?.removeAttribute('aria-current')
+  const target = searchLocations[index]!
+  currentSearchLocation = target
+  activeSearchLocation.value = index
+  const location = target.closest<HTMLElement>('[data-search-location]')?.dataset.searchLocation
+    ?? (target.closest('.post-author') ? '作者' : '文字')
+  searchLocationLabel.value = `${location} · ${target.closest<HTMLElement>('[data-search-title]')?.dataset.searchTitle ?? ''}`
+  target.setAttribute('aria-current', 'true')
+  target.focus({ preventScroll: true })
+  target.scrollIntoView({ block: 'center', behavior: 'instant' })
+}
+function openSearchLocation(target = currentSearchLocation): void {
+  if (disposed || !target || !searchLocations.includes(target)) return
+  target.closest<HTMLElement>('[data-search-title]')?.querySelector<HTMLAnchorElement>('.read-post')?.click()
+}
+function onSearchLocationKeydown(event: KeyboardEvent): void {
+  if (event.isComposing || event.keyCode === 229 || event.altKey || event.ctrlKey || event.metaKey || event.repeat) return
+  if (event.key === 'F3' && search.value.trim() && searchLocationCount.value) {
+    event.preventDefault()
+    void navigateSearchLocation(event.shiftKey ? -1 : 1)
+    return
+  }
+  if (event.shiftKey) return
+  const hit = (event.target as HTMLElement | null)?.closest?.<HTMLElement>('[data-search-hit]')
+  if (!hit || !searchLocations.includes(hit)) return
+  if (event.key === 'Enter') {
+    event.preventDefault()
+    openSearchLocation(hit)
+  } else if (event.key === 'Escape') {
+    event.preventDefault()
+    resetSearchLocation()
+    searchInput.value?.focus()
+  }
+}
+watch([search, activeTag, selectedCollection, savedOnly, archiveFilter], resetSearchLocation, { flush: 'sync' })
+watch(filteredPosts, scheduleSearchLocations, { flush: 'post' })
+watch(search, scheduleSearchLocations, { flush: 'post' })
+
+function matchingSearchTags(tags: string): string[] {
+  if (!search.value.trim() || searchTooLong.value || /[\ud800-\udfff]/u.test(search.value)) return []
+  const needle = foldSearchText(search.value.trim())
+  return [...new Set(tags.split(',').map(tag => tag.trim()))].filter(tag => tag && foldSearchText(tag).includes(needle))
+}
+function searchArticleTarget(slug: string): string | { path: string; query: { find: string } } {
+  const find = search.value.trim()
+  return find && !searchTooLong.value && !/[\ud800-\udfff]/u.test(find)
+    ? { path: `/blog/${slug}`, query: { find } } : `/blog/${slug}`
+}
+function relaxSearchFacets(): void {
+  activeTag.value = ''
+  selectedCollection.value = ''
+  clearArchiveFilter()
+  cancelHistoryFocus()
+  searchInput.value?.focus()
+}
 
 function finishMobileFilterSelection(): void {
   if (!mobileLayout.value) return
@@ -683,7 +811,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 </script>
 
 <template>
-  <div class="blog-page" :data-page-loading="loading">
+  <div class="blog-page" :data-page-loading="loading" @keydown="onSearchLocationKeydown">
     <main class="shell">
       <!-- 顶栏：品牌（隐藏管理入口）+ 搜索 + 回主页/情侣空间 -->
       <header class="topbar glass enter" style="--d: 0.05s">
@@ -717,7 +845,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
             </svg>
           </button>
         </div>
-        <span id="blog-search-keyboard-help" class="sr-only">最多 80 字；Enter 查找更多。上下键使用记录，Enter 选用，Escape 返回搜索框。</span>
+        <span id="blog-search-keyboard-help" class="sr-only">最多 80 字；Enter 查找更多。上下键使用记录，Enter 选用。F3 下一处高亮，Shift+F3 上一处；高亮处 Enter 阅读该文章，Escape 返回搜索框。</span>
         <button
           ref="filterToggle"
           class="icon-btn filter-toggle"
@@ -776,6 +904,10 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
               </li>
             </ul>
             <button v-if="searchHistory.length" class="clear-btn" type="button" @click="removeHistory()">清空搜索记录</button>
+            <div v-if="removedSearchHistory.length" class="history-undo">
+              <span role="status">搜索记录已删除</span>
+              <button class="clear-btn" type="button" @click="undoHistoryRemoval">撤销删除</button>
+            </div>
           </div>
           <section class="side-section" aria-labelledby="blog-tags-title">
             <h2 id="blog-tags-title" class="side-title">已加载标签云</h2>
@@ -798,8 +930,14 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
           </section>
           <section v-if="posts.length || !loading" ref="collectionSection" class="side-section" aria-labelledby="blog-collections-title">
             <h2 id="blog-collections-title" class="side-title">专栏与系列</h2>
-            <p class="side-empty">{{ hasMore ? `仅统计已加载 ${posts.length} 篇，之后加载可能变化。` : `统计全部 ${posts.length} 篇公开文章。` }}<template v-if="collectionGroupsTruncated">最多展示 {{ COLLECTION_DISPLAY_LIMIT }} 组。</template></p>
-            <p v-if="!visibleCollectionGroups.length" class="side-empty">当前已加载文章中暂无“专栏:”或“系列:”标签。</p>
+            <p class="side-empty">{{ hasMore ? `仅统计已加载 ${posts.length} 篇，之后加载可能变化。` : `统计全部 ${posts.length} 篇公开文章。` }}<template v-if="collectionGroupsTruncated">每次最多展示 {{ COLLECTION_DISPLAY_LIMIT }} 组，可继续展开已加载合集。</template></p>
+            <div class="collection-browser">
+              <label>查找合集<input v-model="collectionSearch" type="search" maxlength="80" placeholder="已加载的合集名称" /></label>
+              <label>合集类型<select v-model="collectionKind"><option value="all">全部合集</option><option value="series">系列</option><option value="column">专栏</option></select></label>
+              <label>合集排序<select v-model="collectionOrder"><option value="loaded">摘要出现顺序</option><option value="count">已加载篇数优先</option></select></label>
+            </div>
+            <p class="side-empty" role="status">匹配 {{ browsableCollectionGroups.length }} 组，显示 {{ visibleCollectionGroups.length }} 组。查找、排序和展开只使用已加载摘要。</p>
+            <p v-if="!visibleCollectionGroups.length" class="side-empty">{{ collectionGroups.length ? '没有匹配的已加载合集，请修改合集名称或类型。' : '当前已加载文章中暂无“专栏:”或“系列:”标签。' }}</p>
             <ul v-else class="collection-list">
               <li v-for="collection in visibleCollectionGroups" :key="collection.key">
                 <button
@@ -816,6 +954,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
                 </button>
               </li>
             </ul>
+            <button v-if="collectionGroupsTruncated" type="button" class="tag-chip" @click="collectionVisibleLimit += COLLECTION_DISPLAY_LIMIT">展开更多已加载合集</button>
           </section>
           <nav class="side-nav" aria-label="博客导航">
             <RouterLink class="side-link" to="/tangwz">
@@ -878,6 +1017,16 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
             <p v-else-if="reportError" role="status">年报工具加载失败，请收起后重试。</p>
           </details>
 
+          <details v-if="selectedCollectionInfo" :key="selectedCollectionInfo.key" class="archive-disclosure collection-directory">
+            <summary>{{ selectedCollectionInfo.kindLabel }}专题目录 · {{ selectedCollectionInfo.name }}（已加载 {{ collectionDirectory.length }} 篇）</summary>
+            <p class="discovery-note">按发布日期从早到晚排列，非章节顺序；仅含已加载公开摘要，不代表完整合集。此目录独立于关键词、收藏和年月筛选，不额外请求。</p>
+            <ol class="collection-directory-list" aria-label="已加载合集专题目录">
+              <li v-for="item in visibleCollectionDirectory" :key="item.slug"><RouterLink :to="{ name: 'blog-post', params: { slug: item.slug } }">{{ item.title || item.slug }}</RouterLink><span>{{ formatDate(item.created_at) }}</span></li>
+            </ol>
+            <p v-if="!collectionDirectory.length" class="discovery-note">已加载范围尚无此合集文章，不代表合集为空。</p>
+            <button v-if="collectionDirectory.length > collectionDirectoryLimit" class="tag-chip" type="button" @click="collectionDirectoryLimit += 12">展开更多已加载目录项</button>
+          </details>
+
           <!-- 文章列表 -->
           <section class="posts glass enter" style="--d: 0.22s" :aria-busy="loading || loadingMore">
             <header ref="resultsHeader" class="posts-header">
@@ -913,6 +1062,15 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
             <p id="blog-discovery-scope" class="discovery-note" role="status">{{ discoveryScope }}</p>
             <p v-if="searchTooLong" class="discovery-note" role="status">关键词最多 80 字，请缩短后再搜索；超长关键词不会匹配或高亮。</p>
             <p v-if="sessionOnly" class="bookmark-note" role="status">收藏仅在本次浏览中保留。</p>
+            <div v-if="search.trim() && filteredPosts.length && !loading && !errorText" class="search-location-bar" aria-label="搜索高亮位置导航">
+              <span role="status" aria-live="polite">{{ activeSearchLocation < 0 ? `已加载结果中 ${searchLocationCount} 处高亮` : `第 ${activeSearchLocation + 1} / ${searchLocationCount} 处 · ${searchLocationLabel}` }}</span>
+              <div class="search-location-actions">
+                <button class="tag-chip" type="button" :disabled="!searchLocationCount" @click="navigateSearchLocation(-1)">上一处</button>
+                <button class="tag-chip" type="button" :disabled="!searchLocationCount" @click="navigateSearchLocation(1)">下一处</button>
+                <button v-if="activeSearchLocation >= 0" class="tag-chip" type="button" @click="openSearchLocation()">阅读此篇</button>
+              </div>
+              <small>F3 / Shift+F3 切换；高亮处 Enter 阅读，Escape 回到搜索。不加载正文。</small>
+            </div>
 
             <div v-if="loading" class="post-list" aria-hidden="true">
               <div v-for="n in 3" :key="n" class="post-card is-ghost">
@@ -928,6 +1086,12 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
             <div v-else-if="filteredPosts.length === 0" class="state">
               <EmptyState :text="savedOnly && !savedSlugs.size ? '还没有收藏文章' : listFiltering ? '已加载文章中没有匹配项' : savedOnly ? (hasMore ? '已加载范围内暂无收藏内容' : '收藏的文章目前没有公开内容') : '这里还没有公开的文章'" />
               <p v-if="listFiltering">试试其他年月、更短的关键词、换个已加载标签，或清除筛选重新浏览。</p>
+              <div v-if="search.trim() && !searchTooLong" class="search-recovery">
+                <p>只查找标题、摘要、标签与作者，不搜索正文。<template v-if="hasMore">当前没有命中不代表全部文章都没有；继续查找仍只读取最多 3 批摘要。</template></p>
+                <button v-if="activeTag || selectedCollection || archiveFiltering" class="tag-chip" type="button" @click="relaxSearchFacets">保留关键词，移除标签／专栏／年月限制</button>
+                <button v-if="savedOnly && savedSlugs.size" class="tag-chip" type="button" @click="savedOnly = false; searchInput?.focus()">保留关键词，查看已加载的非收藏文章</button>
+                <button class="tag-chip" type="button" @click="searchInput?.focus()">修改关键词</button>
+              </div>
               <ul v-if="searchSuggestions.length" class="search-suggestions" aria-label="已加载标签建议">
                 <li v-for="suggestion in searchSuggestions" :key="`${suggestion.kind}:${suggestion.value}`">
                   <button class="tag-chip suggestion-chip" type="button" :aria-label="`按已加载${suggestion.kind === 'collection' ? '专栏或系列' : '标签'}筛选：${suggestion.label}，${suggestion.count} 篇`" @click="selectSearchSuggestion(suggestion)">
@@ -943,19 +1107,22 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
             </div>
             <ul v-else ref="postList" class="post-list">
               <li v-for="(post, i) in filteredPosts" :key="post.slug" v-reveal
-                class="post-card spotlight" :style="{ '--rd': `${(i % 6) * 0.06}s` }">
+                class="post-card spotlight" :data-search-title="post.title" :data-search-slug="post.slug" :style="{ '--rd': `${(i % 6) * 0.06}s` }">
                   <div class="post-title-row">
-                    <h3 class="post-title"><RouterLink class="read-post" :to="`/blog/${post.slug}`"><BlogSearchHighlight :text="post.title" :query="search" /></RouterLink></h3>
+                    <h3 class="post-title" data-search-location="标题"><RouterLink class="read-post" :to="searchArticleTarget(post.slug)"><BlogSearchHighlight :text="post.title" :query="search" @ready="scheduleSearchLocations" /></RouterLink></h3>
                     <BlogBookmarkButton :title="post.title" :saved="savedSlugs.has(post.slug)" @toggle="toggleCardBookmark(post.slug)" />
                   </div>
-                  <p v-if="post.summary" class="post-summary"><BlogSearchHighlight :text="post.summary" :query="search" /></p>
+                  <p v-if="post.summary" class="post-summary" data-search-location="摘要"><BlogSearchHighlight :text="post.summary" :query="search" @ready="scheduleSearchLocations" /></p>
                   <p class="post-meta">
-                    <span class="post-author"><BlogSearchHighlight :text="authorName(post.author)" :query="search" /></span>
+                    <span class="post-author" data-search-location="作者"><BlogSearchHighlight :text="authorName(post.author)" :query="search" @ready="scheduleSearchLocations" /></span>
                     <template v-if="formatDate(post.created_at)">
                       <span class="meta-dot" aria-hidden="true">·</span>
                       <span>{{ formatDate(post.created_at) }}</span>
                     </template>
                     <BlogPostTags :tags="post.tags" :active-tag="activeTag" @toggle="name => activeTag = activeTag === name ? '' : name" />
+                  </p>
+                  <p v-if="matchingSearchTags(post.tags).length" class="search-tag-matches" data-search-location="标签">
+                    命中标签：<span v-for="tag in matchingSearchTags(post.tags)" :key="tag"><BlogSearchHighlight :text="tag" :query="search" @ready="scheduleSearchLocations" /></span>
                   </p>
               </li>
             </ul>
@@ -1016,6 +1183,24 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 </template>
 
 <style scoped>
+.search-location-bar, .search-recovery {
+  display: grid;
+  gap: 10px;
+  margin: 12px 0 18px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.search-location-actions, .history-undo, .search-tag-matches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+.search-location-actions .tag-chip, .search-recovery .tag-chip { min-height: 40px; }
+.search-location-actions .tag-chip:disabled { opacity: 0.5; cursor: default; }
+.search-location-bar small { color: var(--blog-ink); }
+.history-undo { font-size: 12px; margin-top: 8px; }
+.search-tag-matches { margin-top: 10px; font-size: 12.5px; color: var(--blog-ink); }
 .blog-page {
   color: var(--text-normal);
   min-height: 100vh;
@@ -1485,6 +1670,14 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
   cursor: pointer;
 }
 .collection-back { margin-right: 0; }
+.collection-directory-list { padding-inline-start: 24px; }
+.collection-directory-list li { padding-block: 4px; overflow-wrap: anywhere; }
+.collection-directory-list a { display: inline-flex; min-height: 44px; align-items: center; margin-inline-end: 12px; color: var(--blog-ink-strong); }
+.collection-directory-list span { color: var(--blog-ink-muted); font-size: 12px; }
+.collection-browser { display: grid; gap: 8px; margin-block: 10px; }
+.collection-browser label { display: grid; gap: 4px; color: var(--blog-ink-muted); font-size: 12px; }
+.collection-browser input, .collection-browser select { width: 100%; max-width: 100%; min-width: 0; min-height: 44px; padding: 8px; border: 1px solid var(--blog-line); border-radius: 8px; background: var(--surface-0, #111827); color: var(--blog-ink-strong); font: inherit; }
+.collection-browser input:focus-visible, .collection-browser select:focus-visible { outline: 2px solid var(--blog-accent-soft); outline-offset: 2px; }
 .saved-filter[aria-pressed='true'] {
   border-color: rgba(255, 255, 255, .25);
   background: rgba(255, 255, 255, .08);

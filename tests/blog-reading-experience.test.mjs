@@ -70,6 +70,10 @@ function articleHarness({ fetchPost, fetchPosts = async () => ({ posts: [], hasM
     'markdown-it': MarkdownIt,
     '@/lib/api': { ApiError, fetchPost, fetchPosts },
     '@/lib/markdown-image-size': { applyMarkdownImageDimensions },
+    '@/lib/blog-recommendations': { rankLoadedBlogRecommendations: (current, posts) => {
+      const seen = new Set([current.slug])
+      return posts.filter(item => !seen.has(item.slug) && (seen.add(item.slug), item.tags.split(',').some(tag => current.tags.split(',').map(value => value.trim()).includes(tag.trim())))).slice(0, 3).map(post => ({ post, reason: 'test' }))
+    } },
     '@/lib/blog-paragraph-anchor': { paragraphAnchorId },
     // Persistence has its own stage6 suite; keep legacy reading assertions storage-independent.
     '@/lib/blog-reading-memory': { readReadingMemory: () => ({ record: null, sessionOnly: false }), writeReadingMemory: () => false },
@@ -115,7 +119,7 @@ test('adjacent and related links keep reserved characters inside the exact artic
   })
   const record = (slug) => ({ slug, title: slug, created_at: 1, tags: 'Note' })
   const state = { prevPost: record('next?draft=1'), nextPostNav: record('older#part'), post: record('current'), loading: false,
-    relatedLoading: false, relatedError: false, relatedPosts: [record('folder/chapter%20')], formatDate: () => '', articleTags: () => new Set(['Note']) }
+    relatedLoading: false, relatedError: false, relatedPosts: [record('folder/chapter%20')], relatedReasons: new Map([['folder/chapter%20', 'test']]), formatDate: () => '', articleTags: () => new Set(['Note']) }
   const tree = module.exports.render(state, [])
   const walk = node => {
     if (!node || typeof node !== 'object') return

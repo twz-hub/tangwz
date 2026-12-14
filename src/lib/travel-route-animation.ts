@@ -229,3 +229,51 @@ export function interpolateRoutePoint(
     currentStop: stops[activeIndex] ?? null,
   }
 }
+
+export interface RouteStoryCard {
+  index: number
+  title: string
+  date: string
+  highlight: string
+  photoCount: number
+  budgetSummary: string
+  progressPct: number
+}
+
+export function getStopProgressPct(index: number, total: number): number {
+  if (total <= 1) return 0
+  const clamped = Math.min(total - 1, Math.max(0, index))
+  return Number(((clamped / (total - 1)) * 100).toFixed(2))
+}
+
+export function buildRouteStoryCards(
+  stops: RouteAnimationStop[],
+  places: Array<{ name?: string; city?: string; visited_at?: string; date?: string; notes?: string; photo_count?: number; photos?: unknown[] }>,
+  trip?: { destination?: string; budget?: number | string | null; start_date?: string } | null,
+): RouteStoryCard[] {
+  const total = stops.length
+  return stops.map((stop, index) => {
+    const matchedPlace = places.find((p) => {
+      const label = (p.city || p.name || '').trim()
+      return label && (label === stop.label || stop.label.includes(label))
+    })
+    const photoCount = typeof matchedPlace?.photo_count === 'number'
+      ? matchedPlace.photo_count
+      : Array.isArray(matchedPlace?.photos)
+        ? matchedPlace.photos.length
+        : 0
+    const budgetRaw = trip?.budget
+    const budgetSummary = budgetRaw != null && String(budgetRaw).trim() !== ''
+      ? `预算 ¥${budgetRaw}`
+      : '预算待补充'
+    return {
+      index,
+      title: stop.label,
+      date: stop.date || matchedPlace?.visited_at || matchedPlace?.date || trip?.start_date || '待定日期',
+      highlight: matchedPlace?.notes || `${stop.label} 足迹故事`,
+      photoCount,
+      budgetSummary,
+      progressPct: getStopProgressPct(index, total),
+    }
+  })
+}

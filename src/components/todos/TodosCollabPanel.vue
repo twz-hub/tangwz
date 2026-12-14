@@ -327,6 +327,21 @@ async function copyBoardJson(): Promise<void> {
         <span class="cp-score glass-chip">
           共 <strong>{{ props.todos.length }}</strong> 项
         </span>
+        <span
+          v-if="props.todos.length > 0"
+          class="cp-score glass-chip"
+          title="非阻塞待办占比"
+        >
+          顺畅度 <strong>{{ Math.round(((props.todos.length - velocity.blockedCount) / props.todos.length) * 100) }}%</strong>
+        </span>
+        <button
+          v-if="handoffFilter !== 'all'"
+          type="button"
+          class="cp-btn glass-chip"
+          @click="handoffFilter = 'all'"
+        >
+          重置筛选
+        </button>
         <button
           v-if="selectedIds.length > 0"
           type="button"

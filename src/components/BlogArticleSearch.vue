@@ -1,0 +1,66 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { articleSearchQuery, markArticleSearch } from '@/lib/blog-article-search'
+
+const props = defineProps<{ body?: HTMLElement | null; query: unknown; articleKey: string; disabled?: boolean }>()
+const emit = defineEmits<{ ready: [] }>()
+const query = computed(() => articleSearchQuery(props.query))
+const count = ref(0)
+const active = ref(-1)
+const limited = ref(false)
+let result: ReturnType<typeof markArticleSearch> | undefined
+function clear(): void { result?.clear(); result = undefined; count.value = 0; active.value = -1; limited.value = false }
+function scan(): void {
+  clear()
+  if (props.body && query.value) {
+    result = markArticleSearch(props.body, query.value)
+    count.value = result.marks.length
+    limited.value = result.limited
+  }
+  emit('ready')
+}
+watch([() => props.body, query, () => props.articleKey], scan, { immediate: true, flush: 'post' })
+function move(direction: number): void {
+  if (props.disabled || !result?.marks.length) return
+  const marks = result.marks
+  if (active.value >= 0) marks[active.value]?.removeAttribute('aria-current')
+  active.value = active.value < 0 ? direction < 0 ? marks.length - 1 : 0 : (active.value + direction + marks.length) % marks.length
+  const mark = marks[active.value]
+  if (!mark?.isConnected) return
+  mark.setAttribute('aria-current', 'true')
+  mark.scrollIntoView({ block: 'center', behavior: 'instant' })
+  mark.focus({ preventScroll: true })
+}
+function keydown(event: KeyboardEvent): void {
+  if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.ctrlKey || event.metaKey || event.altKey || event.key !== 'F3') return
+  event.preventDefault()
+  move(event.shiftKey ? -1 : 1)
+}
+onBeforeUnmount(clear)
+</script>
+
+<template>
+  <section v-if="query" class="article-search" aria-label="搜索结果正文定位" @keydown="keydown">
+    <p>查找“{{ query }}” · <span role="status" aria-live="polite">{{ count ? `${active < 0 ? '尚未定位' : active + 1} / ${count} 处正文命中` : '正文中没有可定位命中，搜索结果可能来自标题、标签或摘要。' }}</span></p>
+    <div v-if="count" class="article-search-actions">
+      <button type="button" :disabled="disabled" @click="move(-1)">上一处</button>
+      <button type="button" :disabled="disabled" @click="move(1)">{{ active < 0 ? '定位首处命中' : '下一处' }}</button>
+      <span>也可在此区使用 F3 / Shift+F3</span>
+    </div>
+    <p v-if="limited">正文较长，仅标记有限范围内最多 200 处命中。</p>
+    <p>关键词在搜索列表中只匹配标题、摘要、标签和作者；本文正文定位按原文片段进行字面搜索。</p>
+    <p>点击定位后才跳转，不覆盖书签、链接锚点或刷新后的阅读位置。</p>
+  </section>
+</template>
+
+<style scoped>
+.article-search { margin-block: 16px; padding: 12px 16px; border-inline-start: 3px solid var(--blog-accent); background: var(--surface-1); color: var(--blog-ink); font-size: .875rem; overflow-wrap: anywhere; }
+p { margin: 4px 0; }
+.article-search-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+button { min-height: 44px; padding: 8px 12px; background: transparent; color: var(--blog-ink-strong); border: 1px solid var(--blog-line); border-radius: 6px; cursor: pointer; font: inherit; }
+button:focus-visible { outline: 2px solid var(--blog-accent); outline-offset: 3px; }
+button:disabled { opacity: .5; cursor: default; }
+:global(.markdown .article-search-hit) { background: var(--blog-accent-soft); color: var(--surface-0); scroll-margin-block: 120px; }
+:global(.markdown .article-search-hit[aria-current='true']) { outline: 2px solid var(--blog-ink-strong); outline-offset: 3px; }
+@media print { .article-search { display: none; } }
+</style>
