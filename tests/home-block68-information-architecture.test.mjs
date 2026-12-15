@@ -329,6 +329,45 @@ test('home import recalculates the whole selection, default and exact results be
   } finally { h.unmount(); storage.clear() }
 })
 
+test('Block79 batch view actions undo only the latest draft change without touching storage', async () => {
+  const key = viewsKey('tangwz')
+  const local = [savedView('winter', { name: 'Winter', isDefault: true, query: 'local' })]
+  const incoming = [savedView('winter', { name: 'Winter', kind: 'posts', query: 'imported' }), savedView('fresh', { name: 'Fresh' })]
+  const raw = helper.encodeActivityViews('tangwz', incoming)
+  storage.set(key, JSON.stringify(local))
+  const h = mount(Wall, { ...wallProps(), profileKey: 'tangwz' })
+  try {
+    await click(button(h, '导入与合并视图'))
+    const input = h.nodes().find(n => n.tag === 'input' && n.props.type === 'file')
+    await input.props.onChange({ target: { files: [{ size: raw.length, text: async () => raw }] } })
+    await flush()
+    const checkbox = name => byLabel(h, `批量处理视图：${name}`)
+    checkbox('Winter').props.onChange({ target: { checked: true } }); await vue.nextTick()
+    await click(button(h, '所选全部另存'))
+    assert.equal(byLabel(h, '合并方式：Winter').props.value, 'copy')
+    assert.ok(button(h, '撤销最近批量操作'))
+    assert.equal(storage.get(key), JSON.stringify(local), 'batch editing is draft-only')
+
+    await click(button(h, '所选全部另存'))
+    assert.ok(button(h, '撤销最近批量操作'), 'a no-op batch keeps the useful undo entry')
+    const undoButton = button(h, '撤销最近批量操作')
+    undoButton.props.onClick()
+    await vue.nextTick()
+    assert.equal(byLabel(h, '合并方式：Winter').props.value, 'skip')
+    assert.equal(byLabel(h, '合并方式：Fresh').props.value, 'copy')
+    assert.equal(button(h, '撤销最近批量操作').props.disabled, true)
+    assert.equal(storage.get(key), JSON.stringify(local), 'undo performs no localStorage write')
+
+    checkbox('Winter').props.onChange({ target: { checked: true } }); await vue.nextTick()
+    await click(button(h, '所选全部另存'))
+    await click(button(h, '所选全部跳过'))
+    assert.ok(button(h, '撤销最近批量操作'))
+    byLabel(h, '合并方式：Winter').props.onChange({ target: { value: 'copy' } }); await vue.nextTick()
+    assert.equal(button(h, '撤销最近批量操作').props.disabled, true, 'a per-row action invalidates the draft undo')
+    assert.equal(storage.get(key), JSON.stringify(local))
+  } finally { h.unmount(); storage.clear() }
+})
+
 test('cancelled home file reads cannot replace a newer preview or introduce a default', async () => {
   storage.clear()
   const h = mount(Wall, { ...wallProps(), profileKey: 'lixq' })

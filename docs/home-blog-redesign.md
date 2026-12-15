@@ -244,7 +244,23 @@ Ego 在当前 Linux 环境不可用；未启动系统 Edge 或重型 Playwright 
   - 本地范围脚本漏列简报允许的 `src/composables/blogBrowseCache.ts`。补入该精确路径后复查通过，10 个文件在授权范围内，62 个受保护文件未变，Pages 规则 100/100。9 个实现及测试文件指纹与 `git diff --check` 通过。验证日志位于 `output/home-redesign-20261213/{check,postbuild,budget,scope}-block32-final.log`。
   - Ego 不可用，未进行浏览器、真机和 Axe 验收。未合并 main、未部署、未操作生产数据或 Cloudflare。
 
-## Block78：本地工具批量冲突、手动标签趋势与报告（2026-12-15，本地工程验收完成，待双推后停等评审）
+## Block79：撤销批量草案、标签趋势导出、清理报告过滤与预设批量确认（2026-12-15）
+
+### 功能与状态边界
+
+- **主页视图撤销**：只撤销最近一次产生变化的批量导入动作。撤销票据绑定当前文件代际和完整动作图的 post-batch 快照；逐项改动、替换导入、取消、profile／确认生命周期会让票据失效。无持久化写入，也不把撤销表述为恢复已保存数据。
+- **阅读标签趋势导出**：允许选择手动内存快照对导出的格式及变化标签范围。输出仅含开始／结束时间、标签计数和聚合差异；拒绝非递增时间或大于 24,000 字符的输出。CSV 中可能被电子表格解释为公式的标签加单引号前缀，不包含 slug、标题、正文或阅读状态。
+- **离线清理报告**：新增近 90 天与移除／保留数量下限过滤。汇总、列表与下载复用一致时钟和过滤结果；数量过滤仅确认成功的报告可匹配，失败／未知不伪装为 0，成功零值仍是可筛选的真实观测。
+- **预设批量确认**：批量跳过／另存／唯一同名目标替换只改变草案；所选集合及整份计划都须再次预览。确认闭包携带一次性对象身份、选择和计划快照；改稿／改选／载入新文件、存储事件或卸载后旧回调不能提交。最终复用原 CAS 检查和唯一一次写入，不应用搜索、不发送请求。
+
+### 最终验证
+
+- 从 Block78 脏工作区续作；重新 fetch 并 fast-forward merge `origin/main`，结果 Already up to date。未新增子代理（全块累计不超过两个）；实现与测试共 10 个文件 **+499／−59，净增 440 行**；加 TODO 与本文档后全块为 **12 个路径**。四套相关回归 **127/127**，`git diff --check` 通过。
+- 最终代码变化（含新增四项批量确认回归）的 fresh 全量流水线完整退出 0：Node **2,786 项，2,779 通过、0 失败、0 取消、7 个构建门控 skip、0 todo**；Worker／Functions／Vue 类型、生产构建、204 项资源引用／114 个扫描文件（缺失／孤儿 0）和既有性能预算均通过。只有本机 `%VITE_API_BASE%` 未设置提示，构建保留既有 `INEFFECTIVE_DYNAMIC_IMPORT`／`PLUGIN_TIMINGS` 警告。
+- 同一最终 fresh `site-dist` 的 Stage4／5／6、BlogList Stage10、Post Stage10、Home Stage10 门控 **24/24**，无失败／跳过／todo。入口／Home／BlogList／文章冷静态闭包 gzip JS／CSS：**54,243／3,793、74,761／10,645、73,566／6,989、69,170／6,396 B**；BlogList JS 距 74,500 B 上限 **934 B**，不改预算。证据 `output/block79-final/{focused-final.log,preset-confirmation-focused.log,check-fresh-final3.log,gates-final3.log,stage6-final3.json}`。
+- 未做 Ego／浏览器／真机／Axe 或真实下载体验验收；无 main 合并、部署或 Worker／D1／生产／Cloudflare 操作。两条生产 TODO、错误 `worker/migrations/0005_auth_rate_limit.sql` 与保护路径不动。
+
+## Block78：本地工具批量冲突、手动标签趋势与报告（2026-12-15，已双推，停等评审）
 
 ### 可见功能和数据边界
 

@@ -71,12 +71,59 @@ const importNotice = ref('')
 const drafts = ref<PresetImportDraft[]>([])
 const merge = computed(() => planPresetImport(presets.value, drafts.value))
 const mergeCounts = computed(() => ({
-  skip: merge.value.rows.filter(row => row.action === 'skip').length,
+  skip: merge.value.skipped,
   copy: merge.value.addedValid,
   replace: merge.value.replaced,
   warnings: merge.value.rows.filter(row => !!row.warning).length,
 }))
+const importSelection = ref<number[]>([])
+const batchImportNotice = ref('')
 let readGeneration = 0
+type BatchImportConfirmation = { selected: number[]; snapshot: string }
+const batchImportConfirmation = shallowRef<BatchImportConfirmation>()
+function batchImportAction(action: 'skip' | 'copy' | 'replace'): void {
+  const selected = new Set(importSelection.value)
+  const plannedRows = merge.value.rows
+  let changed = 0
+  let blocked = 0
+  drafts.value = drafts.value.map((draft, index) => {
+    if (!selected.has(index)) return draft
+    if (action === 'replace' && !plannedRows[index]?.target) {
+      blocked++
+      return draft
+    }
+    const next = { ...draft, action, include: action !== 'skip', replace: action === 'replace' }
+    if (next.action !== draft.action || next.include !== draft.include || next.replace !== draft.replace) changed++
+    return next
+  })
+  if (action === 'skip') importSelection.value = importSelection.value.filter(index => !selected.has(index))
+  batchImportConfirmation.value = undefined
+  batchImportNotice.value = `已调整 ${changed} 项导入草案；${blocked} 项没有唯一冲突目标，保留原选择。尚未写入本机。`
+}
+function prepareBatchImportConfirmation(): void {
+  const plan = merge.value
+  if (!plan.canApply || !importSelection.value.length) return
+  batchImportConfirmation.value = { selected: [...importSelection.value], snapshot: JSON.stringify(plan) }
+  batchImportNotice.value = `已准备确认 ${importSelection.value.length} 项；确认会按整份计划一次写入，不会应用搜索。`
+}
+function confirmBatchImport(pending: BatchImportConfirmation | undefined = batchImportConfirmation.value): void {
+  if (!pending || pending !== batchImportConfirmation.value || disposed || JSON.stringify(merge.value) !== pending.snapshot ||
+    pending.selected.length !== importSelection.value.length || pending.selected.some(index => !importSelection.value.includes(index))) {
+    if (pending === batchImportConfirmation.value) batchImportConfirmation.value = undefined
+    batchImportNotice.value = '导入草案已变化，批量确认已失效；请重新预览整份计划。'
+    return
+  }
+  const plan = merge.value
+  if (!plan.canApply || persist(plan.presets)) {
+    if (plan.canApply) message.value = `已新增 ${plan.added} 个方案，替换 ${plan.replaced} 个。当前筛选不变。`
+    batchImportConfirmation.value = undefined
+  }
+}
+const batchImportConfirmHandler = computed(() => {
+  const pending = batchImportConfirmation.value
+  return () => confirmBatchImport(pending)
+})
+
 
 function cancelImport(): void {
   readGeneration++
@@ -84,6 +131,9 @@ function cancelImport(): void {
   importNotice.value = ''
   importLink.value = ''
   drafts.value = []
+  importSelection.value = []
+  batchImportConfirmation.value = undefined
+  batchImportNotice.value = ''
 }
 function toggleExport(name: string): void {
   exportNames.value = exportNames.value.includes(name)
@@ -98,6 +148,57 @@ function prepareImport(filters: BlogFilters[]): void {
   deletion.value = undefined
   message.value = ''
   drafts.value = filters.map(filters => ({ filters, name: '', include: true, replace: false }))
+  importSelection.value = filters.map((_filters, index) => index)
+  batchImportNotice.value = ''
+}
+function toggleDraftIncluded(index: number, checked: boolean): void {
+  const draft = drafts.value[index]
+  if (!draft) return
+  draft.include = checked
+  draft.action = checked ? 'copy' : 'skip'
+  draft.replace = false
+  importSelection.value = checked
+    ? [...new Set([...importSelection.value, index])]
+    : importSelection.value.filter(value => value !== index)
+  batchImportConfirmation.value = undefined
+}
+function renameDraft(draft: PresetImportDraft, event: Event): void {
+  draft.name = (event.target as HTMLInputElement).value
+  draft.include = true
+  draft.replace = false
+  draft.action = 'copy'
+  const index = drafts.value.indexOf(draft)
+  if (index >= 0 && !importSelection.value.includes(index)) importSelection.value = [...importSelection.value, index]
+  batchImportConfirmation.value = undefined
+}
+function chooseImportAction(draft: PresetImportDraft, event: Event): void {
+  const action = (event.target as HTMLSelectElement).value
+  if (action !== 'skip' && action !== 'copy' && action !== 'replace') return
+  draft.action = action
+  draft.include = action !== 'skip'
+  draft.replace = action === 'replace'
+  const index = drafts.value.indexOf(draft)
+  if (index >= 0) importSelection.value = draft.include
+    ? [...new Set([...importSelection.value, index])]
+    : importSelection.value.filter(value => value !== index)
+  batchImportConfirmation.value = undefined
+}
+const confirmImport = computed(() => {
+  const plan = merge.value
+  return () => {
+    if (disposed || !plan.canApply || plan !== merge.value) return
+    if (persist(plan.presets)) message.value = `已新增 ${plan.added} 个方案，替换 ${plan.replaced} 个。当前筛选不变。`
+  }
+})
+function selectAllImportDrafts(checked: boolean): void {
+  importSelection.value = checked ? drafts.value.map((_draft, index) => index) : []
+  drafts.value.forEach(draft => {
+    draft.include = checked
+    draft.action = checked ? 'copy' : 'skip'
+    draft.replace = false
+  })
+  batchImportConfirmation.value = undefined
+  batchImportNotice.value = checked ? '已选择全部导入预览；请填写名称并核对每项冲突。' : '已清空批量确认选择；本机方案未变。'
 }
 function updateLink(event: Event): void {
   cancelImport()
@@ -130,29 +231,11 @@ async function readPresetFile(event: Event): Promise<void> {
     if (generation === readGeneration) importing.value = false
   }
 }
-function renameDraft(draft: PresetImportDraft, event: Event): void {
-  draft.name = (event.target as HTMLInputElement).value
-  draft.replace = false
-  draft.action = 'copy'
-}
-function chooseImportAction(draft: PresetImportDraft, event: Event): void {
-  const action = (event.target as HTMLSelectElement).value
-  if (action !== 'skip' && action !== 'copy' && action !== 'replace') return
-  draft.action = action
-  draft.include = action !== 'skip'
-  draft.replace = action === 'replace'
-}
-const confirmImport = computed(() => {
-  const plan = merge.value
-  return () => {
-    if (disposed || !plan.canApply || plan !== merge.value) return
-    if (persist(plan.presets)) message.value = `已新增 ${plan.added} 个方案，替换 ${plan.replaced} 个。当前筛选不变。`
-  }
-})
 
 function storageChanged(event: StorageEvent): void {
   if (event.key !== presetKey && event.key !== null) return
   loadPresets()
+  batchImportConfirmation.value = undefined
   if (!readFailed.value) message.value = '其他页面已更新方案，请核对后重试。'
 }
 onMounted(() => {
@@ -476,7 +559,7 @@ function applyPreset(preset: SearchPreset): void {
       <p role="status">{{ importing ? '正在读取文件，尚未保存…' : importNotice }}</p>
       <ol v-if="drafts.length" aria-label="待导入的搜索方案">
         <li v-for="(row, index) in merge.rows" :key="index" class="share-preset">
-          <label class="pick"><input v-model="row.draft.include" type="checkbox" :aria-label="`导入第 ${index + 1} 个方案`" @change="row.draft.action = row.draft.include ? 'copy' : 'skip'; row.draft.replace = false" />导入第 {{ index + 1 }} 项</label>
+          <label class="pick"><input type="checkbox" :checked="row.draft.include" :aria-label="`导入第 ${index + 1} 个方案`" @change="toggleDraftIncluded(index, ($event.target as HTMLInputElement).checked)" />导入第 {{ index + 1 }} 项</label>
           <p>{{ describeFilters(row.draft.filters) }}</p>
           <label>本机名称（不从链接导入）<input :value="row.draft.name" maxlength="32" :aria-label="`导入方案名称 ${index + 1}`" @input="renameDraft(row.draft, $event)" /></label>
           <p v-if="row.conflict !== 'none'" class="conflict-state">{{ row.conflict === 'name' ? '名称冲突' : row.conflict === 'duplicate-name' ? '导入项重名' : row.conflict === 'same-filters' ? '筛选条件重复' : row.conflict === 'capacity' ? '本机名额不足' : '数据无效' }}</p>
@@ -505,6 +588,18 @@ function applyPreset(preset: SearchPreset): void {
         </li>
       </ol>
       <template v-if="drafts.length">
+        <fieldset class="import-batch-actions">
+          <legend>批量确认冲突预览</legend>
+          <p>批量操作只改变选中的导入草案，不会绕过名称、重复筛选、默认状态或五项容量检查。最终确认仍以整份计划为准，并且只写入一次。</p>
+          <div class="row">
+            <button type="button" @click="selectAllImportDrafts(true)">选择全部导入项</button>
+            <button type="button" @click="selectAllImportDrafts(false)">清空批量选择</button>
+            <button type="button" :disabled="!importSelection.length" @click="batchImportAction('skip')">所选全部跳过</button>
+            <button type="button" :disabled="!importSelection.length" @click="batchImportAction('copy')">所选全部另存</button>
+            <button type="button" :disabled="!importSelection.length" @click="batchImportAction('replace')">所选冲突替换</button>
+          </div>
+          <p role="status">已选 {{ importSelection.length }} / {{ drafts.length }} 项。{{ batchImportNotice }}</p>
+        </fieldset>
         <p role="status" aria-atomic="true">预计新增 {{ mergeCounts.copy }} 个、替换 {{ mergeCounts.replace }} 个、跳过 {{ mergeCounts.skip }} 个；{{ mergeCounts.warnings ? `另有 ${mergeCounts.warnings} 项筛选重复警示。` : '' }}本机最多 {{ presetLimit }} 个。{{ merge.overBy ? `超出 ${merge.overBy} 个，请取消部分项目或替换同名项。` : '每项可单独跳过、另存或替换；确认前会再次检查本机存储版本。' }}</p>
         <details>
           <summary>拟议保存顺序与默认（{{ merge.proposedCount }} / {{ presetLimit }}）</summary>
@@ -512,6 +607,12 @@ function applyPreset(preset: SearchPreset): void {
           <ol aria-label="预设导入后的拟议顺序"><li v-for="(preset, index) in merge.proposed" :key="index">{{ index + 1 }} · {{ preset.name }}{{ preset.default ? '（保留本机默认）' : '（非默认）' }}</li></ol>
         </details>
         <button type="button" :disabled="readFailed || !merge.canApply" v-bind="{ onClick: confirmImport }">确认导入方案</button>
+        <button type="button" :disabled="readFailed || !merge.canApply || !importSelection.length" @click="prepareBatchImportConfirmation">预览所选冲突的批量确认</button>
+        <div v-if="batchImportConfirmation" class="share-preset" role="alert">
+          <p>已生成整份保存计划：新增 {{ merge.added }} 个、替换 {{ merge.replaced }} 个、跳过 {{ merge.skipped }} 个。该预览不应用筛选，确认后只调用一次本机写入。</p>
+          <button type="button" :disabled="readFailed || !merge.canApply" v-bind="{ onClick: batchImportConfirmHandler }">确认批量导入方案</button>
+          <button type="button" @click="batchImportConfirmation = undefined; batchImportNotice = '已取消批量确认；本机方案未变。'">取消批量确认</button>
+        </div>
       </template>
       <button v-if="drafts.length || importing || importLink" type="button" @click="cancelImport">取消方案导入</button>
     </details>
@@ -531,6 +632,7 @@ function applyPreset(preset: SearchPreset): void {
 .preset { display: grid; gap: 6px; min-width: 0; padding-block: 10px; border-top: 1px solid var(--blog-line); }
 .preset p { font-size: 13px; }
 .share-preset { display: grid; min-width: 0; gap: 8px; padding: 10px; border: 1px solid var(--blog-line); border-radius: 10px; }
+.import-batch-actions { margin-block: 8px; }
 .conflict-state { display: inline-flex; width: fit-content; padding: 2px 8px; border: 1px solid var(--blog-line); border-radius: 999px; font-size: 12px; }
 .preset-difference summary { cursor: pointer; min-height: 44px; padding-block: 10px; }
 .preset-difference dl { display: grid; gap: 6px; margin-block: 8px; }

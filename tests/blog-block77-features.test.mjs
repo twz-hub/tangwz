@@ -2,7 +2,10 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { comparePresetFilters, planPresetImport } from '../src/lib/blog-search-filters.ts'
 import { encodeQueueTagStatistics, encodeQueueTagStatisticsCsv, queueTagStatistics } from '../src/lib/blog-reading-queue.ts'
-import { appendQueueTagSnapshot, captureQueueTagSnapshot, compareQueueTagSnapshots, queueTagSnapshotLimit } from '../src/lib/blog-queue-tag-trends.ts'
+import {
+  appendQueueTagSnapshot, captureQueueTagSnapshot, compareQueueTagSnapshots, encodeQueueTagTrend, encodeQueueTagTrendCsv,
+  queueTagSnapshotLimit, queueTagTrendExportLimit,
+} from '../src/lib/blog-queue-tag-trends.ts'
 import { encodeBlogOfflineCleanupReportsCsv, summarizeBlogOfflineCleanupReports } from '../src/lib/blog-offline-storage.ts'
 import { batchActivityViewActions } from '../src/lib/home-activity-wall.ts'
 import { filterViewResolutionRecords, readViewResolutions, resolutionRecordTTL } from '../src/lib/home-activity-wall.ts'
@@ -152,6 +155,29 @@ test('Block78 personal tag trends compare manual bounded aggregate snapshots onl
     .reduce((rows, row) => appendQueueTagSnapshot(rows, row), [])
   assert.equal(bounded.length, 6)
   assert.equal(compareQueueTagSnapshots(second, first), null)
+  const json = encodeQueueTagTrend(first, second)
+  const payload = JSON.parse(json)
+  assert.equal(payload.format, 'tangwz-reading-queue-tag-trend')
+  assert.equal(payload.rows.some(row => row.includes('private-one') || row.includes('Secret one')), false)
+  assert.equal(json.length <= queueTagTrendExportLimit, true)
+  const csv = encodeQueueTagTrendCsv(first, second)
+  assert.match(csv, /个人标签,起点篇数,终点篇数,变化篇数,状态/u)
+  assert.equal(csv.includes('private-one'), false)
+  assert.throws(() => encodeQueueTagTrend(first, first), /time order/)
+})
+
+test('Block79 trend exports are formula-safe and explicitly refuse oversized aggregate labels', () => {
+  const make = (at, suffix) => captureQueueTagSnapshot([
+    { slug: `one-${suffix}`, title: 'private', tags: ['=formula', `tag-${suffix}`] },
+  ], at)
+  const first = make(10_000, 'first')
+  const second = make(20_000, 'second')
+  assert.match(encodeQueueTagTrendCsv(first, second), /'=formula/u)
+  const huge = captureQueueTagSnapshot([{ slug: 's', title: 'private', tags: Array.from({ length: 5 }, (_, j) => `tag-${j}-${'x'.repeat(10)}`) }], 30_000)
+  huge.rows = Array.from({ length: 600 }, (_, i) => ({ tag: `tag-${i}-${'x'.repeat(20)}`, count: i % 4 }))
+  const later = { ...huge, at: 40_000, rows: huge.rows.map((row, i) => ({ tag: `new-${i}-${'y'.repeat(20)}`, count: (i + 1) % 4 })) }
+  assert.throws(() => encodeQueueTagTrend(huge, later), /size/)
+  assert.throws(() => encodeQueueTagTrendCsv(huge, later), /size/)
 })
 
 test('Block77 resolution search examines bounded metadata and respects 7/30-day windows', () => {
@@ -177,6 +203,8 @@ test('Block77 cleanup report search and JSON export preserve bounded metadata on
   assert.equal(filterBlogOfflineCleanupReports(reports, { outcome: 'failed' }, now).length, 1)
   assert.equal(filterBlogOfflineCleanupReports(reports, { query: '失败', period: 'all' }, now).length, 1)
   assert.equal(filterBlogOfflineCleanupReports(reports, { period: '30d' }, now).length, 2)
+  assert.equal(filterBlogOfflineCleanupReports(reports, { minRemoved: 0 }, now).length, 1)
+  assert.equal(filterBlogOfflineCleanupReports(reports, { minRetained: 0 }, now).length, 1)
   assert.deepEqual(filterBlogOfflineCleanupReports(reports, { query: 1 }, now), [])
   const raw = encodeBlogOfflineCleanupReports(reports.slice(0, 2), now)
   assert.equal(JSON.parse(raw).reports.length, 2)

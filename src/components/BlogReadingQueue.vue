@@ -10,7 +10,8 @@ import {
 } from '@/lib/blog-reading-queue'
 
 import {
-  appendQueueTagSnapshot, captureQueueTagSnapshot, compareQueueTagSnapshots, queueTagSnapshotLimit, type QueueTagSnapshot,
+  appendQueueTagSnapshot, captureQueueTagSnapshot, compareQueueTagSnapshots, encodeQueueTagTrend, encodeQueueTagTrendCsv,
+  queueTagSnapshotLimit, type QueueTagSnapshot,
 } from '@/lib/blog-queue-tag-trends'
 
 const props = defineProps<{ posts: PostSummary[]; results: PostSummary[]; saved: ReadonlySet<string> }>()
@@ -76,6 +77,25 @@ const trend = computed(() => {
   return before && after ? compareQueueTagSnapshots(before, after) : null
 })
 const trendRows = computed(() => trend.value?.rows.filter(row => !trendChangedOnly.value || row.delta !== 0) ?? [])
+const trendFormat = ref<'json' | 'csv'>('json')
+const trendExport = computed(() => {
+  if (!trend.value) return ''
+  const before = tagSnapshots.value.find(row => row.at === trendFrom.value)
+  const after = tagSnapshots.value.find(row => row.at === trendTo.value)
+  if (!before || !after) return ''
+  try {
+    return trendFormat.value === 'json' ? encodeQueueTagTrend(before, after, trendChangedOnly.value)
+      : encodeQueueTagTrendCsv(before, after, trendChangedOnly.value)
+  } catch { return '' }
+})
+const trendDownload = computed(() => trendFormat.value === 'json'
+  ? `data:application/json;charset=utf-8,${encodeURIComponent(trendExport.value)}`
+  : `data:text/csv;charset=utf-8,${encodeURIComponent(`﻿${trendExport.value}`)}`)
+const trendFilename = computed(() => `tangwz-reading-queue-tag-trend-${trendFrom.value}-${trendTo.value}.${trendFormat.value}`)
+function setTrendFormat(event: Event): void {
+  const value = (event.target as HTMLSelectElement).value
+  if (value === 'json' || value === 'csv') trendFormat.value = value
+}
 const signedCount = (value: number) => value > 0 ? `+${value}` : String(value)
 function captureTagTrend(): void {
   try {
@@ -472,6 +492,17 @@ onBeforeUnmount(() => {
           </div>
           <template v-if="trend">
             <p>所选起点 → 终点：清单篇数变化 {{ signedCount(trend.totalDelta) }}；未标记篇数变化 {{ signedCount(trend.untaggedDelta) }}；标签关联次数变化 {{ signedCount(trend.assignmentsDelta) }}。{{ trend.changed }} 种标签篇数改变。</p>
+            <div class="statistics-export">
+              <label>趋势导出格式
+                <select :value="trendFormat" aria-label="个人标签趋势导出格式" @change="setTrendFormat">
+                  <option value="json">JSON（结构化数据）</option>
+                  <option value="csv">CSV（表格软件）</option>
+                </select>
+              </label>
+              <a v-if="trendExport" :href="trendDownload" :download="trendFilename">下载{{ trendFormat.toUpperCase() }}趋势比较</a>
+              <span v-else role="status">趋势数据无效或超过本机导出上限，未生成文件。</span>
+            </div>
+            <p role="note">趋势文件只含两次手动快照的时间、汇总计数和个人标签篇数变化，不含文章标题、标识、正文、收藏或阅读位置；仅导出当前选择的起点、终点和变化过滤。</p>
             <p>改名视为旧标签消失与新标签出现；多标签篇数可重叠，净变化为零也不代表文章或标签从未改变。</p>
             <div class="statistics-table"><table>
               <caption>全清单标签篇数比较（按变化绝对值降序）</caption>
