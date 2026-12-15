@@ -42,10 +42,12 @@ onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', visibilityChanged)
 })
 const historyFilter = ref<ReminderHistoryFilter>('all')
+const activityLabels = { all: '全部活动', play: '玩耍', sleep: '休息', feed: '进食姿态', wake: '清醒' } as const
+const historyActivity = ref<keyof typeof activityLabels>('all')
 watch(() => [props.snapshot.available, props.snapshot.routineCalendar?.dateLabel, props.history] as const, () => {
   invalidateReportDownload()
 })
-watch(historyFilter, invalidateReportDownload)
+watch([historyFilter, historyActivity], invalidateReportDownload, { flush: 'sync' })
 function reminderAdvanceLabel(filter: ReminderHistoryFilter): string {
   return filter === 'all' ? '全部' : filter === 0 ? '准点' : `提前 ${filter} 分钟`
 }
@@ -59,11 +61,12 @@ const validHistory = computed(() => {
     keys.add(entry.key)
     entries.push(Object.freeze({ key: entry.key, dateLabel: entry.dateLabel, timeLabel: slot.timeLabel, label: slot.label, advanceMinutes: entry.advanceMinutes }))
   }
-  return Object.freeze(entries)
+  return Object.freeze(entries.sort((a, b) => b.key - a.key))
 })
-const filteredHistory = computed(() => historyFilter.value === 'all'
-  ? validHistory.value
-  : validHistory.value.filter(entry => entry.advanceMinutes === historyFilter.value))
+const filteredHistory = computed(() => Object.freeze(validHistory.value.filter(entry =>
+  (historyFilter.value === 'all' || entry.advanceMinutes === historyFilter.value)
+  && (historyActivity.value === 'all' || CAT_ROUTINE_SCHEDULE.some(slot =>
+    slot.timeLabel === entry.timeLabel && slot.label === entry.label && slot.activity === historyActivity.value)))))
 const reminderSlot = computed(() => {
   const calendar = props.snapshot.routineCalendar
   const reminder = props.reminder
@@ -226,6 +229,10 @@ function reminderHandler(action: RoutineReminderAction) {
       <div class="reminder-history-filters" role="group" aria-label="筛选提醒历史">
         <button v-for="filter in REMINDER_HISTORY_FILTERS" :key="filter" type="button"
           :aria-pressed="historyFilter === filter" @click="historyFilter = filter">{{ reminderAdvanceLabel(filter) }}</button>
+      </div>
+      <div class="reminder-history-filters" role="group" aria-label="按日程活动筛选提醒历史">
+        <button v-for="(label, activity) in activityLabels" :key="activity" type="button"
+          :data-history-activity="activity" :aria-pressed="historyActivity === activity" @click="historyActivity = activity">{{ label }}</button>
       </div>
       <p v-if="!filteredHistory.length" class="reminder-history-empty">当前筛选没有提醒。</p>
       <ul v-else>

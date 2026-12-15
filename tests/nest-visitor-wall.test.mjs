@@ -21,6 +21,8 @@ const cards = wall.VISITOR_WALL_TEMPLATES
 function component({ available = true, result = 'accepted', silentFailure = false, date = new Date(2026, 3, 15), storageAccess = [] } = {}) {
   const module = { exports: {} }
   const calls = [], events = [], listeners = new Map()
+  const blobs = [], downloads = [], revoked = []
+  const URL = { createObjectURL(blob) { blobs.push(blob); return `blob:favorite-${blobs.length}` }, revokeObjectURL(url) { revoked.push(url) } }
   let mount, unmount
   const app = { inert: false }
   const opener = Object.assign(new FakeHTMLElement(), { isConnected: true, focus() { this.focused = true } })
@@ -39,6 +41,8 @@ function component({ available = true, result = 'accepted', silentFailure = fals
     Date: class extends Date { constructor() { super(date.getTime()) } },
     get localStorage() { storageAccess.push('local'); throw Error('disabled') },
     get sessionStorage() { storageAccess.push('session'); throw Error('disabled') },
+    URL,
+    Blob: class TestBlob { constructor(parts, options) { this.parts = parts; this.type = options?.type } },
     require(id) { assert.ok(id in imports, `Unexpected visitor dependency: ${id}`); return imports[id] },
   })
   const props = { available, react: (...args) => { calls.push(args); return result } }
@@ -61,13 +65,17 @@ function component({ available = true, result = 'accepted', silentFailure = fals
     }
     return { text: collect(root), buttons, named, inputs, listItems }
   }
+  doc.createElement = type => {
+    assert.equal(type, 'a')
+    return { href: '', download: '', click() { downloads.push({ href: this.href, download: this.download }) } }
+  }
   state.panel.value = { open: false, showModal() { this.open = !silentFailure }, close() { this.open = false } }
   mount()
   function choose(card, greet = false) {
     state.select(click, card)
     return state.postClick(state.selected.value, greet)
   }
-  return { state, calls, events, unmount, app, doc, opener, choose, listeners, render }
+  return { state, calls, events, unmount, app, doc, opener, choose, listeners, render, blobs, downloads, revoked }
 }
 
 test('only frozen allowlisted template IDs resolve; untrusted text and lookalikes never reach the scene', () => {
@@ -1464,6 +1472,99 @@ test('close, hiding and unmount clear notes and selection, restore scroll and fo
   assert.equal(failed.app.inert, false)
   assert.equal(failed.listeners.size, 0)
   assert.deepEqual(failed.events, [['close']])
+})
+
+test('favorite-group JSON export is deterministic, canonical, filter-independent and contains only bounded configuration', () => {
+  const storageAccess = []
+  const fixture = savedWall({ available: false, storageAccess })
+  const { state, render, press, assign, first, middle, last, blobs, downloads, revoked } = fixture
+  try {
+    assign(first, '陪伴').onClick(click)
+    press('陪伴 1')
+    const edit = editGroup(fixture, '陪伴')
+    edit.type('  旅行\n分组  ')
+    edit.save(click)
+    press('下移分组')
+    const before = { rows: state.favoriteRows.value, groups: state.favoriteGroups.value, names: state.favoriteGroupNames.value,
+      trend: state.favoriteTrendSnapshots.value, feature: state.feature.value, notes: state.notes.value, selected: state.selected.value }
+    const exportButton = () => render().buttons.get('导出收藏分组 JSON')
+    assert.equal(blobs.length, 0)
+    exportButton().onClick(click)
+    assert.equal(blobs[0].type, 'application/json;charset=utf-8')
+    const json = blobs[0].parts.join(''), payload = JSON.parse(json)
+    assert.deepEqual(Object.keys(payload).sort(), ['cards', 'groupNames', 'groupOrder', 'version'])
+    assert.equal(payload.version, 1)
+    assert.deepEqual(payload.groupOrder, ['none', 'play', 'company', 'wishes'])
+    assert.deepEqual(payload.groupNames, [{ id: 'none', name: '未分组' }, { id: 'company', name: '旅行 分组' }, { id: 'play', name: '玩耍' }, { id: 'wishes', name: '祝福' }])
+    const sortedCards = [first, middle, last].map(card => ({ id: card.id, groupId: card === first ? 'company' : 'none' })).sort((a, b) => a.id < b.id ? -1 : 1)
+    assert.deepEqual(payload.cards, sortedCards)
+    payload.cards.forEach(card => assert.deepEqual(Object.keys(card).sort(), ['groupId', 'id']))
+    assert.doesNotMatch(json, /"(?:text|label|mood|reaction|date|identity|trend|count|percent|notes|scene|timestamp)"/i)
+    for (const card of [first, middle, last, ...cards]) assert.ok(!json.includes(card.text) && !json.includes(card.label))
+    assert.equal(downloads[0].download, 'maimai-favorite-groups-v1.json')
+    for (const key of Object.keys(before)) assert.equal(state[({ rows: 'favoriteRows', groups: 'favoriteGroups', names: 'favoriteGroupNames', trend: 'favoriteTrendSnapshots', feature: 'feature', notes: 'notes', selected: 'selected' })[key]].value, before[key])
+    exportButton().onClick(click)
+    assert.equal(blobs[1].parts.join(''), json)
+    assert.deepEqual(revoked, [downloads[0].href])
+    press('全部 3')
+    fixture.control('下移', first).onClick(click)
+    exportButton().onClick(click)
+    assert.equal(blobs[2].parts.join(''), json, 'favorite order and group filters are not exported')
+    assert.equal(state.notes.value.length, 0)
+    assert.deepEqual(fixture.calls, [])
+    assert.deepEqual(storageAccess, [])
+  } finally { fixture.unmount() }
+})
+
+test('favorite-group export rejects untrusted, stale and noncanonical objects and releases URLs on every close path', () => {
+  for (const reason of ['close', 'hide', 'unmount']) {
+    const c = savedWall()
+    const { state, render, blobs, downloads, revoked, doc, listeners } = c
+    const fresh = () => render().buttons.get('导出收藏分组 JSON').onClick
+    let handler = fresh()
+    for (const event of [null, { ...click, type: 'keydown' }, { ...click, isTrusted: false }, { ...click, isTrusted: 1 }, { ...click, isComposing: true }, { ...click, keyCode: 229 }]) handler(event)
+    doc.hidden = true; handler(click); doc.hidden = false
+    state.panel.value.open = false; handler(click); state.panel.value.open = true
+    assert.equal(blobs.length, 0)
+    c.press('陪伴 0')
+    handler(click)
+    assert.equal(blobs.length, 0, 'a retired presentation handler cannot export a newer configuration')
+    const rows = state.favoriteRows.value, groups = state.favoriteGroups.value, names = state.favoriteGroupNames.value
+    for (const bad of [Object.freeze([{ ...rows[0], card: { ...rows[0].card } }]), Object.freeze([{ ...rows[0], group: { ...rows[0].group } }]), Object.freeze([rows[0], rows[0]])]) {
+      state.favoriteRows.value = bad
+      fresh()(click)
+      assert.equal(blobs.length, 0)
+    }
+    state.favoriteRows.value = rows
+    for (const bad of [Object.freeze([{ ...groups[0] }, ...groups.slice(1)]), Object.freeze([groups[0], groups[0], ...groups.slice(2)])]) {
+      state.favoriteGroups.value = bad
+      fresh()(click)
+      assert.equal(blobs.length, 0)
+    }
+    state.favoriteGroups.value = groups
+    state.favoriteGroupNames.value = { ...names, company: 'x'.repeat(21) }
+    fresh()(click)
+    assert.equal(blobs.length, 0, 'overlong names cannot leak into export')
+    state.favoriteGroupNames.value = { ...names, company: '全部' }
+    fresh()(click)
+    assert.equal(blobs.length, 0, 'reserved or duplicate normalized names cannot leak into export')
+    state.favoriteGroupNames.value = names
+    handler = fresh()
+    handler(click)
+    const url = downloads.at(-1).href
+    if (reason === 'hide') { doc.hidden = true; listeners.get('visibilitychange')(); doc.hidden = false }
+    else if (reason === 'unmount') c.unmount()
+    else state.close()
+    assert.deepEqual(revoked, [url])
+    handler(click)
+    assert.equal(downloads.length, 1)
+    assert.equal(state.favoriteExportStatus.value, '')
+    if (reason !== 'unmount') c.unmount()
+  }
+  const empty = component()
+  empty.render().buttons.get('导出收藏分组 JSON').onClick(click)
+  assert.deepEqual(JSON.parse(empty.blobs[0].parts.join('')).cards, [])
+  empty.unmount()
 })
 
 test('wall compiles with fixed stationery, bounded rename input, no persistence or network APIs', () => {

@@ -93,6 +93,44 @@ function favoriteTrendDelta(delta: number): string {
 }
 
 const favoriteGroupNames = shallowRef<VisitorWallFavoriteGroupNames>(createVisitorWallFavoriteGroupNames())
+const favoriteExportStatus = ref('')
+let favoriteExportUrl = ''
+function clearFavoriteExport(): void {
+  if (favoriteExportUrl) URL.revokeObjectURL(favoriteExportUrl)
+  favoriteExportUrl = ''
+  favoriteExportStatus.value = ''
+}
+function exportFavoriteGroups() {
+  const rows = favoriteRows.value, groups = favoriteGroups.value, names = favoriteGroupNames.value
+  const revision = groupRevision
+  return (event: MouseEvent): void => {
+    if (!usable(event) || revision !== groupRevision || rows !== favoriteRows.value
+      || groups !== favoriteGroups.value || names !== favoriteGroupNames.value) return
+    clearFavoriteExport()
+    if (groups.length !== VISITOR_WALL_FAVORITE_GROUPS.length || new Set(groups).size !== groups.length
+      || !groups.every(isVisitorWallFavoriteGroup) || new Set(rows.map(row => row.card)).size !== rows.length
+      || !rows.every(row => isVisitorWallFeaturedCard(row.card) && isVisitorWallFavoriteGroup(row.group))) return
+    const groupNames = VISITOR_WALL_FAVORITE_GROUPS.map(group => ({
+      id: group.id, name: normalizeVisitorWallFavoriteGroupName(names[group.id]),
+    }))
+    const normalizedNames = groupNames.map(group => group.name)
+    if (normalizedNames.some(name => !name || name === '全部') || new Set(normalizedNames).size !== normalizedNames.length) return
+    const cards = rows.map(row => ({ id: row.card.id, groupId: row.group.id }))
+      .sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+    const payload = { version: 1, groupOrder: groups.map(group => group.id), groupNames, cards }
+    try {
+      favoriteExportUrl = URL.createObjectURL(new Blob([JSON.stringify(payload)], { type: 'application/json;charset=utf-8' }))
+      const anchor = document.createElement('a')
+      anchor.href = favoriteExportUrl
+      anchor.download = 'maimai-favorite-groups-v1.json'
+      anchor.click()
+      if (usable(event)) favoriteExportStatus.value = '已发起收藏分组 JSON 下载；仅含分组配置，不含纸条内容。'
+    } catch {
+      clearFavoriteExport()
+      if (usable(event)) favoriteExportStatus.value = '未能导出收藏分组，请重试。'
+    }
+  }
+}
 type RenameEdit = { draft: string; composing: boolean; error: string }
 const renameEdit = ref<RenameEdit | null>(null)
 const renameInput = ref<HTMLInputElement>()
@@ -205,6 +243,7 @@ function reset(): void {
 }
 
 function release(): void {
+  clearFavoriteExport()
   // Clearing posted notes is independent of the dialog's private bookmarks.
   replaceFavorites([])
   clearFavoriteTrend()
@@ -526,6 +565,8 @@ onBeforeUnmount(() => {
           </ul>
           <small>固定分组身份统计，筛选、改名或调整顺序不计变化。关闭、切到后台或离开即清空。</small>
         </section>
+        <button type="button" data-favorite-groups-export :onClick="exportFavoriteGroups()">导出收藏分组 JSON</button>
+        <p v-if="favoriteExportStatus" data-favorite-groups-export-status role="status" aria-live="polite">{{ favoriteExportStatus }}</p>
         <div v-if="selected" class="preview">
           <p class="message">{{ selected.card.text }}</p>
           <button v-if="isVisitorWallFeaturedCard(selected.card)" type="button" :aria-pressed="favorited" :onClick="favoriteClick(selected)">{{ favorited ? '取消收藏' : '收藏' }}「{{ selected.card.label }}」</button>

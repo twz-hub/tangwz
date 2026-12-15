@@ -368,6 +368,7 @@ const wallRow = (c, game) => c.find(node => node.props['data-game-achievement'] 
 const rowText = (c, game) => nodeText(wallRow(c, game))
 const achievement = (c, game) => c.find(node => node.props['data-game-achievement-detail'] === game)
 const achievementSummary = (c, game) => achievement(c, game).children.find(node => node.type === 'summary')
+const achievementTrend = c => c.find(node => node.props['data-game-achievement-trend'] !== undefined)
 
 // Expectations are independent of the generated wall. Scores use the existing units.
 const wallGames = [
@@ -694,6 +695,88 @@ test('wall selection tracks independent four-pair updates, rejects inactive cont
   assert.equal(visibleGames(c).length, 7)
   assert.deepEqual(c.events, [['close']])
   assert.deepEqual(c.writes, [])
+})
+
+test('achievement trend anchors to loaded wall totals and ignores filters while recording aggregate-only changes', async t => {
+  const props = { record: records.recordGameWin(records.createGameRecord(), 'memory', 7), memoryWon: false }
+  const c = component({ props, localValues: new Map([[games.puzzleBestKey('sequence'), '6']]) })
+  t.after(() => c.unmount())
+  await vue.nextTick()
+  const trend = () => achievementTrend(c).text
+  assert.match(trend(), /已获徽章 1 → 1（净变化 \+0）；有最佳纪录 2 → 2（净变化 \+0）/)
+  assert.match(trend(), /仅当前弹窗聚合，不含时间戳或历史/)
+  await c.click(wallSummary(c))
+  await c.click(filterButton(c, '已获得'))
+  await c.click(filterButton(c, '有纪录'))
+  assert.match(trend(), /已获徽章 1 → 1（净变化 \+0）；有最佳纪录 2 → 2（净变化 \+0）/, 'view filters cannot add trend points')
+  props.record = records.recordGameWin(props.record, 'memory', 5)
+  props.memoryWon = true
+  c.render(); await vue.nextTick()
+  assert.match(trend(), /已获徽章 1 → 2（净变化 \+1）；有最佳纪录 2 → 2（净变化 \+0）/)
+  props.record = records.recordGameWin(props.record, 'memory', 4)
+  c.render(); await vue.nextTick()
+  assert.match(trend(), /已获徽章 1 → 2（净变化 \+1）；有最佳纪录 2 → 2（净变化 \+0）/, 'same canonical aggregate does not duplicate a point')
+  const snapshots = c.find(node => node.props['data-game-achievement-trend'] !== undefined)
+  assert.ok(snapshots)
+  c.document.hidden = true
+  c.listeners.get('visibilitychange')()
+  c.document.hidden = false
+  await vue.nextTick()
+  assert.equal(c.events.at(-1)[0], 'close')
+  assert.match(trend(), /已获徽章 0 → 0（净变化 \+0）；有最佳纪录 0 → 0（净变化 \+0）/)
+})
+
+test('achievement trend snapshots are immutable, bounded, deduplicated and never encode filters, scores or history', () => {
+  const stateScript = compileScript(descriptor, { id: 'achievement-trend-state' })
+  const code = ts.transpileModule(stateScript.content, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
+  const module = { exports: {} }, mounts = [], cleanups = [], writes = [], listeners = new Map()
+  const document = { hidden: false, activeElement: null, body: { style: { overflow: '' } },
+    addEventListener: (name, callback) => listeners.set(name, callback), removeEventListener: name => listeners.delete(name) }
+  vm.runInNewContext(code, { module, exports: module.exports, document, HTMLElement: class {}, require(id) {
+    if (id === 'vue') return { ...vue, useId: () => 'trend-state', onMounted: fn => mounts.push(fn), onBeforeUnmount: fn => cleanups.push(fn) }
+    if (id === '@/utils') return { safeStorage: { get: key => key === games.puzzleBestKey('sequence') ? '6' : null, set: (...args) => writes.push(args) } }
+    if (id === '@/nest/cat-games') return games
+    if (id === '@/nest/game-record') return records
+    throw Error(id)
+  } })
+  const props = vue.reactive({ available: true, isCurrentGame: () => true, record: records.createGameRecord(), recordStorageAvailable: true, memoryWon: false, challengeBestMoves: null })
+  const scope = vue.effectScope()
+  const state = scope.run(() => module.exports.default.setup(props, { expose() {}, emit() {} }))
+  state.panel.value = { open: false, showModal() { this.open = true }, close() { this.open = false } }
+  mounts.forEach(fn => fn())
+  try {
+    const initial = state.achievementTrend.value
+    assert.deepEqual(JSON.parse(JSON.stringify(initial)), [{ earnedCount: 1, bestCount: 1 }], 'baseline follows initial storage load')
+    state.filterWall('badge', true); state.filterWall('best', false); state.filterWallScope('temporary'); state.resetWallFilters()
+    props.recordStorageAvailable = false
+    state.puzzleBests.value = { sequence: 5 }
+    assert.equal(state.achievementTrend.value, initial, 'view filters, scope and numeric score improvements do not add points')
+    props.memoryWon = true
+    props.record = records.recordGameWin(records.createGameRecord(), 'memory', 8)
+    assert.deepEqual(JSON.parse(JSON.stringify(state.achievementTrend.value.at(-1))), { earnedCount: 2, bestCount: 2 })
+    const changed = state.achievementTrend.value
+    props.record = records.recordGameWin(props.record, 'memory', 6)
+    assert.equal(state.achievementTrend.value, changed)
+    props.record = records.clearGameRecord(props.record)
+    assert.equal(state.achievementTrendSummary.value.bestDelta, 0)
+    for (let i = 0; i < 30; i++) props.memoryWon = !props.memoryWon
+    const snapshots = state.achievementTrend.value
+    assert.equal(snapshots.length, 12)
+    assert.equal(snapshots[0], initial[0], 'capacity retains the dialog baseline, not a moving baseline')
+    assert.ok(Object.isFrozen(snapshots))
+    snapshots.forEach((snapshot, index) => {
+      assert.ok(Object.isFrozen(snapshot))
+      assert.deepEqual(Object.keys(snapshot).sort(), ['bestCount', 'earnedCount'])
+      assert.ok(Object.values(snapshot).every(value => Number.isInteger(value) && value >= 0 && value <= 7))
+      if (index) assert.notDeepEqual(snapshot, snapshots[index - 1])
+    })
+    document.hidden = true
+    listeners.get('visibilitychange')()
+    document.hidden = false
+    props.memoryWon = !props.memoryWon
+    assert.equal(state.achievementTrend.value.length, 0, 'cleanup retires the trend and later canonical changes cannot revive it')
+    assert.deepEqual(writes, [])
+  } finally { cleanups.forEach(fn => fn()); scope.stop() }
 })
 
 test('all seven scores use their own units and fixed badges, each backed by a distinct existing source', () => {

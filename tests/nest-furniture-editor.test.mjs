@@ -323,7 +323,9 @@ const filename = new URL('../src/components/NestFurnitureEditor.vue', import.met
 const source = readFileSync(filename, 'utf8')
 const { descriptor } = parse(source)
 const script = compileScript(descriptor, { id: 'furniture-test' })
-const compiled = ts.transpileModule(script.content, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
+const furnitureTemplate = compileTemplate({ source: descriptor.template.content, filename: filename.pathname, id: 'furniture-test', compilerOptions: { bindingMetadata: script.bindings } })
+const compiled = ts.transpileModule(`${script.content}
+${furnitureTemplate.code}`, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
 class TestMouseEvent extends Event {
   constructor(type = 'click', trusted = false) {
     super(type)
@@ -344,6 +346,7 @@ function component(selected = 'original', disabled = false) {
   const imports = { vue: { ...vue, useId: () => 'furniture-test',
     onMounted: callback => mounted.push(callback), onBeforeUnmount: callback => cleanup.push(callback),
   }, '@/nest/furniture-editor': editor, '@/nest/furniture-history': historyModule }
+  const sharePanel = { open: true }
   vm.runInNewContext(compiled, { module, exports: module.exports, document, window, MouseEvent: TestMouseEvent,
     require(id) { assert.ok(id in imports, id); return imports[id] },
   })
@@ -351,7 +354,18 @@ function component(selected = 'original', disabled = false) {
   const scope = vue.effectScope()
   const result = scope.run(() => module.exports.default.setup(props, { expose() {}, emit: (...args) => events.push(args) }))
   const dispose = () => { cleanup.forEach(callback => callback()); scope.stop() }
-  return { state: result, events, props, mounted, dispose, listeners, document, window }
+  result.sharePanel.value = sharePanel
+  function renderButtons() {
+    const root = module.exports.render({}, [], props, vue.proxyRefs(result)), buttons = []
+    function walk(node) {
+      if (!node || typeof node !== 'object') return
+      if (node.type === 'button') buttons.push(node)
+      if (Array.isArray(node.children)) node.children.forEach(walk)
+    }
+    walk(root)
+    return buttons
+  }
+  return { state: result, events, props, mounted, dispose, listeners, document, window, sharePanel, renderButtons }
 }
 
 function key(overrides = {}) {
@@ -647,6 +661,114 @@ test('favorites accept only bounded unique allowlisted IDs and detect stale writ
     assert.equal(editor.updateFurnitureFavorite(storage,[], 'original'),false)
   }
 })
+test('recent safe share previews are bounded, deduplicated, trusted and lifecycle-local', () => {
+  const c = component()
+  try {
+    const state = c.state
+    c.mounted.forEach(callback => callback())
+    const preview = code => {
+      state.editShare({ target: { value: code } })
+      state.previewShare(click())
+    }
+    assert.equal(state.recentShares.value.length, 0)
+    for (const id of ['airy', 'compact', 'arch', 'balanced', 'original']) preview(editor.createFurnitureShareCode(id))
+    assert.deepEqual([...state.recentShares.value], ['original', 'balanced', 'arch', 'compact'])
+    preview(editor.createFurnitureShareCode('arch'))
+    assert.deepEqual([...state.recentShares.value], ['arch', 'original', 'balanced', 'compact'])
+    for (const code of ['{bad}', 'nest-layout:2:airy', 'nest-layout:1:sofa']) preview(code)
+    assert.deepEqual([...state.recentShares.value], ['arch', 'original', 'balanced', 'compact'])
+    assert.equal(state.shareInput.value, 'nest-layout:1:sofa', 'raw caller code remains only in the active input, not history')
+    const staleRemove = state.manageRecentShare('remove', 'arch')
+    staleRemove(new TestMouseEvent())
+    assert.equal(state.recentShares.value[0], 'arch')
+    const repreview = state.manageRecentShare('preview', 'compact')
+    repreview(click())
+    assert.equal(state.shareInput.value, editor.createFurnitureShareCode('compact'))
+    assert.equal(state.sharePreview.value.status, 'conflict')
+    assert.deepEqual([...state.recentShares.value], ['compact', 'arch', 'original', 'balanced'])
+    state.manageRecentShare('remove', 'arch')(click())
+    assert.deepEqual([...state.recentShares.value], ['compact', 'original', 'balanced'])
+    const detachedClear = state.manageRecentShare('clear')
+    state.editShare({ target: { value: 'nest-layout:1:airy' } })
+    detachedClear(click())
+    assert.equal(state.recentShares.value.length, 3, 'stale management callbacks cannot mutate updated state')
+    const clear = state.manageRecentShare('clear')
+    clear(new TestMouseEvent())
+    assert.equal(state.recentShares.value.length, 3, 'synthetic clear is ignored')
+    clear(click())
+    assert.equal(state.recentShares.value.length, 0)
+    state.sharePanel.value.open = false
+    state.sharePanelChanged({ target: state.sharePanel.value })
+    assert.equal(state.recentShares.value.length, 0)
+    state.sharePanel.value.open = true
+    preview(editor.createFurnitureShareCode('airy'))
+    assert.deepEqual([...state.recentShares.value], ['airy'])
+    c.document.hidden = true
+    c.listeners.get('visibilitychange')()
+    assert.equal(state.recentShares.value.length, 0)
+    c.document.hidden = false
+    preview(editor.createFurnitureShareCode('balanced'))
+    assert.deepEqual([...state.recentShares.value], ['balanced'])
+    c.props.disabled = true
+    assert.equal(state.recentShares.value.length, 0)
+  } finally { c.dispose() }
+})
+
+test('rendered share managers re-preview without applying and retire across input, hide, external selection and unmount', async () => {
+  const c = component()
+  const { state } = c
+  c.mounted.forEach(callback => callback())
+  const button = (key, value) => c.renderButtons().find(node => value === undefined ? key in (node.props ?? {}) : node.props?.[key] === value).props.onClick
+  const preview = id => {
+    state.editShare({ target: { value: `nest-layout:1:${id}` } })
+    button('data-furniture-share-preview')(click())
+  }
+  try {
+    preview('arch')
+    preview('airy')
+    const saved = state.recentShares.value
+    assert.ok(Object.isFrozen(saved) && saved.every(editor.isFurnitureLayoutId))
+    const again = button('data-recent-share-preview', 'arch')
+    for (const event of [new TestMouseEvent(), new TestMouseEvent('keydown', true), { type: 'click', isTrusted: true }]) again(event)
+    c.document.hidden = true; again(click()); c.document.hidden = false
+    state.composing.value = true; again(click()); state.composing.value = false
+    state.sharePanel.value.open = false; again(click()); state.sharePanel.value.open = true
+    assert.equal(state.recentShares.value, saved)
+    again(click())
+    assert.equal(state.shareInput.value, 'nest-layout:1:arch')
+    assert.equal(state.sharePreview.value.layoutId, 'arch')
+    assert.deepEqual([...state.recentShares.value], ['arch', 'airy'])
+    assert.deepEqual(c.events, [], 're-preview never applies a layout')
+    const remove = button('data-recent-share-remove', 'airy')
+    remove(click()); remove(click())
+    assert.deepEqual([...state.recentShares.value], ['arch'])
+    const staleClear = button('data-recent-share-clear')
+    preview('compact')
+    staleClear(click())
+    assert.deepEqual([...state.recentShares.value], ['compact', 'arch'])
+    state.applyShare(click())
+    c.props.selected = 'compact'
+    await vue.nextTick()
+    assert.deepEqual([...state.recentShares.value], ['compact', 'arch'], 'accepted internal import remains in this visit list')
+    c.props.selected = 'balanced'
+    assert.equal(state.recentShares.value.length, 0, 'external selection clears management')
+    preview('airy')
+    const stale = button('data-recent-share-preview', 'airy')
+    state.sharePanel.value.open = false
+    state.sharePanelChanged({ target: state.sharePanel.value })
+    state.sharePanel.value.open = true
+    stale(click())
+    assert.equal(state.recentShares.value.length, 0)
+    preview('original')
+    const staleImport = button('data-furniture-share-preview')
+    c.dispose()
+    stale(click()); staleImport(click()); state.previewShare(click())
+    assert.equal(state.recentShares.value.length, 0)
+    assert.equal(c.window.localStorage.getItem(editor.FURNITURE_SAVE_KEY), null)
+    assert.equal(c.window.localStorage.getItem(editor.FURNITURE_FAVORITES_KEY), null)
+  } finally { c.dispose() }
+})
+
 test('favorites component reads explicitly, previews without adopting and confirms removal', () => {
   const c=component()
   assert.equal(c.state.favorites.value,null)
@@ -654,7 +776,7 @@ test('favorites component reads explicitly, previews without adopting and confir
   c.state.loadFavorites(click()); c.state.changeFavorite(click())
   assert.deepEqual([...c.state.favorites.value],['original'])
   c.props.selected='airy'
-  c.state.previewFavorite('original',click())
+  c.state.previewFavorite('original')(click())
   assert.equal(c.events.length,0)
   assert.equal(c.state.sharePreview.value.status,'conflict')
   c.state.applyShare(click()); assert.deepEqual(c.events,[['select','original']])

@@ -59,11 +59,15 @@ function changeFavorite(event: MouseEvent, remove?: FurnitureLayoutId): void {
   favoriteNotice.value = ok ? '收藏已更新；不会自动摆放。' : '收藏变化或保存失败，请重新读取。'
   if (ok) favorites.value = readFurnitureFavorites(storage())
 }
-function previewFavorite(value: FurnitureLayoutId, event: MouseEvent): void {
-  if (!trustedShareClick(event) || !favorites.value?.includes(value)) return
-  clearShare()
-  shareInput.value = createFurnitureShareCode(value)!
-  sharePreview.value = previewFurnitureShare(shareInput.value, props.selected)
+function previewFavorite(value: FurnitureLayoutId) {
+  const revision = shareRevision
+  return (event: MouseEvent): void => {
+    if (!trustedShareClick(event) || revision !== shareRevision || !sharePanel.value?.open || !favorites.value?.includes(value)) return
+    clearShare()
+    shareInput.value = createFurnitureShareCode(value)!
+    sharePreview.value = previewFurnitureShare(shareInput.value, props.selected)
+    rememberShare()
+  }
 }
 const localPreview = ref<FurnitureLocalPreview | null>(null)
 const localNotice = ref('')
@@ -102,6 +106,37 @@ function applyLocal(event: MouseEvent): void {
 
 const shareInput = ref('')
 const sharePreview = ref<FurnitureSharePreview | null>(null)
+const sharePanel = ref<HTMLDetailsElement>()
+const recentShares = ref<readonly FurnitureLayoutId[]>(Object.freeze([]))
+let shareRevision = 0
+let disposed = false
+function rememberShare(): void {
+  const preview = sharePreview.value
+  if ((preview?.status !== 'current' && preview?.status !== 'conflict') || !isFurnitureLayoutId(preview.layoutId)) return
+  recentShares.value = Object.freeze([preview.layoutId, ...recentShares.value.filter(id => id !== preview.layoutId)].slice(0, 4))
+}
+function clearShareManagement(): void {
+  clearShare()
+  recentShares.value = Object.freeze([])
+}
+function sharePanelChanged(event: Event): void {
+  if (event.target === sharePanel.value && !sharePanel.value?.open) clearShareManagement()
+}
+function manageRecentShare(action: 'preview' | 'remove' | 'clear', value?: FurnitureLayoutId) {
+  const revision = shareRevision
+  return (event: MouseEvent): void => {
+    if (!trustedShareClick(event) || !sharePanel.value?.open || revision !== shareRevision
+      || (action !== 'clear' && (!isFurnitureLayoutId(value) || !recentShares.value.includes(value)))) return
+    if (action === 'preview') {
+      clearShare()
+      shareInput.value = createFurnitureShareCode(value)!
+      previewShare(event)
+    } else if (action === 'remove' || action === 'clear') {
+      shareRevision++
+      recentShares.value = Object.freeze(action === 'clear' ? [] : recentShares.value.filter(id => id !== value))
+    }
+  }
+}
 const shareCode = computed(() => createFurnitureShareCode(props.selected))
 const layoutLabel = (value: FurnitureLayoutId) => FURNITURE_LAYOUTS.find(layout => layout.id === value)!.label
 const shareMessage = computed(() => {
@@ -121,6 +156,7 @@ function clearLocal(): void {
   localNotice.value = ''
 }
 function clearShare(): void {
+  shareRevision++
   historyPreview.value = null
   favoriteRemoval.value = null
   clearLocal()
@@ -132,16 +168,26 @@ function startComposition(): void {
   clearShare()
 }
 function editShare(event: Event): void {
+  shareRevision++
   shareInput.value = (event.target as HTMLInputElement).value.slice(0, FURNITURE_SHARE_MAX_LENGTH + 1)
   sharePreview.value = null
 }
 function trustedShareClick(event: MouseEvent): boolean {
-  return !props.disabled && !composing.value && !document.hidden
+  return !disposed && !props.disabled && !composing.value && !document.hidden
     && event instanceof MouseEvent && event.type === 'click' && event.isTrusted
 }
 function previewShare(event: MouseEvent): void {
-  if (!trustedShareClick(event)) return
+  if (!trustedShareClick(event) || !sharePanel.value?.open) return
+  shareRevision++
   sharePreview.value = previewFurnitureShare(shareInput.value, props.selected)
+  rememberShare()
+}
+function sharePreviewClick() {
+  const revision = shareRevision
+  return (event: MouseEvent): void => {
+    if (revision !== shareRevision || !sharePanel.value?.open) return
+    previewShare(event)
+  }
 }
 function applyShare(event: MouseEvent): void {
   if (!trustedShareClick(event)) return
@@ -151,20 +197,22 @@ function applyShare(event: MouseEvent): void {
   selectLayout(candidate)
 }
 function visibilityChanged(): void {
-  if (document.hidden) { clearShare(); history.value = createFurnitureHistory(props.selected); expectedHistory = null }
+  if (document.hidden) { clearShareManagement(); history.value = createFurnitureHistory(props.selected); expectedHistory = null }
 }
 watch(() => [props.selected, props.disabled] as const, ([selected, disabled]) => {
-  history.value = !disabled && !document.hidden && expectedHistory?.current === selected
-    ? expectedHistory : createFurnitureHistory(selected)
+  const internal = !disabled && !document.hidden && expectedHistory?.current === selected
+  history.value = internal ? expectedHistory! : createFurnitureHistory(selected)
   expectedHistory = null
-  clearShare()
+  if (internal) clearShare()
+  else clearShareManagement()
 }, { flush: 'sync' })
 onMounted(() => {
   document.addEventListener('visibilitychange', visibilityChanged)
   visibilityChanged()
 })
 onBeforeUnmount(() => {
-  clearShare()
+  disposed = true
+  clearShareManagement()
   document.removeEventListener('visibilitychange', visibilityChanged)
 })
 
@@ -235,7 +283,7 @@ function reset(): void {
         <button type="button" @click="historyPreview = null">取消历史预演</button>
       </template>
     </section>
-    <details class="share" data-furniture-share @toggle="event => { if (!(event.target as HTMLDetailsElement).open) clearShare() }">
+    <details ref="sharePanel" class="share" data-furniture-share @toggle="sharePanelChanged">
       <summary>分享或导入安全布局</summary>
       <p :id="`${id}-share-hint`" class="hint">分享码仅含版本和布局名，不含照片、坐标、解锁记录；请手动复制。导入先预演，再单独确认替换，不会自动采用。</p>
       <div class="local-layouts" role="group" aria-label="本机布局记忆和冲突处理">
@@ -251,7 +299,7 @@ function reset(): void {
         <template v-if="favorites">
           <button type="button" :disabled="disabled || favorites.includes(selected) || favorites.length >= 4" @click="event => changeFavorite(event)">收藏当前安全布局</button>
           <div v-for="favorite in favorites" :key="favorite" class="local-layouts">
-            <button type="button" :disabled="disabled" :data-favorite-preview="favorite" @click="event => previewFavorite(favorite, event)">预演「{{ layoutLabel(favorite) }}」</button>
+            <button type="button" :disabled="disabled" :data-favorite-preview="favorite" :onClick="previewFavorite(favorite)">预演「{{ layoutLabel(favorite) }}」</button>
             <button type="button" :disabled="disabled" :data-favorite-remove="favorite" @click="event => changeFavorite(event, favorite)">{{ favoriteRemoval === favorite ? '确认移除收藏' : '移除收藏…' }}</button>
           </div>
           <button v-if="favoriteRemoval" type="button" @click="favoriteRemoval = null">取消移除</button>
@@ -265,12 +313,21 @@ function reset(): void {
         <input :id="`${id}-import`" class="field" data-furniture-share-input :value="shareInput"
           :maxlength="FURNITURE_SHARE_MAX_LENGTH + 1" :disabled="disabled" :aria-describedby="`${id}-share-hint ${id}-share-status`"
           autocomplete="off" spellcheck="false" @input="editShare" />
-        <button type="button" data-furniture-share-preview :disabled="disabled || !shareInput" @click="previewShare">预演导入</button>
+        <button type="button" data-furniture-share-preview :disabled="disabled || !shareInput" :onClick="sharePreviewClick()">预演导入</button>
       </div>
       <p :id="`${id}-share-status`" class="hint" role="status" aria-live="polite" aria-atomic="true" data-furniture-share-status>{{ shareMessage }}</p>
       <button v-if="sharePreview?.status === 'conflict'" type="button" data-furniture-share-apply
         :disabled="disabled" :aria-describedby="`${id}-share-status`" @click="applyShare">确认替换为「{{ layoutLabel(sharePreview.layoutId) }}」</button>
       <button v-if="shareInput || sharePreview" type="button" data-furniture-share-cancel @click="clearShare">取消导入</button>
+      <section v-if="recentShares.length" class="recent-shares" data-furniture-share-recents :aria-labelledby="`${id}-recent-shares`">
+        <h4 :id="`${id}-recent-shares`">本次面板近期分享预演</h4>
+        <p class="hint">最多四项，仅记安全布局名；重新预演不自动采用，关闭面板或隐藏即清空。</p>
+        <div v-for="layout in recentShares" :key="layout" class="local-layouts">
+          <button type="button" :data-recent-share-preview="layout" :disabled="disabled" :onClick="manageRecentShare('preview', layout)">重新预演「{{ layoutLabel(layout) }}」</button>
+          <button type="button" :data-recent-share-remove="layout" :disabled="disabled" :onClick="manageRecentShare('remove', layout)">移除「{{ layoutLabel(layout) }}」</button>
+        </div>
+        <button type="button" data-recent-share-clear :disabled="disabled" :onClick="manageRecentShare('clear')">清空近期分享</button>
+      </section>
     </details>
     <p class="privacy">只有明确记住才写入本机；仅保存安全布局名，不上传或同步。恢复、覆盖和删除均需再次确认；默认不自动摆放。</p>
   </section>
@@ -303,4 +360,7 @@ svg { flex: 0 0 22px; width: 22px; height: 22px; fill: none; stroke: #fff; strok
 .share .form-row input { flex-basis: 160px; }
 .local-layouts { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
 .local-layouts button { border-color: #ffffff24; font-size: 11px; }
+.recent-shares { margin-top: 10px; }
+.recent-shares h4 { margin: 0; font-size: 12px; }
+.recent-shares > button { margin-top: 6px; }
 </style>

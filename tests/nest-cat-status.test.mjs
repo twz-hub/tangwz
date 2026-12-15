@@ -107,14 +107,18 @@ test('recent reminder history is a collapsed read-only list and follows the visi
   const early = '2026-12-15 · 16:00–18:00 · 醒来整理 提前 10 分钟'
   const onTime = '2026-12-15 · 10:00–16:00 · 午间小睡 准点'
   assert.deepEqual(rows(), [early, onTime])
-  const filters = () => mounted.all(list()).filter(value => value.type === 'button' && value.props['aria-pressed'] !== undefined)
-  assert.deepEqual(filters().map(value => value.text), ['全部', '准点', '提前 5 分钟', '提前 10 分钟'])
+  const advanceFilters = () => mounted.all(list()).filter(value => value.props['data-history-activity'] === undefined
+    && value.props['aria-pressed'] !== undefined)
+  const activityFilters = () => mounted.all(list()).filter(value => value.props['data-history-activity'] !== undefined)
+  assert.deepEqual(advanceFilters().map(value => value.text), ['全部', '准点', '提前 5 分钟', '提前 10 分钟'])
+  assert.deepEqual(activityFilters().map(value => value.text), ['全部活动', '玩耍', '休息', '进食姿态', '清醒'])
   const exportButton = () => mounted.all(list()).find(value => value.props['data-routine-history-export'] !== undefined)
   assert.equal(exportButton().text, '导出当前筛选历史 CSV')
   for (const [label, expected] of [['提前 10 分钟', [early]], ['提前 5 分钟', []], ['准点', [onTime]], ['全部', [early, onTime]]]) {
-    filters().find(value => value.text === label).props.onClick()
+    advanceFilters().find(value => value.text === label).props.onClick()
     await vue.nextTick()
-    assert.deepEqual(filters().map(value => [value.text, value.props['aria-pressed']]), [['全部', label === '全部'], ['准点', label === '准点'], ['提前 5 分钟', label === '提前 5 分钟'], ['提前 10 分钟', label === '提前 10 分钟']])
+    assert.deepEqual(advanceFilters().map(value => [value.text, value.props['aria-pressed']]), [['全部', label === '全部'], ['准点', label === '准点'], ['提前 5 分钟', label === '提前 5 分钟'], ['提前 10 分钟', label === '提前 10 分钟']])
+    assert.deepEqual(activityFilters().map(value => [value.text, value.props['aria-pressed']]), [['全部活动', true], ['玩耍', false], ['休息', false], ['进食姿态', false], ['清醒', false]])
     assert.deepEqual(rows(), expected)
     assert.equal(mounted.all(list()).some(value => value.text === '当前筛选没有提醒。'), !expected.length)
     const exportButton = mounted.all(list()).find(value => value.props['data-routine-history-export'] !== undefined)
@@ -136,6 +140,15 @@ test('recent reminder history is a collapsed read-only list and follows the visi
       assert.match(mounted.text(), new RegExp(`已发起 ${expected.length} 条提醒历史 CSV 下载`))
     } else assert.equal(mounted.downloads.length, downloadsBefore, 'native disabled state prevents exporting an empty filter')
   }
+  activityFilters().find(value => value.text === '休息').props.onClick()
+  await vue.nextTick()
+  assert.deepEqual(rows(), [onTime], 'activity and advance filters combine against canonical schedule entries')
+  advanceFilters().find(value => value.text === '提前 10 分钟').props.onClick()
+  await vue.nextTick()
+  assert.deepEqual(rows(), [], 'combined filters may be empty without changing history')
+  activityFilters().find(value => value.text === '玩耍').props.onClick()
+  await vue.nextTick()
+  assert.deepEqual(rows(), [], 'a play activity filter excludes non-play canonical slots')
   assert.deepEqual(mounted.events, [])
   await mounted.update(sampleCatStatus({ available: false }), reminder, history)
   assert.ok(list(), 'past reminders are not a claim that the current scene is available')
@@ -168,6 +181,69 @@ function reportPanel(mounted) {
   }
   return nodes.map(node => node.text).join(' ').replace(/\s+/g, ' ')
 }
+
+test('activity and advance filters intersect only canonical history and export that exact view without changing weekly totals', async t => {
+  const at = minute => new Date(2026, 11, 15, 0, minute)
+  const snapshot = sampleCatStatus({ available: true, routineDate: at(1200) })
+  const history = retainedReminders([at(360)], [at(415), 5], [at(430), 10], [at(595), 5], [at(1095), 5])
+  assert.equal(history.length, 5)
+  const before = JSON.stringify(history)
+  const mounted = component(snapshot, undefined, history)
+  t.after(() => mounted.app.unmount())
+  const panel = () => mounted.all().find(node => 'data-routine-reminder-history' in node.props)
+  const controls = () => mounted.all(panel())
+  const rows = () => controls().filter(node => node.type === 'li').map(node => mounted.all(node).map(child => child.text).join(' '))
+  const category = activity => controls().find(node => node.props['data-history-activity'] === activity)
+  const advance = label => controls().find(node => node.type === 'button' && node.text === label)
+  const exportButton = () => controls().find(node => 'data-routine-history-export' in node.props)
+  const originalReport = reportPanel(mounted)
+  const activityOf = entry => routine.CAT_ROUTINE_SCHEDULE.find(slot => slot.timeLabel === entry.timeLabel && slot.label === entry.label).activity
+  for (const activity of ['all', 'play', 'sleep', 'feed', 'wake']) {
+    category(activity).props.onClick()
+    await vue.nextTick()
+    for (const [label, lead] of [['全部', null], ['准点', 0], ['提前 5 分钟', 5], ['提前 10 分钟', 10]]) {
+      advance(label).props.onClick()
+      await vue.nextTick()
+      const expected = history.filter(entry => (activity === 'all' || activityOf(entry) === activity) && (lead === null || entry.advanceMinutes === lead))
+      assert.equal(rows().length, expected.length)
+      expected.forEach((entry, index) => assert.ok(rows()[index].includes(`${entry.timeLabel} · ${entry.label}`)))
+      assert.equal(exportButton().props.disabled, !expected.length)
+      assert.equal(reportPanel(mounted), originalReport)
+    }
+  }
+  category('play').props.onClick()
+  advance('提前 5 分钟').props.onClick()
+  await vue.nextTick()
+  const retired = exportButton().props.onClick
+  retired(new Click())
+  const csv = await mounted.downloads.at(-2).text()
+  assert.match(csv, /晚间玩耍/)
+  assert.doesNotMatch(csv, /晨间玩耍|午间小睡|早餐姿态|醒来巡视/)
+  const url = mounted.downloads.at(-1).href
+  category('feed').props.onClick()
+  category('play').props.onClick()
+  retired(new Click())
+  assert.deepEqual(mounted.revoked, [url])
+  assert.equal(mounted.downloads.length, 2, 'switching filters away and back still retires captured exports')
+  await vue.nextTick()
+  const current = exportButton().props.onClick
+  for (const event of [new Click(false), new Click(true, 'keydown'), { type: 'click', isTrusted: true }]) current(event)
+  mounted.document.hidden = true
+  mounted.documentListeners.get('visibilitychange')()
+  current(new Click())
+  mounted.document.hidden = false
+  current(new Click())
+  assert.equal(mounted.downloads.length, 2)
+  const malformed = Object.freeze([null, { ...history[0], label: 'private-noncanonical' }, { ...history[1], advanceMinutes: 9 }, history[2], history[2], history[4]])
+  await mounted.update(snapshot, undefined, malformed)
+  category('all').props.onClick()
+  advance('全部').props.onClick()
+  await vue.nextTick()
+  assert.equal(rows().length, 1, 'malformed, duplicate and outside-the-five-window entries stay excluded')
+  assert.doesNotMatch(rows().join(' '), /private-noncanonical/)
+  assert.equal(JSON.stringify(history), before)
+  assert.deepEqual(mounted.events, [])
+})
 
 test('weekly report follows local Monday to Sunday across New Year, independently of the history filter', async t => {
   const at = (day, minute = 600) => new Date(2026, 11, day, 0, minute)

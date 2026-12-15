@@ -42,6 +42,33 @@ for (const game of PUZZLE_GAMES) {
   if (score !== null) puzzleBests.value[game] = score
 }
 const wall = computed(() => deriveGameAchievementWall(props, puzzleBests.value, unsaved.value))
+type AchievementAggregate = Readonly<{ earnedCount: number; bestCount: number }>
+const ACHIEVEMENT_TREND_LIMIT = 12
+const achievementTrend = ref<readonly AchievementAggregate[]>(Object.freeze([]))
+function achievementAggregate(): AchievementAggregate {
+  return Object.freeze({ earnedCount: wall.value.earnedCount, bestCount: wall.value.bestCount })
+}
+function beginAchievementTrend(): void {
+  achievementTrend.value = Object.freeze([achievementAggregate()])
+}
+function recordAchievementTrend(): void {
+  if (!ready.value || closed || document.hidden) return
+  const next = achievementAggregate()
+  const previous = achievementTrend.value.at(-1)
+  if (previous && previous.earnedCount === next.earnedCount && previous.bestCount === next.bestCount) return
+  const snapshots = [...achievementTrend.value, next]
+  if (snapshots.length > ACHIEVEMENT_TREND_LIMIT) snapshots.splice(1, snapshots.length - ACHIEVEMENT_TREND_LIMIT)
+  achievementTrend.value = Object.freeze(snapshots)
+}
+const achievementTrendSummary = computed(() => {
+  const start = achievementTrend.value[0] ?? { earnedCount: 0, bestCount: 0 }
+  const current = achievementTrend.value.at(-1) ?? start
+  return Object.freeze({
+    start, current,
+    earnedDelta: current.earnedCount - start.earnedCount,
+    bestDelta: current.bestCount - start.bestCount,
+  })
+})
 // Four-pair records and badges can be cleared separately. Only filter the list,
 // keeping the game picker, next badge and share card on the full snapshot.
 const wallFilters = [
@@ -167,6 +194,7 @@ const keepsakeOpen = ref(false)
 const roundGeneration = ref(0)
 const ready = ref(false)
 const composing = ref(false)
+watch(() => [wall.value.earnedCount, wall.value.bestCount] as const, recordAchievementTrend, { flush: 'sync' })
 // Present the choices out of order; the authored answer never sets button order.
 const sequenceChoices = [SEQUENCE_STEPS[2]!, SEQUENCE_STEPS[0]!, SEQUENCE_STEPS[3]!, SEQUENCE_STEPS[1]!]
 const status = computed(() => {
@@ -469,13 +497,14 @@ function release(): void {
   opener = null
 }
 function clear(): void {
+  ready.value = false
   priorLevels = []
   wallFilter.value = { badge: null, best: null, scope: 'all' }
   puzzleBests.value = {}
   unsaved.value.clear()
   slidingScores.value = []
-  ready.value = false
   composing.value = false
+  achievementTrend.value = Object.freeze([])
   invalidateRound()
   dailyScores.value = []
   dailyDay.value = null
@@ -519,6 +548,7 @@ onMounted(() => {
   document.body.style.overflow = 'hidden'
   document.addEventListener('visibilitychange', visibilityChanged)
   ready.value = true
+  beginAchievementTrend()
 })
 onBeforeUnmount(() => {
   closed = true
@@ -549,6 +579,7 @@ onBeforeUnmount(() => {
           <summary :id="`${id}-wall`">游戏成就墙 · 有纪录 {{ wall.bestCount }} / {{ wall.rows.length }} · 已获徽章 {{ wall.earnedCount }} / {{ wall.rows.length }}{{ unsaved.size ? '（含本弹窗成绩）' : '' }}</summary>
           <p data-game-badge-progress>{{ badgeProgress }}</p>
           <p :id="`${id}-wall-note`">筛选不打断游戏。临时保留包括仅限本弹窗的成绩和本页尚未确认保存的成绩。记忆搭档沿用访客徽章，与四对最佳分别记录。其余徽章随最佳显示，不另存，也不计入访客成就。</p>
+          <p data-game-achievement-trend role="status" aria-live="polite" aria-atomic="true">本次打开游戏弹窗：已获徽章 {{ achievementTrendSummary.start.earnedCount }} → {{ achievementTrendSummary.current.earnedCount }}（净变化 {{ achievementTrendSummary.earnedDelta >= 0 ? '+' : '' }}{{ achievementTrendSummary.earnedDelta }}）；有最佳纪录 {{ achievementTrendSummary.start.bestCount }} → {{ achievementTrendSummary.current.bestCount }}（净变化 {{ achievementTrendSummary.bestDelta >= 0 ? '+' : '' }}{{ achievementTrendSummary.bestDelta }}）。仅当前弹窗聚合，不含时间戳或历史。</p>
           <div v-for="filter in wallFilters" :key="filter.key" class="wall-filter" role="group" :aria-label="filter.label">
             <button v-for="choice in filter.choices" :key="choice.label" type="button"
               :aria-pressed="wallFilter[filter.key] === choice.value" :disabled="!ready || !available || composing"
