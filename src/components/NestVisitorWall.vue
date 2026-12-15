@@ -2,10 +2,12 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId } from 'vue'
 import { visitorMoods, type VisitorMood, type VisitorReactionResult } from '@/nest/visitor-reaction'
 import {
-  createVisitorWallEntry, isVisitorWallFavoriteGroup, isVisitorWallFeaturedCard, manageVisitorWallFavorite, nextVisitorWallFeature,
-  toggleVisitorWallFavorite, visitorWallFeature, visitorWallReactionText, VISITOR_WALL_CAPACITY, VISITOR_WALL_FAVORITE_GROUPS, VISITOR_WALL_TEMPLATES,
-  type VisitorWallEntry, type VisitorWallFavoriteAction, type VisitorWallFavoriteGroup, type VisitorWallFeature,
-  type VisitorWallFeaturedCard, type VisitorWallTemplate,
+  createVisitorWallEntry, createVisitorWallFavoriteGroupNames, isVisitorWallFavoriteGroup, isVisitorWallFeaturedCard,
+  manageVisitorWallFavorite, nextVisitorWallFeature, normalizeVisitorWallFavoriteGroupName, toggleVisitorWallFavorite,
+  visitorWallFeature, visitorWallReactionText, VISITOR_WALL_CAPACITY, VISITOR_WALL_FAVORITE_GROUPS,
+  VISITOR_WALL_FAVORITE_GROUP_NAME_LIMIT, VISITOR_WALL_TEMPLATES,
+  type VisitorWallEntry, type VisitorWallFavoriteAction, type VisitorWallFavoriteGroup,
+  type VisitorWallFavoriteGroupNames, type VisitorWallFeature, type VisitorWallFeaturedCard, type VisitorWallTemplate,
 } from '@/nest/visitor-wall'
 
 const props = defineProps<{ available: boolean; react: (mood: VisitorMood) => VisitorReactionResult }>()
@@ -21,10 +23,74 @@ const favorites = computed(() => Object.freeze(favoriteRows.value.map(row => row
 const favorited = computed(() => favorites.value.some(card => card === selected.value?.card))
 const favoriteFilter = shallowRef<VisitorWallFavoriteGroup | null>(null)
 const favoriteFilters = Object.freeze([null, ...VISITOR_WALL_FAVORITE_GROUPS])
+const favoriteGroupNames = shallowRef<VisitorWallFavoriteGroupNames>(createVisitorWallFavoriteGroupNames())
+type RenameEdit = { draft: string; composing: boolean; error: string }
+const renameEdit = ref<RenameEdit | null>(null)
+const renameInput = ref<HTMLInputElement>()
+const renameButton = ref<HTMLButtonElement>()
+let renameRevision = 0
+
+function groupLabel(group: VisitorWallFavoriteGroup): string {
+  return favoriteGroupNames.value[group.id]
+}
+
 function favoritesIn(group: VisitorWallFavoriteGroup | null) {
   return group ? Object.freeze(favoriteRows.value.filter(row => row.group === group)) : favoriteRows.value
 }
 const visibleFavorites = computed(() => favoritesIn(favoriteFilter.value))
+
+function clearRename(): void {
+  renameRevision++
+  renameEdit.value = null
+}
+
+function updateRename(event: Event): void {
+  const edit = renameEdit.value
+  const input = renameInput.value
+  if (!edit || !input || event.currentTarget !== input || document.hidden) return
+  if (event.type === 'compositionstart') edit.composing = true
+  if (event.type === 'compositionend') edit.composing = false
+  if (!edit.composing) {
+    edit.draft = input.value
+    edit.error = ''
+  }
+}
+
+// Retire detached buttons even when the same filter is edited twice.
+function renameClick(action: 'begin' | 'save' | 'cancel') {
+  const group = favoriteFilter.value
+  const revision = renameRevision
+  return (event: MouseEvent) => {
+    if (!usable(event) || !group || favoriteFilter.value !== group || revision !== renameRevision) return
+    const edit = renameEdit.value
+    status.value = ''
+    if (action === 'begin') {
+      renameRevision++
+      renameEdit.value = { draft: groupLabel(group), composing: false, error: '' }
+    } else if (edit) {
+      if (action === 'save') {
+        const name = normalizeVisitorWallFavoriteGroupName(edit.draft)
+        if (!name) {
+          edit.error = `请输入 1 至 ${VISITOR_WALL_FAVORITE_GROUP_NAME_LIMIT} 个字的分组名。`
+          return
+        }
+        if (name === '全部' || VISITOR_WALL_FAVORITE_GROUPS.some(other => other !== group && groupLabel(other) === name)) {
+          edit.error = '这个名称已在使用，请换一个。'
+          return
+        }
+        favoriteGroupNames.value = Object.freeze({ ...favoriteGroupNames.value, [group.id]: name })
+        status.value = `已将分组改名为「${name}」。`
+      }
+      clearRename()
+    }
+    const current = renameRevision
+    void nextTick(() => {
+      if (current !== renameRevision || !usable(event)) return
+      const target = renameEdit.value ? renameInput.value : renameButton.value
+      target?.focus()
+    })
+  }
+}
 
 // Keep assignments with the original cards across moves. Removed rows have no history.
 function replaceFavorites(cards: readonly VisitorWallFeaturedCard[]): void {
@@ -51,6 +117,7 @@ function showPreview(card?: VisitorWallTemplate): void {
   previewRevision++
   selected.value = card ? Object.freeze({ card }) : undefined
   status.value = ''
+  clearRename()
 }
 
 function reset(): void {
@@ -61,6 +128,7 @@ function reset(): void {
 function release(): void {
   // Clearing posted notes is independent of the dialog's private bookmarks.
   replaceFavorites([])
+  favoriteGroupNames.value = createVisitorWallFavoriteGroupNames()
   feature.value = undefined
   document.removeEventListener('visibilitychange', visibilityChanged)
   if (panel.value?.open) panel.value.close()
@@ -81,7 +149,7 @@ function close(): void {
 
 function composing(event: Event): boolean {
   const key = event as KeyboardEvent
-  return key.isComposing || key.keyCode === 229
+  return !!renameEdit.value?.composing || key.isComposing || key.keyCode === 229
 }
 
 function usable(event: MouseEvent): boolean {
@@ -101,7 +169,9 @@ function favoriteClick(preview: Preview) {
     replaceFavorites(next)
     // Keep showing the same card while retiring every action from the old preview.
     showPreview(preview.card)
-    status.value = favorited.value ? `已收藏「${preview.card.label}」，可在「未分组」中查看。` : `已取消收藏「${preview.card.label}」。`
+    status.value = favorited.value
+      ? `已收藏「${preview.card.label}」，可在「${groupLabel(VISITOR_WALL_FAVORITE_GROUPS[0])}」中查看。`
+      : `已取消收藏「${preview.card.label}」。`
   }
 }
 
@@ -118,7 +188,7 @@ function filterFavoritesClick(group: VisitorWallFavoriteGroup | null) {
     if (group !== null && !isVisitorWallFavoriteGroup(group)) return
     favoriteFilter.value = group
     refreshFavoritePreview()
-    status.value = `「${group?.label ?? '全部'}」共 ${visibleFavorites.value.length} 张收藏。`
+    status.value = `「${group ? groupLabel(group) : '全部'}」共 ${visibleFavorites.value.length} 张收藏。`
   }
 }
 
@@ -157,7 +227,7 @@ function groupFavoriteClick(card: VisitorWallFeaturedCard, group: VisitorWallFav
     if (!isVisitorWallFavoriteGroup(group) || current.group === group) return
     favoriteRows.value = Object.freeze(favoriteRows.value.map(row => row === current ? Object.freeze({ card, group }) : row))
     refreshFavoritePreview()
-    status.value = `已将「${card.label}」移到「${group.label}」。`
+    status.value = `已将「${card.label}」移到「${groupLabel(group)}」。`
     restoreFavoriteFocus(event, index)
   })
 }
@@ -283,10 +353,23 @@ onBeforeUnmount(() => {
           <div class="group-options" role="group" aria-label="按分组查看收藏">
             <button v-for="group in favoriteFilters" :key="group?.id ?? 'all'" type="button"
               :data-filter="group?.id ?? 'all'" :aria-pressed="favoriteFilter === group"
-              :onClick="filterFavoritesClick(group)">{{ group?.label ?? '全部' }} {{ favoritesIn(group).length }}</button>
+              :onClick="filterFavoritesClick(group)">{{ group ? groupLabel(group) : '全部' }} {{ favoritesIn(group).length }}</button>
           </div>
           <small v-if="favoriteFilter && visibleFavorites.length">回到「全部」可以调整收藏顺序。</small>
-          <ol v-if="visibleFavorites.length" class="favorites" :aria-label="favoriteFilter ? `${favoriteFilter.label}的收藏` : '收藏顺序'">
+          <small v-if="!favoriteFilter">选中一个分组即可改名，名称只在本次弹窗内保留。</small>
+          <button v-else-if="!renameEdit" ref="renameButton" type="button" class="rename-group"
+            :onClick="renameClick('begin')">重命名分组「{{ groupLabel(favoriteFilter) }}」</button>
+          <div v-else class="form-row rename-group-form">
+            <label :for="`${id}-group`">「{{ groupLabel(favoriteFilter) }}」的新名称</label>
+            <input :id="`${id}-group`" ref="renameInput" class="field" :value="renameEdit.draft" autocomplete="off"
+              :maxlength="VISITOR_WALL_FAVORITE_GROUP_NAME_LIMIT" :aria-invalid="!!renameEdit.error"
+              :aria-describedby="renameEdit.error ? `${id}-group-error` : undefined"
+              @input="updateRename" @compositionstart="updateRename" @compositionend="updateRename" />
+            <button type="button" :onClick="renameClick('save')">保存名称</button>
+            <button type="button" :onClick="renameClick('cancel')">取消</button>
+            <small v-if="renameEdit.error" :id="`${id}-group-error`" role="alert">{{ renameEdit.error }}</small>
+          </div>
+          <ol v-if="visibleFavorites.length" class="favorites" :aria-label="favoriteFilter ? `${groupLabel(favoriteFilter)}的收藏` : '收藏顺序'">
             <li v-for="({ card, group }, index) in visibleFavorites" :key="card.id">
               <div class="form-row">
                 <button type="button" :data-favorite="card.id" :aria-pressed="selected?.card === card" :onClick="favoritePreviewClick(card)">预览收藏「{{ card.label }}」</button>
@@ -300,16 +383,16 @@ onBeforeUnmount(() => {
                 </div>
               </div>
               <details class="favorite-group">
-                <summary :aria-label="`更改分组 · ${group.label}，收藏「${card.label}」`">更改分组 · {{ group.label }}</summary>
+                <summary :aria-label="`更改分组 · ${groupLabel(group)}，收藏「${card.label}」`">更改分组 · {{ groupLabel(group) }}</summary>
                 <div class="group-options" role="group" :aria-label="`「${card.label}」的分组`">
                   <button v-for="option in VISITOR_WALL_FAVORITE_GROUPS" :key="option.id" type="button"
-                    :aria-pressed="group === option" :aria-label="`将「${card.label}」移到「${option.label}」`"
-                    :onClick="groupFavoriteClick(card, option)">{{ option.label }}</button>
+                    :aria-pressed="group === option" :aria-label="`将「${card.label}」移到「${groupLabel(option)}」`"
+                    :onClick="groupFavoriteClick(card, option)">{{ groupLabel(option) }}</button>
                 </div>
               </details>
             </li>
           </ol>
-          <p v-else class="empty">「{{ favoriteFilter?.label }}」还没有收藏。回到「全部」，点「更改分组」即可移入。</p>
+          <p v-else class="empty">「{{ favoriteFilter ? groupLabel(favoriteFilter) : '全部' }}」还没有收藏。回到「全部」，点「更改分组」即可移入。</p>
         </fieldset>
         <small v-else>还没有收藏。预览精选纸条后，点「收藏」就能留在这里。</small>
         <div v-if="selected" class="preview">
@@ -366,6 +449,11 @@ fieldset { padding: 0; margin: 0 0 16px; border: 0; min-width: 0; } legend { mar
 .group-options { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
 .group-options button { flex: 1 1 auto; }
 .favorite-group summary { width: fit-content; padding-block: 12px; color: #e0e8df; cursor: pointer; overflow-wrap: anywhere; }
+.rename-group { min-height: 32px; padding: 4px 8px; font-size: 12px; }
+.rename-group-form { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 4px 0 8px; }
+.rename-group-form label { font-size: 12px; }
+.rename-group-form input { min-width: 0; flex: 1 1 10em; min-height: 36px; padding: 6px 8px; border: 1px solid #ffffff55; border-radius: 6px; background: #0c1c18; color: #fff; font: inherit; }
+.rename-group-form button { min-height: 36px; font-size: 12px; }
 button[aria-pressed='true'] { background: #425b4c; border-color: #fff; font-weight: 650; }
 .preview { border-left: 2px solid #dec48b; padding-left: 12px; }
 .preview small { margin-top: 8px; }

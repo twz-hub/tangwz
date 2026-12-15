@@ -72,6 +72,20 @@ export const VISITOR_WALL_FAVORITE_GROUPS = Object.freeze([
   Object.freeze({ id: 'wishes', label: '祝福' }),
 ] as const)
 export type VisitorWallFavoriteGroup = typeof VISITOR_WALL_FAVORITE_GROUPS[number]
+export type VisitorWallFavoriteGroupId = VisitorWallFavoriteGroup['id']
+export type VisitorWallFavoriteGroupNames = Readonly<Record<VisitorWallFavoriteGroupId, string>>
+export const VISITOR_WALL_FAVORITE_GROUP_NAME_LIMIT = 20
+
+export function createVisitorWallFavoriteGroupNames(): VisitorWallFavoriteGroupNames {
+  return Object.freeze(Object.fromEntries(VISITOR_WALL_FAVORITE_GROUPS.map(group => [group.id, group.label]))) as VisitorWallFavoriteGroupNames
+}
+
+export function normalizeVisitorWallFavoriteGroupName(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const normalized = value.trim().replace(/\s+/gu, ' ')
+  if (!normalized || [...normalized].length > VISITOR_WALL_FAVORITE_GROUP_NAME_LIMIT || /[\u0000-\u001f\u007f]/u.test(normalized)) return null
+  return normalized
+}
 
 export function isVisitorWallFavoriteGroup(group: unknown): group is VisitorWallFavoriteGroup {
   return VISITOR_WALL_FAVORITE_GROUPS.some(option => option === group)

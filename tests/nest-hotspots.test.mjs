@@ -333,7 +333,7 @@ test('NestView async component loaders resolve only explicitly registered fixtur
     assert.ok(lazyViewComponents.includes(name), `Unregistered lazy component ${name}`)
     assert.equal((await component.__asyncLoader()).name, name)
   }
-  for (const name of ['NestCatOutfits', 'NestRoomFestivals']) {
+  for (const name of ['NestCatOutfits', 'NestRoomFestivals', 'NestCatDiaryLane13', 'NestDecorationPlanner']) {
     assert.ok(loaders.some(([binding]) => binding === name), `${name} must stay lazy`)
   }
 })

@@ -104,6 +104,15 @@ Shared project backlog. Agents should update this file when an item is completed
 
 ## Nest Cartoon Redesign (2026-12-12, Branch Only)
 
+### 第八十六块 Nest（2026-12-15，本地工程验收完成，交付核验见外部 STATUS）
+- 基于当前分支基线 `719b47b`，按要求 fetch/merge `origin/main`；远端 `origin/main` 同为 `719b47b399f4a5bc51fd3d2b1f1a917807676980`，merge 为 Already up to date，未合回 main。严格使用本块既有两名实现子代理，续验未新增；仅改 4 个 Nest 源码文件和 3 个 Nest 回归文件，另有本块 TODO 与 4 份精简证据，未改共享依赖/配置/预算、Worker/Functions、B lane、生产 TODO、subhub-worker 或错误 `0005_auth_rate_limit.sql`。
+- [x] 作息提醒历史增加本地筛选：全部、准点、提前 5 分钟、提前 10 分钟。筛选只读当前访问已有历史，复用 canonical advance 值，不改变真实场景帧、提醒记录、持久化或请求边界。
+- [x] 精选纸条收藏分组支持当前弹窗内重命名：四个不可变 canonical 分组对象保留身份，别名限制 20 个 Unicode 字符，折叠空白并拒绝空值、控制字符、保留词和重复名称；可信可见点击、IME、旧回调代际、预览/筛选切换、关闭/后台/卸载及焦点恢复均有守卫，不发纸条、不招呼麦麦、不触发场景反应、不写存储。关闭后分组名和草稿恢复默认。
+- [x] 将成长小笺和墙饰预演改为显式 `defineAsyncComponent`，保留原 disclosure 生命周期、setter、回执和失败回退；两个面板均不进入 Nest 首次静态闭包，并由懒加载回归锁定。
+- [x] 聚焦及相邻 Nest 回归 **165/165**；fresh `npm run check` 退出 0：Node **2,768 项，2,761 通过、0 失败、0 取消、7 项既有构建门控跳过、0 todo**；Worker/Functions 类型、Vue 类型和生产构建均通过。同一 fresh build 上七项门控 **24/24** 通过、0 跳过；按测试名核对全部 7 项预构建跳过均已覆盖。资源 **200** 项引用／**112** 文件，缺失／孤儿 **0/0**，12 路由及 28 项原预算全过，Pages 规则 **100/100**。
+- [x] 同次构建复算首包 JS/CSS gzip **54,237/3,793 B**、Nest 主 chunk **48,361 B**、Three **159,441 B**、Nest 静态路由闭包 JS/CSS **265,971/10,185 B**；合入后 `719b47b` 基线主 chunk **55,399 B**，本块减少 **7,038 B**，低于用户目标 54,000 B 余 **5,639 B**，低于 57,000 B 上限余 **8,639 B**，原 60,000 B 配置未改。首次小窝静态闭包 JS/CSS 比基线减少 **10,863 B**；成长小笺按需闭包 gzip **6,120 B**、墙饰预演按需闭包 gzip **9,468 B**。Node gzip 是本地构建估算，不代表线上传输/GPU/FPS。证据 `output/nest-eightysixth-summary.json`、`output/nest-eightysixth-performance-budget.json`、`output/nest-eightysixth-delivery-scope.json` 及其列出的日志／校验文件。
+- [x] 首轮 719b47b 基线独立构建为 55,399 B；最终 fresh build 记录 `%VITE_API_BASE%` 未设置和既有 `visitor-journey` 动静态导入提示；测试夹具另有既有 `useId`、缺少 `profileKey`、Date 构造器类型提示，均不影响退出码。Ego 不可用，桌面／窄屏／横屏、真实浏览器/WebGL、Axe、实体设备及 GPU/FPS 未验；未部署、未写生产、未迁移、未改 Cloudflare。
+
 ### 第八十五块 Nest（2026-12-15，本地工程验收完成，交付核验见外部 STATUS）
 - 基于已评审 `54282e9`，本块先 fetch/merge `origin/main`；`3776714` 已是当前基线且 merge 为 Already up to date，未合回 main。总子代理严格两名，续验未新增；仅改 Nest 专属源码/回归、本块 TODO 和交付证据，未改共享配置/预算、Worker/Functions、B lane、生产 TODO、subhub-worker 或错误 `0005_auth_rate_limit.sql`。
 - [x] 作息提醒历史复用 canonical 十段作息与真实场景帧，只记录本次访问真实发出的提醒，倒序最多5条、冻结且不持久化；首帧基线、静音、暂缓、静默时段、无效日期、恢复补发和旧场景回调均不入历史。状态面板用默认收起的原生 details 只读展示。

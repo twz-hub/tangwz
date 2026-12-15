@@ -1,0 +1,132 @@
+{
+  "block": 86,
+  "parent": "719b47b399f4a5bc51fd3d2b1f1a917807676980",
+  "originMain": "719b47b399f4a5bc51fd3d2b1f1a917807676980",
+  "mergeOriginMain": "Already up to date; origin/main is an ancestor of the feature branch",
+  "implementationAgents": {
+    "total": 2,
+    "additionalAgentsDuringResumption": 0
+  },
+  "features": {
+    "routineReminderHistoryFilters": "Read-only filters for the existing visit-local reminder history: all, on-time, five minutes early, and ten minutes early; canonical advance values and newest-first history remain unchanged",
+    "favoriteGroupRenaming": "Dialog-local, bounded aliases for the four immutable favorite groups with whitespace normalization, invalid/control/reserved/duplicate-name rejection, trusted visible clicks, IME protection, stale-handler revisions, focus restoration, and teardown reset",
+    "coldNestPanels": "NestCatDiaryLane13 and NestDecorationPlanner now load through their existing disclosure boundaries as explicit async components with loading/error fallbacks"
+  },
+  "validation": {
+    "focused": {
+      "command": "node --test tests/nest-{visitor-wall,cat-status,hotspots,decoration-planner,cat-diary-lane13,eleventh-visitor-integration,twelfth-integration,thirteenth-integration,fourteenth-integration,view-input,routine-reminder}.test.mjs",
+      "tests": 165,
+      "pass": 165,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0,
+      "exitCode": 0
+    },
+    "fullCheck": {
+      "command": "npm run check",
+      "tests": 2768,
+      "pass": 2761,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 7,
+      "todo": 0,
+      "exitCode": 0
+    },
+    "freshBuildGates": {
+      "tests": 24,
+      "pass": 24,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0,
+      "coveredPrebuildSkips": 7,
+      "exitCode": 0,
+      "matchedSkippedTestNames": true
+    },
+    "apiFunctionsTypes": {
+      "exitCode": 0
+    },
+    "frontendTypesAndBuild": {
+      "exitCode": 0
+    },
+    "resources": {
+      "references": 200,
+      "files": 112,
+      "missing": 0,
+      "orphans": 0
+    },
+    "budget": {
+      "measuredAt": "2026-12-15T03:58:25.817Z",
+      "routes": 12,
+      "checks": 28,
+      "passed": true,
+      "pagesRules": 100,
+      "pagesRuleLimit": 100
+    },
+    "gzipBytes": {
+      "initialJs": 54237,
+      "initialCss": 3793,
+      "nestChunk": 48361,
+      "threeChunk": 159441,
+      "nestStaticJs": 265971,
+      "nestStaticCss": 10185,
+      "nestChunkTarget": 54000,
+      "nestChunkTargetHeadroom": 5639,
+      "nestChunkUserCeiling": 57000,
+      "nestChunkUserHeadroom": 8639,
+      "configuredNestBudget": 60000,
+      "configuredNestHeadroom": 11639
+    },
+    "integratedBaseline": {
+      "label": "719b47b",
+      "nestChunk": 55399,
+      "nestStaticJs": 275715,
+      "nestStaticCss": 11304,
+      "nestChunkReduction": 7038,
+      "nestStaticClosureReduction": 10863
+    },
+    "lazyPanels": {
+      "src/components/NestCatDiaryLane13.vue": {
+        "additionalFiles": 3,
+        "gzipBytes": 6120,
+        "jsGzipBytes": 5517,
+        "cssGzipBytes": 603
+      },
+      "src/components/NestDecorationPlanner.vue": {
+        "additionalFiles": 3,
+        "gzipBytes": 9468,
+        "jsGzipBytes": 8073,
+        "cssGzipBytes": 1395
+      }
+    },
+    "scope": {
+      "nestSourceAndTestPaths": 7,
+      "previousTodoByteIdentical": true,
+      "previousTodoSha256": "1929fdf976396f862c178bd1229d953d49a0bbc11896c8a0e091cb38626f6c0e",
+      "sharedFilesAndBudgetsUnchanged": true,
+      "diffCheckPassed": true
+    }
+  },
+  "buildWarnings": [
+    "%VITE_API_BASE% is not defined in env variables found in /index.html",
+    "INEFFECTIVE_DYNAMIC_IMPORT for src/nest/visitor-journey.ts; pre-existing mixed static/dynamic import diagnostic"
+  ],
+  "limitations": [
+    "Ego was unavailable; real browser layouts, WebGL output, Axe, desktop/narrow/landscape views, physical-device behavior, GPU and FPS remain unverified.",
+    "Node zlib gzip values are local build estimates, not observed Pages transfer or device performance.",
+    "No deployment, production data write, migration, Cloudflare change, main-branch push or merge to main. Worker/Functions, B lane, shared configuration/budgets, protected TODO content and error 0005_auth_rate_limit.sql were not changed."
+  ],
+  "evidence": [
+    "output/nest-eightysixth-summary.json",
+    "output/nest-eightysixth-performance-budget.json",
+    "output/nest-eightysixth-delivery-source.sha256",
+    "output/nest-eightysixth-delivery-scope.json",
+    "output/nest-eightysixth/check-integrated.log",
+    "output/nest-eightysixth/gates-integrated.log",
+    "output/nest-eightysixth/bundle-integrated.json",
+    "output/nest-eightysixth/base-bundle.json",
+    "output/nest-eightysixth/source-integrated.sha256",
+    "output/nest-eightysixth/build-integrated.sha256"
+  ]
+}
