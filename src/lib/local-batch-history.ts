@@ -1,0 +1,89 @@
+/** Import-draft decisions only. Callers project out names, filters and content.
+ * Instances belong to one component: no storage, clocks, timers or global state. */
+export const localBatchHistoryLimit = 6
+export type LocalBatchAction = 'skip' | 'copy' | 'replace' | 'select-all' | 'select-conflicts' | 'clear-selection'
+export interface LocalBatchEntry {
+  id: number
+  action: LocalBatchAction
+  selected: number
+  changed: number
+  blocked: number
+  transitions: Array<{ from: LocalBatchAction | '原状态'; to: LocalBatchAction; count: number }>
+  state: 'active' | 'undone' | 'invalid'
+  before: string
+  after: string
+}
+export interface LocalBatchHistory { next: number; entries: readonly LocalBatchEntry[] }
+export interface LocalBatchRollback {
+  history: LocalBatchHistory
+  id: number
+  before: string
+  current: string
+  steps: number
+  changed: number
+}
+export const localBatchActionLabel = (action: LocalBatchAction) => action === 'skip' ? '跳过' : action === 'copy' ? '另存'
+  : action === 'replace' ? '替换' : action === 'select-all' ? '选择全部' : action === 'select-conflicts' ? '只选冲突' : action === 'clear-selection' ? '清空选择' : '未识别动作'
+export function localBatchSummary(entry: Pick<LocalBatchEntry, 'transitions'>): string {
+  return entry.transitions.map(row => `${row.from === '原状态' ? row.from : localBatchActionLabel(row.from)} → ${localBatchActionLabel(row.to)} ${row.count} 项`).join('；')
+}
+export const localBatchStateLabel = (state: LocalBatchEntry['state']) => state === 'active' ? '可撤销草案' : state === 'undone' ? '已撤销' : '逐项编辑后已失效'
+export function emptyLocalBatchHistory(): LocalBatchHistory { return { next: 1, entries: [] } }
+
+/** No-op/blocked-only attempts do not evict a useful undo. */
+export function recordLocalBatch(history: LocalBatchHistory, before: string, after: string,
+  counts: Pick<LocalBatchEntry, 'action' | 'selected' | 'changed' | 'blocked' | 'transitions'>): LocalBatchHistory {
+  const actions: string[] = ['skip', 'copy', 'replace', 'select-all', 'select-conflicts', 'clear-selection']
+  if (before === after || !counts.changed) {
+    if (before.length > 4096 || after.length > 4096 || !actions.includes(counts.action) ||
+      ![counts.selected, counts.changed, counts.blocked].every(n => Number.isSafeInteger(n) && n >= 0 && n <= 8) ||
+      counts.changed + counts.blocked > counts.selected) throw new Error('invalid batch')
+    return history
+  }
+  if (before.length > 4096 || after.length > 4096 || !actions.includes(counts.action) ||
+    ![counts.selected, counts.changed, counts.blocked].every(n => Number.isSafeInteger(n) && n >= 0 && n <= 8) ||
+    counts.changed + counts.blocked > counts.selected || !Array.isArray(counts.transitions) || counts.transitions.length > 18 ||
+    counts.transitions.some(row => ![...actions, '原状态'].includes(row.from) || !actions.includes(row.to) ||
+      !Number.isSafeInteger(row.count) || row.count < 1 || row.count > counts.changed) ||
+    counts.transitions.reduce((sum, row) => sum + row.count, 0) > counts.changed) throw new Error('invalid batch')
+  const latest = [...history.entries].reverse().find(entry => entry.state === 'active')
+  const base = latest && latest.after !== before ? invalidateLocalBatches(history) : history
+  const transitions = [...counts.transitions.reduce((map, row) => {
+    const key = `${row.from}→${row.to}`
+    map.set(key, (map.get(key) ?? 0) + row.count)
+    return map
+  }, new Map<string, number>())].map(([pair, count]) => {
+    const [from, to] = pair.split('→')
+    return { from: from as LocalBatchAction | '原状态', to: to as LocalBatchAction, count }
+  })
+  if (transitions.length > 18) throw new Error('too many transitions')
+  const entry: LocalBatchEntry = {
+    ...counts, transitions, id: history.next, state: 'active', before, after,
+  }
+  const entries = [...base.entries, entry].slice(-localBatchHistoryLimit)
+  return { next: history.next + 1, entries }
+}
+
+/** Retain bounded decision summaries but release obsolete reversible snapshots. */
+export function invalidateLocalBatches(history: LocalBatchHistory): LocalBatchHistory {
+  return { next: history.next, entries: history.entries.map(entry => entry.state === 'active'
+    ? { ...entry, state: 'invalid', before: '', after: '' } : entry) }
+}
+
+/** Roll back a whole active suffix, never one historical edit underneath newer edits. */
+export function planLocalBatchRollback(history: LocalBatchHistory, id: number, current: string): LocalBatchRollback | null {
+  const active = history.entries.filter(entry => entry.state === 'active')
+  const index = active.findIndex(entry => entry.id === id)
+  if (index < 0 || active.at(-1)?.after !== current) return null
+  const suffix = active.slice(index)
+  if (suffix.some((entry, i) => i > 0 && suffix[i - 1]!.after !== entry.before)) return null
+  return { history, id, current, before: suffix[0]!.before, steps: suffix.length,
+    changed: suffix.reduce((sum, entry) => sum + entry.changed, 0) }
+}
+
+/** History and draft identity make confirmation one-use, including ABA states. */
+export function applyLocalBatchRollback(history: LocalBatchHistory, plan: LocalBatchRollback, current: string): LocalBatchHistory | null {
+  if (plan.history !== history || current !== plan.current || !planLocalBatchRollback(history, plan.id, current)) return null
+  return { next: history.next, entries: history.entries.map(entry => entry.state === 'active' && entry.id >= plan.id
+    ? { ...entry, state: 'undone', before: '', after: '' } : entry) }
+}

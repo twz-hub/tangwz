@@ -2,6 +2,11 @@
 import { computed, onBeforeUnmount, ref, shallowRef, useId, watch } from 'vue'
 import { safeStorage } from '@/utils'
 import type { PostSummary } from '@/lib/api'
+import {
+  applyLocalBatchRollback, emptyLocalBatchHistory, invalidateLocalBatches, localBatchActionLabel,
+  localBatchHistoryLimit, localBatchStateLabel, localBatchSummary, planLocalBatchRollback, recordLocalBatch,
+  type LocalBatchAction, type LocalBatchRollback,
+} from '@/lib/local-batch-history'
 import { resolveProfile } from '@/composables/useSiteConfig'
 import {
   activityViewConflicts, activityViewPath, batchActivityViewActions, buildHomeActivityWall, decodeActivityViews, encodeActivityViews,
@@ -57,49 +62,129 @@ const incomingViews = ref<SavedActivityView[]>([])
 const importActions = shallowRef<Record<string, ActivityViewImportAction>>({})
 const importSelection = ref<string[]>([])
 const batchImportNotice = ref('')
-type BatchImportUndo = {
-  generation: number
-  before: Record<string, ActivityViewImportAction>
-  after: Record<string, ActivityViewImportAction>
-  changes: Record<string, { before?: ActivityViewImportAction; after?: ActivityViewImportAction }>
+const batchHistory = shallowRef(emptyLocalBatchHistory())
+const rollbackPreview = shallowRef<LocalBatchRollback>()
+const batchHistoryOpen = ref(false)
+const homeBatchSnapshot = (actions: Readonly<Record<string, ActivityViewImportAction>>, selection: readonly string[] = importSelection.value) =>
+  JSON.stringify({ actions: incomingViews.value.map(view => actions[view.id] ?? null),
+    selected: incomingViews.value.map(view => selection.includes(view.id)) })
+function parseHomeBatchSnapshot(raw: string): { actions: Record<string, ActivityViewImportAction>; selection: string[] } {
+  const value = JSON.parse(raw) as { actions: Array<ActivityViewImportAction | null>; selected: boolean[] }
+  if (!Array.isArray(value.actions) || value.actions.length !== incomingViews.value.length ||
+    value.actions.some(action => action !== null && action !== 'skip' && action !== 'copy' && action !== 'replace') ||
+    !Array.isArray(value.selected) || value.selected.length !== incomingViews.value.length ||
+    value.selected.some(selected => typeof selected !== 'boolean')) throw new Error('invalid batch snapshot')
+  return { actions: Object.fromEntries(incomingViews.value.flatMap((view, index) => value.actions[index] ? [[view.id, value.actions[index]!]] : [])),
+    selection: incomingViews.value.filter((_view, index) => value.selected[index]).map(view => view.id) }
 }
-function sameImportActions(left: Readonly<Record<string, ActivityViewImportAction>>, right: Readonly<Record<string, ActivityViewImportAction>>): boolean {
-  const keys = new Set([...Object.keys(left), ...Object.keys(right)])
-  return [...keys].every(key => left[key] === right[key])
+function clearBatchHistory(): void {
+  batchHistory.value = emptyLocalBatchHistory()
+  rollbackPreview.value = undefined
+  batchHistoryOpen.value = false
 }
-const batchImportUndo = shallowRef<BatchImportUndo>()
-function undoBatchImportAction(): void {
-  const undo = batchImportUndo.value
-  if (!undo || undo.generation !== importGeneration || !sameImportActions(importActions.value, undo.after)) {
-    batchImportUndo.value = undefined
-    batchImportNotice.value = '草案已发生变化，批量撤销已失效；逐项选择仍保留。'
+function invalidateBatchHistory(): void {
+  batchHistory.value = invalidateLocalBatches(batchHistory.value)
+  rollbackPreview.value = undefined
+}
+function undoBatchImportAction(expected = batchHistory.value): void {
+  if (expected !== batchHistory.value) return
+  const latest = [...batchHistory.value.entries].reverse().find(entry => entry.state === 'active')
+  if (!latest) return
+  prepareBatchRollback(latest.id)
+  if (rollbackPreview.value) confirmBatchRollback(rollbackPreview.value)
+}
+function prepareBatchRollback(id: number): void {
+  if (!importBaselineCurrent()) {
+    invalidateBatchHistory()
+    batchImportNotice.value = '本机视图在导入后发生变化，历史回退已取消；请重新读取导入文件。'
     return
   }
-  const restored = { ...undo.before }
-  for (const [id, change] of Object.entries(undo.changes)) {
-    if (change.before === undefined) delete restored[id]
-    else restored[id] = change.before
+  const plan = planLocalBatchRollback(batchHistory.value, id, homeBatchSnapshot(importActions.value))
+  if (!plan) {
+    invalidateBatchHistory()
+    batchImportNotice.value = '历史草案已发生变化，批量回退已失效。'
+    return
   }
-  importActions.value = restored
-  batchImportUndo.value = undefined
-  batchImportNotice.value = '已撤销最近一次批量操作；尚未写入本机。'
+  rollbackPreview.value = plan
+}
+function confirmBatchRollback(plan = rollbackPreview.value): void {
+  if (!plan || plan !== rollbackPreview.value) return
+  if (!importBaselineCurrent()) {
+    invalidateBatchHistory()
+    batchImportNotice.value = '本机视图在预览后发生变化，历史回退已失效；当前草案保持不变。'
+    return
+  }
+  const next = applyLocalBatchRollback(batchHistory.value, plan, homeBatchSnapshot(importActions.value))
+  if (!next) {
+    invalidateBatchHistory()
+    batchImportNotice.value = '批量回退已失效；当前草案保持不变。'
+    return
+  }
+  const snapshot = parseHomeBatchSnapshot(plan.before)
+  importActions.value = snapshot.actions
+  importSelection.value = snapshot.selection
+  batchHistory.value = next
+  rollbackPreview.value = undefined
+  batchImportNotice.value = `已回退 ${plan.steps} 次批量操作，恢复 ${plan.changed} 项累计草案变化；尚未写入本机。`
 }
 function selectImportView(id: string, checked: boolean): void {
-  importSelection.value = checked ? [...new Set([...importSelection.value, id])]
-    : importSelection.value.filter(value => value !== id)
-  batchImportNotice.value = ''
+  if (importSelection.value.includes(id) === checked) return
+  invalidateBatchHistory()
+  importSelection.value = checked ? [...importSelection.value, id] : importSelection.value.filter(value => value !== id)
+  batchImportNotice.value = '逐项选择已更新，之前的批量历史失效；当前草案未写入本机。'
 }
+function selectImportBatch(action: LocalBatchAction, selection: string[]): void {
+  const before = homeBatchSnapshot(importActions.value)
+  const changed = incomingViews.value.filter(view => importSelection.value.includes(view.id) !== selection.includes(view.id)).length
+  importSelection.value = selection
+  batchHistory.value = recordLocalBatch(batchHistory.value, before, homeBatchSnapshot(importActions.value), {
+    action, selected: incomingViews.value.length, changed, blocked: 0,
+    transitions: changed ? [{ from: '原状态', to: action, count: changed }] : [],
+  })
+  rollbackPreview.value = undefined
+  batchImportNotice.value = `已改变 ${changed} 项批量选择；处理动作与本机视图均未改变。`
+}
+function selectAllImportViews(): void { selectImportBatch('select-all', incomingViews.value.map(view => view.id)) }
+function selectConflictingImportViews(): void {
+  selectImportBatch('select-conflicts', importPlan.value.rows.filter(row => row.conflicts.length).map(row => row.view.id))
+}
+function clearImportViewSelection(): void { selectImportBatch('clear-selection', []) }
+const batchImportUndoHandler = computed(() => {
+  const history = batchHistory.value
+  return () => undoBatchImportAction(history)
+})
+const batchRollbackHandler = computed(() => {
+  const plan = rollbackPreview.value
+  return () => confirmBatchRollback(plan)
+})
+const rollbackPlan = computed(() => rollbackPreview.value
+  ? planActivityViewImport(savedViews.value, incomingViews.value, parseHomeBatchSnapshot(rollbackPreview.value.before).actions) : null)
 function batchImportAction(action: ActivityViewImportAction): void {
   const before = { ...importActions.value }
+  const beforeSnapshot = homeBatchSnapshot(before)
   const result = batchActivityViewActions(savedViews.value, incomingViews.value, before,
     new Set(importSelection.value), action)
-  if (result.changed) {
-    const changes: BatchImportUndo['changes'] = {}
-    for (const id of new Set([...Object.keys(before), ...Object.keys(result.actions)])) {
-      if (before[id] !== result.actions[id]) changes[id] = { before: before[id], after: result.actions[id] }
+  const beforeRows = new Map(Object.entries(before))
+  const afterRows = new Map(Object.entries(result.actions))
+  const transitions = new Map<string, number>()
+  for (const id of new Set([...beforeRows.keys(), ...afterRows.keys()])) {
+    const previous = beforeRows.get(id) ?? '原状态'
+    const next = afterRows.get(id)
+    if (next !== undefined && previous !== next) {
+      const key = `${previous}→${next}`
+      transitions.set(key, (transitions.get(key) ?? 0) + 1)
     }
-    batchImportUndo.value = { generation: importGeneration, before, after: { ...result.actions }, changes }
   }
+  const afterSnapshot = homeBatchSnapshot(result.actions)
+  const transitionRows = [...transitions].map(([transition, count]) => {
+    const [from, to] = transition.split('→')
+    return { from: (from ?? '原状态') as '原状态' | ActivityViewImportAction, to: to as ActivityViewImportAction, count }
+  })
+  batchHistory.value = recordLocalBatch(batchHistory.value, beforeSnapshot, afterSnapshot, {
+    action, selected: importSelection.value.length, changed: result.changed, blocked: result.blocked,
+    transitions: transitionRows,
+  })
+  rollbackPreview.value = undefined
   importActions.value = result.actions
   batchImportNotice.value = `已调整 ${result.changed} 项草案；${result.blocked} 项因目标不唯一或重复占用而保持原选择。尚未保存，仍需确认合并。`
 }
@@ -111,6 +196,9 @@ const viewExportHref = computed(() => `data:application/json;charset=utf-8,${enc
 let importGeneration = 0
 let importBaseline: string | null = null
 let importMemory = ''
+function importBaselineCurrent(): boolean {
+  return importMemory === JSON.stringify(savedViews.value) && importBaseline === safeStorage.get(savedViewsKey.value)
+}
 
 function describeView(view: ActivityView): string {
   const source = sourceChoices.find(choice => choice.value === view.kind)!
@@ -125,7 +213,7 @@ function cancelViewImport(): void {
   incomingViews.value = []
   importActions.value = {}
   importSelection.value = []
-  batchImportUndo.value = undefined
+  clearBatchHistory()
   batchImportNotice.value = ''
   importNotice.value = ''
 }
@@ -163,7 +251,7 @@ function chooseViewAction(id: string, event: Event): void {
   const value = (event.target as HTMLSelectElement).value
   if ((value === 'skip' || value === 'copy' || value === 'replace') && value !== importActions.value[id]) {
     importActions.value = { ...importActions.value, [id]: value }
-    batchImportUndo.value = undefined
+    invalidateBatchHistory()
     batchImportNotice.value = '逐项选择已更新，之前的批量撤销已失效；尚未写入本机。'
   }
 }
@@ -502,15 +590,32 @@ function dateLabel(timestamp: number): string {
               <legend>批量冲突解决（仅调整所选草案）</legend>
               <p class="activity-scope">批量操作不会写入。替换仅适用于唯一且未被其他导入项占用的原本机目标；名额不足仍阻止整次合并，可逐项覆盖批量选择。</p>
               <div class="activity-view-transfer">
-                <button type="button" @click="importSelection = incomingViews.map(view => view.id)">选择全部导入项</button>
-                <button type="button" @click="importSelection = importPlan.rows.filter(row => row.conflicts.length).map(row => row.view.id)">仅选择冲突项</button>
-                <button type="button" :disabled="!importSelection.length" @click="importSelection = []; batchImportNotice = ''">清空批量选择</button>
+                <button type="button" @click="selectAllImportViews">选择全部导入项</button>
+                <button type="button" @click="selectConflictingImportViews">仅选择冲突项</button>
+                <button type="button" :disabled="!importSelection.length" @click="clearImportViewSelection">清空批量选择</button>
                 <button type="button" :disabled="!importSelection.length" @click="batchImportAction('skip')">所选全部跳过</button>
                 <button type="button" :disabled="!importSelection.length" @click="batchImportAction('copy')">所选全部另存</button>
                 <button type="button" :disabled="!importSelection.length" @click="batchImportAction('replace')">所选唯一目标替换</button>
-                <button type="button" :disabled="!batchImportUndo" @click="undoBatchImportAction">撤销最近批量操作</button>
+                <button type="button" :disabled="!batchHistory.entries.some(entry => entry.state === 'active')" @click="batchImportUndoHandler">撤销最近批量操作</button>
               </div>
-              <p class="activity-scope">仅可撤销最近一次实际改变草案的批量操作。逐项改动、换文件、切换主页或确认后失效；撤销不删除本机视图，也不撤回已保存结果。</p>
+              <p class="activity-scope">逐项改动会使决定历史失效，选择仍独立保留。历史只涵盖当前文件的草案操作；不会保存搜索条件或恢复已合并的本机视图。</p>
+              <details v-if="batchHistory.entries.length" class="batch-history" :open="batchHistoryOpen" @toggle="batchHistoryOpen = ($event.currentTarget as HTMLDetailsElement).open">
+                <summary>本次批量决定历史 · {{ batchHistory.entries.length }} / {{ localBatchHistoryLimit }}</summary>
+                <ol aria-label="当前导入会话的批量决定历史">
+                  <li v-for="entry in batchHistory.entries" :key="entry.id">
+                    <span>第 {{ entry.id }} 次 · {{ localBatchActionLabel(entry.action) }} · 覆盖 {{ entry.selected }} 项 · 改变 {{ entry.changed }} 项 · 阻止 {{ entry.blocked }} 项 · {{ localBatchSummary(entry) }} · {{ localBatchStateLabel(entry.state) }}</span>
+                    <button v-if="entry.state === 'active'" type="button" @click="prepareBatchRollback(entry.id)">预览回退此批及后续批次</button>
+                  </li>
+                </ol>
+                <p>只显示固定动作摘要；逐项修改、载入新文件、切换主页、确认合并或关闭导入会话后，旧历史不可恢复。清空历史不会改变当前草案。</p>
+                <button type="button" @click="clearBatchHistory(); batchImportNotice = '本次批量历史已清空，当前草案和本机视图未变。'">清空本次操作历史</button>
+              </details>
+              <section v-if="rollbackPreview" class="activity-state" role="group" aria-label="批量草案回退预览">
+                <p>回退会覆盖 {{ rollbackPreview.steps }} 次后续批量决定，共恢复 {{ rollbackPreview.changed }} 个变更。仍然只是草案操作，尚未更改本机。</p>
+                <p v-if="rollbackPlan">回退后的整份计划：另存 {{ rollbackPlan.added }} 个、替换 {{ rollbackPlan.replaced }} 个、跳过 {{ rollbackPlan.skipped }} 个；合并后需 {{ savedViews.length + rollbackPlan.added }} / {{ HOME_ACTIVITY_VIEW_LIMIT }} 个名额。{{ rollbackPlan.error ? `仍有阻塞：${rollbackPlan.error}` : '仍需核对并单独确认整份合并。' }}</p>
+                <button type="button" v-bind="{ onClick: batchRollbackHandler }">确认回退草案</button>
+                <button type="button" @click="rollbackPreview = undefined">取消回退预览</button>
+              </section>
               <p class="activity-state" role="status">已选 {{ importSelection.length }} / {{ incomingViews.length }} 项。{{ batchImportNotice }}</p>
             </fieldset>
             <ul class="view-import-list" aria-label="待合并的视图">

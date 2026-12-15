@@ -1,0 +1,58 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import {
+  applyLocalBatchRollback, emptyLocalBatchHistory, invalidateLocalBatches,
+  localBatchHistoryLimit, planLocalBatchRollback, recordLocalBatch,
+} from '../src/lib/local-batch-history.ts'
+
+const entry = (from, to, changed = 1, blocked = 0) => ({
+  action: to, selected: changed + blocked, changed, blocked,
+  transitions: [{ from, to, count: changed }],
+})
+
+test('local bulk history bounds immutable redacted decisions and ignores no-op attempts', () => {
+  let history = emptyLocalBatchHistory()
+  assert.equal(recordLocalBatch(history, '{}', '{}', entry('skip', 'copy')), history)
+  for (let i = 0; i < 7; i++) history = recordLocalBatch(history, JSON.stringify([i]), JSON.stringify([i + 1]), entry(i % 2 ? 'copy' : 'skip', i % 2 ? 'skip' : 'copy', 1, 1))
+  assert.equal(history.entries.length, localBatchHistoryLimit)
+  assert.equal(history.next, 8)
+  assert.equal(history.entries[0].id, 2)
+  assert.equal(history.entries.at(-1).blocked, 1)
+  assert.equal(history.entries.reduce((sum, row) => sum + row.transitions.reduce((n, transition) => n + transition.count, 0), 0), 6)
+  assert.ok(history.entries.every(row => row.before.length <= 4096 && row.after.length <= 4096))
+  assert.equal(JSON.stringify(history).includes('secret'), false)
+  assert.throws(() => recordLocalBatch(history, 'x'.repeat(4097), 'safe', entry('skip', 'copy')), /invalid batch/u)
+  assert.throws(() => recordLocalBatch(history, 'a', 'b', { ...entry('skip', 'copy'), changed: 2, selected: 1 }), /invalid batch/u)
+})
+
+test('rollback only consumes an exact active suffix and stale callbacks cannot replay', () => {
+  let history = emptyLocalBatchHistory()
+  history = recordLocalBatch(history, 'a', 'b', entry('skip', 'copy'))
+  const first = history.entries[0]
+  history = recordLocalBatch(history, 'b', 'c', entry('copy', 'replace', 1, 1))
+  const second = history.entries[1]
+  const plan = planLocalBatchRollback(history, first.id, 'c')
+  assert.equal(plan.steps, 2)
+  assert.equal(plan.changed, 2)
+  assert.equal(plan.before, 'a')
+  const undone = applyLocalBatchRollback(history, plan, 'c')
+  assert.equal(undone.entries.every(row => row.state === 'undone'), true)
+  assert.equal(applyLocalBatchRollback(undone, plan, 'c'), null)
+  assert.equal(planLocalBatchRollback(history, first.id, 'changed'), null)
+  assert.equal(planLocalBatchRollback(history, second.id, 'c').before, 'b')
+  assert.deepEqual(applyLocalBatchRollback(history, plan, 'c'), undone)
+  assert.equal(applyLocalBatchRollback(undone, plan, 'c'), null, 'the advanced history identity makes old callbacks stale')
+})
+
+test('manual invalidation releases reversible snapshots and a new branch cannot revive the old one', () => {
+  let history = emptyLocalBatchHistory()
+  history = recordLocalBatch(history, 'a', 'b', entry('skip', 'copy'))
+  const old = history.entries[0]
+  const invalid = invalidateLocalBatches(history)
+  assert.equal(invalid.entries[0].state, 'invalid')
+  assert.equal(invalid.entries[0].before, '')
+  assert.equal(invalid.entries[0].after, '')
+  assert.equal(planLocalBatchRollback(invalid, old.id, 'b'), null)
+  const branched = recordLocalBatch(invalid, 'x', 'y', entry('copy', 'replace'))
+  assert.equal(branched.entries.some(row => row.state === 'active' && row.id === old.id), false)
+})

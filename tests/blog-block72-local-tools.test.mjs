@@ -23,6 +23,7 @@ import {
 } from '../src/lib/blog-reading-memory.ts'
 import * as searchFilters from '../src/lib/blog-search-filters.ts'
 import * as queueTrends from '../src/lib/blog-queue-tag-trends.ts'
+import * as batchHistory from '../src/lib/local-batch-history.ts'
 
 const origin = 'https://www.tangwz.cn'
 const now = Date.now()
@@ -345,6 +346,24 @@ test('reading queue adds and reorders articles, then refreshes imported local pr
       await vue.nextTick()
       assert.match(textOf(trends), /手动快照 2 \/ 6/u)
       assert.match(textOf(trends), /起点 → 终点/u)
+      const secondTagEditor = nodes().find(node => node.type === 'button' && node.props['aria-label'] === '编辑标签：Second')
+      secondTagEditor.props.onClick(); await vue.nextTick()
+      const secondTagInput = nodes().find(node => node.type === 'input' && String(node.props.maxlength) === '240')
+      secondTagInput.props.onInput({ target: { value: 'new' } })
+      nodes().find(node => node.type === 'button' && textOf(node) === '保存标签').props.onClick()
+      await vue.nextTick()
+      nodes().find(node => node.type === 'button' && textOf(node).includes('记录当前全清单快照')).props.onClick()
+      await vue.nextTick()
+      assert.match(textOf(trends), /手动快照 3 \/ 6/u)
+      const seriesPicker = nodes().find(node => node.type === 'select' && node.props['aria-label'] === '标签轨迹')
+      seriesPicker.props.onChange({ target: { value: 'new' } }); await vue.nextTick()
+      assert.match(textOf(trends), /个人标签「new」篇数轨迹/u)
+      const trajectory = nodes().find(node => node.type === 'table' && textOf(node).includes('篇数轨迹'))
+      assert.ok(trajectory)
+      assert.match(textOf(trajectory), /第 1 次.*0.*起点/u)
+      assert.match(textOf(trajectory), /第 2 次.*0.*0/u)
+      assert.match(textOf(trajectory), /第 3 次.*1.*\+1/u)
+      assert.equal(textOf(trajectory).includes('private-slug'), false)
       format.props.onChange({ target: { value: 'csv' } }); await vue.nextTick()
       assert.equal(download().props.download, 'tangwz-reading-queue-tags-queue.csv')
       assert.match(decodeURIComponent(download().props.href.split(',')[1]), /reading/u)
@@ -485,7 +504,8 @@ test('lazy search options add bounded clauses and persist a saved compound prese
     } }
     vm.runInNewContext(output, { module, exports: module.exports, window: globalThis.window,
       navigator: { clipboard: { writeText } },
-      require: name => name === 'vue' ? quietVue : name === '@/lib/blog-search-filters' ? searchFilters : assert.fail(`Unexpected import: ${name}`) })
+      require: name => name === 'vue' ? quietVue : name === '@/lib/blog-search-filters' ? searchFilters
+        : name === '@/lib/local-batch-history' ? batchHistory : assert.fail(`Unexpected import: ${name}`) })
     const component = module.exports.default
     const { renderer, make } = testRenderer()
     const root = make('root')
@@ -720,6 +740,55 @@ test('lazy search options add bounded clauses and persist a saved compound prese
           await vue.nextTick()
         }
       }
+      await t.test('Block80 preset history previews and cancels a complete action suffix without storage or search writes', async () => {
+        const before = values.get(searchFilters.presetKey)
+        const beforeWrites = writes.length
+        const beforeApplied = applied.length
+        await previewBatch([{ name: 'Newer tab', q: 'history replace' }, { name: 'New copy', q: 'history copy' }])
+        await click(button('选择全部导入项'))
+        await click(button('所选冲突替换'))
+        await click(button('所选全部跳过'))
+        await click(button('选择全部导入项'))
+        const history = nodes().find(node => node.type === 'details' && textOf(node).includes('本次批量决定历史'))
+        assert.ok(history)
+        history.props.onToggle({ currentTarget: { open: true } }); await vue.nextTick()
+        const rollback = () => nodes().find(node => node.type === 'button' && textOf(node).includes('预览回退此批及后续批次'))
+        assert.ok(rollback())
+        await click(rollback())
+        assert.match(textOf(root), /回退会恢复 3 个后续动作/u)
+        assert.match(textOf(root), /回退后的整份计划/u)
+        const stale = button('确认回退草案').props.onClick
+        await click(button('取消回退预览'))
+        await stale(); await vue.nextTick()
+        assert.equal(writes.length, beforeWrites)
+        assert.equal(values.get(searchFilters.presetKey), before)
+        await click(rollback())
+        await click(button('确认回退草案'))
+        assert.match(textOf(root), /已选 2 \/ 2 项/u)
+        assert.equal(labelled('导入冲突处理：第 1 项').props.value, 'copy')
+        assert.equal(labelled('导入冲突处理：第 2 项').props.value, 'copy')
+        assert.equal(writes.length, beforeWrites)
+        assert.equal(applied.length, beforeApplied, 'draft rollback never applies a search')
+        assert.equal(values.get(searchFilters.presetKey), before)
+        await click(button('所选全部跳过'))
+        assert.equal(labelled('导入冲突处理：第 1 项').props.value, 'skip')
+        assert.equal(labelled('导入冲突处理：第 2 项').props.value, 'skip')
+        await click(rollback())
+        const staleExternal = button('确认回退草案').props.onClick
+        const externalRevision = JSON.stringify(JSON.parse(before).map((row, index) => index === 0 ? { ...row, q: 'other-tab revision' } : row))
+        values.set(searchFilters.presetKey, externalRevision)
+        await staleExternal(); await vue.nextTick()
+        assert.equal(values.get(searchFilters.presetKey), externalRevision, 'rollback rechecks the exact local-storage baseline')
+        assert.equal(writes.length, beforeWrites, 'a stale baseline cannot write presets')
+        assert.equal(applied.length, beforeApplied)
+        assert.equal(labelled('导入方案名称 1').props.value, 'Newer tab', 'history invalidation preserves the import draft')
+        assert.equal(labelled('导入冲突处理：第 1 项').props.value, 'skip')
+        assert.equal(labelled('导入冲突处理：第 2 项').props.value, 'skip')
+        assert.equal(button('确认回退草案'), undefined)
+        values.set(searchFilters.presetKey, before)
+        storageListeners.get('storage')({ key: searchFilters.presetKey })
+        await vue.nextTick()
+      })
       await t.test('Block79 selected preset conflicts require a preview and persist the whole guarded plan exactly once', async () => {
         const beforeWrites = writes.length
         const beforeApplied = applied.length

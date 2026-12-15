@@ -1,8 +1,18 @@
 # Project TODO
 
-Status checked: 2026-12-15 (Asia/Shanghai)
+Status checked: 2026-12-16 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
+
+## B lane Block80 — 批量草案历史、完整后缀回退、手动标签轨迹与清理报告筛选（2026-12-16，本地全量验收通过，待双推后停等评审）
+
+- [x] 主页活动视图与博客预设导入的批量草案动作拥有最多六步、组件会话内存历史；记录仅投影动作／选择布尔值及固定计数，不含名称、筛选内容或文章标识。无变化／阻塞独有操作不挤掉历史；逐项更改、身份／文件／生命周期切换、存储基线冲突使历史失效并释放可逆快照。
+- [x] 可从任一活动批次预览并整体回退该批和其后的活动后缀，显示将恢复的决定数及完整新计划；取消／陈旧回调不改草案，确认只改导入草案、不持久化或应用搜索。博客预设回退前后检查精确 localStorage 基线；主页沿用已有 profile／内存／存储守卫。
+- [x] 阅读队列可选单个个人标签查看最多六个手动快照的实际时间点、篇数和较前次差异；缺席标签按该时点未记录呈 0，明确不合成中间日期。离线清理报告各筛选可单独移除，原过滤、摘要、列表和导出统一保持。
+- [x] 起点为已评审 `572a1c4`；重启续作以 origin 专用 SSH key fetch 后，将 `origin/main` 快进合入 B 分支至 `78ea8f53a1210889f09ebc3da4455b3241a16a76`，随后复查 Already up to date；未向 main 合并。最终六套聚焦回归 **152/152**、0 失败／取消／跳过／todo，`git diff --check` 通过。相对合入基线仅 13 条本块路径，11 个实现／测试文件 **+639／−47，净增 592 行**；仅前端实现（四组件及新 helper）净增 **413 行**，另有两份仓库文档。
+- [x] 冻结后 fresh 等效 `npm run check` 的完整五阶段流水线以 **CPU 0、1,536 MiB Node 堆、`--test-concurrency=1`** 正常退出 0：Node **2,848 项／2,841 通过／7 构建门控跳过／0 失败、取消或 todo**；Worker／Functions／Vue 类型、生产构建、**205 项资源引用／115 文件／缺失与孤儿 0**及既有常规预算全过。保留本机 `%VITE_API_BASE%` 未设置及既有 `INEFFECTIVE_DYNAMIC_IMPORT`／`PLUGIN_TIMINGS` 警告。日志 `output/block80-final/check-fresh-resume4.log`；旧中断轮、1,024 MiB OOM（134）、之后暴露三处预设回退类型错误的轮次均不计通过，三处类型错误已修复。
+- [x] 同一 fresh 产物的 Stage4／5／6、BlogList／Post／Home Stage10 六套门控 **24/24、0 失败／跳过／todo**。冷 gzip JS／CSS：入口 **54,231／3,793 B**、Home **74,760／10,645 B**、BlogList **73,558／6,989 B**、文章 **69,156／6,396 B**；BlogList JS 比 **74,500 B** 上限低 **942 B**，未改预算。**218 个构建文件**门控前后字节指纹一致，manifest SHA-256 `03d625bd3113dc84610afb1e456aeb81c4e4dbb1726891e3aa0ab40e24535d58`；**679 个源码／配置文件**未变。证据 `output/block80-final/{focused-resume3.log,gates-resume4.log,stage6-resume4.json,verification-resume4.json}`。构建前误启动过一次 Stage4 门控，因 manifest 尚不存在而失败（2/3），不计验收；正式门控在完整 check 后执行。
+- [x] **144 个保护文件**与合入 HEAD 完全一致，无本地改动；相对旧指纹的 8 个 Nest 差异全来自 fetch／快进引入的上游提交。两条生产 TODO 逐字不变；错误 `worker/migrations/0005_auth_rate_limit.sql` 在本工作树不存在，未创建、修改或执行。流程偏差：此前误启动第 3 个只读代理并立即停止、未采用结果，超出总子代理 ≤2；本次续作未新增代理。另误在全量 Node 阶段提前启动一次 Stage4 构建门控，因尚无新 manifest 而 2/3 失败；立即记录为非验收，fresh check 后正式六套门控单核串行运行通过。未做 Ego／浏览器／真机／Axe／真实下载验收；不合 main、不部署、不操作 Worker／D1／生产数据／Cloudflare。全绿后仅单一署名提交、origin／alt 各显式 SSH key 推送一次并核 SHA，最终交付结果只写外部 STATUS，然后停止等评审。
 
 ## B lane Block79 — 批量操作撤销、趋势导出、清理报告筛选与预设批量确认（2026-12-15，本地全量验收通过，待双推后停等评审）
 

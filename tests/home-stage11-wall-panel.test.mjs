@@ -33,9 +33,11 @@ function evaluate(code, imports) {
   return module.exports
 }
 const helper = evaluate(helperCode, {})
+const batchHistory = evaluate(transpile(read('src/lib/local-batch-history.ts')), {})
 const component = evaluate(componentCode, {
   vue,
   '@/lib/home-activity-wall': helper,
+  '@/lib/local-batch-history': batchHistory,
   '@/composables/useSiteConfig': { resolveProfile: key => ({ name: key === 'lixq' ? 'Lixq' : 'Tangwz' }) },
   '@/utils': { safeStorage: { get: () => null, set: () => true } },
 }).default

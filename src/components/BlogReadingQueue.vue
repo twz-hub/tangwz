@@ -70,7 +70,18 @@ const tagSnapshots = shallowRef<QueueTagSnapshot[]>([])
 const trendFrom = ref(0)
 const trendTo = ref(0)
 const trendChangedOnly = ref(false)
+const trendTag = ref('')
 const trendNotice = ref('')
+const trendTagOptions = computed(() => [...new Set(tagSnapshots.value.flatMap(snapshot => snapshot.rows.map(row => row.tag)))].sort((a, b) => a.localeCompare(b, 'zh-CN')))
+const trendTagSeries = computed(() => {
+  const tag = trendTag.value
+  if (!tag) return []
+  return tagSnapshots.value.map((snapshot, index) => {
+    const count = snapshot.rows.find(row => row.tag === tag)?.count ?? 0
+    const previous = index ? tagSnapshots.value[index - 1]!.rows.find(row => row.tag === tag)?.count ?? 0 : null
+    return { index: index + 1, at: snapshot.at, count, delta: previous === null ? null : count - previous }
+  })
+})
 const trend = computed(() => {
   const before = tagSnapshots.value.find(row => row.at === trendFrom.value)
   const after = tagSnapshots.value.find(row => row.at === trendTo.value)
@@ -104,13 +115,15 @@ function captureTagTrend(): void {
     tagSnapshots.value = history
     trendFrom.value = history.length > 1 ? history[history.length - 2]!.at : next.at
     trendTo.value = next.at
-    trendNotice.value = `已记录全清单汇总 ${history.length} / ${queueTagSnapshotLimit} 次；不受当前筛选影响，未写入本机存储。`
+    if (trendTag.value && !history.some(snapshot => snapshot.rows.some(row => row.tag === trendTag.value))) trendTag.value = ''
+    trendNotice.value = `已记录全清单汇总 ${history.length} / ${queueTagSnapshotLimit} 次；不受当前筛选影响，未写入本机存储。${history.length > 1 ? '可查看最近相邻区间或选择单标签轨迹。' : '再次手动记录后可比较区间。'}`
   } catch { trendNotice.value = '无法记录快照，请检查清单；同一时刻或时钟回拨时请稍后再试。' }
 }
 function clearTagTrends(): void {
   tagSnapshots.value = []
   trendFrom.value = 0
   trendTo.value = 0
+  trendTag.value = ''
   trendNotice.value = '本面板趋势快照已清空；清单、标签和统计导出未变。'
 }
 const statisticsPayload = computed(() => {
@@ -135,7 +148,10 @@ watch(tagFilters, filters => {
 })
 const batchSelection = ref(new Set<string>())
 watch([group, selectedTags, tagMatch], () => clearBatch())
-watch(queue, () => clearBatch())
+watch(queue, () => {
+  clearBatch()
+  if (tagSnapshots.value.length > 1) trendNotice.value = '阅读清单已变化；历史快照仍是手动记录时的旧状态，可按需再记录一次。'
+})
 const batchText = ref('')
 const batchAction = ref<'add' | 'remove'>('add')
 const batchSelectedVisible = computed(() => new Set(filtered.value.map(item => item.slug)))
@@ -492,6 +508,22 @@ onBeforeUnmount(() => {
           </div>
           <template v-if="trend">
             <p>所选起点 → 终点：清单篇数变化 {{ signedCount(trend.totalDelta) }}；未标记篇数变化 {{ signedCount(trend.untaggedDelta) }}；标签关联次数变化 {{ signedCount(trend.assignmentsDelta) }}。{{ trend.changed }} 种标签篇数改变。</p>
+            <fieldset class="trend-tag-series">
+              <legend>单个标签的手动时间序列</legend>
+              <label>选择个人标签
+                <select :value="trendTag" aria-label="标签轨迹" @change="trendTag = ($event.target as HTMLSelectElement).value">
+                  <option value="">请选择标签</option>
+                  <option v-for="tag in trendTagOptions" :key="tag" :value="tag">{{ tag }}</option>
+                </select>
+              </label>
+              <p>按记录顺序列出最多六次实际快照，不补造中间日期或零值来源之外的记录；新出现标签在前次未记录按 0 篇显示。</p>
+              <table v-if="trendTagSeries.length">
+                <caption>个人标签「{{ trendTag }}」篇数轨迹（最多 {{ queueTagSnapshotLimit }} 个手动时点）</caption>
+                <thead><tr><th scope="col">时点</th><th scope="col">记录时间</th><th scope="col">篇数</th><th scope="col">较前次变化</th></tr></thead>
+                <tbody><tr v-for="point in trendTagSeries" :key="point.at"><th scope="row">第 {{ point.index }} 次</th><td>{{ new Date(point.at).toLocaleString() }}</td><td>{{ point.count }}</td><td>{{ point.delta === null ? '起点' : signedCount(point.delta) }}</td></tr></tbody>
+              </table>
+              <p v-else>选择一个至少在某次快照中出现的标签查看轨迹；标签改名会表现为旧标签归零、新标签出现。</p>
+            </fieldset>
             <div class="statistics-export">
               <label>趋势导出格式
                 <select :value="trendFormat" aria-label="个人标签趋势导出格式" @change="setTrendFormat">
