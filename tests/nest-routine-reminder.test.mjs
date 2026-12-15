@@ -9,6 +9,7 @@ import {
   createRoutineReminderState as create,
   recordRoutineReminder,
   ROUTINE_REMINDER_ADVANCE_OPTIONS,
+  routineReminderWindowStart,
   routineReminderText as notice,
   sampleRoutineReminder as sample,
 } from '../src/nest/routine-reminder.ts'
@@ -225,6 +226,24 @@ test('reminder history rejects muted, snoozed, recovery, quiet, invalid and forg
   assert.equal(history[0].dateLabel, '2026-12-15')
   const malformed = Object.freeze([{ key: 2, dateLabel: 'bad', timeLabel: 'bad', label: 'forged', advanceMinutes: 0 }])
   assert.deepEqual(recordRoutineReminder(malformed, previous, crossRealm), history, 'caller text never enters the history')
+})
+
+test('retained reminder windows use canonical targets and reject malformed or silent windows', () => {
+  const previous = sample(create(), at(580), true)
+  for (const lead of ROUTINE_REMINDER_ADVANCE_OPTIONS) {
+    const [entry] = recordRoutineReminder(createRoutineReminderHistory(), change(previous, lead), at(600 - lead))
+    assert.equal(routineReminderWindowStart(entry), 600 - lead)
+    for (const invalid of [null, { ...entry, dateLabel: '2026-02-29' }, { ...entry, label: 'unknown' },
+      { ...entry, key: entry.key + 1 }, { ...entry, advanceMinutes: 4 }]) {
+      assert.equal(routineReminderWindowStart(invalid), null)
+    }
+  }
+  const [morning] = recordRoutineReminder(createRoutineReminderHistory(), sample(create(), at(359), true), at(360))
+  assert.equal(routineReminderWindowStart(morning), 360)
+  assert.equal(routineReminderWindowStart({ ...morning, advanceMinutes: 5 }), null)
+  const night = CAT_ROUTINE_SCHEDULE.at(-1)
+  assert.equal(routineReminderWindowStart({ ...morning, key: morning.key + night.startMinute - 360,
+    label: night.label, timeLabel: night.timeLabel }), null)
 })
 
 test('only the fixed reminder commands and frozen schedule entries are accepted', () => {

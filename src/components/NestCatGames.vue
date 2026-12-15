@@ -42,6 +42,26 @@ for (const game of PUZZLE_GAMES) {
   if (score !== null) puzzleBests.value[game] = score
 }
 const wall = computed(() => deriveGameAchievementWall(props, puzzleBests.value, unsaved.value))
+// Four-pair records and badges can be cleared separately. Only filter the list,
+// keeping the game picker, next badge and share card on the full snapshot.
+const wallFilters = [
+  { key: 'badge', label: '按徽章筛选', choices: [
+    { value: null, label: '全部徽章' }, { value: true, label: '已获得' }, { value: false, label: '待获得' },
+  ] },
+  { key: 'best', label: '按最佳纪录筛选', choices: [
+    { value: null, label: '全部纪录' }, { value: true, label: '有纪录' }, { value: false, label: '无纪录' },
+  ] },
+] as const
+type WallFilter = typeof wallFilters[number]['key']
+const wallFilter = ref<Record<WallFilter, boolean | null>>({ badge: null, best: null })
+const visibleAchievements = computed(() => {
+  const { badge, best } = wallFilter.value
+  return wall.value.rows.filter(row => (badge === null || row.earned === badge)
+    && (best === null || (row.best !== null) === best))
+})
+function filterWall(key: WallFilter, value: boolean | null): void {
+  if (usable() && props.isCurrentGame()) wallFilter.value[key] = value
+}
 const bestMoves = computed(() => wall.value.memory.best)
 function bestLabel(row: (typeof wall.value.rows)[number], showScope = false): string {
   if (row.best === null) return '暂无纪录'
@@ -410,6 +430,7 @@ function release(): void {
 }
 function clear(): void {
   priorLevels = []
+  wallFilter.value = { badge: null, best: null }
   puzzleBests.value = {}
   unsaved.value.clear()
   slidingScores.value = []
@@ -488,8 +509,16 @@ onBeforeUnmount(() => {
           <summary :id="`${id}-wall`">游戏成就墙 · 有纪录 {{ wall.bestCount }} / {{ wall.rows.length }} · 已获徽章 {{ wall.earnedCount }} / {{ wall.rows.length }}{{ unsaved.size ? '（含本弹窗成绩）' : '' }}</summary>
           <p data-game-badge-progress>{{ badgeProgress }}</p>
           <p :id="`${id}-wall-note`">这里列出各项最佳成绩，查看不打断游戏。记忆搭档沿用访客徽章，与四对最佳分别记录。其余徽章随最佳显示，不另存，也不计入访客成就。</p>
-          <ul :aria-labelledby="`${id}-wall`" :aria-describedby="`${id}-wall-note`">
-            <li v-for="row in wall.rows" :key="row.id" :data-game-achievement="row.id" :class="{ earned: row.earned }">
+          <div v-for="filter in wallFilters" :key="filter.key" class="wall-filter" role="group" :aria-label="filter.label">
+            <button v-for="choice in filter.choices" :key="choice.label" type="button"
+              :aria-pressed="wallFilter[filter.key] === choice.value" :disabled="!ready || !available || composing"
+              @click="filterWall(filter.key, choice.value)">{{ choice.label }}</button>
+          </div>
+          <p role="status" aria-atomic="true" data-game-wall-count>
+            {{ visibleAchievements.length ? `筛选结果 · ${visibleAchievements.length} / ${wall.rows.length} 款游戏` : '没有符合条件的游戏，试试其他筛选。' }}
+          </p>
+          <ul v-if="visibleAchievements.length" :aria-labelledby="`${id}-wall`" :aria-describedby="`${id}-wall-note`">
+            <li v-for="row in visibleAchievements" :key="row.id" :data-game-achievement="row.id" :class="{ earned: row.earned }">
               <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true">
                 <circle cx="12" cy="9" r="7" :stroke-dasharray="row.earned ? undefined : '2 2'" />
                 <path v-if="row.earned" d="m9 9 2 2 4-4M8 15l-2 7 6-3 6 3-2-7" />
@@ -695,7 +724,9 @@ p { margin: 0 0 14px; overflow-wrap: anywhere; }
 .game-picker { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(108px, 100%), 1fr)); gap: 8px; margin-bottom: 8px; }
 .game-picker button { flex-direction: column; align-items: start; text-align: start; padding: 8px 10px; overflow-wrap: anywhere; }
 .game-picker small, .score-note { font-size: 12px; color: #d3dfd6; }
-.game-picker button[aria-pressed="true"] { background: #385445; border-style: dashed; }
+.game-picker button[aria-pressed="true"], .wall-filter button[aria-pressed="true"] { background: #385445; border-style: dashed; }
+.wall-filter { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+.wall-filter button { flex: 1 1 5em; font-size: 13px; padding-inline: 4px; }
 .game-wall, .game-share { margin: 0 0 8px; border: 1px solid #ffffff40; border-radius: 6px; padding: 0 10px; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .game-wall summary, .game-share summary { padding: 11px 0; font-weight: 600; cursor: pointer; }
 .game-wall summary:focus-visible, .game-share summary:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }

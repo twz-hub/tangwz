@@ -844,6 +844,184 @@ test('trusted rotation follows saved order, consumes reentrant frames and retrie
   assert.deepEqual(f.writes, [], 'rotation itself never changes stored favorites or progress')
 })
 
+test('saved combo plans preview without applying, start only on a trusted click, retry rejected items, and fall back when removed', async t => {
+  const f = await roomFrameFixture(t, { stored: {
+    [ambienceFavorites.ROOM_AMBIENCE_FAVORITES_KEY]: '{"version":1,"ids":["home","reading","cinema"]}',
+    [ambienceFavorites.ROOM_AMBIENCE_COMBOS_KEY]: '{"version":1,"combos":[{"ids":["cinema","reading"]},{"ids":["reading","home"]}]}',
+  } })
+  f.sample(500)
+  f.state.actionsOpen.value = true
+  const option = text => f.parentNodes().find(node => node.type === 'button' && node.children === text)
+  const secondPlan = option('按组合 2 轮换')
+  assert.equal(secondPlan.props['aria-pressed'], false)
+  await f.click(secondPlan, false)
+  assert.equal(f.state.rotationPlanId.value, 'favorites')
+  const stalePlan = secondPlan.props.onClick
+  await f.click(option('按组合 1 轮换'))
+  assert.equal(f.state.rotationPlanId.value, 'combo:cinema,reading')
+  assert.equal(f.state.ambienceRotation.value.paused, true)
+  assert.deepEqual(f.state.ambienceRotation.value.order, [])
+  assert.equal(f.state.currentRoomAmbienceLabel.value, '日常小屋')
+  assert.equal(f.state.nextRotationAmbienceLabel.value, '静夜观影')
+  assert.ok(f.parentNodes().some(node => node.type === 'small' && typeof node.children === 'string'
+    && node.children.includes('当前已应用：日常小屋') && node.children.includes('下一档预览：静夜观影')))
+  assert.deepEqual(f.switches, [], 'selecting and previewing a plan never changes scene lighting')
+  assert.deepEqual(f.writes, [])
+  stalePlan(new TrustedMouseEvent())
+  assert.equal(f.state.rotationPlanId.value, 'combo:cinema,reading', 'captured plan actions cannot replace a newer selection')
+  const reverse = option('逆序')
+  await f.click(reverse)
+  assert.equal(f.state.ambienceRotation.value.paused, true)
+  assert.equal(f.state.nextRotationAmbienceLabel.value, '暖灯阅读')
+  assert.ok(f.parentNodes().some(node => node.type === 'small' && typeof node.children === 'string'
+    && node.children.includes('下一档预览：暖灯阅读')))
+  const start = f.rotationButton()
+  await f.click(start, false)
+  assert.equal(f.state.ambienceRotation.value.paused, true)
+  await f.click(f.rotationButton())
+  assert.equal(f.state.ambienceRotation.value.paused, false)
+  assert.deepEqual(f.switches, [], 'explicit start establishes a baseline without an immediate apply')
+  f.sample(505)
+  assert.deepEqual(f.switches, ['reading'], 'reverse follows the selected saved combination, not all favorites')
+  f.reject()
+  f.sample(510)
+  assert.deepEqual(f.switches, ['reading', 'cinema'])
+  f.accept()
+  f.sample(515)
+  assert.deepEqual(f.switches, ['reading', 'cinema', 'cinema'], 'a rejected preset is retried rather than skipped')
+
+  const staleStart = f.rotationButton()
+  const removeSecond = option('移除组合 2')
+  await f.click(removeSecond)
+  assert.equal(f.state.ambienceRotation.value.paused, true, 'any saved-order mutation revokes the running baseline')
+  assert.equal(f.state.rotationPlanId.value, 'combo:cinema,reading', 'an unaffected selected combo remains selected')
+  assert.deepEqual(f.state.roomAmbienceCombos.value.map(combo => [...combo.ids]), [['cinema', 'reading']])
+  staleStart.props.onClick(new TrustedMouseEvent())
+  assert.equal(f.state.ambienceRotation.value.paused, true, 'old start controls cannot resume after the saved list changes')
+  const startAgain = f.rotationButton()
+  await f.click(startAgain)
+  f.sample(520)
+  const removeSelected = option('移除组合 1')
+  assert.ok(removeSelected)
+  await f.click(removeSelected)
+  assert.equal(f.state.ambienceRotation.value.paused, true)
+  assert.equal(f.state.rotationPlanId.value, 'favorites', 'removing the active plan falls back to a valid favorites order')
+  assert.deepEqual(f.state.ambienceRotation.value.order, [])
+  assert.deepEqual(f.writes.map(([key]) => key), [ambienceFavorites.ROOM_AMBIENCE_COMBOS_KEY, ambienceFavorites.ROOM_AMBIENCE_COMBOS_KEY])
+  assert.deepEqual(f.state.roomAmbienceFavorites.value, ['home', 'reading', 'cinema'])
+})
+
+test('favorite mutations pause a selected saved combo and retire old controls without changing its order', async t => {
+  const f = await roomFrameFixture(t, { stored: {
+    [ambienceFavorites.ROOM_AMBIENCE_FAVORITES_KEY]: '{"version":1,"ids":["home","reading","cinema"]}',
+    [ambienceFavorites.ROOM_AMBIENCE_COMBOS_KEY]: '{"version":1,"combos":[{"ids":["cinema","reading"]}]}',
+  } })
+  f.sample(500)
+  f.state.actionsOpen.value = true
+  const option = text => f.parentNodes().find(node => node.type === 'button' && node.children === text)
+  await f.click(option('按组合 1 轮换'))
+  await f.click(f.rotationButton())
+  const staleStart = f.rotationButton()
+  f.sample(505)
+  assert.deepEqual(f.switches, ['cinema'])
+  f.state.toggleRoomAmbienceFavorite('home', new TrustedMouseEvent())
+  assert.equal(f.state.ambienceRotation.value.paused, true)
+  assert.equal(f.state.rotationPlanId.value, 'combo:cinema,reading', 'unrelated favorite edits do not change the chosen combo')
+  assert.deepEqual(f.state.roomAmbienceFavorites.value, ['reading', 'cinema'])
+  staleStart.props.onClick(new TrustedMouseEvent())
+  f.sample(510)
+  assert.equal(f.state.ambienceRotation.value.paused, true)
+  assert.deepEqual(f.switches, ['cinema'])
+  assert.deepEqual(f.writes.map(([key]) => key), [ambienceFavorites.ROOM_AMBIENCE_FAVORITES_KEY])
+})
+
+test('saved plans work without favorites and keep their identity through slot renumbering', async t => {
+  const f = await roomFrameFixture(t, { stored: {
+    [ambienceFavorites.ROOM_AMBIENCE_COMBOS_KEY]: '{"version":1,"combos":[{"ids":["reading","home"]},{"ids":["cinema","reading"]}]}',
+  } })
+  f.sample(500)
+  f.state.actionsOpen.value = true
+  const option = text => f.parentNodes().find(node => node.type === 'button' && node.children === text)
+  assert.equal(option('按全部收藏轮换'), undefined)
+  assert.equal(option('按组合 1 轮换').props['aria-pressed'], true)
+  const oldStart = f.rotationButton()
+  const second = option('按组合 2 轮换')
+  for (const patch of [{ type: 'keydown' }, { isComposing: true }, { keyCode: 229 }]) {
+    for (const button of [second, oldStart]) button.props.onClick(Object.assign(new TrustedMouseEvent(), patch))
+  }
+  assert.equal(f.state.ambienceRotation.value.paused, true)
+  assert.equal(option('按组合 1 轮换').props['aria-pressed'], true)
+  await f.click(oldStart)
+  await f.click(option('按组合 2 轮换'))
+  assert.equal(f.state.ambienceRotation.value.lastMinute, null)
+  const beforeRemoval = f.rotationButton()
+  await f.click(option('移除组合 1'))
+  assert.equal(option('按组合 2 轮换'), undefined)
+  assert.equal(option('按组合 1 轮换').props['aria-pressed'], true)
+  assert.equal(f.state.nextRotationAmbienceLabel.value, '静夜观影')
+  await f.click(beforeRemoval)
+  f.sample(600)
+  assert.equal(f.state.ambienceRotation.value.paused, true)
+  assert.deepEqual(f.switches, [])
+  await f.click(f.rotationButton())
+  f.sample(605)
+  assert.deepEqual(f.switches, ['cinema'])
+  assert.equal(f.state.nextRotationAmbienceLabel.value, '暖灯阅读')
+  await f.click(option('移除组合 1'))
+  assert.equal(f.rotationButton(), undefined)
+  assert.equal(f.state.ambienceRotation.value.paused, true)
+  f.sample(700)
+  assert.deepEqual(f.switches, ['cinema'])
+  assert.deepEqual(f.writes.map(([key]) => key), Array(2).fill(ambienceFavorites.ROOM_AMBIENCE_COMBOS_KEY))
+})
+
+test('selected saved-combo rotation pauses on hidden and scene replacement and retires its prior controls', async t => {
+  const f = await roomFrameFixture(t, { stored: {
+    [ambienceFavorites.ROOM_AMBIENCE_FAVORITES_KEY]: '{"version":1,"ids":["home","reading","cinema"]}',
+    [ambienceFavorites.ROOM_AMBIENCE_COMBOS_KEY]: '{"version":1,"combos":[{"ids":["reading","cinema"]}]}',
+  } })
+  f.sample(500)
+  f.state.actionsOpen.value = true
+  const option = text => f.parentNodes().find(node => node.type === 'button' && node.children === text)
+  await f.click(option('按组合 1 轮换'))
+  await f.click(f.rotationButton())
+  const hiddenStart = f.rotationButton()
+  f.document.hidden = true
+  f.state.visibilityChanged()
+  assert.equal(f.state.ambienceRotation.value.paused, true)
+  f.sample(700)
+  f.document.hidden = false
+  f.state.actionsOpen.value = true
+  hiddenStart.props.onClick(new TrustedMouseEvent())
+  assert.equal(f.state.ambienceRotation.value.paused, true)
+  await f.click(f.rotationButton())
+  f.sample(704)
+  assert.deepEqual(f.switches, [], 'visibility recovery still requires a fresh full interval')
+
+  const retired = f.owners.at(-1)
+  const sceneStart = f.rotationButton()
+  await f.state.initialize()
+  f.frames.at(-1)()
+  f.inside()
+  f.sample(800)
+  f.state.actionsOpen.value = true
+  sceneStart.props.onClick(new TrustedMouseEvent())
+  retired.publish()
+  assert.equal(f.state.ambienceRotation.value.paused, true)
+  assert.deepEqual(f.switches, [], 'a retired scene cannot advance the saved plan')
+  await f.click(f.rotationButton())
+  f.sample(804)
+  assert.deepEqual(f.switches, [])
+  const finalOwner = f.owners.at(-1)
+  const oldControl = f.rotationButton()
+  f.unmount()
+  finalOwner.publish()
+  oldControl.props.onClick(new TrustedMouseEvent())
+  assert.equal(f.state.ambienceRotation.value.paused, true)
+  assert.deepEqual(f.switches, [])
+  assert.deepEqual(f.writes, [])
+})
+
 test('rotation invalidation clears intent and captured controls cannot resume across hidden, favorite, modal or scene changes', async t => {
   const f = await roomFrameFixture(t)
   f.state.roomAmbienceFavorites.value = ambienceFavorites.parseRoomAmbienceFavorites('{"version":1,"ids":["reading","cinema"]}')

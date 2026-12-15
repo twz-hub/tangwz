@@ -801,6 +801,170 @@ test('close, background and unmount clear names, drafts and queued focus', async
   }
 })
 
+function assertGroupOrder({ state, render }, names) {
+  const { buttons, named } = render()
+  const filters = [...buttons].filter(([, button]) => button['data-filter'])
+  assert.deepEqual(filters.map(([label]) => label.replace(/ \d+$/, '')), ['全部', ...names])
+  assert.deepEqual(filters.map(([, button]) => button['data-filter']), ['all', ...state.favoriteGroups.value.map(group => group.id)])
+  assert.deepEqual([...named.keys()].filter(name => name.startsWith('将「')),
+    [...state.visibleFavorites.value].flatMap(({ card }) => names.map(name => `将「${card.label}」移到「${name}」`)))
+}
+
+test('moving the renamed default group keeps all first, card order, assignments and the default for new saves', () => {
+  const storageAccess = []
+  const fixture = savedWall({ storageAccess })
+  const { state, first, middle, last, press, render, assign, control, calls } = fixture
+  const [none, company, play, wishes] = wall.VISITOR_WALL_FAVORITE_GROUPS
+  assertGroupOrder(fixture, ['未分组', '陪伴', '玩耍', '祝福'])
+  assert.ok(!render().buttons.has('下移分组') && !render().buttons.has('上移分组'))
+  control('上移', last).onClick(click)
+  assign(first, '陪伴').onClick(click)
+  press('未分组 2')
+  const edit = editGroup(fixture, '未分组')
+  edit.type('随手收'); edit.save(click)
+  const rows = state.favoriteRows.value, preview = state.selected.value
+  assert.equal(render().named.get('上移分组「随手收」').disabled, true)
+  press('上移分组')
+  assert.equal(state.selected.value, preview)
+  assert.equal(state.favoriteGroups.value, wall.VISITOR_WALL_FAVORITE_GROUPS)
+  for (let position = 2; position <= 4; position++) {
+    assert.equal(render().named.get('下移分组「随手收」').disabled, false)
+    press('下移分组')
+    assert.equal(state.status.value, `分组「随手收」已移至第 ${position} 位。`)
+    assert.equal(state.favoriteGroups.value[position - 1], none)
+    assert.equal(render().buttons.get('随手收 2')['aria-pressed'], true)
+  }
+  const order = state.favoriteGroups.value
+  assert.ok(Object.isFrozen(order))
+  assert.deepEqual([...order], [company, play, wishes, none])
+  assert.equal(render().named.get('下移分组「随手收」').disabled, true)
+  press('下移分组')
+  assert.equal(state.favoriteGroups.value, order)
+  assert.equal(state.favoriteFilter.value, none)
+  assert.equal(state.favoriteRows.value, rows)
+  assert.equal(state.selected.value.card, last)
+  assertGroupOrder(fixture, ['陪伴', '玩耍', '祝福', '随手收'])
+  press('全部 3')
+  assertGroupOrder(fixture, ['陪伴', '玩耍', '祝福', '随手收'])
+  assert.equal(assign(first, '陪伴')['aria-pressed'], true)
+  press('换一张')
+  const card = state.feature.value.card
+  press(`预览「${card.label}」`); press(`收藏「${card.label}」`)
+  assert.equal(state.favoriteRows.value.at(-1).group, none)
+  assert.equal(assign(card, '随手收')['aria-pressed'], true)
+  assert.deepEqual([...state.favorites.value], [first, last, middle, card])
+  assert.equal(state.notes.value.length, 0)
+  assert.deepEqual(calls, [])
+  assert.deepEqual(storageAccess, [])
+})
+
+test('an empty group can move and be renamed before receiving cards in its new position', () => {
+  const fixture = savedWall()
+  const { state, first, press, render, assign } = fixture
+  press('祝福 0')
+  press('上移分组')
+  const edit = editGroup(fixture, '祝福')
+  edit.type('许愿'); edit.save(click)
+  press('上移分组')
+  assert.match(render().text, /「许愿」还没有收藏/)
+  assert.equal(state.favoriteFilter.value, wall.VISITOR_WALL_FAVORITE_GROUPS[3])
+  assertGroupOrder(fixture, ['未分组', '许愿', '陪伴', '玩耍'])
+  press('全部 3')
+  assertGroupOrder(fixture, ['未分组', '许愿', '陪伴', '玩耍'])
+  assign(first, '许愿').onClick(click)
+  press('许愿 1')
+  assert.equal(state.visibleFavorites.value[0].card, first)
+  assert.equal(assign(first, '许愿')['aria-pressed'], true)
+})
+
+test('group moves require fresh visible trusted clicks and retire old row, posting, greeting and edit controls', () => {
+  const fixture = savedWall()
+  const { state, render, press, doc, calls, first, last, assign, control } = fixture
+  press('未分组 3')
+  const move = () => render().buttons.get('下移分组').onClick
+  const stale = move()
+  const original = state.favoriteGroups.value
+  for (const event of [null, { ...click, type: 'keydown' }, { ...click, isTrusted: false }, { ...click, isTrusted: 1 },
+    { ...click, isComposing: true }, { ...click, keyCode: 229 }]) stale(event)
+  doc.hidden = true; stale(click); doc.hidden = false
+  state.panel.value.open = false; stale(click); state.panel.value.open = true
+  state.moveGroupClick('remove')(click)
+  const edit = editGroup(fixture, '未分组')
+  assert.ok(!render().buttons.has('下移分组'))
+  edit.start(); stale(click); edit.end()
+  state.moveGroupClick('down')(click)
+  edit.cancel(click); stale(click)
+  const previous = move()
+  press('陪伴 0'); press('未分组 3'); previous(click)
+  const beforePreview = move()
+  press(`预览收藏「${last.label}」`); beforePreview(click)
+  assert.equal(state.favoriteGroups.value, original)
+  const { buttons } = render()
+  const rows = state.favoriteRows.value, preview = state.selected.value, deck = state.feature.value
+  const actions = [move(), buttons.get('重命名分组「未分组」').onClick, buttons.get('全部 3').onClick,
+    assign(first, '陪伴').onClick, control('移除', last).onClick, buttons.get(`预览收藏「${first.label}」`).onClick,
+    buttons.get(`取消收藏「${last.label}」`).onClick, buttons.get('只贴纸条').onClick,
+    buttons.get(`贴上并招呼麦麦 · ${state.greeting.value}`).onClick]
+  actions[0](click)
+  const selected = state.selected.value
+  assert.notEqual(selected, preview)
+  for (const act of actions) act(click)
+  assertGroupOrder(fixture, ['陪伴', '未分组', '玩耍', '祝福'])
+  assert.equal(state.renameEdit.value, null)
+  assert.equal(state.favoriteFilter.value, original[0])
+  assert.equal(state.favoriteRows.value, rows)
+  assert.equal(state.selected.value, selected)
+  assert.equal(state.feature.value, deck)
+  assert.equal(state.notes.value.length, 0)
+  assert.deepEqual(calls, [])
+})
+
+test('group move focus stays on the control or active filter at an end, without overriding newer focus', async () => {
+  const { doc, state, render, press } = savedWall()
+  const focused = []
+  state.panel.value.querySelector = selector => ({ focus: () => focused.push(selector) })
+  function activate(action, disabled) {
+    const button = { isConnected: true, disabled: false, focus: () => focused.push('same button') }
+    doc.activeElement = button
+    render().buttons.get(action).onClick({ ...click, currentTarget: button })
+    button.disabled = disabled
+    if (disabled) doc.activeElement = doc.body
+  }
+  press('未分组 3')
+  activate('下移分组', false)
+  await vue.nextTick()
+  activate('上移分组', true)
+  await vue.nextTick()
+  press('陪伴 0')
+  activate('上移分组', true)
+  doc.activeElement = { isConnected: true }
+  await vue.nextTick()
+  assert.deepEqual(focused, ['same button', '[data-filter][aria-pressed="true"]'])
+})
+
+test('closing, hiding and unmounting reset group order and retire pending group focus and moves', async () => {
+  for (const reason of ['close', 'hide', 'unmount']) {
+    const { state, render, press, doc, listeners, unmount, opener } = savedWall()
+    press('陪伴 0')
+    state.panel.value.querySelector = () => assert.fail('late group focus')
+    const button = { isConnected: false }
+    doc.activeElement = button
+    render().buttons.get('上移分组').onClick({ ...click, currentTarget: button })
+    const stale = render().buttons.get('下移分组').onClick
+    assert.equal(state.favoriteGroups.value[0].id, 'company')
+    assertGroupOrder(savedWall(), ['未分组', '陪伴', '玩耍', '祝福'])
+    if (reason === 'hide') { doc.hidden = true; listeners.get('visibilitychange')(); doc.hidden = false }
+    else if (reason === 'unmount') unmount()
+    else state.close()
+    await vue.nextTick()
+    stale(click)
+    assert.equal(state.favoriteGroups.value, wall.VISITOR_WALL_FAVORITE_GROUPS)
+    assert.equal(state.favoriteFilter.value, null)
+    assert.equal(state.status.value, '')
+    assert.equal(opener.focused, true)
+  }
+})
+
 test('only the fixed group objects and saved originals can change immutable favorite rows', () => {
   const { state, first, last, render, assign } = savedWall()
   const groups = wall.VISITOR_WALL_FAVORITE_GROUPS

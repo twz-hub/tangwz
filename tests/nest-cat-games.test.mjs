@@ -489,10 +489,103 @@ test('empty wall places seven named goals in one labelled read-only list and rej
     assert.ok(!Object.keys(node.props).some(prop => /^on[A-Z]/.test(prop)))
     node.children.forEach(checkReadOnly)
   }
-  checkReadOnly(details)
+  // Only the two list filters can have controls. Rows and totals remain read-only.
+  assert.equal(details.children.filter(node => node.props.class === 'wall-filter').length, 2)
+  for (const child of details.children) {
+    if (child.props.class !== 'wall-filter') checkReadOnly(child)
+  }
   assert.deepEqual(c.events, [])
   assert.deepEqual(c.writes, [])
   c.unmount()
+})
+
+const filterButton = (c, label) => c.find(node => node.type === 'button' && node.text === label)
+const visibleGames = c => wall(c).children.find(node => node.type === 'ul')?.children
+  .filter(node => node.type === 'li').map(node => node.props['data-game-achievement']) ?? []
+
+test('wall intersects badge and best filters without changing the active board, confirmation, picker or share card', async t => {
+  const props = { record: records.recordGameWin(records.createGameRecord(), 'memory', 6), memoryWon: false }
+  const c = component({ props, localValues: new Map([[games.puzzleBestKey('sequence'), '6']]) })
+  t.after(() => c.unmount())
+  await c.start()
+  const [first, second] = pairs(games.createMemoryRound(1))[0]
+  await c.flip(first)
+  await c.click(gameControl(c, 'reset'))
+  const confirm = gameControl(c, 'confirm'), card = c.cards()[first], match = c.cards()[second].props.onClick
+  const reads = [...c.reads], hint = badgeHint(c)
+  await c.click(wallSummary(c))
+  const groups = wall(c).children.filter(node => node.props.role === 'group')
+  assert.deepEqual(groups.map(node => node.props['aria-label']), ['按徽章筛选', '按最佳纪录筛选'])
+  const labels = [['全部徽章', '已获得', '待获得'], ['全部纪录', '有纪录', '无纪录']]
+  for (const [i, group] of groups.entries()) {
+    const buttons = group.children.filter(node => node.type === 'button')
+    assert.deepEqual(buttons.map(node => node.text), labels[i])
+    assert.ok(buttons.every(node => node.props.type === 'button' && !node.props.disabled))
+    assert.deepEqual(buttons.map(node => node.props['aria-pressed']), [true, false, false])
+  }
+  const count = () => c.find(node => node.props['data-game-wall-count'] !== undefined)
+  assert.equal(count().props.role, 'status')
+  assert.equal(count().props['aria-atomic'], 'true')
+  const ids = wallGames.map(([id]) => id)
+  for (const [badge, badgeLabel] of labels[0].entries()) {
+    await c.click(filterButton(c, badgeLabel))
+    for (const [best, bestLabel] of labels[1].entries()) {
+      await c.click(filterButton(c, bestLabel))
+      const expected = ids.filter(id => (!badge || (id === 'sequence') === (badge === 1))
+        && (!best || ['memory', 'sequence'].includes(id) === (best === 1)))
+      assert.deepEqual(visibleGames(c), expected)
+      const selected = groups.flatMap(group => group.children.filter(node => node.props['aria-pressed']).map(node => node.text))
+      assert.deepEqual(selected, [badgeLabel, bestLabel])
+      assert.ok(nodeText(count()).includes(expected.length ? `${expected.length} / 7 款游戏` : '没有符合条件'))
+      assert.equal(badgeHint(c), hint)
+      assert.equal(gameControl(c, 'confirm'), confirm)
+      assert.equal(c.cards()[first], card)
+      assert.equal(card.props['aria-pressed'], true)
+      assert.ok(ids.every(id => c.best(id)), 'the picker stays complete')
+      checkShare(c, 2, ['日常编排师'])
+    }
+  }
+  match({}); await vue.nextTick()
+  assert.match(c.text(), /已配对 1 \/ 4，尝试 1 次/)
+  assert.deepEqual(c.events, [])
+  assert.deepEqual(c.writes, [])
+  assert.deepEqual(c.reads, reads)
+})
+
+test('wall selection tracks independent four-pair updates, rejects inactive controls and resets on hide', async t => {
+  const props = { memoryWon: true }
+  const c = component({ props })
+  t.after(() => c.unmount())
+  await vue.nextTick()
+  await c.click(wallSummary(c))
+  const earned = filterButton(c, '已获得')
+  c.dialog().props.onCompositionstart(key('Process'))
+  await c.click(earned)
+  c.dialog().props.onCompositionend(key('Process'))
+  c.setCurrentGame(false)
+  await c.click(earned)
+  c.setCurrentGame(true)
+  assert.equal(visibleGames(c).length, 7)
+  await c.click(earned)
+  await c.click(filterButton(c, '无纪录'))
+  assert.deepEqual(visibleGames(c), ['memory'])
+  props.record = records.recordGameWin(records.createGameRecord(), 'memory', 5)
+  c.render(); await vue.nextTick()
+  assert.deepEqual(visibleGames(c), [])
+  assert.match(nodeText(wall(c)), /没有符合条件/)
+  await c.click(filterButton(c, '有纪录'))
+  assert.deepEqual(visibleGames(c), ['memory'])
+  assert.match(rowText(c, 'memory'), /本页（保存未确认）/)
+  props.memoryWon = false
+  c.render(); await vue.nextTick()
+  assert.deepEqual(visibleGames(c), [])
+  await c.click(filterButton(c, '待获得'))
+  assert.deepEqual(visibleGames(c), ['memory'])
+  c.document.hidden = true; c.listeners.get('visibilitychange')(); c.document.hidden = false
+  await c.click(earned)
+  assert.equal(visibleGames(c).length, 7)
+  assert.deepEqual(c.events, [['close']])
+  assert.deepEqual(c.writes, [])
 })
 
 test('all seven scores use their own units and fixed badges, each backed by a distinct existing source', () => {

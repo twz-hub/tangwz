@@ -93,6 +93,27 @@ test('a changed or missing favorite order pauses and resuming with an unfavorite
   assert.equal(sample(revised, frame(interval, 'cinema', favorites)).candidate, 'reading')
 })
 
+test('a validated saved combination is snapshotted as its own order and favorite fallback cannot override it', () => {
+  const favorites = ['home', 'reading', 'cinema']
+  const combo = ['cinema', 'reading']
+  const input = { ...frame(0), favorites, order: combo }
+  const running = resume(input)
+  assert.equal(running.paused, false)
+  assert.deepEqual(running.order, ['cinema', 'reading'])
+  assert.equal(sample(running, { ...frame(interval), favorites, order: combo }).candidate, 'cinema',
+    'an active preset outside the selected combination previews its first item')
+  combo.reverse()
+  favorites.splice(0, favorites.length, 'home', 'cinema')
+  assert.deepEqual(running.order, ['cinema', 'reading'], 'the live state is a bounded immutable order snapshot')
+  assert.equal(sample(running, { ...frame(interval), favorites: ['home', 'reading', 'cinema'], order: ['cinema', 'reading'] }).candidate, 'cinema')
+  assert.equal(sample(running, { ...frame(interval), favorites: ['home', 'reading', 'cinema'], order: ['reading', 'cinema'] }).state.paused, true,
+    'a combination reorder invalidates the captured playlist')
+  assert.equal(resume({ ...frame(0), order: undefined }).paused, false, 'an omitted optional plan uses the existing favorites fallback')
+  for (const order of [null, [], ['home'], ['home', 'home'], ['home', 'invalid'], ['home', 'reading', 'cinema', 'home']]) {
+    assert.equal(resume({ ...frame(0), order }).paused, true, 'invalid explicit plans never fall back to unrelated favorites')
+  }
+})
+
 test('unavailable or hidden scenes, invalid IDs and invalid dates cannot arm, advance or replay on recovery', () => {
   const running = resume(frame(0))
   const invalid = [

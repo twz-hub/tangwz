@@ -2,7 +2,10 @@
 import { computed, ref, useId } from 'vue'
 import { CAT_ROUTINE_WEEKDAYS, type CatStatusSnapshot } from '@/nest/cat-status'
 import { CAT_ROUTINE_SCHEDULE } from '@/nest/cat-routine'
-import { ROUTINE_REMINDER_ADVANCE_OPTIONS, type RoutineReminderAction, type RoutineReminderHistory, type RoutineReminderState } from '@/nest/routine-reminder'
+import {
+  ROUTINE_REMINDER_ADVANCE_OPTIONS, ROUTINE_REMINDER_HISTORY_LIMIT, routineReminderWindowStart,
+  type RoutineReminderAction, type RoutineReminderHistory, type RoutineReminderState,
+} from '@/nest/routine-reminder'
 
 export type { CatStatusSnapshot } from '@/nest/cat-status'
 
@@ -29,6 +32,34 @@ const reminderSlot = computed(() => {
   const reminder = props.reminder
   if (!props.snapshot.available || !calendar || !reminder || calendar.weekday !== reminder.weekday) return null
   return calendar.slot === reminder.slot && CAT_ROUTINE_SCHEDULE.includes(calendar.slot) ? calendar.slot : null
+})
+
+const playTimes = CAT_ROUTINE_SCHEDULE.filter(slot => slot.activity === 'play').map(slot => slot.timeLabel).join('、')
+const weeklyReport = computed(() => {
+  const calendar = props.snapshot.routineCalendar
+  if (!props.snapshot.available || !calendar) return null
+
+  // The ISO label is already local. Use UTC only for date arithmetic so a DST
+  // change cannot move a reminder across the Monday–Sunday boundary.
+  const day = new Date(calendar.dateLabel)
+  if (day.getUTCDay() !== calendar.weekday || day.toISOString().slice(0, 10) !== calendar.dateLabel) return null
+  day.setUTCDate(day.getUTCDate() - (calendar.weekday + 6) % 7)
+  const monday = day.toISOString().slice(0, 10)
+  day.setUTCDate(day.getUTCDate() + 6)
+  const sunday = day.toISOString().slice(0, 10)
+
+  const dates = new Set<string>()
+  const keys = new Set<number>()
+  let onTime = 0
+  for (const entry of props.history?.slice(0, ROUTINE_REMINDER_HISTORY_LIMIT) ?? []) {
+    const start = routineReminderWindowStart(entry)
+    if (start === null || keys.has(entry.key) || entry.dateLabel < monday || entry.dateLabel > calendar.dateLabel
+      || (entry.dateLabel === calendar.dateLabel && start > calendar.minuteOfDay)) continue
+    keys.add(entry.key)
+    dates.add(entry.dateLabel)
+    if (!entry.advanceMinutes) onTime++
+  }
+  return { monday, sunday, days: dates.size, count: keys.size, onTime }
 })
 
 // A detached button must not snooze a different slot or undo a newer preference.
@@ -123,6 +154,17 @@ function reminderHandler(action: RoutineReminderAction) {
           <span>{{ slot.timeLabel }}</span> · {{ slot.label }}
         </li>
       </ol>
+    </details>
+    <details class="routine week-overview" data-routine-weekly-report>
+      <summary>麦麦的作息周报</summary>
+      <template v-if="weeklyReport">
+        <p>本地时间 · 周一至周日<br>{{ weeklyReport.monday }} 至 {{ weeklyReport.sunday }}</p>
+        <p><strong>固定计划</strong> · 每天 {{ CAT_ROUTINE_SCHEDULE.length }} 段，全周 {{ CAT_ROUTINE_SCHEDULE.length * CAT_ROUTINE_WEEKDAYS.length }} 段。每天的玩耍时段为 {{ playTimes }}。</p>
+        <p v-if="weeklyReport.count"><strong>本周留存提醒</strong> · {{ weeklyReport.days }} 天共 {{ weeklyReport.count }} 条，准点 {{ weeklyReport.onTime }} 条，提前 {{ weeklyReport.count - weeklyReport.onTime }} 条。</p>
+        <p v-else>近期记录中暂无本周提醒。</p>
+        <p>本次访问只保留最近 {{ ROUTINE_REMINDER_HISTORY_LIMIT }} 条提醒，无法反映整周的实际活动。</p>
+      </template>
+      <p v-else>本周日期未知，等待有效场景帧。</p>
     </details>
     <div class="care">
       <h4>本次访问的陪伴</h4>

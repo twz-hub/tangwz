@@ -22,13 +22,15 @@ const favoriteRows = shallowRef<readonly Favorite[]>(Object.freeze([]))
 const favorites = computed(() => Object.freeze(favoriteRows.value.map(row => row.card)))
 const favorited = computed(() => favorites.value.some(card => card === selected.value?.card))
 const favoriteFilter = shallowRef<VisitorWallFavoriteGroup | null>(null)
-const favoriteFilters = Object.freeze([null, ...VISITOR_WALL_FAVORITE_GROUPS])
+// Only display order moves. New bookmarks always use the canonical ungrouped object.
+const favoriteGroups = shallowRef<readonly VisitorWallFavoriteGroup[]>(VISITOR_WALL_FAVORITE_GROUPS)
+const favoriteFilters = computed(() => Object.freeze([null, ...favoriteGroups.value]))
 const favoriteGroupNames = shallowRef<VisitorWallFavoriteGroupNames>(createVisitorWallFavoriteGroupNames())
 type RenameEdit = { draft: string; composing: boolean; error: string }
 const renameEdit = ref<RenameEdit | null>(null)
 const renameInput = ref<HTMLInputElement>()
 const renameButton = ref<HTMLButtonElement>()
-let renameRevision = 0
+let groupRevision = 0
 
 function groupLabel(group: VisitorWallFavoriteGroup): string {
   return favoriteGroupNames.value[group.id]
@@ -40,7 +42,7 @@ function favoritesIn(group: VisitorWallFavoriteGroup | null) {
 const visibleFavorites = computed(() => favoritesIn(favoriteFilter.value))
 
 function clearRename(): void {
-  renameRevision++
+  groupRevision++
   renameEdit.value = null
 }
 
@@ -56,16 +58,22 @@ function updateRename(event: Event): void {
   }
 }
 
-// Retire detached buttons even when the same filter is edited twice.
-function renameClick(action: 'begin' | 'save' | 'cancel') {
+// A preview change or a rename session retires captured group actions, even on the same group.
+function groupClick(act: (event: MouseEvent, group: VisitorWallFavoriteGroup) => void) {
   const group = favoriteFilter.value
-  const revision = renameRevision
+  const revision = groupRevision
   return (event: MouseEvent) => {
-    if (!usable(event) || !group || favoriteFilter.value !== group || revision !== renameRevision) return
+    if (!usable(event) || !group || favoriteFilter.value !== group || revision !== groupRevision) return
+    act(event, group)
+  }
+}
+
+function renameClick(action: 'begin' | 'save' | 'cancel') {
+  return groupClick((event, group) => {
     const edit = renameEdit.value
     status.value = ''
     if (action === 'begin') {
-      renameRevision++
+      groupRevision++
       renameEdit.value = { draft: groupLabel(group), composing: false, error: '' }
     } else if (edit) {
       if (action === 'save') {
@@ -83,13 +91,13 @@ function renameClick(action: 'begin' | 'save' | 'cancel') {
       }
       clearRename()
     }
-    const current = renameRevision
+    const current = groupRevision
     void nextTick(() => {
-      if (current !== renameRevision || !usable(event)) return
+      if (current !== groupRevision || !usable(event)) return
       const target = renameEdit.value ? renameInput.value : renameButton.value
       target?.focus()
     })
-  }
+  })
 }
 
 // Keep assignments with the original cards across moves. Removed rows have no history.
@@ -128,6 +136,7 @@ function reset(): void {
 function release(): void {
   // Clearing posted notes is independent of the dialog's private bookmarks.
   replaceFavorites([])
+  favoriteGroups.value = VISITOR_WALL_FAVORITE_GROUPS
   favoriteGroupNames.value = createVisitorWallFavoriteGroupNames()
   feature.value = undefined
   document.removeEventListener('visibilitychange', visibilityChanged)
@@ -205,17 +214,17 @@ function favoritePreviewClick(card: VisitorWallFeaturedCard) {
   return favoriteRowClick(card, () => showPreview(card))
 }
 
-// A keyed row can move, leave the current group, or leave its active button disabled.
-function restoreFavoriteFocus(event: MouseEvent, position: number): void {
+// A disabled move button falls back to the moved card or, for group moves, the selected filter.
+function restoreFavoriteFocus(event: MouseEvent, position?: number): void {
   const button = event.currentTarget as HTMLButtonElement | null
   if (!button || button !== document.activeElement) return
-  const revision = previewRevision
+  const revision = groupRevision
   void nextTick(() => {
-    if (!usable(event) || previewRevision !== revision) return
+    if (!usable(event) || groupRevision !== revision) return
     if (document.activeElement !== button && document.activeElement !== document.body) return
     if (button.isConnected && !button.disabled) return button.focus()
     const rows = visibleFavorites.value
-    const target = rows[position] ?? rows.at(-1)
+    const target = position === undefined ? undefined : rows[position] ?? rows.at(-1)
     const fallback = favoriteFilter.value ? '[data-filter][aria-pressed="true"]' : '.featured'
     panel.value?.querySelector<HTMLButtonElement>(target ? `[data-favorite="${target.card.id}"]` : fallback)?.focus()
   })
@@ -232,7 +241,25 @@ function groupFavoriteClick(card: VisitorWallFeaturedCard, group: VisitorWallFav
   })
 }
 
-const favoriteActions = { up: '上移', down: '下移', remove: '移除' } as const
+const moveActions = { up: '上移', down: '下移' } as const
+const favoriteActions = { ...moveActions, remove: '移除' } as const
+
+function moveGroupClick(action: keyof typeof moveActions) {
+  return groupClick((event, group) => {
+    if (renameEdit.value) return
+    const index = favoriteGroups.value.indexOf(group)
+    const target = action === 'up' ? index - 1 : action === 'down' ? index + 1 : -1
+    const neighbor = favoriteGroups.value[target]
+    if (index < 0 || !neighbor) return
+    const next = [...favoriteGroups.value]
+    next[index] = neighbor
+    next[target] = group
+    favoriteGroups.value = Object.freeze(next)
+    showPreview(selected.value?.card)
+    status.value = `分组「${groupLabel(group)}」已移至第 ${target + 1} 位。`
+    restoreFavoriteFocus(event)
+  })
+}
 
 function manageFavoriteClick(card: VisitorWallFeaturedCard, action: VisitorWallFavoriteAction) {
   return favoriteRowClick(card, (event, index) => {
@@ -356,9 +383,15 @@ onBeforeUnmount(() => {
               :onClick="filterFavoritesClick(group)">{{ group ? groupLabel(group) : '全部' }} {{ favoritesIn(group).length }}</button>
           </div>
           <small v-if="favoriteFilter && visibleFavorites.length">回到「全部」可以调整收藏顺序。</small>
-          <small v-if="!favoriteFilter">选中一个分组即可改名，名称只在本次弹窗内保留。</small>
-          <button v-else-if="!renameEdit" ref="renameButton" type="button" class="rename-group"
-            :onClick="renameClick('begin')">重命名分组「{{ groupLabel(favoriteFilter) }}」</button>
+          <small v-if="!favoriteFilter">选中分组可改名或调整分组顺序，名称和顺序只在本次弹窗内保留。</small>
+          <div v-else-if="!renameEdit" class="group-options" role="group" :aria-label="`管理分组「${groupLabel(favoriteFilter)}」`">
+            <button ref="renameButton" type="button" class="rename-group"
+              :onClick="renameClick('begin')">重命名分组「{{ groupLabel(favoriteFilter) }}」</button>
+            <button v-for="(label, action) in moveActions" :key="action" type="button"
+              :aria-label="`${label}分组「${groupLabel(favoriteFilter)}」`"
+              :disabled="favoriteFilter === (action === 'up' ? favoriteGroups[0] : favoriteGroups.at(-1))"
+              :onClick="moveGroupClick(action)">{{ label }}分组</button>
+          </div>
           <div v-else class="form-row rename-group-form">
             <label :for="`${id}-group`">「{{ groupLabel(favoriteFilter) }}」的新名称</label>
             <input :id="`${id}-group`" ref="renameInput" class="field" :value="renameEdit.draft" autocomplete="off"
@@ -385,7 +418,7 @@ onBeforeUnmount(() => {
               <details class="favorite-group">
                 <summary :aria-label="`更改分组 · ${groupLabel(group)}，收藏「${card.label}」`">更改分组 · {{ groupLabel(group) }}</summary>
                 <div class="group-options" role="group" :aria-label="`「${card.label}」的分组`">
-                  <button v-for="option in VISITOR_WALL_FAVORITE_GROUPS" :key="option.id" type="button"
+                  <button v-for="option in favoriteGroups" :key="option.id" type="button"
                     :aria-pressed="group === option" :aria-label="`将「${card.label}」移到「${groupLabel(option)}」`"
                     :onClick="groupFavoriteClick(card, option)">{{ groupLabel(option) }}</button>
                 </div>

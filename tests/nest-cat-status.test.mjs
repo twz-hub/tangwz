@@ -7,7 +7,8 @@ import ts from 'typescript'
 import * as vue from 'vue'
 import { CAT_ROUTINE_WEEKDAYS, CAT_STATUS_UNKNOWN, sampleCatStatus } from '../src/nest/cat-status.ts'
 import * as routine from '../src/nest/cat-routine.ts'
-import { changeRoutineReminder, createRoutineReminderHistory, createRoutineReminderState, recordRoutineReminder, sampleRoutineReminder } from '../src/nest/routine-reminder.ts'
+import * as reminders from '../src/nest/routine-reminder.ts'
+const { changeRoutineReminder, createRoutineReminderHistory, createRoutineReminderState, recordRoutineReminder, sampleRoutineReminder } = reminders
 
 const componentFile = new URL('../src/components/NestCatStatus.vue', import.meta.url)
 const componentSource = readFileSync(componentFile, 'utf8')
@@ -57,7 +58,7 @@ function component(snapshot, reminder, history) {
     require(id) {
       if (id === 'vue') return vue
       if (id === '@/nest/cat-routine') return routine
-      if (id === '@/nest/routine-reminder') return { ROUTINE_REMINDER_ADVANCE_OPTIONS: Object.freeze([0, 5, 10]) }
+      if (id === '@/nest/routine-reminder') return reminders
       if (id === '@/nest/cat-status') return { CAT_ROUTINE_WEEKDAYS }
       throw new Error(`Unexpected dependency: ${id}`)
     },
@@ -113,6 +114,85 @@ test('recent reminder history is a collapsed read-only list and follows the visi
   assert.equal(history.length, 2)
   await mounted.update(status, reminder, empty)
   assert.equal(list(), undefined)
+})
+
+function retainedReminders(...windows) {
+  let history = createRoutineReminderHistory()
+  for (const [date, lead = 0] of windows) {
+    const previous = sampleRoutineReminder(createRoutineReminderState(), new Date(date.getTime() - 60_000), true)
+    history = recordRoutineReminder(history, changeRoutineReminder(previous, lead), date)
+  }
+  return history
+}
+
+function reportPanel(mounted) {
+  const panel = mounted.all().find(value => 'data-routine-weekly-report' in value.props)
+  assert.equal(panel.type, 'details')
+  assert.equal(Object.hasOwn(panel.props, 'open'), false)
+  const nodes = mounted.all(panel)
+  assert.equal(nodes.find(value => value.type === 'summary').text, '麦麦的作息周报')
+  assert.ok(nodes.every(node => !['button', 'input', 'a', 'progress', 'svg'].includes(node.type)
+    && !Object.keys(node.props).some(name => name.startsWith('on'))))
+  return nodes.map(node => node.text).join(' ').replace(/\s+/g, ' ')
+}
+
+test('weekly report follows local Monday to Sunday across New Year, independently of the history filter', async t => {
+  const at = (day, minute = 600) => new Date(2026, 11, day, 0, minute)
+  const snapshot = (day, minute) => sampleCatStatus({ available: true, routineDate: at(day, minute) })
+  const history = retainedReminders([at(27)], [at(28)], [at(32, 590), 10], [at(32, 960)], [at(34, 595), 5])
+  const mounted = component(snapshot(32, 589), undefined, history)
+  t.after(() => mounted.app.unmount())
+  const report = () => reportPanel(mounted)
+  assert.match(report(), /本地时间 · 周一至周日 2026-12-28 至 2027-01-03/)
+  assert.match(report(), /固定计划 · 每天 10 段，全周 70 段/)
+  assert.match(report(), /玩耍时段为 07:20–10:00、18:20–21:00/)
+  assert.match(report(), /1 天共 1 条，准点 1 条，提前 0 条/, 'exclude last Sunday and future days and windows')
+  await mounted.update(snapshot(32, 590))
+  assert.match(report(), /2 天共 2 条，准点 1 条，提前 1 条/, 'the lead window counts before the target slot')
+  await mounted.update(snapshot(32, 960))
+  assert.match(report(), /2 天共 3 条，准点 2 条，提前 1 条/)
+  await mounted.update(snapshot(34, 1439))
+  assert.match(report(), /3 天共 4 条，准点 2 条，提前 2 条/)
+  const allReminders = report()
+  mounted.all().find(value => value.type === 'button' && value.text === '提前 5 分钟').props.onClick()
+  await vue.nextTick()
+  assert.equal(report(), allReminders)
+  await mounted.update(snapshot(35, 0))
+  assert.match(report(), /2027-01-04 至 2027-01-10/)
+  assert.match(report(), /近期记录中暂无本周提醒/)
+  assert.doesNotMatch(report(), /2026-12-28|共 4 条/)
+  assert.deepEqual(mounted.events, [])
+})
+
+test('weekly report distinguishes a bounded visit from the plan and drops stale dates on frame loss', async t => {
+  const date = vm.runInNewContext('new Date(2024, 2, 2, 23, 59)')
+  date.getDate = () => 17
+  const status = sampleCatStatus({ available: true, routineDate: date })
+  date.setDate(4)
+  assert.equal(status.routineCalendar.dateLabel, '2024-03-02', 'copy the real local day before the scene reuses its Date')
+  const mounted = component(status)
+  t.after(() => mounted.app.unmount())
+  const report = () => reportPanel(mounted)
+  assert.match(report(), /2024-02-26 至 2024-03-03/)
+  assert.match(report(), /近期记录中暂无本周提醒/)
+  const history = retainedReminders(...Array.from({ length: 6 }, (_, i) => [new Date(2024, 1, 26 + i, 10)]))
+  await mounted.update(status, undefined, history)
+  assert.match(report(), /5 天共 5 条，准点 5 条，提前 0 条/)
+  assert.match(report(), /本次访问只保留最近 5 条提醒，无法反映整周的实际活动/)
+  assert.doesNotMatch(report(), /完成|达成/)
+  for (const unavailable of [sampleCatStatus({ available: false, routineDate: date }),
+    sampleCatStatus({ available: true, routineDate: new Date(NaN) }), sampleCatStatus({ available: true })]) {
+    await mounted.update(unavailable)
+    assert.match(report(), /本周日期未知，等待有效场景帧/)
+    assert.doesNotMatch(report(), /2024-|本周留存提醒|暂无本周提醒/)
+  }
+  await mounted.update(status, undefined, [history[0], history[0], { ...history[1], key: 0 }])
+  assert.match(report(), /1 天共 1 条/)
+  await mounted.update(status, undefined, createRoutineReminderHistory())
+  assert.match(report(), /近期记录中暂无本周提醒/)
+  assert.equal(history.length, 5)
+  assert.deepEqual(mounted.events, [])
+  assert.doesNotMatch(componentSource, /Date\.now\(|new Date\(\s*\)|recordRoutineReminder\(|sampleRoutineReminder\(/)
 })
 
 test('samples only fixed labels, preserves state honesty and does not infer a missing routine', () => {

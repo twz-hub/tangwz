@@ -51,6 +51,15 @@ function normalizeHistoryEntry(value: unknown): RoutineReminderHistoryEntry | nu
   })
 }
 
+/** Earliest local minute consistent with a retained reminder, not its delivery timestamp. */
+export function routineReminderWindowStart(value: unknown): number | null {
+  const entry = normalizeHistoryEntry(value)
+  if (!entry) return null
+  const target = entry.key % 1440
+  const start = target - entry.advanceMinutes
+  return start >= 360 && target < 1320 ? start : null
+}
+
 /** Reuse the live transition rule: silent baselines can never become history. */
 export function recordRoutineReminder(
   history: RoutineReminderHistory, previous: RoutineReminderState, date: unknown,

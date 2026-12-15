@@ -41,7 +41,7 @@ import {
 } from '@/nest/room-ambience-favorites'
 import {
   createRoomAmbienceRotationState, pauseRoomAmbienceRotation, resumeRoomAmbienceRotation,
-  changeRotationChoice, ROTATION_DIRECTIONS, ROTATION_INTERVALS, sampleRoomAmbienceRotation, type RotationChoice,
+  changeRotationChoice, nextRoomAmbience, ROTATION_DIRECTIONS, ROTATION_INTERVALS, sampleRoomAmbienceRotation, type RotationChoice,
 } from '@/nest/room-ambience-rotation'
 import {
   changeRoutineReminder, createRoutineReminderHistory, createRoutineReminderState, recordRoutineReminder,
@@ -208,6 +208,23 @@ const roomAmbienceComboNotice = ref('')
 const roomAmbienceFavoriteNotice = ref('')
 const ambienceRotation = shallowRef(createRoomAmbienceRotationState())
 let actionsSession = 0
+// Deleting a combo renumbers slots. Keep selection tied to the saved sequence.
+const rotationPlans = computed(() => [
+  ...(roomAmbienceFavorites.value.length > 1 ? [{ id: 'favorites', label: '全部收藏', order: roomAmbienceFavorites.value }] : []),
+  ...roomAmbienceCombos.value.map(combo => ({ id: `combo:${combo.ids.join(',')}`, label: `组合 ${combo.slot + 1}`, order: combo.ids })),
+])
+type RotationPlan = typeof rotationPlans.value[number]
+const rotationPlanId = ref(rotationPlans.value[0]?.id ?? 'favorites')
+const rotationPlan = computed(() => rotationPlans.value.find(plan => plan.id === rotationPlanId.value))
+const currentRoomAmbienceLabel = computed(() => ROOM_AMBIENCES.find(option => option.id === roomAmbience.value)?.label ?? '未知氛围')
+const nextRotationAmbienceLabel = computed(() => {
+  const next = nextRoomAmbience(rotationPlan.value?.order ?? [], roomAmbience.value, ambienceRotation.value.direction)
+  return ROOM_AMBIENCES.find(option => option.id === next)?.label ?? '暂无可预览项目'
+})
+function resetRotationAfterEdit(): void {
+  ambienceRotation.value = pauseRoomAmbienceRotation(ambienceRotation.value)
+  if (!rotationPlan.value) rotationPlanId.value = rotationPlans.value[0]?.id ?? 'favorites'
+}
 const roomAmbienceSuggestion = shallowRef<ReturnType<typeof sampleRoomAmbienceSuggestion>>(null)
 const roomAmbienceSuggestionOption = computed(() => ROOM_AMBIENCES.find(option => option.id === roomAmbienceSuggestion.value?.ambience))
 const roomAmbienceOptions = computed(() => ROOM_AMBIENCES.map(({ id, label }) => ({
@@ -1066,17 +1083,26 @@ function acceptsActionClick(event: MouseEvent): boolean {
 }
 
 function rotationFrame(date?: Date) {
-  return { date, favorites: roomAmbienceFavorites.value, current: roomAmbience.value, available: featureAvailable() }
+  // An empty order invalidates a missing plan instead of starting a different one.
+  return { date, favorites: roomAmbienceFavorites.value, order: rotationPlan.value?.order ?? [],
+    current: roomAmbience.value, available: featureAvailable() }
 }
 
-function rotationHandler(choice?: RotationChoice) {
+function rotationHandler(choice?: RotationChoice | RotationPlan) {
   const session = actionsSession, owner = scene, generation = sceneGeneration
-  const rotation = ambienceRotation.value, favorites = roomAmbienceFavorites.value
-  return (event: MouseEvent) => {
+  // Rebuilding the catalog on a favorite or combo edit retires all old controls.
+  const rotation = ambienceRotation.value, plan = rotationPlan.value
+  return (event: MouseEvent & { isComposing?: boolean; keyCode?: number }) => {
     if (!owner || owner !== scene || generation !== sceneGeneration || session !== actionsSession
-      || rotation !== ambienceRotation.value || favorites !== roomAmbienceFavorites.value
-      || !acceptsActionClick(event) || event.type !== 'click' || !owner.getCatPresentation?.()?.available) return
-    if (choice !== undefined) ambienceRotation.value = changeRotationChoice(rotation, choice)
+      || rotation !== ambienceRotation.value || !plan || plan !== rotationPlan.value
+      || !acceptsActionClick(event) || event.type !== 'click' || event.isComposing || event.keyCode === 229
+      || owner.getCatPresentation?.()?.available !== true) return
+    if (typeof choice === 'object') {
+      if (choice === plan || !rotationPlans.value.includes(choice)) return
+      actionsSession++
+      rotationPlanId.value = choice.id
+      ambienceRotation.value = pauseRoomAmbienceRotation(rotation)
+    } else if (choice !== undefined) ambienceRotation.value = changeRotationChoice(rotation, choice)
     else ambienceRotation.value = rotation.paused
       ? resumeRoomAmbienceRotation(rotationFrame(owner.getFrameDate?.()), rotation)
       : pauseRoomAmbienceRotation(rotation)
@@ -1114,8 +1140,8 @@ function toggleRoomAmbienceFavorite(value: unknown, event: MouseEvent): void {
   if (!acceptsActionClick(event)) return
   const next = toggleFavorite(roomAmbienceFavorites.value, value)
   if (!next) return
-  ambienceRotation.value = pauseRoomAmbienceRotation(ambienceRotation.value)
   roomAmbienceFavorites.value = next
+  resetRotationAfterEdit()
   roomAmbienceFavoriteNotice.value = safeStorage.set(ROOM_AMBIENCE_FAVORITES_KEY, serializeRoomAmbienceFavorites(next))
     ? '' : '浏览器未能保存；收藏仍暂存在本次页面。'
 }
@@ -1127,9 +1153,10 @@ function applyFavoriteAmbience(id: RoomAmbienceId, event: MouseEvent): void {
 function ambienceComboHandler(slot?: number) {
   const session = actionsSession, owner = scene, generation = sceneGeneration
   const combos = roomAmbienceCombos.value, favorites = roomAmbienceFavorites.value
+  const selectedPlan = rotationPlanId.value
   return (event: MouseEvent & { isComposing?: boolean; keyCode?: number }) => {
     if (!owner || owner !== scene || generation !== sceneGeneration || session !== actionsSession
-      || combos !== roomAmbienceCombos.value || favorites !== roomAmbienceFavorites.value
+      || combos !== roomAmbienceCombos.value || favorites !== roomAmbienceFavorites.value || selectedPlan !== rotationPlanId.value
       || !acceptsActionClick(event) || event.type !== 'click' || event.isComposing || event.keyCode === 229) return
     if (slot === undefined && favorites.length < 2) return
     const next = slot === undefined ? saveRoomAmbienceCombo(combos, favorites) : removeRoomAmbienceCombo(combos, slot)
@@ -1138,6 +1165,7 @@ function ambienceComboHandler(slot?: number) {
       return
     }
     roomAmbienceCombos.value = next
+    resetRotationAfterEdit()
     roomAmbienceComboNotice.value = safeStorage.set(ROOM_AMBIENCE_COMBOS_KEY, serializeRoomAmbienceCombos(next))
       ? (slot === undefined ? '已保存当前光影组合。' : '已移除光影组合。')
       : '浏览器未能保存；组合仍暂存在本次页面。'
@@ -1713,13 +1741,20 @@ onBeforeUnmount(() => {
                   {{ roomAmbience === roomAmbienceSuggestionOption.id ? '正在使用' : '试试' }}{{ roomAmbienceSuggestionOption.label }}
                 </button>
               </div>
-              <div v-if="roomAmbienceFavoriteOptions.length > 1" class="room-ambience-rotation" role="group" aria-label="收藏光影自动轮换">
-                <span>收藏光影 · 每 {{ ambienceRotation.intervalMinutes }} 分钟尝试切换 · {{ ambienceRotation.direction === 'forward' ? '正序' : '逆序' }} · 不追赶错过的时段</span>
-                <div class="rotation-options" role="group" aria-label="轮换节奏和顺序">
+              <div v-if="rotationPlans.length" class="room-ambience-rotation" role="group" aria-label="室内光影组合自动轮换">
+                <span>{{ rotationPlan?.label ?? '尚无可用顺序' }} · 每 {{ ambienceRotation.intervalMinutes }} 分钟尝试切换 · {{ ambienceRotation.direction === 'forward' ? '正序' : '逆序' }} · 不追赶错过的时段</span>
+                <small role="status" aria-atomic="true">当前已应用：{{ currentRoomAmbienceLabel }} · 下一档预览：{{ nextRotationAmbienceLabel }}</small>
+                <small>换方案、调节奏或改方向后会暂停，点开始才轮换。</small>
+                <div class="rotation-plan-options" role="group" aria-label="选择轮换顺序">
+                  <button v-for="plan in rotationPlans" :key="plan.id" type="button" :aria-pressed="rotationPlanId === plan.id" :disabled="!visitorReactionAvailable" :onClick="rotationHandler(plan)">
+                    {{ plan.id === 'favorites' ? '按全部收藏轮换' : `按${plan.label} 轮换` }}
+                  </button>
+                </div>
+                <div class="rotation-options" role="group" aria-label="轮换节奏和方向">
                   <button v-for="minutes in ROTATION_INTERVALS" :key="minutes" type="button" :aria-pressed="ambienceRotation.intervalMinutes === minutes" :disabled="!visitorReactionAvailable" :onClick="rotationHandler(minutes)">{{ minutes }} 分钟</button>
                   <button v-for="direction in ROTATION_DIRECTIONS" :key="direction" type="button" :aria-pressed="ambienceRotation.direction === direction" :disabled="!visitorReactionAvailable" :onClick="rotationHandler(direction)">{{ direction === 'forward' ? '正序' : '逆序' }}</button>
                 </div>
-                <button type="button" :disabled="!visitorReactionAvailable" :aria-pressed="!ambienceRotation.paused" :onClick="rotationHandler()">
+                <button type="button" :disabled="!visitorReactionAvailable || !rotationPlan" :aria-pressed="!ambienceRotation.paused" :onClick="rotationHandler()">
                   {{ ambienceRotation.paused ? '开始自动轮换' : '暂停自动轮换' }}
                 </button>
               </div>
@@ -2284,7 +2319,10 @@ onBeforeUnmount(() => {
 .ambience-combos span, .ambience-combos small { color: #d1ded7; font-size: 12px; }
 .favorite-combo-actions { display: flex; flex-wrap: wrap; gap: 4px; }
 .favorite-combo-actions button { flex: 1 1 90px; width: auto; }
-.rotation-options { display: flex; flex-wrap: wrap; gap: 4px; }
+.room-ambience-rotation { display: grid; gap: 4px; }
+.room-ambience-rotation small { font-size: 12px; line-height: 1.5; color: #d1ded7; }
+.rotation-plan-options, .rotation-options { display: flex; flex-wrap: wrap; gap: 4px; }
+.rotation-plan-options button { flex: 1 1 90px; width: auto; }
 .rotation-options button { flex: 1 1 52px; width: auto; }
 .favorite-notice { margin: 0; color: #ffe1b0; font-size: 12px; line-height: 1.4; }
 .room-ambience-suggestion { display: grid; gap: 3px; padding-top: 5px; border-top: 1px solid #ffffff1c; }

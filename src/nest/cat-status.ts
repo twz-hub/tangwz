@@ -21,6 +21,8 @@ export interface CatStatusInput {
 export type CatStatusSampleInput = CatStatusInput
 
 export interface CatRoutineCalendarSnapshot {
+  /** Local civil date copied from the scene's reusable frame Date. */
+  readonly dateLabel: string
   readonly weekday: number
   readonly minuteOfDay: number
   readonly minuteLabel: string
@@ -43,9 +45,13 @@ export const CAT_STATUS_UNKNOWN = '未知'
 
 function sampleRoutineCalendar(value: unknown, available: boolean): CatRoutineCalendarSnapshot | null {
   if (!available) return null
-  let weekday: number, minuteOfDay: number
+  let weekday: number, minuteOfDay: number, dateLabel: string
   try {
     if (!Number.isFinite(Date.prototype.getTime.call(value))) return null
+    const year = Date.prototype.getFullYear.call(value)
+    const month = Date.prototype.getMonth.call(value) + 1
+    const day = Date.prototype.getDate.call(value)
+    dateLabel = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`
     weekday = Date.prototype.getDay.call(value)
     minuteOfDay = Date.prototype.getHours.call(value) * 60 + Date.prototype.getMinutes.call(value)
   } catch { return null }
@@ -54,6 +60,7 @@ function sampleRoutineCalendar(value: unknown, available: boolean): CatRoutineCa
   const hour = Math.floor(minuteOfDay / 60)
   const minute = minuteOfDay % 60
   return Object.freeze({
+    dateLabel,
     weekday,
     minuteOfDay,
     minuteLabel: `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`,

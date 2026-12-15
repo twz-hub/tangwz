@@ -19,6 +19,8 @@ export interface RoomAmbienceRotationState {
 export interface RoomAmbienceRotationFrame {
   readonly date?: Date
   readonly favorites: readonly RoomAmbienceId[]
+  /** Optional validated plan order; favorites remains the canonical fallback. */
+  readonly order?: readonly RoomAmbienceId[]
   readonly current: RoomAmbienceId
   readonly available: boolean
   readonly hidden?: boolean
@@ -50,7 +52,8 @@ export function changeRotationChoice(state: RoomAmbienceRotationState, choice: u
 
 function readFrame(frame: RoomAmbienceRotationFrame) {
   if (frame?.available !== true || (frame.hidden !== undefined && frame.hidden !== false)) return null
-  const { current, favorites } = frame
+  const { current } = frame
+  const favorites = frame.order === undefined ? frame.favorites : frame.order
   if (!isRoomAmbienceId(current) || !Array.isArray(favorites)) return null
   const count = favorites.length
   if (count < 2 || count > ROOM_AMBIENCE_FAVORITES_LIMIT) return null
@@ -75,6 +78,15 @@ export function resumeRoomAmbienceRotation(frame: RoomAmbienceRotationFrame, sta
   return Object.freeze({ ...state, paused: false, order: Object.freeze(input.order), lastMinute: input.minute })
 }
 
+/** Both the menu preview and the live sampler start from the applied preset.
+ * Orders come from validated favorites, saved combinations or readFrame. */
+export function nextRoomAmbience(order: readonly RoomAmbienceId[], current: RoomAmbienceId, direction: Direction): RoomAmbienceId | null {
+  if (order.length < 2) return null
+  const index = order.indexOf(current)
+  // Outside the order, start at the first preset in the chosen direction.
+  return direction === 'reverse' ? order.at(Math.max(0, index) - 1)! : order[(index + 1) % order.length]!
+}
+
 /** Consume the returned state before requesting a scene change: the setter can
  * synchronously publish another sample. Advance from the actual preset, so a
  * rejected request cannot skip a favorite. A time jump yields at most one step. */
@@ -88,9 +100,6 @@ export function sampleRoomAmbienceRotation(
     return Object.freeze({ state: pauseRoomAmbienceRotation(state), candidate: null })
   }
   if (input.minute - state.lastMinute < state.intervalMinutes) return Object.freeze({ state, candidate: null })
-  const current = state.order.indexOf(input.current)
-  const count = state.order.length
-  // From outside the list, start at the first favorite in the chosen direction.
-  const next = state.direction === 'reverse' ? (Math.max(0, current) + count - 1) % count : (current + 1) % count
-  return Object.freeze({ state: Object.freeze({ ...state, lastMinute: input.minute }), candidate: state.order[next]! })
+  const candidate = nextRoomAmbience(state.order, input.current, state.direction)
+  return Object.freeze({ state: Object.freeze({ ...state, lastMinute: input.minute }), candidate })
 }
