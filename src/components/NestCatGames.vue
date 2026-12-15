@@ -52,7 +52,7 @@ function beginAchievementTrend(): void {
   achievementTrend.value = Object.freeze([achievementAggregate()])
 }
 function recordAchievementTrend(): void {
-  if (!ready.value || closed || document.hidden) return
+  if (!ready.value || closed || document.hidden || !props.isCurrentGame()) return
   const next = achievementAggregate()
   const previous = achievementTrend.value.at(-1)
   if (previous && previous.earnedCount === next.earnedCount && previous.bestCount === next.bestCount) return
@@ -69,6 +69,16 @@ const achievementTrendSummary = computed(() => {
     bestDelta: current.bestCount - start.bestCount,
   })
 })
+// Derive ranges from the existing aggregate samples, never scores or new progress.
+const retainedAchievementTrend = computed(() => Object.freeze([
+  { key: 'earnedCount' as const, label: '已获徽章（枚）' },
+  { key: 'bestCount' as const, label: '有最佳纪录（款）' },
+].map(({ key, label }) => {
+  const values = achievementTrend.value.map(sample => sample[key])
+  const current = values.at(-1) ?? 0, previous = values.at(-2) ?? current
+  return Object.freeze({ key, label, previous, current, delta: current - previous,
+    min: values.length ? Math.min(...values) : 0, max: values.length ? Math.max(...values) : 0 })
+})))
 // Four-pair records and badges can be cleared separately. Only filter the list,
 // keeping the game picker, next badge and share card on the full snapshot.
 const wallFilters = [
@@ -642,6 +652,22 @@ onBeforeUnmount(() => {
           <p data-game-badge-progress>{{ badgeProgress }}</p>
           <p :id="`${id}-wall-note`">筛选不打断游戏。游戏按钮数量按其余筛选统计，只查看成就，不切换或开始游戏。临时保留包括仅限本弹窗的成绩和本页尚未确认保存的成绩。记忆搭档沿用访客徽章，与四对最佳分别记录。其余徽章随最佳显示，不另存，也不计入访客成就。</p>
           <p data-game-achievement-trend role="status" aria-live="polite" aria-atomic="true">本次打开游戏弹窗：已获徽章 {{ achievementTrendSummary.start.earnedCount }} → {{ achievementTrendSummary.current.earnedCount }}（净变化 {{ achievementTrendSummary.earnedDelta >= 0 ? '+' : '' }}{{ achievementTrendSummary.earnedDelta }}）；有最佳纪录 {{ achievementTrendSummary.start.bestCount }} → {{ achievementTrendSummary.current.bestCount }}（净变化 {{ achievementTrendSummary.bestDelta >= 0 ? '+' : '' }}{{ achievementTrendSummary.bestDelta }}）。仅当前弹窗聚合，不含时间戳或历史。</p>
+          <details data-game-retained-trend>
+            <summary>成就数量留存样本 · {{ achievementTrend.length }}/{{ ACHIEVEMENT_TREND_LIMIT }}</summary>
+            <p :id="`${id}-retained-trend-note`">按全部七款游戏统计，不随筛选变化。最多保留打开时与最近 {{ ACHIEVEMENT_TREND_LIMIT - 1 }} 份聚合数量变化；最低/最高仅指留存范围，旧样本移出后可能变化，不是全程极值或完整历史。最近两份不是时间区间，不推断频率、累计增减或胜局数。徽章与最佳纪录独立，不混合各游戏分数或单位；关闭、切到后台或离开即清空。</p>
+            <p v-if="achievementTrend.length < 2" data-game-retained-empty>尚不足两份数量样本；前后相同，净变化按 0 计。</p>
+            <div class="wall-stats-scroll" role="region" tabindex="0" :aria-labelledby="`${id}-retained-trend-caption`">
+              <table data-game-retained-table :aria-describedby="`${id}-retained-trend-note`">
+                <caption :id="`${id}-retained-trend-caption`">全部游戏的留存数量范围与最近两份比较</caption>
+                <thead><tr><th scope="col">统计项</th><th scope="col">留存最低</th><th scope="col">留存最高</th><th scope="col">前一份</th><th scope="col">最新一份</th><th scope="col">最近净变化</th></tr></thead>
+                <tbody>
+                  <tr v-for="row in retainedAchievementTrend" :key="row.key" :data-game-retained-row="row.key">
+                    <th scope="row">{{ row.label }}</th><td>{{ row.min }}</td><td>{{ row.max }}</td><td>{{ row.previous }}</td><td>{{ row.current }}</td><td>{{ row.delta > 0 ? '+' : '' }}{{ row.delta }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </details>
           <div v-for="filter in wallFilters" :key="filter.key" class="wall-filter" role="group" :aria-label="filter.label">
             <button v-for="choice in filter.choices" :key="choice.label" type="button"
               :aria-pressed="wallFilter[filter.key] === choice.value" :disabled="!ready || !available || composing"

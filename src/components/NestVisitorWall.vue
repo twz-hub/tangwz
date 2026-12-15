@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId, watch } from 'vue'
 import { visitorMoods, type VisitorMood, type VisitorReactionResult } from '@/nest/visitor-reaction'
 import {
   createVisitorWallEntry, createVisitorWallFavoriteGroupNames, isVisitorWallFavoriteGroup, isVisitorWallFeaturedCard,
@@ -122,11 +122,32 @@ const favoriteRetainedTrend = computed(() => {
 })
 
 const favoriteGroupNames = shallowRef<VisitorWallFavoriteGroupNames>(createVisitorWallFavoriteGroupNames())
+type FavoriteGroupExport = Readonly<{
+  version: 1
+  groupOrder: readonly VisitorWallFavoriteGroup['id'][]
+  groupNames: readonly Readonly<{ id: VisitorWallFavoriteGroup['id']; name: string }>[]
+  cards: readonly Readonly<{ id: VisitorWallFeaturedCard['id']; groupId: VisitorWallFavoriteGroup['id'] }>[]
+}>
+type FavoriteExportPreview = Readonly<{
+  rows: readonly Favorite[]; groups: readonly VisitorWallFavoriteGroup[]; names: VisitorWallFavoriteGroupNames
+  revision: number; payload: FavoriteGroupExport
+}>
+const favoriteExportPreview = shallowRef<FavoriteExportPreview>()
+const favoriteExportButton = ref<HTMLButtonElement>()
+const favoriteExportSummary = computed(() => {
+  const payload = favoriteExportPreview.value?.payload
+  return payload?.groupOrder.map(id => ({ id, name: payload.groupNames.find(group => group.id === id)!.name,
+    count: payload.cards.filter(card => card.groupId === id).length })) ?? []
+})
 const favoriteExportStatus = ref('')
 let favoriteExportUrl = ''
-function clearFavoriteExport(): void {
+function releaseFavoriteExportUrl(): void {
   if (favoriteExportUrl) URL.revokeObjectURL(favoriteExportUrl)
   favoriteExportUrl = ''
+}
+function clearFavoriteExport(): void {
+  releaseFavoriteExportUrl()
+  favoriteExportPreview.value = undefined
   favoriteExportStatus.value = ''
 }
 function exportFavoriteGroups() {
@@ -137,25 +158,45 @@ function exportFavoriteGroups() {
       || groups !== favoriteGroups.value || names !== favoriteGroupNames.value) return
     clearFavoriteExport()
     if (groups.length !== VISITOR_WALL_FAVORITE_GROUPS.length || new Set(groups).size !== groups.length
-      || !groups.every(isVisitorWallFavoriteGroup) || new Set(rows.map(row => row.card)).size !== rows.length
-      || !rows.every(row => isVisitorWallFeaturedCard(row.card) && isVisitorWallFavoriteGroup(row.group))) return
+      || !Array.from(groups).every(isVisitorWallFavoriteGroup)
+      || !Array.from(rows).every(row => row && isVisitorWallFeaturedCard(row.card) && isVisitorWallFavoriteGroup(row.group))
+      || new Set(rows.map(row => row.card)).size !== rows.length) return
     const groupNames = VISITOR_WALL_FAVORITE_GROUPS.map(group => ({
       id: group.id, name: normalizeVisitorWallFavoriteGroupName(names[group.id]),
     }))
     const normalizedNames = groupNames.map(group => group.name)
     if (normalizedNames.some(name => !name || name === '全部') || new Set(normalizedNames).size !== normalizedNames.length) return
-    const cards = rows.map(row => ({ id: row.card.id, groupId: row.group.id }))
+    const cards = rows.map(row => Object.freeze({ id: row.card.id, groupId: row.group.id }))
       .sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
-    const payload = { version: 1, groupOrder: groups.map(group => group.id), groupNames, cards }
+    const payload: FavoriteGroupExport = Object.freeze({ version: 1,
+      groupOrder: Object.freeze(groups.map(group => group.id)),
+      groupNames: Object.freeze(groupNames.map(group => Object.freeze({ id: group.id, name: group.name! }))),
+      cards: Object.freeze(cards),
+    })
+    favoriteExportPreview.value = Object.freeze({ rows, groups, names, revision, payload })
+    favoriteExportStatus.value = `已准备 ${groups.length} 个分组、${cards.length} 张收藏的配置预览；尚未下载。`
+  }
+}
+function favoriteExportClick(preview: FavoriteExportPreview, action: 'download' | 'cancel') {
+  return (event: MouseEvent): void => {
+    if (!usable(event) || !preview || preview !== favoriteExportPreview.value || preview.revision !== groupRevision
+      || preview.rows !== favoriteRows.value || preview.groups !== favoriteGroups.value || preview.names !== favoriteGroupNames.value) return
+    if (action === 'cancel') { clearFavoriteExport(); favoriteExportButton.value?.focus(); return }
+    if (action !== 'download') return
+    releaseFavoriteExportUrl()
     try {
-      favoriteExportUrl = URL.createObjectURL(new Blob([JSON.stringify(payload)], { type: 'application/json;charset=utf-8' }))
+      favoriteExportUrl = URL.createObjectURL(new Blob([JSON.stringify(preview.payload)], { type: 'application/json;charset=utf-8' }))
       const anchor = document.createElement('a')
       anchor.href = favoriteExportUrl
       anchor.download = 'maimai-favorite-groups-v1.json'
       anchor.click()
-      if (usable(event)) favoriteExportStatus.value = '已发起收藏分组 JSON 下载；仅含分组配置，不含纸条内容。'
+      if (usable(event)) {
+        favoriteExportPreview.value = undefined
+        favoriteExportStatus.value = '已发起收藏分组 JSON 下载；仅含分组配置，不含纸条内容。'
+        favoriteExportButton.value?.focus()
+      }
     } catch {
-      clearFavoriteExport()
+      releaseFavoriteExportUrl()
       if (usable(event)) favoriteExportStatus.value = '未能导出收藏分组，请重试。'
     }
   }
@@ -165,6 +206,8 @@ const renameEdit = ref<RenameEdit | null>(null)
 const renameInput = ref<HTMLInputElement>()
 const renameButton = ref<HTMLButtonElement>()
 let groupRevision = 0
+watch(() => [favoriteRows.value, favoriteGroups.value, favoriteGroupNames.value] as const,
+  () => { if (favoriteExportPreview.value) clearFavoriteExport() }, { flush: 'sync' })
 
 function groupLabel(group: VisitorWallFavoriteGroup): string {
   return favoriteGroupNames.value[group.id]
@@ -181,6 +224,7 @@ function favoriteShare(count: number): number {
 
 function clearRename(): void {
   groupRevision++
+  clearFavoriteExport()
   renameEdit.value = null
 }
 
@@ -211,6 +255,7 @@ function renameClick(action: 'begin' | 'save' | 'cancel') {
     const edit = renameEdit.value
     status.value = ''
     if (action === 'begin') {
+      clearFavoriteExport()
       groupRevision++
       renameEdit.value = { draft: groupLabel(group), composing: false, error: '' }
     } else if (edit) {
@@ -622,7 +667,22 @@ onBeforeUnmount(() => {
             </div>
           </details>
         </section>
-        <button type="button" data-favorite-groups-export :onClick="exportFavoriteGroups()">导出收藏分组 JSON</button>
+        <section class="favorite-trend" :aria-labelledby="`${id}-favorite-export-title`">
+          <h3 :id="`${id}-favorite-export-title`">收藏分组文件预览</h3>
+          <p>预览仅列出固定分组名称与各组收藏数量；只有再次确认才下载既有 v1 JSON 配置。</p>
+          <button ref="favoriteExportButton" type="button" data-favorite-groups-export :aria-expanded="!!favoriteExportPreview" :aria-controls="favoriteExportPreview ? `${id}-favorite-export-preview` : undefined" :onClick="exportFavoriteGroups()">预览分组 JSON</button>
+          <div v-if="favoriteExportPreview" :id="`${id}-favorite-export-preview`" data-favorite-groups-export-preview>
+            <p>导出预览 · {{ favoriteExportPreview.payload.groupOrder.length }} 个分组 · {{ favoriteExportPreview.payload.cards.length }} 张收藏</p>
+            <ul aria-label="待导出的分组收藏数量">
+              <li v-for="row in favoriteExportSummary" :key="row.id" :data-favorite-export-group="row.id">{{ row.name }} · {{ row.count }} 张</li>
+            </ul>
+            <small>文件只含版本、固定分组顺序、规范化分组名称及精选纸条 ID／分组 ID；不含纸条内容、身份、时间戳或趋势。</small>
+            <div class="form-row">
+              <button type="button" data-favorite-groups-export-cancel :onClick="favoriteExportClick(favoriteExportPreview, 'cancel')">取消预览</button>
+              <button type="button" data-favorite-groups-export-confirm :onClick="favoriteExportClick(favoriteExportPreview, 'download')">确认下载 JSON</button>
+            </div>
+          </div>
+        </section>
         <p v-if="favoriteExportStatus" data-favorite-groups-export-status role="status" aria-live="polite">{{ favoriteExportStatus }}</p>
         <div v-if="selected" class="preview">
           <p class="message">{{ selected.card.text }}</p>

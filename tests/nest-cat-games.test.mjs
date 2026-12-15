@@ -374,6 +374,9 @@ const rowText = (c, game) => nodeText(wallRow(c, game))
 const achievement = (c, game) => c.find(node => node.props['data-game-achievement-detail'] === game)
 const achievementSummary = (c, game) => achievement(c, game).children.find(node => node.type === 'summary')
 const achievementTrend = c => c.find(node => node.props['data-game-achievement-trend'] !== undefined)
+const retainedAchievementValues = c => descendants(c.find(node => node.props['data-game-retained-table'] !== undefined))
+  .filter(node => node.props['data-game-retained-row'] !== undefined)
+  .map(node => [node.props['data-game-retained-row'], ...node.children.filter(child => child.type === 'td').map(nodeText)])
 
 // Expectations are independent of the generated wall. Scores use the existing units.
 const wallGames = [
@@ -957,6 +960,94 @@ test('achievement trend anchors to loaded wall totals and ignores filters while 
   assert.match(trend(), /已获徽章 0 → 0（净变化 \+0）；有最佳纪录 0 → 0（净变化 \+0）/)
 })
 
+test('retained achievement table compares aggregate counts separately and ignores filters, numeric scores and board play', async t => {
+  const props = { record: records.recordGameWin(records.createGameRecord(), 'memory', 7), memoryWon: false, recordStorageAvailable: true }
+  const c = component({ props, localValues: new Map([[games.puzzleBestKey('sequence'), '6']]) })
+  t.after(() => c.unmount())
+  await vue.nextTick()
+  const initial = [['earnedCount', '1', '1', '1', '1', '0'], ['bestCount', '2', '2', '2', '2', '0']]
+  assert.deepEqual(retainedAchievementValues(c), initial)
+  assert.ok(c.find(node => node.props['data-game-retained-empty'] !== undefined))
+  await c.start(); await c.flip(0)
+  const board = c.cards(), record = props.record
+  await c.click(wallSummary(c))
+  const disclosure = c.find(node => node.props['data-game-retained-trend'] !== undefined)
+  await c.click(disclosure.children.find(node => node.type === 'summary'))
+  assert.equal(disclosure.open, true)
+  await c.click(filterButton(c, '无纪录'))
+  await c.click(c.find(node => node.props['data-game-wall-game'] === 'memory'))
+  assert.deepEqual(visibleGames(c), [])
+  assert.deepEqual(retainedAchievementValues(c), initial, 'an empty filtered view does not hide the full-set samples')
+  props.memoryWon = true
+  c.render(); await vue.nextTick()
+  assert.deepEqual(retainedAchievementValues(c), [
+    ['earnedCount', '1', '2', '1', '2', '+1'], ['bestCount', '2', '2', '2', '2', '0'],
+  ])
+  assert.equal(c.find(node => node.props['data-game-retained-empty'] !== undefined), undefined)
+  props.record = records.recordGameWin(props.record, 'memory', 5)
+  c.render(); await vue.nextTick()
+  assert.deepEqual(retainedAchievementValues(c)[1], ['bestCount', '2', '2', '2', '2', '0'], 'a better score is not another record-bearing game')
+  props.record = records.clearGameRecord(props.record)
+  c.render(); await vue.nextTick()
+  assert.deepEqual(retainedAchievementValues(c), [
+    ['earnedCount', '1', '2', '2', '2', '0'], ['bestCount', '1', '2', '2', '1', '-1'],
+  ])
+  assert.equal(props.memoryWon, true, 'clearing a best never clears the badge')
+  await c.click(c.find(node => node.props['data-game-wall-reset'] !== undefined))
+  assert.deepEqual(c.cards(), board)
+  assert.equal(record.memoryBestMoves, 7, 'source snapshots remain unchanged')
+  assert.deepEqual(c.writes, []); assert.deepEqual(c.events, [])
+})
+
+test('retained achievement table names its count units and sample limits with unique accessible native semantics', async () => {
+  const left = component({ uid: 'retained-left' }), right = component({ uid: 'retained-right' })
+  try {
+    for (const [c, uid] of [[left, 'retained-left'], [right, 'retained-right']]) {
+      await vue.nextTick()
+      const table = c.find(node => node.props['data-game-retained-table'] !== undefined)
+      const caption = table.children.find(node => node.type === 'caption')
+      assert.equal(caption.props.id, `${uid}-retained-trend-caption`)
+      assert.equal(table.parent.props['aria-labelledby'], caption.props.id)
+      assert.equal(table.parent.props.tabindex, '0')
+      assert.equal(table.props['aria-describedby'], `${uid}-retained-trend-note`)
+      assert.ok(descendants(table).filter(node => node.type === 'th').every(node => ['row', 'col'].includes(node.props.scope)))
+      assert.ok(descendants(table).every(node => !['input', 'button', 'a', 'svg', 'canvas'].includes(node.type)))
+      assert.match(nodeText(table), /已获徽章（枚）/); assert.match(nodeText(table), /有最佳纪录（款）/)
+      const note = c.find(node => node.props.id === `${uid}-retained-trend-note`).text
+      for (const text of ['全部七款', '不随筛选变化', '最近 11 份', '不是全程极值或完整历史', '不是时间区间', '不混合各游戏分数或单位']) assert.ok(note.includes(text), text)
+      assert.deepEqual(retainedAchievementValues(c), [
+        ['earnedCount', '0', '0', '0', '0', '0'], ['bestCount', '0', '0', '0', '0', '0'],
+      ])
+      assert.deepEqual(c.writes, []); assert.deepEqual(c.events, [])
+    }
+  } finally { left.unmount(); right.unmount() }
+})
+
+test('retained achievement comparisons retire on native close, hidden, unavailable, unmount and rejected mount', async t => {
+  for (const reason of ['close', 'hide', 'unavailable', 'unmount', 'failOpen']) await t.test(reason, async () => {
+    const props = { memoryWon: true }
+    const c = component({ props, failOpen: reason === 'failOpen' })
+    try {
+      await vue.nextTick()
+      if (reason === 'close') c.dialog().close()
+      else if (reason === 'hide') { c.document.hidden = true; c.listeners.get('visibilitychange')(); c.document.hidden = false }
+      else if (reason === 'unavailable') c.render(false)
+      else if (reason === 'unmount') c.unmount()
+      props.memoryWon = false
+      if (reason !== 'unmount') c.render(false)
+      await vue.nextTick()
+      if (reason !== 'unmount') assert.deepEqual(retainedAchievementValues(c), [
+        ['earnedCount', '0', '0', '0', '0', '0'], ['bestCount', '0', '0', '0', '0', '0'],
+      ])
+      assert.deepEqual(c.writes, [])
+      const fresh = component()
+      await vue.nextTick()
+      assert.deepEqual(retainedAchievementValues(fresh)[0], ['earnedCount', '0', '0', '0', '0', '0'])
+      fresh.unmount()
+    } finally { c.unmount() }
+  })
+})
+
 test('achievement trend snapshots are immutable, bounded, deduplicated and never encode filters, scores or history', () => {
   const stateScript = compileScript(descriptor, { id: 'achievement-trend-state' })
   const code = ts.transpileModule(stateScript.content, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
@@ -993,6 +1084,9 @@ test('achievement trend snapshots are immutable, bounded, deduplicated and never
     props.recordStorageAvailable = false
     state.puzzleBests.value = { sequence: 5 }
     assert.equal(state.achievementTrend.value, initial, 'view filters, scope and numeric score improvements do not add points')
+    assert.deepEqual(JSON.parse(JSON.stringify(state.retainedAchievementTrend.value)).map(row => [row.key, row.min, row.max, row.previous, row.current, row.delta]), [
+      ['earnedCount', 1, 1, 1, 1, 0], ['bestCount', 1, 1, 1, 1, 0],
+    ], 'best-count baseline includes only the locally loaded sequence record')
     props.memoryWon = true
     props.record = records.recordGameWin(records.createGameRecord(), 'memory', 8)
     assert.deepEqual(JSON.parse(JSON.stringify(state.achievementTrend.value.at(-1))), { earnedCount: 2, bestCount: 2 })
@@ -1012,11 +1106,25 @@ test('achievement trend snapshots are immutable, bounded, deduplicated and never
       assert.ok(Object.values(snapshot).every(value => Number.isInteger(value) && value >= 0 && value <= 7))
       if (index) assert.notDeepEqual(snapshot, snapshots[index - 1])
     })
+    state.puzzleBests.value = Object.fromEntries(wallGames.slice(1).map(([id, , , , score]) => [id, score]))
+    assert.equal(state.retainedAchievementTrend.value.find(row => row.key === 'bestCount').max, 6)
+    state.puzzleBests.value = { sequence: 5 }
+    for (let i = 0; i < 30; i++) props.memoryWon = !props.memoryWon
+    const retained = state.retainedAchievementTrend.value
+    assert.ok(Object.isFrozen(retained) && retained.every(Object.isFrozen))
+    assert.deepEqual(JSON.parse(JSON.stringify(retained)).map(row => [row.key, row.min, row.max]), [
+      ['earnedCount', 1, 2], ['bestCount', 1, 1],
+    ], 'rolled-out extremes are not misrepresented as all-time ranges')
+    const beforeStale = state.achievementTrend.value
+    props.isCurrentGame = () => false
+    props.memoryWon = !props.memoryWon
+    assert.equal(state.achievementTrend.value, beforeStale, 'an obsolete parent scene cannot add samples')
     document.hidden = true
     listeners.get('visibilitychange')()
     document.hidden = false
     props.memoryWon = !props.memoryWon
     assert.equal(state.achievementTrend.value.length, 0, 'cleanup retires the trend and later canonical changes cannot revive it')
+    assert.ok(state.retainedAchievementTrend.value.every(row => row.min === 0 && row.max === 0 && row.delta === 0))
     assert.deepEqual(writes, [])
   } finally { cleanups.forEach(fn => fn()); scope.stop() }
 })
