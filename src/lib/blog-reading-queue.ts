@@ -4,12 +4,126 @@ export const queueKey = 'tangwz:blog-reading-queue:v1'
 export const reminderKey = 'tangwz:blog-update-checkpoint:v1'
 export const queueLimit = 30
 const characterLimit = 40_000
-export interface QueueItem { slug: string; title: string }
+export const queueTagLimit = 5
+export const queueTagLength = 20
+export interface QueueItem { slug: string; title: string; tags?: string[] }
 export type QueueMergePolicy = 'append' | 'prioritize'
+
+/** A tag must round-trip through both v1 JSON and the comma-separated editor. */
+export function queueTags(values: unknown): string[] {
+  if (!Array.isArray(values) || values.length > queueTagLimit) throw new Error('tags')
+  const tags = new Set<string>()
+  for (const value of values) {
+    if (typeof value !== 'string' || /[,，、\p{Cc}\p{Cs}\p{Zl}\p{Zp}]/u.test(value)) throw new Error('tag')
+    const tag = value.trim().normalize('NFC')
+    if (!tag || [...tag].length > queueTagLength) throw new Error('tag')
+    tags.add(tag)
+  }
+  return [...tags]
+}
+
+export type QueueTagMatch = 'any' | 'all'
+export type QueueTagBatchAction = 'add' | 'remove'
+export const untaggedFilterKey = '未标记'
+export const queueTagFilterKey = (tag: string) => `#${tag}`
+
+/** Filter on personal labels; public article tags are deliberately not involved. */
+export function filterQueueItems<T extends QueueItem>(items: readonly T[], filters: readonly string[], match: QueueTagMatch): T[] {
+  if (!filters.length) return [...items]
+  return items.filter(item => {
+    const keys = item.tags?.length ? item.tags.map(queueTagFilterKey) : [untaggedFilterKey]
+    return match === 'all' ? filters.every(key => keys.includes(key)) : filters.some(key => keys.includes(key))
+  })
+}
+
+/** Counts describe this queue only, never public article tags or reading completion.
+ * A multi-labelled article counts once per label, so rows are not additive shares. */
+export function queueTagStatistics(items: readonly QueueItem[], visible: readonly QueueItem[] = items) {
+  const visibleSlugs = new Set(visible.map(item => item.slug))
+  const seen = new Set<string>()
+  const counts = new Map<string, { tag: string; key: string; count: number; visibleCount: number }>()
+  let total = 0
+  let visibleTotal = 0
+  let tagged = 0
+  let untagged = 0
+  let multiple = 0
+  let assignments = 0
+  let visibleUntagged = 0
+  for (const item of items) {
+    if (seen.has(item.slug)) continue
+    seen.add(item.slug)
+    total++
+    const shown = visibleSlugs.has(item.slug)
+    if (shown) visibleTotal++
+    const tags = queueTags(item.tags ?? [])
+    if (tags.length) tagged++
+    else {
+      untagged++
+      if (shown) visibleUntagged++
+    }
+    if (tags.length > 1) multiple++
+    assignments += tags.length
+    for (const tag of tags) {
+      const row = counts.get(tag) ?? { tag, key: queueTagFilterKey(tag), count: 0, visibleCount: 0 }
+      row.count++
+      if (shown) row.visibleCount++
+      counts.set(tag, row)
+    }
+  }
+  // Stable ties retain first queue occurrence; no ranking changes a label's identity.
+  const rows = [...counts.values()].sort((a, b) => b.count - a.count)
+  return { total, visibleTotal, tagged, untagged, multiple, assignments, visibleUntagged, rows }
+}
+
+/** Preview an atomic batch label edit; one over-limit article blocks the entire batch. */
+export function planQueueTagBatch(
+  current: readonly QueueItem[], selected: ReadonlySet<string>, text: string, action: QueueTagBatchAction,
+) {
+  const selectedCount = current.filter(item => selected.has(item.slug)).length
+  let requested: string[]
+  try {
+    requested = queueTags(text.trim() ? text.split(/[,，、]/u) : [])
+  } catch {
+    return { items: [...current], selectedCount, changedCount: 0, unchangedCount: selectedCount,
+      overLimitCount: 0, invalid: true, tooLarge: false, changed: false, canApply: false }
+  }
+
+  let changedCount = 0
+  let overLimitCount = 0
+  const items = current.map(item => {
+    if (!selected.has(item.slug)) return item
+    const existing = item.tags ?? []
+    let tags: string[]
+    if (action === 'add') {
+      try { tags = queueTags([...new Set([...existing, ...requested])]) }
+      catch { overLimitCount++; return item }
+    } else {
+      const removing = new Set(requested)
+      tags = existing.filter(tag => !removing.has(tag))
+    }
+    if (tags.length === existing.length && tags.every((tag, index) => tag === existing[index])) return item
+    changedCount++
+    return { ...item, ...(tags.length ? { tags } : { tags: undefined }) }
+  })
+  // Omit empty tag arrays to preserve the v1 canonical representation.
+  for (let index = 0; index < items.length; index++) {
+    const item = items[index]
+    if (item.tags?.length === 0) {
+      const { tags: _tags, ...untagged } = item
+      items[index] = untagged
+    }
+  }
+  const tooLarge = JSON.stringify({ format: 'tangwz-reading-queue', version: 1, items: items.map(queueItem) }).length > characterLimit
+  const unchangedCount = selectedCount - changedCount - overLimitCount
+  const changed = changedCount > 0
+  return { items, selectedCount, changedCount, unchangedCount, overLimitCount, invalid: false, tooLarge, changed,
+    canApply: changed && !overLimitCount && !tooLarge }
+}
 
 export function queueItem(post: QueueItem): QueueItem {
   const title = post.title.trim().slice(0, 240).replace(/[\ud800-\udbff]$/, '')
-  return { slug: post.slug, title: title || post.slug }
+  const tags = post.tags === undefined ? [] : queueTags(post.tags)
+  return { slug: post.slug, title: title || post.slug, ...(tags.length ? { tags } : {}) }
 }
 export function encodeQueue(items: readonly QueueItem[]): string {
   return JSON.stringify({ format: 'tangwz-reading-queue', version: 1, items: items.map(queueItem) })
@@ -32,7 +146,7 @@ export function decodeQueue(raw: string): QueueItem[] {
   })
 }
 
-/** Preview and commit share the same order. A duplicate can move, never overwrite its local title. */
+/** A chosen duplicate can move but keeps its local title and tags, including an empty tag list. */
 export function planQueueImport(
   current: readonly QueueItem[], incoming: readonly QueueItem[], selected: ReadonlySet<string>, policy: QueueMergePolicy,
 ) {

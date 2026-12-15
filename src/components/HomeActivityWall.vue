@@ -1,12 +1,14 @@
 <script setup lang="ts">
-import { computed, ref, useId, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, shallowRef, useId, watch } from 'vue'
 import { safeStorage } from '@/utils'
 import type { PostSummary } from '@/lib/api'
 import { resolveProfile } from '@/composables/useSiteConfig'
 import {
-  activityViewPath, buildHomeActivityWall, filterHomeActivityWall, homeActivityWallMonths,
-  homeActivityWallDay, homeActivityWallFacets, readActivityViews, readSharedActivityView,
-  serializeHomeActivityExport, type ActivityView, type SavedActivityView,
+  activityViewConflicts, activityViewPath, buildHomeActivityWall, decodeActivityViews, encodeActivityViews,
+  filterHomeActivityWall, HOME_ACTIVITY_VIEW_LIMIT, homeActivityWallMonths, homeActivityWallDay, homeActivityWallFacets,
+  planActivityViewImport, readActivityViews, readSharedActivityView, serializeHomeActivityExport,
+  appendViewResolutions, readViewResolutions, resolutionRecordKey, viewResolutionRecords,
+  type ActivityView, type ActivityViewImportAction, type SavedActivityView, type ViewResolutionRecord,
 } from '@/lib/home-activity-wall'
 
 const props = defineProps<{
@@ -29,20 +31,122 @@ const activeProfileKey = computed(() => props.profileKey === 'lixq' ? 'lixq' : '
 const savedViewsKey = computed(() => `tangwz:home-activity-views:${activeProfileKey.value}`)
 const savedViews = ref<SavedActivityView[]>([])
 const savedViewsNotice = ref('')
+const resolutionRecords = ref<ViewResolutionRecord[]>([])
+const resolutionNotice = ref('')
 const defaultView = computed(() => savedViews.value.find(view => view.isDefault))
 const temporaryViews = ref(false)
 const restoredFrom = ref('')
 const share = ref<{ id: string; url: string; status: string; copying: boolean }>()
 let lastRead: string | null = null
+const importOpen = ref(false)
+const importReading = ref(false)
+const incomingViews = ref<SavedActivityView[]>([])
+const importActions = shallowRef<Record<string, ActivityViewImportAction>>({})
+const importNotice = ref('')
+const importPlan = computed(() => planActivityViewImport(savedViews.value, incomingViews.value, importActions.value))
+const canConfirmImport = computed(() => !importPlan.value.error && importPlan.value.added + importPlan.value.replaced > 0)
+const mergedDefault = computed(() => importPlan.value.views.find(view => view.isDefault))
+const viewExportHref = computed(() => `data:application/json;charset=utf-8,${encodeURIComponent(encodeActivityViews(activeProfileKey.value, savedViews.value))}`)
+let importGeneration = 0
+let importBaseline: string | null = null
+let importMemory = ''
+
+function describeView(view: ActivityView): string {
+  const source = sourceChoices.find(choice => choice.value === view.kind)!
+  return [source.label, view.author === 'all' ? '全部作者' : resolveProfile(view.author).name,
+    view.month === 'all' ? '全部月份' : view.month, view.day === 'all' ? '不限日期' : view.day,
+    view.order === 'newest' ? '最新发布优先' : '最早发布优先', view.query ? `搜索「${view.query}」` : '不限关键词',
+  ].join(' · ')
+}
+function cancelViewImport(): void {
+  importGeneration++
+  importReading.value = false
+  incomingViews.value = []
+  importActions.value = {}
+  importNotice.value = ''
+}
+function toggleViewImport(): void {
+  cancelViewImport()
+  importOpen.value = !importOpen.value
+}
+async function chooseViewFile(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  cancelViewImport()
+  const generation = importGeneration
+  const profile = activeProfileKey.value
+  importBaseline = lastRead
+  importMemory = JSON.stringify(savedViews.value)
+  importReading.value = true
+  importNotice.value = ''
+  try {
+    if (file.size > 64_000) throw new Error('size')
+    const rows = decodeActivityViews(await file.text(), profile)
+    if (generation !== importGeneration || profile !== activeProfileKey.value) return
+    incomingViews.value = rows
+    importActions.value = Object.fromEntries(rows.map(row => [row.id,
+      activityViewConflicts(savedViews.value, row).length ? 'skip' : 'copy']))
+    importNotice.value = rows.length ? '已预览，尚未写入。冲突项默认跳过，请逐项核对。' : '文件内没有视图，已有视图未变。'
+  } catch {
+    if (generation === importGeneration) importNotice.value = '无法导入：需使用当前主页导出的 v1 视图文件，最多 8 个且条件有效。'
+  } finally {
+    if (generation === importGeneration) importReading.value = false
+  }
+}
+function chooseViewAction(id: string, event: Event): void {
+  const value = (event.target as HTMLSelectElement).value
+  if (value === 'skip' || value === 'copy' || value === 'replace') importActions.value = { ...importActions.value, [id]: value }
+}
+function confirmViewImport(): void {
+  if (!canConfirmImport.value) return
+  if (importBaseline !== safeStorage.get(savedViewsKey.value) || importMemory !== JSON.stringify(savedViews.value)) {
+    loadSavedViews()
+    importNotice.value = '预览后其他页面已更新视图，合并已取消。请重新选择文件核对。'
+    return
+  }
+  const { views, added, replaced, skipped } = importPlan.value
+  if (persistSavedViews(views)) {
+    const now = Date.now()
+    const records = viewResolutionRecords(importPlan.value, now)
+    try {
+      const key = resolutionRecordKey(activeProfileKey.value)
+      const baseline = safeStorage.get(key)
+      if (baseline !== null || records.length) {
+        const stored = appendViewResolutions({
+          getItem: safeStorage.get,
+          setItem: safeStorage.set,
+        }, activeProfileKey.value, baseline, records, now)
+        if (!stored) resolutionNotice.value = '视图已合并，但其他页面同时更新了冲突记录；本次记录未写入。'
+        else resolutionRecords.value = readViewResolutions(safeStorage.get(key), activeProfileKey.value, now)
+      }
+    } catch { resolutionNotice.value = '视图已合并，但本次有限冲突记录无法保存。' }
+    if (replaced) share.value = undefined
+    cancelViewImport()
+    importNotice.value = `${temporaryViews.value ? '本机存储不可用；本次更改仅保留在当前活动墙会话。' : ''}已合并：另存 ${added} 个、替换 ${replaced} 个、跳过 ${skipped} 个。默认标记未从文件导入；当前筛选不变。`
+  }
+}
+onBeforeUnmount(cancelViewImport)
 
 function loadSavedViews(): void {
+  cancelViewImport()
   share.value = undefined
   temporaryViews.value = false
   lastRead = safeStorage.get(savedViewsKey.value)
   savedViews.value = readActivityViews(lastRead)
+  try {
+    const raw = safeStorage.get(resolutionRecordKey(activeProfileKey.value))
+    resolutionRecords.value = readViewResolutions(raw, activeProfileKey.value, Date.now())
+    resolutionNotice.value = ''
+  } catch {
+    resolutionRecords.value = []
+    resolutionNotice.value = '冲突记录格式无效，已忽略旧记录；视图数据未受影响。'
+  }
 }
 function persistSavedViews(next: SavedActivityView[]): boolean {
-  if (lastRead !== safeStorage.get(savedViewsKey.value)) {
+  const current = safeStorage.get(savedViewsKey.value)
+  if (lastRead !== current) {
     loadSavedViews()
     savedViewsNotice.value = '其他页面已更新视图。已重新读取，请核对后重试。'
     return false
@@ -53,7 +157,8 @@ function persistSavedViews(next: SavedActivityView[]): boolean {
     savedViewsNotice.value = '请检查视图名称与筛选文字。'
     return false
   }
-  if (safeStorage.set(savedViewsKey.value, raw)) {
+  const stored = safeStorage.set(savedViewsKey.value, raw)
+  if (stored) {
     lastRead = raw
     temporaryViews.value = false
     savedViewsNotice.value = '已保存到本机当前主页。'
@@ -91,7 +196,7 @@ async function copyShare(): Promise<void> {
 }
 function saveCurrentView(): void {
   const name = viewName.value.trim().slice(0, 32)
-  if (!name || savedViews.value.length >= 8) return
+  if (!name || savedViews.value.length >= HOME_ACTIVITY_VIEW_LIMIT) return
   const view: SavedActivityView = {
     id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
     name, kind: kind.value, author: author.value, order: order.value,
@@ -117,6 +222,8 @@ function deleteSavedView(id: string): void {
 }
 watch(activeProfileKey, () => {
   viewName.value = ''
+  importOpen.value = false
+  importNotice.value = ''
   savedViewsNotice.value = ''
   loadSavedViews()
 }, { immediate: true, flush: 'sync' })
@@ -293,8 +400,8 @@ function dateLabel(timestamp: number): string {
         <label :for="`${id}-view-name`">为当前组合命名
           <input :id="`${id}-view-name`" :value="viewName" maxlength="32" autocomplete="off" placeholder="例如：只看冬天的文章" @input="viewName = ($event.target as HTMLInputElement).value.slice(0, 32)">
         </label>
-        <button type="submit" :disabled="!viewName.trim() || savedViews.length >= 8">保存当前筛选</button>
-        <span>{{ savedViews.length }} / 8 个本机视图</span>
+        <button type="submit" :disabled="!viewName.trim() || savedViews.length >= HOME_ACTIVITY_VIEW_LIMIT">保存当前筛选</button>
+        <span>{{ savedViews.length }} / {{ HOME_ACTIVITY_VIEW_LIMIT }} 个本机视图</span>
       </form>
       <ul v-if="savedViews.length" class="activity-view-list" aria-label="已保存视图">
         <li v-for="view in savedViews" :key="view.id">
@@ -312,8 +419,63 @@ function dateLabel(timestamp: number): string {
           </div>
         </li>
       </ul>
-      <p class="activity-scope">当前主页最多保存 8 个本机视图。<template v-if="!temporaryViews">下次打开活动墙将{{ defaultView ? `使用默认视图「${defaultView.name}」` : '显示全部片段' }}。</template>分享链接优先，只恢复筛选和排序，不补载历史。</p>
+      <p class="activity-scope">视图文件含明文筛选文字，等同可见的信息应仅通过可信渠道交接。临时分享 fragment 与备份文件互不导入。当前主页最多保存 8 个本机视图。<template v-if="!temporaryViews">下次打开活动墙将{{ defaultView ? `使用默认视图「${defaultView.name}」` : '显示全部片段' }}。</template>分享链接优先，只恢复筛选和排序，不补载历史。</p>
+      <div class="activity-view-transfer">
+        <a v-if="savedViews.length" class="activity-export" :href="viewExportHref" :download="`tangwz-${activeProfileKey}-views.json`">导出当前主页视图 JSON</a>
+        <button type="button" :aria-expanded="importOpen" :aria-controls="importOpen ? `${id}-view-import` : undefined" @click="toggleViewImport">{{ importOpen ? '收起视图导入' : '导入与合并视图' }}</button>
+        <section v-if="importOpen" :id="`${id}-view-import`" class="view-share" aria-label="主页视图导入预览">
+          <p class="activity-scope">仅在本机读取当前主页的 v1 视图文件。文件含明文名称与搜索词，不上传。名称比较忽略大小写、全半角和多余空格。文件的默认标记不会导入，替换会保留本机目标的 ID 和默认状态。</p>
+          <label>选择当前主页视图文件<input type="file" accept=".json,application/json" :disabled="importReading" @change="chooseViewFile" /></label>
+          <p v-if="importReading" role="status">正在读取文件，尚未更改视图…</p>
+          <template v-if="incomingViews.length">
+            <p class="activity-scope">按文件顺序预览。只有另存占用新名额。确认合并只保存视图，当前筛选保持不变，也不会读取动态。</p>
+            <ul class="view-import-list" aria-label="待合并的视图">
+              <li v-for="({ view, action, conflicts, result }, index) in importPlan.rows" :key="view.id">
+                <div :id="`${id}-view-match-${index}`">
+                  <strong>文件第 {{ index + 1 }} 项「{{ view.name }}」</strong>
+                  <p class="activity-scope">{{ describeView(view) }}{{ view.isDefault ? ' · 文件内默认（忽略此标记）' : '' }}</p>
+                  <p v-if="conflicts.length > 1" class="activity-scope">与多个本机视图冲突，只能跳过或另存。</p>
+                  <p v-else-if="!conflicts.length" class="activity-scope">本机没有同名或同 ID 视图。</p>
+                  <p v-for="{ target, byId, byName } in conflicts" :key="target.id" class="activity-scope"><strong>{{ byId ? (byName ? 'ID 和名称均相同' : '仅 ID 相同') : '仅名称相同' }}</strong> · 本机目标「{{ target.name }}」{{ target.isDefault ? '（本机默认）' : '' }} · {{ describeView(target) }}</p>
+                </div>
+                <label>处理「{{ view.name }}」
+                  <select :value="action" :aria-label="`合并方式：${view.name}`" :aria-describedby="`${id}-view-match-${index} ${id}-view-result-${index}`" @change="chooseViewAction(view.id, $event)">
+                    <option value="skip">跳过此项</option>
+                    <option value="copy">另存，重名时自动加后缀</option>
+                    <option v-if="conflicts.length === 1" value="replace">替换冲突目标的名称与条件</option>
+                  </select>
+                </label>
+                <p :id="`${id}-view-result-${index}`" class="activity-state">
+                  <template v-if="action === 'skip'">将跳过此项。</template>
+                  <template v-else-if="result">
+                    <strong>{{ action === 'copy' ? '另存为' : `替换「${conflicts[0]?.target.name}」为` }}「{{ result.name }}」</strong>{{ result.isDefault ? '（保留本机默认）' : '（非默认）' }} · {{ describeView(result) }}
+                    <template v-if="action === 'copy' && result.id !== view.id"> · 原 ID 已占用，将分配新 ID</template>
+                  </template>
+                  <template v-else>当前组合无法合并，请查看下方提示。</template>
+                </p>
+              </li>
+            </ul>
+            <div :id="`${id}-view-summary`" class="activity-state" role="status" aria-atomic="true">
+              <p>预计另存 {{ importPlan.added }} 个、替换 {{ importPlan.replaced }} 个、跳过 {{ importPlan.skipped }} 个。当前 {{ savedViews.length }} 个，按此选择需 {{ savedViews.length + importPlan.added }} / {{ HOME_ACTIVITY_VIEW_LIMIT }} 个名额，{{ importPlan.remaining < 0 ? `超出 ${-importPlan.remaining} 个` : `还可另存 ${importPlan.remaining} 个` }}。</p>
+              <p v-if="importPlan.error">无法合并。{{ importPlan.error }}</p>
+              <p v-else-if="!canConfirmImport">全部跳过，没有需要写入的视图。</p>
+              <p v-else>{{ mergedDefault ? `合并后本机默认视图为「${mergedDefault.name}」。` : '合并后仍未设置本机默认视图。' }}</p>
+            </div>
+            <button type="button" :disabled="!canConfirmImport" :aria-describedby="`${id}-view-summary`" @click="confirmViewImport">确认合并视图</button>
+          </template>
+          <button v-if="importReading || incomingViews.length" type="button" @click="cancelViewImport">取消本次导入</button>
+          <p v-if="importNotice" class="activity-state" role="status">{{ importNotice }}</p>
+        </section>
+      </div>
       <p v-if="restoredFrom" class="activity-state" role="status">{{ restoredFrom }}</p>
+      <details v-if="resolutionRecords.length || resolutionNotice" class="view-share">
+        <summary>最近冲突解决记录（{{ resolutionRecords.length }} / 16）</summary>
+        <p class="activity-scope">仅保存最近有限的本机元数据：时间、视图名称、跳过／另存／替换及结果名称。不含筛选文字、文章／动态正文、照片或完整活动墙数据；记录按主页身份隔离并在 30 天后忽略。</p>
+        <ul class="view-import-list">
+          <li v-for="(record, index) in resolutionRecords" :key="`${record.at}-${index}`">{{ new Date(record.at).toLocaleString() }} · 「{{ record.name }}」 · {{ record.action === 'skip' ? '跳过' : record.action === 'copy' ? '另存为' : '替换为' }}{{ record.result ? `「${record.result}」` : '' }} · 冲突：{{ record.conflict }}</li>
+        </ul>
+        <p v-if="resolutionNotice" class="activity-state" role="status">{{ resolutionNotice }}</p>
+      </details>
       <p v-if="savedViewsNotice" class="activity-state" role="status">{{ savedViewsNotice }}</p>
     </section>
     <div class="activity-explorer">
@@ -391,6 +553,11 @@ select { width: 100%; color-scheme: dark; }
 .activity-view-list { display: flex; flex-wrap: wrap; gap: var(--home-space-2); margin: 0; padding: 0; list-style: none; }
 .activity-view-list li { display: flex; gap: var(--home-space-1); }
 .activity-view-list button { min-height: 44px; }
+.activity-view-transfer { display: flex; flex-wrap: wrap; gap: var(--home-space-2); }
+.view-import-list { display: grid; gap: var(--home-space-3); margin: 0; padding-inline-start: var(--home-space-5); }
+.view-import-list li { min-width: 0; border-bottom: 1px solid var(--home-ink-line); padding-bottom: var(--home-space-3); }
+.view-import-list :is(strong,p) { white-space: pre-wrap; }
+.view-import-list strong { color: var(--home-ink-strong); }
 .activity-view-list li { flex-wrap: wrap; min-width: 0; }
 .view-share { display: grid; flex: 1 1 100%; gap: var(--home-space-2); min-width: min(100%, 420px); padding: var(--home-space-3); border: 1px solid var(--home-ink-line); border-radius: 6px; }
 .view-share label { display: grid; gap: var(--home-space-1); color: var(--home-ink-muted); font-size: var(--home-size-meta); }

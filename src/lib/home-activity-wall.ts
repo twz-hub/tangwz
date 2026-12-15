@@ -33,6 +33,70 @@ export interface HomeActivityWallFilter {
 
 export const HOME_ACTIVITY_POST_LIMIT = 3
 export const HOME_ACTIVITY_MOMENT_LIMIT = 2
+export const HOME_ACTIVITY_VIEW_LIMIT = 8
+
+export const resolutionRecordLimit = 16
+export const resolutionRecordTTL = 30 * 86_400_000
+export const resolutionRecordKey = (profile: 'tangwz' | 'lixq') => `tangwz:home-view-resolutions:${profile}:v1`
+export interface ViewResolutionRecord {
+  at: number
+  name: string
+  action: 'skip' | 'copy' | 'replace'
+  conflict: 'none' | 'id' | 'name' | 'both' | 'multiple'
+  result: string
+}
+const validResolutionName = (value: unknown) => typeof value === 'string' && value.length <= 32
+  && !/[\u0000-\u001f\u007f\ud800-\udfff]/u.test(value)
+
+/** Read only bounded metadata; view filters and source payloads never enter this log. */
+export function readViewResolutions(raw: string | null, profile: 'tangwz' | 'lixq', now: number): ViewResolutionRecord[] {
+  if (raw === null) return []
+  if (raw.length > 12_000) throw Error('size')
+  const data = JSON.parse(raw)
+  if (data?.version !== 1 || data.profile !== profile || Object.keys(data).length !== 3
+    || !Array.isArray(data.records) || data.records.length > resolutionRecordLimit) throw Error('format')
+  const records: ViewResolutionRecord[] = []
+  for (const row of data.records) {
+    if (!row || Object.keys(row).length !== 5 || !Number.isSafeInteger(row.at) || row.at < 0 || row.at > now
+      || !validResolutionName(row.name) || !row.name || !validResolutionName(row.result)
+      || !['skip', 'copy', 'replace'].includes(row.action)
+      || !['none', 'id', 'name', 'both', 'multiple'].includes(row.conflict)
+      || (row.action === 'skip' ? row.result !== '' : !row.result)) throw Error('record')
+    if (row.at > now - resolutionRecordTTL) records.push(row)
+  }
+  return records
+}
+
+export function viewResolutionRecords(plan: ReturnType<typeof planActivityViewImport>, now: number): ViewResolutionRecord[] {
+  if (plan.error || (!plan.added && !plan.replaced)) return []
+  return plan.rows.map(row => {
+    const match = row.conflicts[0]
+    return {
+      at: now, name: row.view.name, action: row.action,
+      conflict: row.conflicts.length > 1 ? 'multiple' : !match ? 'none' : match.byId && match.byName ? 'both' : match.byId ? 'id' : 'name',
+      result: row.action === 'skip' ? '' : row.result!.name,
+    }
+  })
+}
+
+type ViewResolutionStorage = {
+  getItem(key: string): string | null
+  setItem(key: string, value: string): void | boolean
+}
+
+export function appendViewResolutions(storage: ViewResolutionStorage, profile: 'tangwz' | 'lixq',
+  baseline: string | null, incoming: readonly ViewResolutionRecord[], now: number): boolean {
+  const key = resolutionRecordKey(profile)
+  const records = [...incoming, ...readViewResolutions(baseline, profile, now)]
+    .sort((a, b) => b.at - a.at).slice(0, resolutionRecordLimit)
+  const raw = JSON.stringify({ version: 1, profile, records })
+  readViewResolutions(raw, profile, now)
+  if (storage.getItem(key) !== baseline) return false
+  try {
+    const result = storage.setItem(key, raw)
+    return result !== false
+  } catch { return false }
+}
 
 /** Export only the already-filtered public preview fields; never include source payloads. */
 export function serializeHomeActivityExport(items: readonly HomeActivityItem[]): string {
@@ -190,9 +254,10 @@ export function readActivityViews(raw: string | null): SavedActivityView[] {
   try { list = JSON.parse(raw) } catch { return [] }
   if (!Array.isArray(list)) return []
   const views: SavedActivityView[] = []
-  for (const item of list.slice(0, 8)) {
+  for (const item of list.slice(0, HOME_ACTIVITY_VIEW_LIMIT)) {
     if (!item || typeof item.id !== 'string' || !item.id || item.id.length > 80
       || typeof item.name !== 'string' || !item.name.trim() || item.name.length > 32
+      || [item.id, item.name].some(value => /[\u0000-\u001f\u007f\ud800-\udfff]/u.test(value))
       || views.some(view => view.id === item.id)) continue
     const controls = activityView(item)
     if (!controls) continue
@@ -201,6 +266,109 @@ export function readActivityViews(raw: string | null): SavedActivityView[] {
     views.push(view)
   }
   return views
+}
+
+const activityViewsFormat = 'tangwz-home-activity-views'
+export type ActivityViewImportAction = 'skip' | 'copy' | 'replace'
+
+/** Separate from result exports and share links: only eight named local controls. */
+export function encodeActivityViews(profile: 'tangwz' | 'lixq', views: readonly SavedActivityView[]): string {
+  const rows = readActivityViews(JSON.stringify(views))
+  if (views.length > HOME_ACTIVITY_VIEW_LIMIT || rows.length !== views.length) throw new Error('invalid views')
+  return JSON.stringify({ format: activityViewsFormat, version: 1, profile, views: rows }, null, 2)
+}
+
+export function decodeActivityViews(raw: string, profile: 'tangwz' | 'lixq'): SavedActivityView[] {
+  if (raw.length > 16_000 || /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/u.test(raw)) throw new Error('file too large')
+  const data = JSON.parse(raw)
+  if (!data || data.format !== activityViewsFormat || data.version !== 1 || data.profile !== profile
+    || !Array.isArray(data.views) || data.views.length > HOME_ACTIVITY_VIEW_LIMIT) throw new Error('invalid view file')
+  const views = readActivityViews(JSON.stringify(data.views))
+  if (views.length !== data.views.length
+    || data.views.filter((row: SavedActivityView) => row?.isDefault === true).length > 1) throw new Error('invalid views')
+  return views
+}
+
+function activityViewMatches(current: readonly SavedActivityView[], incoming: SavedActivityView) {
+  const name = searchText(incoming.name)
+  return current.map(target => ({ target, byId: target.id === incoming.id, byName: searchText(target.name) === name }))
+    .filter(match => match.byId || match.byName)
+}
+
+export function activityViewConflicts(current: readonly SavedActivityView[], incoming: SavedActivityView): SavedActivityView[] {
+  return activityViewMatches(current, incoming).map(match => match.target)
+}
+
+interface ActivityViewImportRow {
+  view: SavedActivityView
+  action: ActivityViewImportAction
+  conflicts: ReturnType<typeof activityViewMatches>
+  result?: SavedActivityView
+}
+
+export function planActivityViewImport(
+  current: readonly SavedActivityView[], incoming: readonly SavedActivityView[],
+  actions: Readonly<Record<string, ActivityViewImportAction>>,
+) {
+  const original = readActivityViews(JSON.stringify(current))
+  const sources = readActivityViews(JSON.stringify(incoming))
+  // Count all choices, even if an early row prevents the combination from being saved.
+  const rows: ActivityViewImportRow[] = sources.map(view => ({
+    view, action: Object.hasOwn(actions, view.id) ? actions[view.id] : 'skip',
+    conflicts: activityViewMatches(original, view),
+  }))
+  const added = rows.filter(row => row.action === 'copy').length
+  const plan = {
+    rows, views: original, added, replaced: rows.filter(row => row.action === 'replace').length,
+    skipped: rows.filter(row => row.action === 'skip').length,
+    remaining: HOME_ACTIVITY_VIEW_LIMIT - original.length - added, error: '',
+  }
+  if (original.length !== current.length || sources.length !== incoming.length) {
+    return { ...plan, error: '视图数据无效，请重新预览。' }
+  }
+
+  // Match only the original snapshot. Allocate copy names in file order against the working set.
+  const views = [...original]
+  const replacedTargets = new Set<string>()
+  const errors: string[] = []
+  for (const row of rows) {
+    const { view, action, conflicts } = row
+    if (action === 'skip') continue
+    const next = { ...view }
+    delete next.isDefault
+    if (action === 'replace') {
+      if (conflicts.length !== 1) {
+        errors.push(`「${view.name}」没有唯一的本机替换目标，请另存或跳过。`)
+        continue
+      }
+      const { target } = conflicts[0]!
+      next.id = target.id
+      if (target.isDefault) next.isDefault = true
+      row.result = next // Show the proposed output even if another row makes the combination invalid.
+      if (replacedTargets.has(target.id)) {
+        errors.push(`多项同时替换本机视图「${target.name}」，请只保留一项替换，其余另存或跳过。`)
+        continue
+      }
+      if (views.some(item => item.id !== target.id && searchText(item.name) === searchText(view.name))) {
+        errors.push(`替换后的名称「${view.name}」与其他合并项冲突，请另存或跳过。`)
+        continue
+      }
+      replacedTargets.add(target.id)
+      views[original.indexOf(target)] = next
+    } else if (action === 'copy') {
+      for (let suffix = 1; views.some(item => item.id === next.id); suffix++) {
+        next.id = `${view.id.slice(0, 65).replace(/[\ud800-\udbff]$/u, '')}-import-${suffix}`
+      }
+      for (let suffix = 1; views.some(item => searchText(item.name) === searchText(next.name)); suffix++) {
+        const ending = `（导入 ${suffix}）`
+        next.name = view.name.slice(0, 32 - ending.length).replace(/[\ud800-\udbff]$/u, '') + ending
+      }
+      row.result = next
+      views.push(next)
+    } else errors.push('请选择有效的合并方式。')
+  }
+  if (plan.remaining < 0) errors.push('合并后超过 8 个视图，请减少另存项；不会自动删除已有视图。')
+  return { ...plan, views, error: errors[0] ?? '' }
 }
 
 const activityViewPrefix = '#wall-v1='

@@ -2,9 +2,13 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId, watch } from 'vue'
 import {
   BLOG_OFFLINE_STORAGE_COUNT, BLOG_OFFLINE_STORAGE_KEY, BLOG_OFFLINE_STORAGE_LIMIT, BLOG_OFFLINE_STORAGE_TTL,
-  BLOG_OFFLINE_EXPIRY_DAYS, clearBlogOfflineArticles, listBlogOfflineArticles, removeBlogOfflineArticle, retrieveBlogOfflineArticleWithInventory,
+  BLOG_OFFLINE_EXPIRY_DAYS, clearBlogOfflineArticles, forgetBlogOfflineCleanup,
+  listBlogOfflineArticles, removeBlogOfflineArticle, retrieveBlogOfflineArticleWithInventory, undoBlogOfflineCleanup,
   saveBlogOfflineArticle, inspectBlogOfflineSave, planBlogOfflineRemoval, applyBlogOfflineRemoval,
-  type BlogOfflineEntry, type BlogOfflineExpiryPolicy, type BlogOfflineInventory, type BlogOfflineRemovalPlan,
+  type BlogOfflineCleanupReceipt,
+  BLOG_OFFLINE_CLEANUP_KEY, BLOG_OFFLINE_INTERVAL_DAYS, readBlogOfflineCleanup, scheduleBlogOfflineCleanup,
+  disableBlogOfflineCleanup, runDueBlogOfflineCleanup, previewBlogOfflineCleanup,
+  type BlogOfflineCleanupSchedule, type BlogOfflineCleanupPreview, type BlogOfflineEntry, type BlogOfflineExpiryPolicy, type BlogOfflineInventory, type BlogOfflineRemovalPlan,
 } from '@/lib/blog-offline-storage'
 import type { BlogOfflineArticle, BlogOfflinePackage } from '@/lib/blog-offline-package'
 
@@ -41,6 +45,27 @@ const visibleEntries = computed(() => entries.value.filter(entry => inventoryVie
   || (inventoryView.value === 'expired' ? entry.expired : !entry.expired)))
 const minExpiredDays = ref<BlogOfflineExpiryPolicy['minExpiredDays']>(0)
 const removalPlan = shallowRef<(BlogOfflineRemovalPlan & { confirm: () => Promise<void> }) | null>(null)
+const lastCleanupReceipt = shallowRef<BlogOfflineCleanupReceipt | null>(null)
+let undoTimer: ReturnType<typeof setTimeout> | undefined
+function forgetCleanupReceipt(): void {
+  if (undoTimer !== undefined) clearTimeout(undoTimer)
+  undoTimer = undefined
+  forgetBlogOfflineCleanup(lastCleanupReceipt.value)
+  lastCleanupReceipt.value = null
+}
+function rememberCleanupReceipt(receipt: BlogOfflineCleanupReceipt | null | undefined): void {
+  forgetCleanupReceipt()
+  if (!receipt) return
+  lastCleanupReceipt.value = receipt
+  try {
+    undoTimer = setTimeout(() => {
+      if (lastCleanupReceipt.value === receipt) {
+        forgetCleanupReceipt()
+        notice.value = '撤销期限已过，此次撤销不可再用。'
+      }
+    }, Math.max(0, receipt.undoUntil - Date.now()))
+  } catch { undoTimer = undefined }
+}
 const removalElement = ref<HTMLElement>()
 const expiryButton = ref<HTMLButtonElement>()
 const selectionButton = ref<HTMLButtonElement>()
@@ -130,6 +155,7 @@ async function confirmRemoval(plan: BlogOfflineRemovalPlan): Promise<void> {
   if (disposed || plan !== removalPlan.value || !plan.targets.length) return
   try {
     const result = applyBlogOfflineRemoval(window.localStorage, window.location.origin, plan)
+    rememberCleanupReceipt(result.receipt)
     showInventory(result)
     selected.value = []
     inspection.value = null
@@ -231,6 +257,10 @@ function failure(error: unknown): void {
 }
 function refresh(): void {
   if (disposed) return
+  if (schedule.value && !document.hidden && !scheduleIssue.value) {
+    try { showSchedule(readBlogOfflineCleanup(window.localStorage, window.location.origin, Date.now())) }
+    catch (error) { scheduleFailure(error) }
+  }
   inspection.value = null
   selected.value = []
   const restoreFocus = (reader.value !== null && (readerElement.value?.contains(document.activeElement) ?? false))
@@ -261,6 +291,7 @@ function save(): void {
   const replacing = entries.value.some(entry => entry.slug === props.slug)
   try {
     showInventory(saveBlogOfflineArticle(window.localStorage, window.location.origin, currentArticle()))
+    forgetCleanupReceipt()
     notice.value = replacing ? '已用当前文章内容更新本机快照，有效期已重新计算；以后仍需手动更新。' : '已保存当前文章的文字快照到本机阅读库；不会自动更新。'
   } catch (error) { failure(error) }
 }
@@ -386,6 +417,7 @@ function confirmImport(plan: ImportPlan): void {
       return
     }
     storage.setItem(BLOG_OFFLINE_STORAGE_KEY, plan.outputRaw)
+    forgetCleanupReceipt()
     dismissImport()
     refresh()
     if (loaded.value) notice.value = `已合并 ${plan.additions.length} 篇快照，保留原有效期和所有本机副本。`
@@ -437,6 +469,7 @@ async function remove(entry: BlogOfflineEntry): Promise<void> {
   invalidatePlan()
   try {
     const result = removeBlogOfflineArticle(window.localStorage, window.location.origin, entry)
+    if (result.status === 'removed') forgetCleanupReceipt()
     showInventory(result)
     reader.value = null
     revoke()
@@ -466,6 +499,7 @@ async function clear(): Promise<void> {
   if (disposed || !confirmation.value) return
   try {
     clearBlogOfflineArticles(window.localStorage)
+    forgetCleanupReceipt()
     reader.value = null
     revoke()
     confirmation.value = false
@@ -475,8 +509,147 @@ async function clear(): Promise<void> {
     if (!disposed && !reader.value && !confirmation.value && !removalPlan.value) refreshButton.value?.focus()
   } catch (error) { failure(error) }
 }
+const schedule = shallowRef<BlogOfflineCleanupSchedule | null>(null)
+const autoAge = ref<BlogOfflineCleanupSchedule['minExpiredDays']>(7)
+const intervalDays = ref<BlogOfflineCleanupSchedule['intervalDays']>(1)
+const scheduleIssue = ref('')
+const scheduleNotice = ref('')
+const localReport = shallowRef<BlogOfflineCleanupSchedule['last']>(null)
+const lastReport = computed(() => localReport.value ?? schedule.value?.last)
+const schedulePreview = shallowRef<BlogOfflineCleanupPreview | null>(null)
+const previewOpen = ref(false)
+const reminderEnabled = ref(true)
+const pendingAction = computed(() => !!(reader.value || confirmation.value || removalPlan.value || selected.value.length ||
+  importReading.value || incoming.value.length || importPlan.value || inspection.value))
+const editingSchedule = computed(() => !!schedule.value && (autoAge.value !== schedule.value.minExpiredDays ||
+  intervalDays.value !== schedule.value.intervalDays))
+let cleanupTimer: ReturnType<typeof setTimeout> | undefined
+function stopTimer(): void {
+  if (cleanupTimer !== undefined) clearTimeout(cleanupTimer)
+  cleanupTimer = undefined
+}
+function resetScheduleDraft(next: BlogOfflineCleanupSchedule | null): void {
+  autoAge.value = next?.minExpiredDays ?? 7
+  intervalDays.value = next?.intervalDays ?? 1
+}
+function undoCleanup(): void {
+  const receipt = lastCleanupReceipt.value
+  if (!receipt || disposed) return
+  if (Date.now() > receipt.undoUntil) {
+    forgetCleanupReceipt()
+    notice.value = '撤销期限已过，此次撤销不可再用。'
+    return
+  }
+  try {
+    const result = undoBlogOfflineCleanup(window.localStorage, window.location.origin, receipt)
+    forgetCleanupReceipt()
+    showInventory(result)
+    notice.value = result.restoredCount
+      ? `已撤销清理并恢复 ${result.restoredCount} 篇原快照；${result.skippedCount} 篇因同名副本已存在而保留新版。原有效期未重置。`
+      : `未覆盖任何现有副本；${result.skippedCount} 篇同名副本保持不变。`
+  } catch (error) {
+    const code = error && typeof error === 'object' && 'code' in error ? error.code : ''
+    if (code === 'expired') {
+      forgetBlogOfflineCleanup(receipt)
+      lastCleanupReceipt.value = null
+      notice.value = '撤销期限已过，此次撤销不可再用。'
+    } else if (code === 'full') notice.value = '恢复会超过本机阅读库条数或估算容量；未删除现有副本，撤销记录暂留至原期限。'
+    else if (code === 'unavailable') notice.value = '本机副本在撤销期间发生变化，未覆盖新数据；请刷新后核对。'
+    else notice.value = '本次面板撤销记录已失效，未改动本机阅读库。'
+  }
+}
+function refreshSchedulePreview(): void {
+  if (disposed || document.hidden || !schedule.value || scheduleIssue.value) {
+    schedulePreview.value = null
+    return
+  }
+  try {
+    schedulePreview.value = previewOpen.value
+      ? previewBlogOfflineCleanup(window.localStorage, window.location.origin, schedule.value, Date.now()) : null
+  } catch (error) { scheduleFailure(error) }
+}
+function showSchedule(next: BlogOfflineCleanupSchedule | null): void {
+  if (!next) stopTimer()
+  if (JSON.stringify(next) === JSON.stringify(schedule.value)) {
+    refreshSchedulePreview()
+    return
+  }
+  // Edits and disabling must compare against the stored claim even if its report write failed.
+  schedule.value = next
+  resetScheduleDraft(next)
+  localReport.value = null
+  scheduleNotice.value = ''
+  refreshSchedulePreview()
+}
+function scheduleFailure(error: unknown): void {
+  stopTimer()
+  scheduleIssue.value = error && typeof error === 'object' && 'code' in error && error.code === 'corrupt'
+    ? '计划格式或来源无效，已暂停。请关闭并清除计划后重新设置。'
+    : '计划读写失败，请检查浏览器存储与配额。本面板已暂停，其他页面仍可能按原计划运行。'
+}
+function checkSchedule(): void {
+  stopTimer()
+  if (disposed || document.hidden || scheduleIssue.value) return
+  try {
+    const storage = window.localStorage, origin = window.location.origin, now = Date.now()
+    showSchedule(readBlogOfflineCleanup(storage, origin, now))
+    refreshSchedulePreview()
+    if (schedule.value && schedule.value.dueAt <= now) {
+      if (pendingAction.value || editingSchedule.value) {
+        if (reminderEnabled.value) scheduleNotice.value = '计划已到期，但本面板有进行中的阅读、导入、清理或确认；本次只提醒，未执行。'
+      } else {
+        const result = runDueBlogOfflineCleanup(storage, origin, now)
+        showSchedule(result?.stored ?? readBlogOfflineCleanup(storage, origin, now))
+        if (result?.inventory) showInventory(result.inventory)
+        if (result?.receipt) {
+          rememberCleanupReceipt(result.receipt)
+          scheduleNotice.value = `自动清理执行：移除 ${result.receipt.removed.length} 篇、预览后保留 ${result.receipt.retained.length} 篇。`
+        }
+        if (result && !result.reportSaved) localReport.value = result.schedule.last
+      }
+    }
+    if (!schedule.value) return
+    const timer = setTimeout(() => {
+      if (cleanupTimer === timer) checkSchedule()
+    }, 60_000)
+    cleanupTimer = timer
+  } catch (error) { scheduleFailure(error) }
+}
+function saveSchedule(): void {
+  if (disposed || document.hidden || scheduleIssue.value || !loaded.value || (schedule.value && !editingSchedule.value)) return
+  try {
+    const next = scheduleBlogOfflineCleanup(window.localStorage, window.location.origin, schedule.value,
+      { minExpiredDays: autoAge.value, intervalDays: intervalDays.value }, Date.now())
+    if (next) showSchedule(next)
+    checkSchedule()
+    if (!next) scheduleNotice.value = '其他页面已更改计划。请核对后重新设置。'
+  } catch (error) { scheduleFailure(error) }
+}
+function disableSchedule(): void {
+  if (disposed || document.hidden || (!schedule.value && !scheduleIssue.value)) return
+  stopTimer()
+  try {
+    const disabled = disableBlogOfflineCleanup(window.localStorage, window.location.origin, schedule.value)
+    scheduleIssue.value = scheduleNotice.value = ''
+    if (disabled) showSchedule(null)
+    else {
+      checkSchedule()
+      scheduleNotice.value = '其他页面已更改计划。请核对后重新设置。'
+    }
+  } catch (error) { scheduleFailure(error) }
+}
+function reloadSchedule(): void {
+  if (disposed || document.hidden) return
+  resetScheduleDraft(schedule.value)
+  scheduleIssue.value = scheduleNotice.value = ''
+  checkSchedule()
+}
 async function storageChanged(event: StorageEvent): Promise<void> {
-  if (event.storageArea !== window.localStorage || (event.key !== null && event.key !== BLOG_OFFLINE_STORAGE_KEY)) return
+  if (disposed) return
+  try { if (event.storageArea !== window.localStorage) return } catch (error) { scheduleFailure(error); return }
+  if (event.key === null || event.key === BLOG_OFFLINE_STORAGE_KEY) forgetCleanupReceipt()
+  if (event.key === null || event.key === BLOG_OFFLINE_CLEANUP_KEY) reloadSchedule()
+  if (event.key !== null && event.key !== BLOG_OFFLINE_STORAGE_KEY) return
   const restoreFocus = readerElement.value?.contains(document.activeElement) ?? false
   const trigger = readerTrigger
   readerTrigger = null
@@ -490,11 +663,16 @@ async function storageChanged(event: StorageEvent): Promise<void> {
 }
 onMounted(() => {
   refresh()
+  checkSchedule()
+  document.addEventListener('visibilitychange', checkSchedule)
   window.addEventListener('storage', storageChanged)
   window.addEventListener('focus', refresh)
 })
 onBeforeUnmount(() => {
   disposed = true
+  stopTimer()
+  forgetCleanupReceipt()
+  document.removeEventListener('visibilitychange', checkSchedule)
   importReadGeneration++
   reader.value = null
   revoke()
@@ -508,7 +686,7 @@ onBeforeUnmount(() => {
     <h3 :id="`${id}-heading`">本机离线阅读库</h3>
     <p :id="`${id}-scope`">仅在点击保存或确认导入后存入当前浏览器、当前来源的文字快照，不上传、不自动缓存文章。最多 {{ BLOG_OFFLINE_STORAGE_COUNT }} 篇，估算容量上限 {{ BLOG_OFFLINE_STORAGE_LIMIT / 1_000_000 }} MB，有效期 {{ days }} 天；保存时替换同篇并清理过期副本，不会自动挤掉未过期文章。</p>
     <p>容量按 UTF-16 估算。全库包含存储格式开销，单篇和所选合计只算各条紧凑 JSON（含元信息）。浏览器实际磁盘用量和可用配额未知，可能提前拒绝写入或清理数据。请另存备份。</p>
-    <p>阅读和 HTML 下载保留正文与样式，省略图片、链接仅留文字。副本只代表保存时的版本。过期条目仍列出但不能打开，不会定时清理。断网后可能无法进入此面板，请提前下载 HTML。</p>
+    <p>阅读和 HTML 下载保留正文与样式，省略图片、链接仅留文字。副本只代表保存时的版本。过期条目仍列出但不能打开。自动清理默认关闭。最近一次清理后可在当前面板内撤销 10 分钟；关面板或改动阅读库会结束撤销机会。断网后可能无法进入此面板，请提前下载 HTML。</p>
     <p v-if="currentEntry">当前文章已有本机副本（{{ currentEntry.expired ? '已过期' : '仍在有效期内' }}）。更新会用当前页面内容替换旧快照，并从现在重新计算有效期。</p>
     <p v-if="inventory">已存 {{ entries.length }} / {{ BLOG_OFFLINE_STORAGE_COUNT }} 篇 · 全库估算 {{ size(inventory.estimatedBytes) }} / {{ size(BLOG_OFFLINE_STORAGE_LIMIT) }} · 额度内剩余 {{ size(BLOG_OFFLINE_STORAGE_LIMIT - inventory.estimatedBytes) }}</p>
     <p v-if="loaded">有效期内 {{ entries.length - expiredCount }} 篇 · 已过期 {{ expiredCount }} 篇（以刷新列表时为准）</p>
@@ -556,7 +734,7 @@ onBeforeUnmount(() => {
           仅移除以下 {{ removalPlan.targets.length }} 篇，按 UTF-16 估算，预计{{ removalPlan.estimatedFreedBytes >= 0 ? '释放' : '增加' }} {{ size(Math.abs(removalPlan.estimatedFreedBytes)) }}，清理后全库 {{ size(removalPlan.projectedBytes) }}。
         </p>
         <ul><li v-for="target in removalPlan.targets" :key="target.slug">《{{ target.title }}》（{{ target.slug }}） · {{ size(target.snapshot.length * 2) }} · {{ date(target.expiresAt) }} 到期</li></ul>
-        <p>确认时重新读取并保留已变化副本，不处理清单外副本或已下载文件。移除后无法撤销。</p>
+        <p>确认时重新读取并保留已变化副本，不处理清单外副本或已下载文件。清理结果会在本面板给出报告，并可在 10 分钟内尝试撤销。</p>
         <div class="library-actions">
           <button type="button" v-bind="{ onClick: removalPlan.confirm }">{{ removalPlan.policy ? '确认清理过期副本' : '确认移除所选副本' }}</button>
           <button type="button" @click="cancelRemoval">{{ removalPlan.policy ? '取消过期清理' : '取消所选清理' }}</button>
@@ -564,6 +742,54 @@ onBeforeUnmount(() => {
       </section>
     </section>
     <p role="status" aria-live="polite">{{ notice }}</p>
+    <section v-if="lastCleanupReceipt" class="library-preview" aria-label="最近一次清理报告与撤销">
+      <h4>本面板清理报告</h4>
+      <p>清理时间 {{ date(lastCleanupReceipt.at) }} · 保留原有效期、收藏无关。预计释放 {{ size(lastCleanupReceipt.estimatedFreedBytes) }}（UTF-16 估算，不代表真实磁盘释放）。</p>
+      <p>已移除 {{ lastCleanupReceipt.removed.length }} 篇{{ lastCleanupReceipt.removed.length ? '：' : '。' }}{{ lastCleanupReceipt.removed.map(row => `《${row.title}》（${row.slug}）`).join('、') }}</p>
+      <p v-if="lastCleanupReceipt.retained.length">预览目标变化或缺失、因此保留 {{ lastCleanupReceipt.retained.length }} 篇：{{ lastCleanupReceipt.retained.map(row => `《${row.title}》（${row.slug}）`).join('、') }}</p>
+      <p>仅此页面实例内存保留，最多 10 分钟；离开面板、重新清理或改动阅读库会失效。过期副本可恢复但仍是过期状态。不同标签页不共享撤销记录。</p>
+      <button type="button" :disabled="!lastCleanupReceipt.removed.length" @click="undoCleanup">撤销此批清理（至 {{ date(lastCleanupReceipt.undoUntil) }}）</button>
+    </section>
+    <section class="library-cleanup" :aria-labelledby="`${id}-auto-title`">
+      <h4 :id="`${id}-auto-title`">自动清理过期副本</h4>
+      <p :id="`${id}-auto-scope`">开启后按计划删除全库中符合条件的副本，忽略筛选和勾选，无需再次确认；实际移除后仅本面板可在 10 分钟内尝试撤销。保存或更改计划后满一个周期才首次执行。保存文章时仍会清理所有过期副本。</p>
+      <p>仅在打开阅读库、页面恢复可见和可见期间每分钟检查。错过多个周期只补跑一次。关闭面板或切到后台即暂停，不联网。</p>
+      <p role="status">
+        <template v-if="scheduleIssue">{{ scheduleIssue }}</template>
+        <template v-else-if="schedule">已开启 · {{ policyLabel(schedule.minExpiredDays) }} · 每 {{ schedule.intervalDays }} 天 · 下次计划时间 {{ date(schedule.dueAt) }}。{{ pendingAction || editingSchedule ? '本面板正阅读、勾选、比较、导入、等待确认或编辑计划，暂缓执行。' : '' }}</template>
+        <template v-else>自动清理已关闭。</template>
+        {{ scheduleNotice }}
+      </p>
+      <details v-if="schedule" class="library-preview" @toggle="previewOpen = ($event.currentTarget as HTMLDetailsElement).open; refreshSchedulePreview()">
+        <summary>计划预览与提醒</summary>
+        <template v-if="schedulePreview">
+          <h5>只读计划预览</h5>
+          <p>按当前计划将在 {{ policyLabel(schedulePreview.minExpiredDays) }} 时检查全库；目前预计符合条件 {{ schedulePreview.eligibleCount }} 篇，约 {{ size(schedulePreview.eligibleBytes) }}。全库 {{ schedulePreview.totalCount }} 篇。此预览只读，不会提前删除或延长有效期。</p>
+          <p role="status">{{ schedulePreview.paused ? `尚未到期，下一次检查为 ${date(schedulePreview.dueAt)}。` : '已到期；页面可见且没有进行中的操作时才会执行一次。' }}{{ reminderEnabled ? ' 本面板会在可见期间按分钟提醒。' : ' 定时提醒已关闭，仅手动重新读取计划。' }}</p>
+          <label class="library-selection"><input type="checkbox" :checked="reminderEnabled" @change="reminderEnabled = ($event.target as HTMLInputElement).checked" />在本面板可见期间显示到期提醒</label>
+        </template>
+      </details>
+      <p v-if="schedule" role="status">
+        <template v-if="lastReport">上次执行 {{ date(lastReport.at) }} · {{ policyLabel(lastReport.minExpiredDays) }} ·
+          <template v-if="lastReport.outcome === 'ok'">清理 {{ lastReport.removedCount }} 篇，跳过 {{ lastReport.retainedCount }} 篇已变化或不再符合条件的副本。</template>
+          <template v-else-if="lastReport.outcome === 'failed'">执行失败，清理 0 篇。请刷新列表，检查阅读库和存储权限。</template>
+          <template v-else>尚无完整报告，清理数量未知。</template>
+          <template v-if="localReport">最近一次报告未能保存，仅本面板可见。</template>
+        </template>
+        <template v-else>尚未执行。</template>
+      </p>
+      <div class="library-actions" role="group" aria-label="自动清理条件">
+        <button v-for="age in BLOG_OFFLINE_EXPIRY_DAYS" :key="age" type="button" :aria-pressed="age === autoAge" @click="autoAge = age">自动清理 · {{ policyLabel(age) }}</button>
+      </div>
+      <div class="library-actions" role="group" aria-label="自动清理周期">
+        <button v-for="interval in BLOG_OFFLINE_INTERVAL_DAYS" :key="interval" type="button" :aria-pressed="interval === intervalDays" @click="intervalDays = interval">每 {{ interval }} 天</button>
+      </div>
+      <div class="library-actions">
+        <button type="button" :aria-describedby="`${id}-auto-scope`" :disabled="!loaded || !!scheduleIssue || (!!schedule && !editingSchedule)" @click="saveSchedule">{{ schedule ? '保存计划更改' : '开启自动清理' }}</button>
+        <button type="button" :disabled="!schedule && !scheduleIssue" @click="disableSchedule">关闭自动清理并清除计划和报告</button>
+        <button v-if="scheduleIssue || editingSchedule" type="button" @click="reloadSchedule">重新读取计划</button>
+      </div>
+    </section>
     <p v-if="entries.length && !visibleEntries.length">当前筛选下没有副本。可切换到“全部副本”。</p>
     <ul v-if="visibleEntries.length" class="library-list">
       <li v-for="entry in visibleEntries" :key="entry.slug">

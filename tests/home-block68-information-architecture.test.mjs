@@ -35,7 +35,7 @@ const storage = new Map()
 const Wall = component('src/components/HomeActivityWall.vue', {
   vue, '@/lib/home-activity-wall': helper, '@/composables/useSiteConfig': profile,
   '@/utils': { safeStorage: { get: key => storage.get(key) ?? null, set: (key, value) => { storage.set(key, value); return true } } },
-})
+}, { window: { location: { origin: 'https://example.test' } } })
 const node = (tag, text = '') => ({ tag, text, props: {}, children: [], parent: null, style: {}, listeners: {},
   focus(options) { this.focused = options }, scrollIntoView(options) { this.scrolled = options },
   matches() { return false }, addEventListener(name, handler) { this.listeners[name] = handler }, removeEventListener(name) { delete this.listeners[name] }, getRootNode() { return { activeElement: null } },
@@ -79,7 +79,7 @@ const wallProps = () => ({ posts: [post('feb', 2), post('jan', 1, 'lixq')], mome
 const select = (h, index) => h.nodes().filter(n => n.tag === 'select')[index]
 const button = (h, label) => h.nodes().find(n => n.tag === 'button' && text(n).startsWith(label))
 const click = async item => { assert.ok(item); item.props.onClick(); await vue.nextTick() }
-const links = h => h.nodes().filter(n => n.tag === 'a' && n.props.download !== 'tangwz-home-activity.json').map(n => n.props.href)
+const links = h => h.nodes().filter(n => n.tag === 'a' && n.props.download !== 'tangwz-home-activity.json' && !String(n.props.download ?? '').endsWith('-views.json')).map(n => n.props.href)
 
 test('Block70 empty-result recovery previews each single relaxation and preserves other selected conditions', async () => {
   const h = mount(Wall, { ...wallProps(), profileKey: 'tangwz' })
@@ -152,6 +152,200 @@ const savedView = (id, patch = {}) => ({ id, name: id, kind: 'all', author: 'all
   month: 'all', day: 'all', query: '', ...patch })
 const byLabel = (h, label) => h.nodes().find(n => n.props['aria-label'] === label)
 const shareHash = view => new URL(helper.activityViewPath('tangwz', view), 'https://example.test').hash
+
+test('Block74 home view import previews per-item actions, preserves defaults and rejects stale confirmations', async () => {
+  storage.clear()
+  const key = viewsKey('tangwz')
+  const local = [savedView('current-id', { name: 'Winter', query: 'local', isDefault: true })]
+  storage.set(key, JSON.stringify(local))
+  const incoming = [savedView('current-id', { name: 'Winter', kind: 'posts', query: 'imported', isDefault: true }),
+    savedView('new-id', { name: 'Fresh', kind: 'moments' })]
+  const file = rows => ({ size: 200, text: async () => JSON.stringify({ format: 'tangwz-home-activity-views', version: 1, profile: 'tangwz', views: rows }) })
+  const h = mount(Wall, { ...wallProps(), profileKey: 'tangwz' })
+  try {
+    await click(byLabel(h, '分享视图：Winter'))
+    assert.ok(button(h, '复制链接'))
+    await click(button(h, '导入与合并视图'))
+    const input = () => h.nodes().find(n => n.tag === 'input' && n.props.type === 'file')
+    input().props.onChange({ target: { files: [file(incoming)], value: 'selected.json' } })
+    await flush()
+    assert.deepEqual(JSON.parse(storage.get(key)), local, 'file selection only previews')
+    assert.match(text(h.root), /已预览，尚未写入/)
+    assert.match(text(h.root), /只看文章 · 全部作者 · 全部月份 · 不限日期 · 最新发布优先 · 搜索「imported」/)
+    assert.match(text(h.root), /ID 和名称均相同 · 本机目标「Winter」（本机默认）.*搜索「local」/)
+    assert.equal(h.nodes().find(n => n.tag === 'select' && n.props['aria-label'] === '合并方式：Winter').props.value, 'skip')
+    const choose = (name, value) => h.nodes().find(n => n.tag === 'select' && n.props['aria-label'] === `合并方式：${name}`).props.onChange({ target: { value } })
+    choose('Winter', 'replace'); await vue.nextTick()
+    assert.match(text(h.root), /预计另存 1 个、替换 1 个、跳过 0 个/)
+    await click(button(h, '确认合并视图'))
+    const merged = JSON.parse(storage.get(key))
+    assert.equal(merged.length, 2)
+    assert.deepEqual(merged.map(row => row.name), ['Winter', 'Fresh'])
+    assert.equal(merged[0].isDefault, true)
+    assert.equal(merged[0].query, 'imported')
+    assert.equal(merged[1].isDefault, undefined)
+    assert.ok(!button(h, '复制链接'), 'replacement must revoke the old share URL even though the ID is unchanged')
+    await click(byLabel(h, '分享视图：Winter'))
+    const newLink = h.nodes().find(n => n.tag === 'input' && Object.hasOwn(n.props, 'readonly'))
+    assert.equal(new URL(newLink.props.value).hash, shareHash(merged[0]))
+    assert.match(text(h.root), /默认标记未从文件导入/)
+    assert.equal(select(h, 0).props.value, 'all', 'merge does not apply the imported type')
+    assert.equal(select(h, 1).props.value, 'all', 'merge does not apply the imported author')
+    assert.equal(h.nodes().find(n => n.tag === 'input' && n.props.type === 'search').props.value, 'local', 'merge does not apply the imported query')
+  } finally { h.unmount(); storage.clear() }
+
+  storage.set(key, JSON.stringify(local))
+  const stale = mount(Wall, { ...wallProps(), profileKey: 'tangwz' })
+  try {
+    await click(button(stale, '导入与合并视图'))
+    const input = () => stale.nodes().find(n => n.tag === 'input' && n.props.type === 'file')
+    input().props.onChange({ target: { files: [file(incoming)], value: 'selected.json' } })
+    await flush()
+    stale.props.profileKey = 'lixq'; await vue.nextTick()
+    assert.equal(stale.nodes().some(n => n.props['aria-label'] === '主页视图导入预览'), false)
+    assert.equal(storage.get(key), JSON.stringify(local))
+  } finally { stale.unmount(); storage.clear() }
+
+  storage.set(key, JSON.stringify(local))
+  const conflict = mount(Wall, { ...wallProps(), profileKey: 'tangwz' })
+  try {
+    await click(button(conflict, '导入与合并视图'))
+    const input = () => conflict.nodes().find(n => n.tag === 'input' && n.props.type === 'file')
+    input().props.onChange({ target: { files: [file(incoming)], value: 'selected.json' } })
+    await flush()
+    conflict.nodes().find(n => n.tag === 'select' && n.props['aria-label'] === '合并方式：Fresh').props.onChange({ target: { value: 'copy' } })
+    await vue.nextTick()
+    const competing = JSON.stringify([savedView('other-tab', { name: 'Other tab' })])
+    storage.set(key, competing)
+    await click(button(conflict, '确认合并视图'))
+    assert.equal(storage.get(key), competing, 'stale confirmation cannot overwrite newer local views')
+    assert.ok(button(conflict, 'Other tab'))
+    assert.match(text(conflict.root), /其他页面已更新视图/)
+    assert.equal(button(conflict, '确认合并视图'), undefined)
+
+    const staleProfile = mount(Wall, { ...wallProps(), profileKey: 'tangwz' })
+    try {
+      await click(button(staleProfile, '导入与合并视图'))
+      const fileInput = () => staleProfile.nodes().find(n => n.tag === 'input' && n.props.type === 'file')
+      fileInput().props.onChange({ target: { files: [file(incoming)], value: 'selected.json' } })
+      await flush()
+      staleProfile.props.profileKey = 'lixq'; await vue.nextTick()
+      assert.equal(staleProfile.nodes().some(n => n.props['aria-label'] === '主页视图导入预览'), false)
+      assert.equal(storage.get(key), competing)
+    } finally { staleProfile.unmount() }
+  } finally { conflict.unmount(); storage.clear() }
+})
+
+test('Block74 an ID and a name pointing to different local views allow only skip or copy', async () => {
+  const key = viewsKey('tangwz')
+  const local = [savedView('a', { name: 'Winter', isDefault: true }), savedView('b', { name: 'Summer' })]
+  storage.set(key, JSON.stringify(local))
+  const h = mount(Wall, { ...wallProps(), profileKey: 'tangwz' })
+  try {
+    await click(button(h, '导入与合并视图'))
+    const raw = helper.encodeActivityViews('tangwz', [savedView('a', { name: 'summer', query: 'imported' })])
+    const input = h.nodes().find(n => n.tag === 'input' && n.props.type === 'file')
+    await input.props.onChange({ target: { files: [{ size: raw.length, text: async () => raw }] } })
+    await flush()
+    const choice = byLabel(h, '合并方式：summer')
+    assert.match(text(h.root), /多个本机视图冲突，只能跳过或另存/)
+    assert.match(text(h.root), /仅 ID 相同 · 本机目标「Winter」.*仅名称相同 · 本机目标「Summer」/)
+    assert.match(text(h.root), /全部跳过，没有需要写入的视图/)
+    assert.equal(choice.props.value, 'skip')
+    assert.equal(button(h, '确认合并视图').props.disabled, true)
+    assert.doesNotMatch(text(choice), /替换/)
+    choice.props.onChange({ target: { value: 'copy' } })
+    await vue.nextTick()
+    assert.match(text(h.root), /另存为「summer（导入 1）」（非默认）.*将分配新 ID/)
+    assert.equal(storage.get(key), JSON.stringify(local))
+    await click(button(h, '确认合并视图'))
+    const result = JSON.parse(storage.get(key))
+    assert.deepEqual(result.slice(0, 2), local)
+    assert.equal(result[2].name, 'summer（导入 1）')
+    assert.equal(result[2].query, 'imported')
+    assert.notEqual(result[2].id, 'a')
+  } finally { h.unmount(); storage.clear() }
+})
+
+test('home import recalculates the whole selection, default and exact results before allowing a write', async () => {
+  const key = viewsKey('tangwz')
+  const local = [savedView('winter', { name: 'Winter', isDefault: true, query: 'local' }),
+    ...Array.from({ length: 6 }, (_, index) => savedView(`other-${index}`))]
+  const renamed = savedView('winter', { name: 'Rain', kind: 'posts', author: 'lixq', order: 'oldest',
+    month: '2026-02', day: '2026-02-15', query: 'new' })
+  const copy = savedView('alias', { name: 'ＷＩＮＴＥＲ', kind: 'moments', query: 'file' })
+  const raw = helper.encodeActivityViews('tangwz', [renamed, { ...copy, isDefault: true }, savedView('fresh')])
+  storage.set(key, JSON.stringify(local))
+  const h = mount(Wall, { ...wallProps(), profileKey: 'tangwz' })
+  const confirm = () => button(h, '确认合并视图')
+  const choice = name => byLabel(h, `合并方式：${name}`)
+  const choose = async (name, value) => {
+    choice(name).props.onChange({ target: { value } })
+    await vue.nextTick()
+  }
+  const result = name => {
+    const id = choice(name).props['aria-describedby'].split(' ')[1]
+    return text(h.nodes().find(n => n.props.id === id))
+  }
+  try {
+    await click(button(h, '导入与合并视图'))
+    const input = h.nodes().find(n => n.props.type === 'file')
+    await input.props.onChange({ target: { files: [{ size: raw.length, text: async () => raw }] } })
+    await vue.nextTick()
+    assert.equal(choice(renamed.name).props.value, 'skip')
+    assert.equal(choice(copy.name).props.value, 'skip')
+    assert.match(text(h.root), /8 \/ 8 个名额，还可另存 0 个/)
+    await choose(renamed.name, 'replace')
+    await choose(copy.name, 'replace')
+    assert.match(text(h.root), /预计另存 1 个、替换 2 个、跳过 0 个/)
+    assert.match(text(h.root), /多项同时替换本机视图「Winter」/)
+    assert.match(result(renamed.name), /替换「Winter」为「Rain」/)
+    assert.match(result(copy.name), /替换「Winter」为「ＷＩＮＴＥＲ」/)
+    assert.equal(confirm().props.disabled, true)
+    await click(confirm())
+    await choose(copy.name, 'copy')
+    assert.match(text(h.root), /9 \/ 8 个名额，超出 1 个/)
+    assert.equal(confirm().props.disabled, true)
+    await click(confirm())
+    await choose('fresh', 'skip')
+    await choose(renamed.name, 'skip')
+    assert.match(result(copy.name), /另存为「ＷＩＮＴＥＲ（导入 1）」（非默认）/)
+    await choose(renamed.name, 'replace')
+    assert.match(result(renamed.name), /替换「Winter」为「Rain」（保留本机默认） · 只看文章 · Lixq · 2026-02 · 2026-02-15 · 最早发布优先 · 搜索「new」/)
+    assert.match(result(copy.name), /另存为「ＷＩＮＴＥＲ」（非默认） · 只看动态 · 全部作者 · 全部月份 · 不限日期 · 最新发布优先 · 搜索「file」/)
+    assert.match(text(h.root), /合并后本机默认视图为「Rain」/)
+    assert.equal(confirm().props.disabled, false)
+    assert.equal(storage.get(key), JSON.stringify(local))
+    await click(confirm())
+    assert.deepEqual(JSON.parse(storage.get(key)), [{ ...renamed, isDefault: true }, ...local.slice(1), copy])
+    assert.equal(h.nodes().find(n => n.props.type === 'search').props.value, 'local')
+    assert.equal(select(h, 0).props.value, 'all')
+  } finally { h.unmount(); storage.clear() }
+})
+
+test('cancelled home file reads cannot replace a newer preview or introduce a default', async () => {
+  storage.clear()
+  const h = mount(Wall, { ...wallProps(), profileKey: 'lixq' })
+  try {
+    await click(button(h, '导入与合并视图'))
+    const readFile = text => h.nodes().find(n => n.props.type === 'file').props.onChange({ target: { files: [{ size: 200, text }] } })
+    const deferred = Promise.withResolvers()
+    const oldRead = readFile(() => deferred.promise)
+    await vue.nextTick()
+    await click(button(h, '取消本次导入'))
+    await readFile(async () => helper.encodeActivityViews('lixq', [savedView('new', { isDefault: true })]))
+    deferred.resolve(helper.encodeActivityViews('lixq', [savedView('old')]))
+    await oldRead
+    await vue.nextTick()
+    assert.ok(byLabel(h, '合并方式：new'))
+    assert.equal(byLabel(h, '合并方式：old'), undefined)
+    assert.match(text(h.root), /合并后仍未设置本机默认视图/)
+    assert.equal(storage.size, 0)
+    await click(button(h, '确认合并视图'))
+    assert.deepEqual(JSON.parse(storage.get(viewsKey('lixq'))), [savedView('new')])
+    assert.equal(storage.has(viewsKey('tangwz')), false)
+  } finally { h.unmount(); storage.clear() }
+})
 
 test('Block73 defaults are exclusive, profile-specific, removable and never auto-written on restore', async () => {
   const key = viewsKey('tangwz')
