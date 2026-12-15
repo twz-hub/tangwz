@@ -50,12 +50,13 @@ function component({ available = true, result = 'accepted', silentFailure = fals
   const cache = []
   function render() {
     const root = module.exports.render({}, cache, props, vue.proxyRefs(state))
-    const buttons = new Map(), named = new Map(), inputs = [], listItems = [], tables = []
+    const buttons = new Map(), named = new Map(), inputs = [], selects = [], listItems = [], tables = []
     function collect(node) {
       if (typeof node === 'string') return node
       if (!node || node.type === vue.Comment) return ''
       const text = Array.isArray(node.children) ? node.children.map(collect).join('') : node.children ?? ''
       if (node.type === 'input') inputs.push(node.props)
+      if (node.type === 'select') selects.push(node.props)
       if (node.type === 'li') listItems.push(text.trim())
       if (node.type === 'table') tables.push({ node, props: node.props, text: text.trim() })
       if (node.type === 'button') {
@@ -64,7 +65,7 @@ function component({ available = true, result = 'accepted', silentFailure = fals
       }
       return text
     }
-    return { text: collect(root), buttons, named, inputs, listItems, tables }
+    return { text: collect(root), buttons, named, inputs, selects, listItems, tables }
   }
   doc.createElement = type => {
     assert.equal(type, 'a')
@@ -76,7 +77,7 @@ function component({ available = true, result = 'accepted', silentFailure = fals
     state.select(click, card)
     return state.postClick(state.selected.value, greet)
   }
-  return { state, calls, events, unmount, app, doc, opener, choose, listeners, render, blobs, downloads, revoked }
+  return { state, calls, events, unmount, app, doc, opener, choose, listeners, render, blobs, downloads, revoked, get mountedPanel() { return state.panel.value } }
 }
 
 test('only frozen allowlisted template IDs resolve; untrusted text and lookalikes never reach the scene', () => {
@@ -1294,6 +1295,7 @@ test('group comparison renders every canonical group in display order with deter
   const fixture = component()
   const { state, render, doc, listeners } = fixture
   const press = label => render().buttons.get(label).onClick(click)
+  const baseline = () => render().selects.find(props => props['data-favorite-trend-baseline'] !== undefined)
   const table = () => render().tables.find(({ props }) => props['data-favorite-group-comparison'] !== undefined)
   const textOf = node => typeof node === 'string' ? node : !node ? '' : Array.isArray(node.children)
     ? node.children.map(textOf).join('') : node.children ?? node.text ?? ''
@@ -1310,7 +1312,9 @@ test('group comparison renders every canonical group in display order with deter
   assert.equal(table().node.props['aria-describedby'], 'wall-test-favorite-share-note')
   expectedRows([['none', '未分组', '0', '0', '0.0%', '0.0'], ['company', '陪伴', '0', '0', '0.0%', '0.0'],
     ['play', '玩耍', '0', '0', '0.0%', '0.0'], ['wishes', '祝福', '0', '0', '0.0%', '0.0']])
-  assert.match(render().text, /打开时全部 0 张、当前全部 0 张.*总数为 0 时该侧占比按 0% 计.*百分点差/)
+  assert.match(render().text, /比较起点全部 0 张、当前全部 0 张.*总数为 0 时该侧占比按 0% 计.*百分点差/)
+  assert.equal(render().selects.some(props => props['data-favorite-trend-baseline'] !== undefined), false,
+    'the baseline selector is omitted until at least two actual samples exist')
   assert.equal(render().text.includes('实时时间线'), false)
 
   const save = () => {
@@ -1321,7 +1325,7 @@ test('group comparison renders every canonical group in display order with deter
   const first = save()
   expectedRows([['none', '未分组', '0', '1', '100.0%', '+100.0'], ['company', '陪伴', '0', '0', '0.0%', '0.0'],
     ['play', '玩耍', '0', '0', '0.0%', '0.0'], ['wishes', '祝福', '0', '0', '0.0%', '0.0']])
-  assert.match(render().text, /打开时全部 0 张、当前全部 1 张/)
+  assert.match(render().text, /比较起点全部 0 张、当前全部 1 张/)
   press('换一张')
   const second = save()
   render().named.get(`将「${second.label}」移到「陪伴」`).onClick(click)
@@ -1334,7 +1338,9 @@ test('group comparison renders every canonical group in display order with deter
   assign(first, '陪伴')
   expectedRows([['none', '未分组', '1', '0', '0.0%', '-33.3'], ['company', '陪伴', '1', '2', '66.7%', '+33.3'],
     ['play', '玩耍', '1', '1', '33.3%', '0.0'], ['wishes', '祝福', '0', '0', '0.0%', '0.0']])
-  assert.match(render().text, /打开时全部 3 张、当前全部 3 张/)
+  assert.match(render().text, /比较起点全部 3 张、当前全部 3 张/)
+  assert.match(render().text, /比较起点：打开时样本；当前为最新留存样本/)
+  assert.equal(baseline().value, 0)
   assign(second, '玩耍')
   expectedRows([['none', '未分组', '1', '0', '0.0%', '-33.3'], ['company', '陪伴', '1', '1', '33.3%', '0.0'],
     ['play', '玩耍', '1', '2', '66.7%', '+33.3'], ['wishes', '祝福', '0', '0', '0.0%', '0.0']])
@@ -1478,6 +1484,81 @@ function saveFeatured(fixture) {
   return card
 }
 
+test('group trend baseline uses only retained samples and recalculates fixed-group count and share deltas', () => {
+  const fixture = component()
+  const { state, render } = fixture
+  const trend = () => state.favoriteGroupTrend.value
+  const baseline = () => render().selects.find(props => props['data-favorite-trend-baseline'] !== undefined)
+  const save = () => saveFeatured(fixture)
+  const select = (index, event = { type: 'change', isTrusted: true, target: { value: String(index) } }) => {
+    const current = baseline()
+    current.onChange(event)
+  }
+  const first = save()
+  assert.equal(trend().baselineIndex, 0)
+  assert.deepEqual([trend().total.from, trend().total.to, trend().total.delta], [0, 1, 1])
+  const firstSample = state.favoriteTrendSnapshots.value[0]
+  render().buttons.get('换一张').onClick(click)
+  const second = save()
+  assert.equal(baseline().value, 0, 'default start stays on the retained opening sample')
+  const secondSample = state.favoriteTrendSnapshots.value.at(-1)
+  assert.equal(trend().total.delta, 2)
+  select(1)
+  assert.equal(state.favoriteGroupTrend.value.baselineIndex, 1)
+  assert.deepEqual([trend().total.from, trend().total.to, trend().total.delta], [1, 2, 1])
+  assert.deepEqual(trend().groups.map(row => [row.group.id, row.from, row.to, row.delta]), [
+    ['none', 1, 2, 1], ['company', 0, 0, 0], ['play', 0, 0, 0], ['wishes', 0, 0, 0],
+  ])
+  assert.equal(trend().baselineLabel, '留存样本 2')
+  assert.match(render().text, /比较起点全部 1 张、当前全部 2 张收藏/)
+  const table = () => render().tables.find(({ props }) => props['data-favorite-group-comparison'] !== undefined)
+  const textOf = node => typeof node === 'string' ? node : !node ? '' : Array.isArray(node.children) ? node.children.map(textOf).join('') : node.children ?? ''
+  const body = () => table().node.children.find(node => node?.type === 'tbody')
+  const row = id => {
+    let result
+    const walk = node => { if (!node || typeof node === 'string') return; if (node.type === 'tr' && node.props['data-favorite-comparison-group'] === id) result = node; else if (Array.isArray(node.children)) node.children.forEach(walk) }
+    walk(body()); return result
+  }
+  assert.deepEqual(Array.from(row('none').children.slice(1), textOf), ['1', '2', '100.0%', '0.0'])
+  assert.match(render().text, /比较起点：留存样本 2；当前为最新留存样本/)
+  const selectedSamples = state.favoriteTrendSnapshots.value
+  select(0, { type: 'change', isTrusted: false, target: { value: '0' } })
+  select(0, { type: 'input', isTrusted: true, target: { value: '0' } })
+  select(9)
+  select('1;alert(1)')
+  assert.equal(state.favoriteTrendSnapshots.value, selectedSamples)
+  assert.equal(state.favoriteGroupTrend.value.baselineIndex, 1)
+  const staleChange = baseline().onChange
+  render().buttons.get('换一张').onClick(click)
+  const third = save()
+  assert.equal(state.favoriteTrendSnapshots.value.at(-1).total, 3)
+  staleChange({ type: 'change', isTrusted: true, target: { value: '0' } })
+  assert.equal(trend().baselineIndex, 1, 'old select events cannot target a later sample list')
+  const expectedBefore = trend().total
+  const beforeRows = state.favoriteRows.value
+  const beforeGroups = state.favoriteGroups.value
+  const current = baseline()
+  current.onChange({ type: 'change', isTrusted: true, target: { value: '0' } })
+  assert.deepEqual([trend().total.from, trend().total.to, trend().total.delta], [0, 3, 3])
+  assert.equal(state.favoriteRows.value, beforeRows)
+  assert.equal(state.favoriteGroups.value, beforeGroups)
+  assert.ok(first && second && third && firstSample !== secondSample && expectedBefore.delta === 2)
+  select(1)
+  assert.equal(trend().baselineIndex, 1, 'select a real sample before forcing it out of the retained window')
+  render().buttons.get(`取消收藏「${third.label}」`).onClick(click)
+  for (let index = 0; index < 24; index++) {
+    render().buttons.get(`收藏「${third.label}」`).onClick(click)
+    render().buttons.get(`取消收藏「${third.label}」`).onClick(click)
+  }
+  assert.equal(state.favoriteTrendSnapshots.value.length, 24)
+  assert.equal(state.favoriteTrendSnapshots.value[0].total, 0)
+  assert.equal(state.favoriteGroupTrend.value.baselineIndex, 0)
+  assert.equal(state.favoriteGroupTrend.value.baselineLabel, '打开时样本', 'an evicted selected sample falls back to the opening sample')
+  assert.equal(state.favoriteGroupTrend.value.total.delta, 2)
+  assert.equal(baseline().value, 0)
+  fixture.unmount()
+})
+
 test('retained group comparison reads real bounded samples, separates local group changes from global net change, and is read-only', () => {
   const storageAccess = []
   const fixture = component({ storageAccess })
@@ -1575,6 +1656,7 @@ test('retained extrema explicitly cover only the kept start plus recent samples 
     assert.ok(Object.isFrozen(sample) && Object.isFrozen(sample.counts))
   }
   assert.match(render().text, /保留打开时与最近 23 份/)
+  assert.match(render().text, /起点若移出留存范围则回到打开时样本/)
   assert.match(render().text, /旧样本移出后可能变化，不是全程极值/)
   assert.match(render().text, /最近两份不是时间区间，不推断频率、次数或累计增减/)
   fixture.unmount()

@@ -795,6 +795,74 @@ test('achievement game filters clear on hide, native close, invalidation and unm
   })
 })
 
+test('achievement filter chips remove only their own active condition and never affect the selected game or scores', async t => {
+  const props = { record: records.recordGameWin(records.createGameRecord(), 'memory', 7), memoryWon: false }
+  const localValues = new Map([[games.puzzleBestKey('sequence'), '6'], [games.puzzleBestKey('maze'), '12']])
+  const c = component({ props, localValues, recordStorageAvailable: false })
+  t.after(() => c.unmount())
+  await c.selectGame('memory'); await c.start()
+  const [first] = pairs(games.createMemoryRound(1))[0]
+  await c.flip(first)
+  await c.click(wallSummary(c))
+  const captured = { card: c.cards()[first], hint: badgeHint(c), writes: [...c.writes], events: [...c.events], reads: [...c.reads] }
+  const apply = async (button, trusted = true) => { button.props.onClick({ type: 'click', isTrusted: trusted }); await vue.nextTick() }
+  const clear = key => descendants(wall(c)).find(node => node.props['data-game-wall-clear-filter'] === key)
+  const buttons = () => descendants(wall(c)).filter(node => node.props['data-game-wall-clear-filter'] !== undefined)
+  const setBadge = async () => c.click(filterButton(c, '已获得'))
+  const setBest = async () => c.click(filterButton(c, '有纪录'))
+  const setScope = async () => c.click(c.find(node => node.props['data-game-wall-scope'] === 'local'))
+  const setGame = async () => c.click(wallGameButton(c, 'sequence'))
+  for (const [key, select, expectedKeys] of [
+    ['badge', setBadge, ['badge']],
+    ['best', setBest, ['best']],
+    ['scope', setScope, ['scope']],
+    ['game', setGame, ['game']],
+  ]) {
+    await select()
+    const filtered = visibleGames(c)
+    assert.ok(filtered.length < 7)
+    assert.deepEqual(buttons().map(node => node.props['data-game-wall-clear-filter']), expectedKeys)
+    const node = clear(key)
+    assert.ok(node)
+    assert.match(node.props['aria-label'], /移除.*筛选/)
+    await apply(node, false)
+    assert.deepEqual(visibleGames(c), filtered, 'untrusted control activation is ignored')
+    await apply(node)
+    assert.deepEqual(visibleGames(c), wallGames.map(([id]) => id), 'removing the sole condition restores the remaining all view')
+    assert.equal(buttons().length, 0)
+    assert.equal(c.find(item => item.props['data-game-wall-stats'] === 'filtered'), undefined)
+  }
+  await setBadge(); await setBest()
+  await c.click(c.find(node => node.props['data-game-wall-scope'] === 'temporary'))
+  await c.click(wallGameButton(c, 'maze'))
+  assert.deepEqual(visibleGames(c), [], 'badge, record, scope and game dimensions can combine to an empty result')
+  await apply(clear('scope'))
+  assert.deepEqual(visibleGames(c), ['maze'], 'clearing scope preserves badge and game filters')
+  assert.deepEqual(buttons().map(node => node.props['data-game-wall-clear-filter']), ['badge', 'best', 'game'])
+  const stale = clear('badge').props.onClick
+  c.dialog().props.onCompositionstart(key('Process'))
+  stale({ type: 'click', isTrusted: true }); await vue.nextTick()
+  c.dialog().props.onCompositionend(key('Process'))
+  stale({ type: 'click', isTrusted: true }); await vue.nextTick()
+  assert.deepEqual(visibleGames(c), ['maze'], 'IME invalidates detached clear controls')
+  const staleGameClear = clear('game').props.onClick
+  c.setCurrentGame(false)
+  const inactiveClear = clear('game')
+  await apply(inactiveClear)
+  staleGameClear({ type: 'click', isTrusted: true }); await vue.nextTick()
+  assert.deepEqual(visibleGames(c), ['maze'], 'an inactive scene rejects clears')
+  c.setCurrentGame(true)
+  await vue.nextTick()
+  assert.equal(c.cards()[first], captured.card)
+  assert.equal(c.cards()[first].props['aria-pressed'], true)
+  assert.equal(c.find(node => node.props['data-game-select'] === 'memory').props['aria-pressed'], true)
+  assert.equal(gameControl(c, 'confirm'), undefined)
+  assert.deepEqual(c.writes, captured.writes)
+  assert.deepEqual(c.events, captured.events)
+  assert.deepEqual(c.reads, captured.reads)
+  c.unmount()
+})
+
 test('all and filtered statistic tables use correct denominators, all scopes and unique accessible IDs without changing gameplay', async t => {
   const props = { record: records.recordGameWin(records.createGameRecord(), 'memory', 4), memoryWon: false }
   const localValues = new Map([[games.puzzleBestKey('sequence'), '6'], [games.puzzleBestKey('maze'), '12']])

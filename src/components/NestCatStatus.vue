@@ -34,6 +34,15 @@ const presetImportCode = ref('')
 const presetImportStatus = ref('')
 const presetImportPreview = ref<HistoryPreset | null>(null)
 const presetView = ref<HistoryPreset | null>(null)
+const SHARE_FILTERS = Object.freeze({ all: '全部预设', current: '与当前相同', other: '与当前不同' })
+type ShareFilter = keyof typeof SHARE_FILTERS
+const shareFilter = ref<ShareFilter>('all')
+function matchesShareFilter(preset: HistoryPreset, filter: ShareFilter): boolean {
+  if (filter === 'all') return true
+  const current = preset.advance === historyFilter.value && preset.activity === historyActivity.value
+  return filter === 'current' ? current : !current
+}
+const sharePresets = computed(() => historyPresets.value.filter(preset => matchesShareFilter(preset, shareFilter.value)))
 const transferRevision = ref(0)
 let presetPreviewEvent: MouseEvent | null = null
 let inputGeneration = 0
@@ -61,7 +70,18 @@ const exportActivityStats = computed(() => Object.freeze({
 const composing = ref(false)
 const exportSession = ref(0)
 let reportUrl = ''
+let statisticsUrl = ''
+const statisticsStatus = ref('')
 let disposed = false
+function clearStatisticsUrl(): void {
+  if (statisticsUrl) URL.revokeObjectURL(statisticsUrl)
+  statisticsUrl = ''
+}
+function clearStatisticsDownload(): void {
+  clearStatisticsUrl()
+  statisticsStatus.value = ''
+}
+watch([exportActivities, exportActivityFilter, exportCountFilter], clearStatisticsDownload, { flush: 'sync' })
 function clearReportDownload(): void {
   if (reportUrl) URL.revokeObjectURL(reportUrl)
   reportUrl = ''
@@ -75,7 +95,9 @@ function invalidateReportDownload(clearVisit = false): void {
   inputGeneration++
   exportSession.value++
   clearReportDownload()
+  clearStatisticsDownload()
   if (clearVisit) {
+    shareFilter.value = 'all'
     clearPresetTransfer()
     historyPresets.value = Object.freeze([])
     exportActivities.value = Object.freeze([])
@@ -173,7 +195,21 @@ function presetHandler(action: 'save' | 'apply' | 'remove' | 'move-up' | 'move-d
     }
   })
 }
-watch([historyFilter, historyActivity, historyPresets], () => clearPresetTransfer(), { flush: 'sync' })
+watch([historyFilter, historyActivity, historyPresets], (next, previous) => {
+  clearPresetTransfer()
+  if (next[0] !== previous[0] || next[1] !== previous[1]) shareFilter.value = 'all'
+}, { flush: 'sync' })
+function shareFilterClick(filter: ShareFilter) {
+  const previous = shareFilter.value, presets = historyPresets.value, revision = transferRevision.value
+  return localHandler(() => {
+    if (previous !== shareFilter.value || presets !== historyPresets.value || revision !== transferRevision.value
+      || !Object.hasOwn(SHARE_FILTERS, filter)) return
+    if (shareFilter.value !== filter) {
+      shareFilter.value = filter
+      clearPresetTransfer()
+    }
+  })
+}
 function presetTransferClick(action: 'share-preview' | 'share-confirm' | 'preview' | 'confirm' | 'cancel', preset?: HistoryPreset) {
   const revision = transferRevision.value, presets = historyPresets.value, input = presetImportCode.value
   const preview = presetImportPreview.value, view = presetView.value, previousEvent = presetPreviewEvent
@@ -183,7 +219,7 @@ function presetTransferClick(action: 'share-preview' | 'share-confirm' | 'previe
     if (action === 'cancel') { clearPresetTransfer(); return }
     if ((action === 'share-preview' && presetPreviewEvent) || (!share && presetView.value)) return
     if (action === 'share-preview') {
-      if (!preset || !presets.includes(preset)) return
+      if (!preset || !presets.includes(preset) || !matchesShareFilter(preset, shareFilter.value)) return
       clearPresetTransfer(false)
       presetView.value = preset
       presetPreviewEvent = event
@@ -250,6 +286,33 @@ function clearExportActivity() {
     exportActivities.value = Object.freeze([])
     exportActivityFilter.value = 'all'
     exportCountFilter.value = 'all'
+  })
+}
+function exportStatistics() {
+  const entries = exportActivities.value, filtered = filteredExportActivities.value, revision = activityFilterRevision
+  const type = exportActivityFilter.value, count = exportCountFilter.value
+  const stats = exportActivityStats.value
+  return localHandler(current => {
+    if (!filtered.length || entries !== exportActivities.value || filtered !== filteredExportActivities.value || revision !== activityFilterRevision) return
+    clearStatisticsUrl()
+    // Projection contains only aggregate dispatch counts and fixed filter IDs.
+    const payload = { version: 1, kind: 'download-dispatch-statistics', filter: { type, count },
+      retainedDispatches: entries.length, matchedDispatches: filtered.length,
+      historyDispatches: stats.history, weeklyDispatches: stats.weekly,
+      reminderCount: stats.reminders, retainedReminderCount: stats.retainedReminders }
+    try {
+      statisticsUrl = URL.createObjectURL(new Blob([JSON.stringify(payload)], { type: 'application/json;charset=utf-8' }))
+      const anchor = document.createElement('a')
+      anchor.href = statisticsUrl
+      anchor.download = 'maimai-download-statistics-v1.json'
+      if (!current()) { clearStatisticsDownload(); return }
+      anchor.click()
+      if (!current()) { clearStatisticsDownload(); return }
+      statisticsStatus.value = '已发起筛选统计 JSON 下载；统计文件自身不计入提醒 CSV 发起记录，不代表文件已保存。'
+    } catch {
+      clearStatisticsDownload()
+      if (current()) statisticsStatus.value = '未能导出筛选统计，请重试。'
+    }
   })
 }
 const validHistory = computed(() => {
@@ -439,7 +502,6 @@ function reminderHandler(action: RoutineReminderAction) {
           <button type="button" data-history-preset-move-up :disabled="!localControlsAvailable || historyPresets.indexOf(preset) === 0" :aria-label="`将 ${presetLabel(preset)} 上移`" :onClick="presetHandler('move-up', preset)">上移</button>
           <button type="button" data-history-preset-move-down :disabled="!localControlsAvailable || historyPresets.indexOf(preset) === historyPresets.length - 1" :aria-label="`将 ${presetLabel(preset)} 下移`" :onClick="presetHandler('move-down', preset)">下移</button>
           <button type="button" data-history-preset-remove :disabled="!localControlsAvailable" :onClick="presetHandler('remove', preset)">移除 {{ presetLabel(preset) }}</button>
-          <button type="button" data-history-preset-share :disabled="!localControlsAvailable" :onClick="presetTransferClick('share-preview', preset)">预览分享 {{ presetLabel(preset) }}</button>
         </div>
         <p v-if="!historyPresets.length" class="reminder-history-empty">暂无筛选预设；最多保留三组，仅本次面板可用。</p>
       </div>
@@ -453,6 +515,15 @@ function reminderHandler(action: RoutineReminderAction) {
     <details v-if="transferInputAvailable && (validHistory.length || historyPresets.length)" class="reminder-history" data-preset-transfer>
       <summary>筛选预设分享与接收</summary>
       <p :id="`${id}-preset-transfer-note`" class="reminder-history-empty" role="note">分享码仅含 v1 固定筛选值，不含提醒、日期或下载记录。预览分享后须再次确认才生成可手动复制的代码；粘贴只供预览，另需独立确认保存，保存不应用筛选。预设仅本次面板可用，最多三组；排序和移除不改变当前筛选。</p>
+      <p :id="`${id}-share-filter-note`" class="reminder-history-empty">以下筛选只控制待分享的已保存预设，不应用提醒筛选、不删除预设；切换会清空分享码和接收预览。</p>
+      <div class="reminder-history-filters" role="group" aria-label="筛选待分享预设" :aria-describedby="`${id}-share-filter-note`">
+        <button v-for="(label, filter) in SHARE_FILTERS" :key="filter" type="button" :data-preset-share-filter="filter" :aria-pressed="shareFilter === filter" :disabled="!localControlsAvailable" :onClick="shareFilterClick(filter)">{{ label }} {{ historyPresets.filter(preset => matchesShareFilter(preset, filter)).length }}</button>
+      </div>
+      <p data-preset-share-count role="status" aria-live="polite" aria-atomic="true">待分享预设 {{ sharePresets.length }} / {{ historyPresets.length }} 组。</p>
+      <div class="reminder-history-filters">
+        <button v-for="preset in sharePresets" :key="`${preset.advance}-${preset.activity}`" type="button" data-history-preset-share :disabled="!localControlsAvailable" :onClick="presetTransferClick('share-preview', preset)">预览分享 {{ presetLabel(preset) }}</button>
+      </div>
+      <p v-if="!sharePresets.length" class="reminder-history-empty">当前分享筛选没有预设；可切换到全部预设，不影响已有组合。</p>
       <div v-if="presetView" data-preset-share-proposal>
         <p>将手动分享「{{ presetLabel(presetView) }}」。仅包含固定筛选值，不会发送或应用。</p>
         <button type="button" data-preset-share-confirm :disabled="!localControlsAvailable" :onClick="presetTransferClick('share-confirm')">确认生成分享码</button>
@@ -530,6 +601,8 @@ function reminderHandler(action: RoutineReminderAction) {
         <li v-for="(entry, index) in filteredExportActivities" :key="index" :data-export-kind="entry.kind">已发起下载 · {{ entry.kind === 'history' ? '提醒历史 CSV' : '作息周报 CSV' }} · {{ entry.count }} 条提醒<small>{{ entry.scope }}</small></li>
       </ul>
       <button v-if="exportActivityFilter !== 'all' || exportCountFilter !== 'all'" type="button" data-export-activity-reset :disabled="!localControlsAvailable" :onClick="resetExportActivityFilters()">重置活动筛选</button>
+      <button v-if="exportActivities.length" type="button" data-export-activity-json :disabled="!localControlsAvailable || !filteredExportActivities.length" :onClick="exportStatistics()">导出当前筛选统计 JSON</button>
+      <p v-if="statisticsStatus" role="status" aria-live="polite" data-export-statistics-status>{{ statisticsStatus }}</p>
       <button v-if="exportActivities.length" type="button" data-routine-export-activity-clear :disabled="!localControlsAvailable" :onClick="clearExportActivity()">清空全部下载发起记录</button>
     </details>
     <div class="care">

@@ -45,6 +45,25 @@ const favoriteGroupDistribution = computed(() => {
 type FavoriteCountSnapshot = Readonly<{ counts: readonly number[]; total: number }>
 const FAVORITE_TREND_SNAPSHOT_LIMIT = 24
 const favoriteTrendSnapshots = shallowRef<readonly FavoriteCountSnapshot[]>(Object.freeze([]))
+const selectedFavoriteTrendBaseline = shallowRef<FavoriteCountSnapshot>()
+const favoriteTrendBaselineOptions = computed(() => favoriteTrendSnapshots.value.map((_, index) =>
+  index === 0 ? '打开时样本' : `留存样本 ${index + 1}`))
+const favoriteTrendBaselineIndex = computed(() => {
+  const samples = favoriteTrendSnapshots.value
+  const selected = selectedFavoriteTrendBaseline.value
+  const index = selected ? samples.indexOf(selected) : -1
+  return index >= 0 ? index : 0
+})
+function favoriteTrendBaselineChange(samples: readonly FavoriteCountSnapshot[]) {
+  return (event: Event) => {
+    const target = event.target as HTMLSelectElement | null
+    if (closed || !locked || !panel.value?.open || document.hidden || composing(event) || samples !== favoriteTrendSnapshots.value
+      || event.type !== 'change' || event.isTrusted !== true || !target || !/^\d+$/.test(target.value)) return
+    const index = Number(target.value)
+    if (!Number.isSafeInteger(index) || index < 0 || index >= samples.length) return
+    selectedFavoriteTrendBaseline.value = samples[index]
+  }
+}
 
 function favoriteCountSnapshot(): FavoriteCountSnapshot {
   const counts = VISITOR_WALL_FAVORITE_GROUPS.map(() => 0)
@@ -56,11 +75,13 @@ function favoriteCountSnapshot(): FavoriteCountSnapshot {
 }
 
 function beginFavoriteTrend(): void {
+  selectedFavoriteTrendBaseline.value = undefined
   favoriteTrendSnapshots.value = Object.freeze([favoriteCountSnapshot()])
 }
 
 function clearFavoriteTrend(): void {
   favoriteTrendSnapshots.value = Object.freeze([])
+  selectedFavoriteTrendBaseline.value = undefined
 }
 
 // Counts only, in canonical order: no card identity, text, names or invented time samples.
@@ -72,11 +93,14 @@ function recordFavoriteTrend(): void {
   if (previous?.total === total && counts.every((count, index) => count === previous.counts[index])) return
   const next = [...favoriteTrendSnapshots.value, snapshot]
   if (next.length > FAVORITE_TREND_SNAPSHOT_LIMIT) next.splice(1, next.length - FAVORITE_TREND_SNAPSHOT_LIMIT)
+  if (selectedFavoriteTrendBaseline.value && !next.includes(selectedFavoriteTrendBaseline.value)) {
+    selectedFavoriteTrendBaseline.value = undefined
+  }
   favoriteTrendSnapshots.value = Object.freeze(next)
 }
 
 const favoriteGroupTrend = computed(() => {
-  const start = favoriteTrendSnapshots.value[0]
+  const start = favoriteTrendSnapshots.value[favoriteTrendBaselineIndex.value]
   const current = favoriteTrendSnapshots.value.at(-1)
   const groups = Object.freeze(VISITOR_WALL_FAVORITE_GROUPS.map((group, index) => {
     const from = start?.counts[index] ?? 0
@@ -85,7 +109,9 @@ const favoriteGroupTrend = computed(() => {
   }))
   const from = start?.total ?? 0, to = current?.total ?? 0
   const total = Object.freeze({ from, to, delta: to - from })
-  return Object.freeze({ groups, total, changed: groups.some(({ delta }) => delta !== 0) })
+  return Object.freeze({ groups, total, baselineIndex: favoriteTrendBaselineIndex.value,
+    baselineLabel: favoriteTrendBaselineOptions.value[favoriteTrendBaselineIndex.value] ?? '当前样本',
+    changed: groups.some(({ delta }) => delta !== 0) })
 })
 
 function favoriteTrendDelta(delta: number): string {
@@ -629,9 +655,14 @@ onBeforeUnmount(() => {
         <small v-else>还没有收藏。预览精选纸条后，点「收藏」就能留在这里。</small>
         <section class="favorite-trend" :aria-labelledby="`${id}-favorite-trend`">
           <h3 :id="`${id}-favorite-trend`">收藏分组趋势</h3>
-          <p>从本次打开留言墙到现在，按全部收藏统计；仅比较开始与当前数量，不代表时间走势。</p>
+          <p>按全部收藏统计；本次打开起最多 24 份手动采样。可选一个已有留存样本作为比较起点；初始默认打开时样本，起点若移出留存范围则回到打开时样本。只表示数量差异，不代表时间走势。</p>
+          <label v-if="favoriteTrendSnapshots.length > 1" :for="`${id}-favorite-trend-baseline`">趋势比较起点</label>
+          <select v-if="favoriteTrendSnapshots.length > 1" :id="`${id}-favorite-trend-baseline`" data-favorite-trend-baseline :value="favoriteTrendBaselineIndex" :onChange="favoriteTrendBaselineChange(favoriteTrendSnapshots)">
+            <option v-for="(label, index) in favoriteTrendBaselineOptions" :key="index" :value="index">{{ label }}</option>
+          </select>
+          <p data-favorite-trend-baseline-label role="status" aria-live="polite" aria-atomic="true">比较起点：{{ favoriteGroupTrend.baselineLabel }}；当前为最新留存样本。</p>
           <p v-if="!favoriteGroupTrend.changed" class="empty">各组与总计均无净变化{{ favorites.length ? '。' : '，当前没有收藏。' }}</p>
-          <ul aria-label="从本次打开到现在的收藏数量净变化">
+          <ul aria-label="所选留存样本到当前的收藏数量净变化">
             <li v-for="({ group, from, to, delta }) in favoriteGroupTrend.groups" :key="group.id">
               {{ groupLabel(group) }}：{{ from }} → {{ to }} 张（净变化 {{ favoriteTrendDelta(delta) }}）
             </li>
@@ -640,7 +671,7 @@ onBeforeUnmount(() => {
           <div class="favorite-comparison-scroll" role="region" :aria-labelledby="`${id}-favorite-comparison-title`" tabindex="0">
             <table class="favorite-comparison" :aria-describedby="`${id}-favorite-share-note`" data-favorite-group-comparison>
               <caption :id="`${id}-favorite-comparison-title`">全部收藏的分组占比净比较</caption>
-              <thead><tr><th scope="col">分组</th><th scope="col">打开时（张）</th><th scope="col">当前（张）</th><th scope="col">当前占比（%）</th><th scope="col">占比变化（百分点）</th></tr></thead>
+              <thead><tr><th scope="col">分组</th><th scope="col">比较起点（张）</th><th scope="col">当前（张）</th><th scope="col">当前占比（%）</th><th scope="col">占比变化（百分点）</th></tr></thead>
               <tbody>
                 <tr v-for="row in favoriteGroupComparison" :key="row.group.id" :data-favorite-comparison-group="row.group.id">
                   <th scope="row">{{ groupLabel(row.group) }}</th><td>{{ row.from }}</td><td>{{ row.to }}</td><td>{{ row.share }}%</td><td>{{ row.points }}</td>
@@ -648,11 +679,11 @@ onBeforeUnmount(() => {
               </tbody>
             </table>
           </div>
-          <small :id="`${id}-favorite-share-note`">分母为打开时全部 {{ favoriteGroupTrend.total.from }} 张、当前全部 {{ favoriteGroupTrend.total.to }} 张收藏，不随筛选变化。总数为 0 时该侧占比按 0% 计；占比变化是当前减打开时的百分点差，按未舍入占比计算后保留一位小数。仅为两端净比较，不是实时活动或时间线。</small>
+          <small :id="`${id}-favorite-share-note`">分母为比较起点全部 {{ favoriteGroupTrend.total.from }} 张、当前全部 {{ favoriteGroupTrend.total.to }} 张收藏，不随筛选变化。总数为 0 时该侧占比按 0% 计；占比变化是当前减所选起点的百分点差，按未舍入占比计算后保留一位小数。仅为两端净比较，不是实时活动或时间线。</small>
           <small>固定分组身份统计，筛选、改名或调整顺序不计变化。关闭、切到后台或离开即清空。</small>
           <details data-favorite-retained-trend>
             <summary>留存数量样本比较 · {{ favoriteRetainedTrend.count }}/{{ FAVORITE_TREND_SNAPSHOT_LIMIT }}</summary>
-            <p :id="`${id}-favorite-retained-note`">仅使用已有留存样本：最多 {{ FAVORITE_TREND_SNAPSHOT_LIMIT }} 份，保留打开时与最近 {{ FAVORITE_TREND_SNAPSHOT_LIMIT - 1 }} 份数量变化。最低/最高仅指留存范围，旧样本移出后可能变化，不是全程极值；最近两份不是时间区间，不推断频率、次数或累计增减。不足两份时前后相同，净变化按 0 计。</p>
+            <p :id="`${id}-favorite-retained-note`">仅使用已有留存样本：最多 {{ FAVORITE_TREND_SNAPSHOT_LIMIT }} 份，保留打开时与最近 {{ FAVORITE_TREND_SNAPSHOT_LIMIT - 1 }} 份数量变化。最低/最高仅指留存范围，旧样本移出后可能变化，不是全程极值；最近两份不是时间区间，不推断频率、次数或累计增减。不足两份时比较起点与最新样本相同，净变化按 0 计。</p>
             <div class="favorite-comparison-scroll" role="region" :aria-labelledby="`${id}-favorite-retained-title`" tabindex="0">
               <table class="favorite-comparison" :aria-describedby="`${id}-favorite-retained-note`" data-favorite-retained-comparison>
                 <caption :id="`${id}-favorite-retained-title`">全部收藏的留存数量范围与最近两份比较（张）</caption>

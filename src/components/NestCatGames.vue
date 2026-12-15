@@ -100,7 +100,22 @@ const wallGameChoices = Object.freeze([
 type WallFilter = typeof wallFilters[number]['key']
 type WallScopeFilter = typeof wallScopeChoices[number]['value']
 type WallGameFilter = typeof wallGameChoices[number]['value']
+type WallFilterKey = WallFilter | 'scope' | 'game'
 const wallFilter = ref<Record<WallFilter, boolean | null> & { scope: WallScopeFilter; game: WallGameFilter }>({ badge: null, best: null, scope: 'all', game: 'all' })
+function clearWallFilter(key: WallFilterKey): void {
+  if (!usable() || !props.isCurrentGame()) return
+  if (key === 'badge' || key === 'best') wallFilter.value = { ...wallFilter.value, [key]: null }
+  else wallFilter.value = { ...wallFilter.value, [key]: 'all' }
+}
+const activeWallFilterControls = computed<readonly Readonly<{ key: WallFilterKey; label: string }>[]>(() => {
+  const { badge, best, scope, game } = wallFilter.value
+  return [
+    ...(badge === null ? [] : [{ key: 'badge' as const, label: `徽章：${badge ? '已获得' : '待获得'}` }]),
+    ...(best === null ? [] : [{ key: 'best' as const, label: `纪录：${best ? '有纪录' : '无纪录'}` }]),
+    ...(scope === 'all' ? [] : [{ key: 'scope' as const, label: `范围：${wallScopeChoices.find(choice => choice.value === scope)!.label}` }]),
+    ...(game === 'all' ? [] : [{ key: 'game' as const, label: `游戏：${catalog[game].label}` }]),
+  ]
+})
 type WallRow = (typeof wall.value.rows)[number]
 function recordScope(row: WallRow): Exclude<WallScopeFilter, 'all'> {
   return row.best === null ? 'none' : row.scope === '本机' ? 'local' : 'temporary'
@@ -685,7 +700,10 @@ onBeforeUnmount(() => {
           </div>
           <div class="wall-feedback">
             <p role="status" aria-atomic="true" data-game-wall-count>{{ wallFilterFeedback }}</p>
-            <button v-if="hasWallFilters" type="button" data-game-wall-reset :disabled="!ready || !available || composing" :onClick="wallFilterClick(resetWallFilters)">重置筛选</button>
+            <div v-if="activeWallFilterControls.length" role="group" aria-label="移除单项成就筛选" data-game-wall-active-filters>
+              <button v-for="filter in activeWallFilterControls" :key="filter.key" type="button" :data-game-wall-clear-filter="filter.key" :aria-label="`移除${filter.label}筛选`" :disabled="!ready || !available || composing" :onClick="wallFilterClick(() => clearWallFilter(filter.key))">{{ filter.label }} · 移除</button>
+            </div>
+            <button v-if="hasWallFilters" type="button" data-game-wall-reset :disabled="!ready || !available || composing" :onClick="wallFilterClick(resetWallFilters)">重置全部筛选</button>
           </div>
           <p data-game-wall-stats="all">成就统计 · 全部 {{ allStats }}</p>
           <p v-if="hasWallFilters" data-game-wall-stats="filtered">当前筛选 {{ filteredStats }}</p>
