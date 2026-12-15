@@ -4,7 +4,7 @@ import type { PostSummary } from '@/lib/api'
 import { readReadingMemory, refreshReadingMemoryExport, READING_MEMORY_KEY } from '@/lib/blog-reading-memory'
 import {
   decodeQueue, encodeQueue, planQueueImport, queueItem, queueKey, queueLimit, queueStore, reminderKey,
-  filterQueueItems, planQueueTagBatch, queueTagFilterKey, queueTagLength, queueTagLimit, queueTags,
+  filterQueueItems, planQueueTagBatch, queueTagFilterKey, queueTagLength, queueTagLimit, queueTags, queueTagStatistics,
   type QueueItem, type QueueMergePolicy, type QueueTagMatch,
 } from '@/lib/blog-reading-queue'
 
@@ -55,6 +55,9 @@ const tagFilters = computed(() => {
   return [...counts].map(([key, count]) => ({ key, count }))
 })
 const filtered = computed(() => filterQueueItems(visible.value, selectedTags.value, tagMatch.value))
+const tagStatistics = computed(() => queueTagStatistics(queue.value, filtered.value))
+const statisticsScope = ref<'queue' | 'filtered'>('queue')
+const statisticsRows = computed(() => tagStatistics.value.rows.filter(row => statisticsScope.value === 'queue' || row.visibleCount > 0))
 watch(tagFilters, filters => {
   const present = new Set(filters.map(row => row.key))
   selectedTags.value = selectedTags.value.filter(key => present.has(key))
@@ -366,6 +369,27 @@ onBeforeUnmount(() => {
         </div>
         <p role="status">{{ selectedTags.length ? `已选 ${selectedTags.length} 个标签，${tagMatch === 'any' ? '命中任一项' : '必须全部符合'}` : '未启用多标签筛选' }} · 当前 {{ filtered.length }} / {{ visible.length }} 篇</p>
       </fieldset>
+      <details class="tag-statistics">
+        <summary>阅读清单标签统计（{{ tagStatistics.rows.length }} 种个人标签）</summary>
+        <p>只统计本机清单，含全部 {{ tagStatistics.total }} 篇、已标记 {{ tagStatistics.tagged }} 篇、未标记 {{ tagStatistics.untagged }} 篇、多标签 {{ tagStatistics.multiple }} 篇，合计 {{ tagStatistics.assignments }} 次标签关联。不读取公开文章标签，不代表已读或已收藏。</p>
+        <p>每篇在同一标签内只计一次，多个标签可重叠，行数不能相加当作文章总数。当前筛选同时保留分组与任一／全部标签条件。</p>
+        <div class="actions" role="group" aria-label="标签统计范围">
+          <button type="button" :aria-pressed="statisticsScope === 'queue'" @click="statisticsScope = 'queue'">全部标签统计</button>
+          <button type="button" :aria-pressed="statisticsScope === 'filtered'" @click="statisticsScope = 'filtered'">仅列筛选命中标签</button>
+        </div>
+        <p role="status">当前结果 {{ tagStatistics.visibleTotal }} / {{ tagStatistics.total }} 篇，其中未标记 {{ tagStatistics.visibleUntagged }} 篇。切换统计范围只改变表格，不改变清单、筛选或批量选择。</p>
+        <div class="statistics-table">
+          <table>
+            <caption>个人标签篇数（按全清单频次降序，同数保留首次出现顺序）</caption>
+            <thead><tr><th scope="col">标签</th><th scope="col">全清单篇数</th><th scope="col">当前筛选篇数</th></tr></thead>
+            <tbody>
+              <tr v-for="row in statisticsRows" :key="row.key"><th scope="row">#{{ row.tag }}</th><td>{{ row.count }}</td><td>{{ row.visibleCount }}</td></tr>
+              <tr><th scope="row">未标记（无标签）</th><td>{{ tagStatistics.untagged }}</td><td>{{ tagStatistics.visibleUntagged }}</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p v-if="!statisticsRows.length">此统计范围没有个人标签，未标记篇数仍列在表中。</p>
+      </details>
       <p v-if="group" role="status">{{ group }} · {{ visible.length }} 篇，序号为清单原位。切回「全部」可调整顺序。导出范围单独选择。</p>
       <fieldset v-if="queue.length" class="tag-batch">
         <legend>批量打标（只作用于当前可见篇目）</legend>
@@ -554,6 +578,10 @@ legend { padding-inline: 6px; font-weight: 600; }
 .tag-filters .choice, .batch-choice { display: inline-flex; align-items: center; min-height: 44px; gap: 8px; cursor: pointer; }
 .tag-filters input[type=checkbox], .batch-choice input[type=checkbox] { flex: none; width: 18px; min-height: 18px; padding: 0; }
 .tag-batch > label { display: block; margin-block: 8px; }
+.statistics-table { max-width: 100%; overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; text-align: left; font-variant-numeric: tabular-nums; }
+caption { text-align: left; padding-block: 8px; }
+th, td { padding: 8px; border-bottom: 1px solid var(--blog-line); overflow-wrap: anywhere; }
 section + section, li + li { border-top: 1px solid var(--blog-line); }
 h2 { font-size: 16px; }
 ol, ul { padding-inline-start: 22px; }

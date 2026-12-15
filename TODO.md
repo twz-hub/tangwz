@@ -4,6 +4,18 @@ Status checked: 2026-12-15 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
+## B lane Block76 — 搜索预设交接、标签统计、冲突记录与清理计划预览（2026-12-15，本地全量验收通过，待双推后停等评审）
+
+- [x] 搜索预设支持只导出白名单筛选链接的 v1 JSON、粘贴本站 `/blog` 分享链接预览及文件预览；导入前由本机填写名称，逐项跳过／改名另存／明确替换同名项，替换保留本机位置、名称和默认状态。文件与链接不含本机方案名称、历史、收藏正文或动态数据；确认前不写存储、不应用筛选、不访问链接。
+- [x] 阅读清单增加只读的个人标签统计表：总篇数、已标记／未标记、多标签篇数、标签分配次数和全清单／当前筛选篇数；同一篇在同一标签内只计一次，统计不混入公开文章标签、阅读位置或收藏。既有任一／全部筛选、分组和批量打标保持不变。
+- [x] 主页活动墙在确认导入后按 profile 写入最多 16 条、30 天内的有限冲突解决元数据（名称、跳过／另存／替换、冲突类别和结果名称）；不写筛选文字、文章／动态正文、照片或完整视图，存储冲突和禁用存储均不覆盖新值，两个 profile 隔离。
+- [x] 离线自动清理计划增加可展开只读预览，显示当前门槛下预计条数／UTF-16 字节和下次检查时间；可在面板可见期间关闭定时到期提醒。预览不推进计划、不删除副本；后台、卸载、阅读／导入／清理等进行中操作仍暂停实际执行。
+- [x] 已从评审通过的 `0ec02ef30b13ba7777d5f7fdf74dda0fc152016f` 继续；再次 fetch/merge `origin/main` 结果为 Already up to date。没有新增子代理，主会话串行完成本块；仅改 B lane 既有前端／测试路径，不改 Worker、Functions、Nest、生产或受保护 TODO。
+- [x] 新增 Block76 helper 回归 4/4；与既有搜索、队列、主页、离线存储／面板合并的串行聚焦回归 **142/142**，`vue-tsc --noEmit` 通过，`git diff --check` 通过。完整检查使用 `taskset -c 0 env NODE_OPTIONS='--max-old-space-size=1536' npm run check`，退出 0：Node **2,725 项／2,718 通过／0 失败／0 取消／7 个明确 build-gated skip／0 todo**；Worker／Functions／Vue 类型、生产构建、资源完整性和普通性能预算通过。
+- [x] 同一 fresh `site-dist` 串行补跑 Stage4 3/3、Stage5 6/6、Stage6 5/5、BlogList Stage10 3/3、文章 Stage10 4/4、Home Stage10 3/3，合计 **24/24**、无失败／跳过／todo。BlogList 冷静态闭包 gzip JS／CSS **74,235／7,056 B**，JS 距 74,500 B 余 **265 B**，未放宽预算；证据 `/tmp/block76-check-final.log`、`/tmp/block76-focused-final.log`、`output/block76-bloglist-cold-gzip.json` 和 `output/block76-stage6-report.json`。
+- [ ] 创建单一署名提交并向 origin／alt 各推一次，使用各自专用 SSH key 与 `UserKnownHostsFile=/home/hatch/workspace/agent-runs/github-known-hosts` 核对完整 SHA；随后更新外部 STATUS、确认工作树干净并停等评审。不合 main、不部署。
+- 源码仅使用既有本机存储／分享边界，新增实现相对当前 HEAD 净增超过 300 行；未做 Ego／浏览器／真机／Axe 或真实跨设备文件交接验收，不声称实际下载／导入已在实体浏览器完成。两条生产 TODO、错误 `worker/migrations/0005_auth_rate_limit.sql`、Worker/D1/Cloudflare 和生产数据均未触碰。
+
 ## B lane Block75 — 搜索方案、阅读队列、主页视图与离线撤销（2026-12-15，本地全量验收通过，交付核验记录于外部 STATUS）
 
 - [x] 搜索方案可单独设置／取消本机默认，默认不自动应用；显式应用时只传筛选字段。改名保留默认状态；删除先预览条件与影响、再确认，支持显式撤销且不改当前筛选。读入多重默认等畸形数据时拒绝整组，跨标签页编辑／删除确认重读冲突不覆盖新值。

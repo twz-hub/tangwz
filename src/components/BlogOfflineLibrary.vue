@@ -7,8 +7,8 @@ import {
   saveBlogOfflineArticle, inspectBlogOfflineSave, planBlogOfflineRemoval, applyBlogOfflineRemoval,
   type BlogOfflineCleanupReceipt,
   BLOG_OFFLINE_CLEANUP_KEY, BLOG_OFFLINE_INTERVAL_DAYS, readBlogOfflineCleanup, scheduleBlogOfflineCleanup,
-  disableBlogOfflineCleanup, runDueBlogOfflineCleanup,
-  type BlogOfflineCleanupSchedule, type BlogOfflineEntry, type BlogOfflineExpiryPolicy, type BlogOfflineInventory, type BlogOfflineRemovalPlan,
+  disableBlogOfflineCleanup, runDueBlogOfflineCleanup, previewBlogOfflineCleanup,
+  type BlogOfflineCleanupSchedule, type BlogOfflineCleanupPreview, type BlogOfflineEntry, type BlogOfflineExpiryPolicy, type BlogOfflineInventory, type BlogOfflineRemovalPlan,
 } from '@/lib/blog-offline-storage'
 import type { BlogOfflineArticle, BlogOfflinePackage } from '@/lib/blog-offline-package'
 
@@ -516,6 +516,9 @@ const scheduleIssue = ref('')
 const scheduleNotice = ref('')
 const localReport = shallowRef<BlogOfflineCleanupSchedule['last']>(null)
 const lastReport = computed(() => localReport.value ?? schedule.value?.last)
+const schedulePreview = shallowRef<BlogOfflineCleanupPreview | null>(null)
+const previewOpen = ref(false)
+const reminderEnabled = ref(true)
 const pendingAction = computed(() => !!(reader.value || confirmation.value || removalPlan.value || selected.value.length ||
   importReading.value || incoming.value.length || importPlan.value || inspection.value))
 const editingSchedule = computed(() => !!schedule.value && (autoAge.value !== schedule.value.minExpiredDays ||
@@ -555,14 +558,28 @@ function undoCleanup(): void {
     else notice.value = '本次面板撤销记录已失效，未改动本机阅读库。'
   }
 }
+function refreshSchedulePreview(): void {
+  if (disposed || document.hidden || !schedule.value || scheduleIssue.value) {
+    schedulePreview.value = null
+    return
+  }
+  try {
+    schedulePreview.value = previewOpen.value
+      ? previewBlogOfflineCleanup(window.localStorage, window.location.origin, schedule.value, Date.now()) : null
+  } catch (error) { scheduleFailure(error) }
+}
 function showSchedule(next: BlogOfflineCleanupSchedule | null): void {
   if (!next) stopTimer()
-  if (JSON.stringify(next) === JSON.stringify(schedule.value)) return
+  if (JSON.stringify(next) === JSON.stringify(schedule.value)) {
+    refreshSchedulePreview()
+    return
+  }
   // Edits and disabling must compare against the stored claim even if its report write failed.
   schedule.value = next
   resetScheduleDraft(next)
   localReport.value = null
   scheduleNotice.value = ''
+  refreshSchedulePreview()
 }
 function scheduleFailure(error: unknown): void {
   stopTimer()
@@ -576,15 +593,20 @@ function checkSchedule(): void {
   try {
     const storage = window.localStorage, origin = window.location.origin, now = Date.now()
     showSchedule(readBlogOfflineCleanup(storage, origin, now))
-    if (schedule.value && schedule.value.dueAt <= now && !pendingAction.value && !editingSchedule.value) {
-      const result = runDueBlogOfflineCleanup(storage, origin, now)
-      showSchedule(result?.stored ?? readBlogOfflineCleanup(storage, origin, now))
-      if (result?.inventory) showInventory(result.inventory)
-      if (result?.receipt) {
-        rememberCleanupReceipt(result.receipt)
-        scheduleNotice.value = `自动清理执行：移除 ${result.receipt.removed.length} 篇、预览后保留 ${result.receipt.retained.length} 篇。`
+    refreshSchedulePreview()
+    if (schedule.value && schedule.value.dueAt <= now) {
+      if (pendingAction.value || editingSchedule.value) {
+        if (reminderEnabled.value) scheduleNotice.value = '计划已到期，但本面板有进行中的阅读、导入、清理或确认；本次只提醒，未执行。'
+      } else {
+        const result = runDueBlogOfflineCleanup(storage, origin, now)
+        showSchedule(result?.stored ?? readBlogOfflineCleanup(storage, origin, now))
+        if (result?.inventory) showInventory(result.inventory)
+        if (result?.receipt) {
+          rememberCleanupReceipt(result.receipt)
+          scheduleNotice.value = `自动清理执行：移除 ${result.receipt.removed.length} 篇、预览后保留 ${result.receipt.retained.length} 篇。`
+        }
+        if (result && !result.reportSaved) localReport.value = result.schedule.last
       }
-      if (result && !result.reportSaved) localReport.value = result.schedule.last
     }
     if (!schedule.value) return
     const timer = setTimeout(() => {
@@ -738,6 +760,15 @@ onBeforeUnmount(() => {
         <template v-else>自动清理已关闭。</template>
         {{ scheduleNotice }}
       </p>
+      <details v-if="schedule" class="library-preview" @toggle="previewOpen = ($event.currentTarget as HTMLDetailsElement).open; refreshSchedulePreview()">
+        <summary>计划预览与提醒</summary>
+        <template v-if="schedulePreview">
+          <h5>只读计划预览</h5>
+          <p>按当前计划将在 {{ policyLabel(schedulePreview.minExpiredDays) }} 时检查全库；目前预计符合条件 {{ schedulePreview.eligibleCount }} 篇，约 {{ size(schedulePreview.eligibleBytes) }}。全库 {{ schedulePreview.totalCount }} 篇。此预览只读，不会提前删除或延长有效期。</p>
+          <p role="status">{{ schedulePreview.paused ? `尚未到期，下一次检查为 ${date(schedulePreview.dueAt)}。` : '已到期；页面可见且没有进行中的操作时才会执行一次。' }}{{ reminderEnabled ? ' 本面板会在可见期间按分钟提醒。' : ' 定时提醒已关闭，仅手动重新读取计划。' }}</p>
+          <label class="library-selection"><input type="checkbox" :checked="reminderEnabled" @change="reminderEnabled = ($event.target as HTMLInputElement).checked" />在本面板可见期间显示到期提醒</label>
+        </template>
+      </details>
       <p v-if="schedule" role="status">
         <template v-if="lastReport">上次执行 {{ date(lastReport.at) }} · {{ policyLabel(lastReport.minExpiredDays) }} ·
           <template v-if="lastReport.outcome === 'ok'">清理 {{ lastReport.removedCount }} 篇，跳过 {{ lastReport.retainedCount }} 篇已变化或不再符合条件的副本。</template>

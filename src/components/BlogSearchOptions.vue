@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import {
-  blogSearchPresetShareUrl, describeFilters, matchLabels, orderLabels, popularTitleWords, presetKey, presetLimit, readPresets, scopeLabels, searchKey, titleSampleLimit,
-  type BlogFilters, type SearchClause, type SearchPreset, type SearchScope,
+  blogSearchPresetShareUrl, decodePresetFile, describeFilters, encodePresetFile, matchLabels, orderLabels,
+  planPresetImport, popularTitleWords, presetFileLimit, presetKey, presetLimit, presetShareLimit, readPresets,
+  readSharedSearchPreset, scopeLabels, searchKey, titleSampleLimit,
+  type BlogFilters, type PresetImportDraft, type SearchClause, type SearchPreset, type SearchScope,
 } from '@/lib/blog-search-filters'
 
 const props = defineProps<{
@@ -57,7 +59,98 @@ const deletion = shallowRef<{ name: string; isDefault: boolean; filters: string;
 const undoDeletion = shallowRef<{ before: SearchPreset[]; after: string }>()
 let lastRead: string | null = null
 let disposed = false
-onBeforeUnmount(() => { disposed = true; undoDeletion.value = undefined; deletion.value = undefined })
+const readFailed = ref(false)
+const exportNames = ref<string[]>([])
+const exportFile = computed(() => {
+  const selected = presets.value.filter(row => exportNames.value.includes(row.name))
+  return selected.length ? encodePresetFile(selected, window.location.origin) : ''
+})
+const importLink = ref('')
+const importing = ref(false)
+const importNotice = ref('')
+const drafts = ref<PresetImportDraft[]>([])
+const merge = computed(() => planPresetImport(presets.value, drafts.value))
+let readGeneration = 0
+
+function cancelImport(): void {
+  readGeneration++
+  importing.value = false
+  importNotice.value = ''
+  importLink.value = ''
+  drafts.value = []
+}
+function toggleExport(name: string): void {
+  exportNames.value = exportNames.value.includes(name)
+    ? exportNames.value.filter(value => value !== name) : [...exportNames.value, name]
+}
+function resetTransfer(): void {
+  exportNames.value = []
+  cancelImport()
+}
+function prepareImport(filters: BlogFilters[]): void {
+  editing.value = undefined
+  deletion.value = undefined
+  message.value = ''
+  drafts.value = filters.map(filters => ({ filters, name: '', include: true, replace: false }))
+}
+function updateLink(event: Event): void {
+  cancelImport()
+  importLink.value = (event.target as HTMLTextAreaElement).value
+}
+function previewLink(): void {
+  const link = importLink.value.trim()
+  cancelImport()
+  importLink.value = link
+  const filters = readSharedSearchPreset(link, window.location.origin)
+  if (filters) prepareImport([filters])
+  else importNotice.value = `链接无效。请粘贴本站方案生成的完整分享链接（最多 ${presetShareLimit} 个字符）。`
+}
+async function readPresetFile(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  cancelImport()
+  if (!file || disposed) return
+  const generation = readGeneration
+  importing.value = true
+  try {
+    if (file.size > presetFileLimit) throw new Error('size')
+    const raw = await file.text()
+    if (generation !== readGeneration) return
+    prepareImport(decodePresetFile(raw, window.location.origin))
+  } catch {
+    if (generation === readGeneration) importNotice.value = `无法导入，请使用本站导出的方案 JSON（最多 ${presetFileLimit} 字节）。`
+  } finally {
+    if (generation === readGeneration) importing.value = false
+  }
+}
+function renameDraft(draft: PresetImportDraft, event: Event): void {
+  draft.name = (event.target as HTMLInputElement).value
+  draft.replace = false
+}
+const confirmImport = computed(() => {
+  const plan = merge.value
+  return () => {
+    if (disposed || !plan.canApply || plan !== merge.value) return
+    if (persist(plan.presets)) message.value = `已新增 ${plan.added} 个方案，替换 ${plan.replaced} 个。当前筛选不变。`
+  }
+})
+
+function storageChanged(event: StorageEvent): void {
+  if (event.key !== presetKey && event.key !== null) return
+  loadPresets()
+  if (!readFailed.value) message.value = '其他页面已更新方案，请核对后重试。'
+}
+onMounted(() => {
+  if (typeof window.addEventListener === 'function') window.addEventListener('storage', storageChanged)
+})
+onBeforeUnmount(() => {
+  disposed = true
+  resetTransfer()
+  undoDeletion.value = undefined
+  deletion.value = undefined
+  if (typeof window.removeEventListener === 'function') window.removeEventListener('storage', storageChanged)
+})
 
 function setDefault(preset: SearchPreset): void {
   const next = presets.value.map(row => {
@@ -67,6 +160,7 @@ function setDefault(preset: SearchPreset): void {
   persist(next)
 }
 function previewDelete(preset: SearchPreset): void {
+  cancelImport()
   editing.value = undefined
   clearShare()
   const plan: { name: string; isDefault: boolean; filters: string; confirm: () => void } = {
@@ -120,6 +214,7 @@ async function copyShareLink(): Promise<void> {
 }
 
 function editPreset(preset: SearchPreset): void {
+  cancelImport()
   deletion.value = undefined
   editing.value = preset
   draftName.value = preset.name
@@ -135,13 +230,19 @@ function confirmEdit(): void {
 }
 function loadPresets(): void {
   clearShare()
+  resetTransfer()
   editing.value = undefined
   deletion.value = undefined
   undoDeletion.value = undefined
+  readFailed.value = false
   try {
     lastRead = window.localStorage.getItem(presetKey)
-    presets.value = readPresets(lastRead, props.decode)
-  } catch { message.value = '无法读取本机方案，仍可直接筛选。' }
+    presets.value = readPresets(lastRead, props.decode, true)
+  } catch {
+    readFailed.value = true
+    presets.value = []
+    message.value = '无法完整读取本机方案，已暂停写入以保留原数据；仍可直接筛选。'
+  }
 }
 loadPresets()
 
@@ -172,10 +273,10 @@ function onEnter(event: KeyboardEvent, action: () => void): void {
   action()
 }
 function persist(next: SearchPreset[]): boolean {
-  if (disposed) return false
+  if (disposed || readFailed.value) return false
   try {
     const raw = JSON.stringify(next)
-    const rows = readPresets(raw, props.decode)
+    const rows = readPresets(raw, props.decode, true)
     if (rows.length !== next.length) {
       message.value = '请检查方案名称、关键词和条件长度，每个方案需有不同名称。'
       return false
@@ -191,6 +292,7 @@ function persist(next: SearchPreset[]): boolean {
     lastRead = canonical
     presets.value = rows
     clearShare()
+    resetTransfer()
     editing.value = undefined
     deletion.value = undefined
     undoDeletion.value = undefined
@@ -293,7 +395,7 @@ function applyPreset(preset: SearchPreset): void {
       <label>本机方案 {{ presets.length }} / {{ presetLimit }}
         <input v-model="name" maxlength="32" placeholder="给筛选组合起名" @keydown="onEnter($event, save)" />
       </label>
-      <button type="button" :disabled="!name.trim() || presets.length >= presetLimit" @click="save">保存当前筛选</button>
+      <button type="button" :disabled="readFailed || !name.trim() || presets.length >= presetLimit" @click="save">保存当前筛选</button>
     </div>
     <p>名称最多 32 字，同名（含全半角和大小写差异）不能重复。默认只是本机快捷入口，打开面板不自动应用，不覆盖地址栏或当前筛选；更换默认也不会发起搜索。</p>
     <div v-if="defaultPreset" class="row" aria-label="默认搜索方案">
@@ -339,6 +441,44 @@ function applyPreset(preset: SearchPreset): void {
         </fieldset>
       </li>
     </ul>
+    <details class="history-manager" @toggle="!($event.currentTarget as HTMLDetailsElement).open && resetTransfer()">
+      <summary>分享与导入搜索方案</summary>
+      <p>文件只含勾选方案的筛选链接，不含名称、默认标记、搜索历史或本机收藏数据。关键词与附加条件是明文，请先核对再交接。导入只保存方案，不应用筛选、不访问链接、不发请求。</p>
+      <fieldset v-if="presets.length">
+        <legend>选择分享的方案</legend>
+        <label v-for="preset in presets" :key="preset.name" class="pick">
+          <input type="checkbox" :checked="exportNames.includes(preset.name)" :aria-label="`导出方案：${preset.name}`" @change="toggleExport(preset.name)" />{{ preset.name }}
+        </label>
+        <a v-if="exportFile" :href="`data:application/json;charset=utf-8,${encodeURIComponent(exportFile)}`" download="tangwz-search-presets.json">导出所选方案 JSON（{{ exportNames.length }} 个）</a>
+        <p v-else>请至少勾选一个方案。</p>
+      </fieldset>
+      <label>粘贴本站分享链接
+        <input type="url" :value="importLink" :maxlength="presetShareLimit" placeholder="本站 /blog 分享链接" @input="updateLink" @keydown="onEnter($event, previewLink)" />
+      </label>
+      <div class="row">
+        <button type="button" :disabled="readFailed || !importLink.trim()" @click="previewLink">预览链接方案</button>
+        <label>读取方案 JSON<input type="file" accept=".json,application/json" :disabled="readFailed" @change="readPresetFile" @cancel="cancelImport" /></label>
+      </div>
+      <p role="status">{{ importing ? '正在读取文件，尚未保存…' : importNotice }}</p>
+      <ol v-if="drafts.length" aria-label="待导入的搜索方案">
+        <li v-for="(row, index) in merge.rows" :key="index" class="share-preset">
+          <label class="pick"><input v-model="row.draft.include" type="checkbox" :aria-label="`导入第 ${index + 1} 个方案`" />导入第 {{ index + 1 }} 项</label>
+          <p>{{ describeFilters(row.draft.filters) }}</p>
+          <label>本机名称（不从链接导入）<input :value="row.draft.name" maxlength="32" :aria-label="`导入方案名称 ${index + 1}`" @input="renameDraft(row.draft, $event)" /></label>
+          <template v-if="row.target">
+            <p>同名目标「{{ row.target.name }}」{{ row.target.default ? '（本机默认）' : '' }} · {{ describeFilters(row.target) }}</p>
+            <label class="pick"><input v-model="row.draft.replace" type="checkbox" />明确替换同名方案的条件，保留其位置、名称和默认标记</label>
+          </template>
+          <p v-if="row.error" role="status">{{ row.error }}</p>
+        </li>
+      </ol>
+      <template v-if="drafts.length">
+        <p role="status" aria-atomic="true">预计新增 {{ merge.added }} 个、替换 {{ merge.replaced }} 个；本机最多 {{ presetLimit }} 个。{{ merge.overBy ? `超出 ${merge.overBy} 个，请取消部分项目或替换同名项。` : '改名可另存，取消勾选可跳过。' }}</p>
+        <button type="button" :disabled="readFailed || !merge.canApply" v-bind="{ onClick: confirmImport }">确认导入方案</button>
+      </template>
+      <button v-if="drafts.length || importing || importLink" type="button" @click="cancelImport">取消方案导入</button>
+    </details>
+    <button v-if="readFailed" type="button" @click="loadPresets">重新读取本机方案</button>
     <p role="status">{{ message }}</p>
   </section>
 </template>

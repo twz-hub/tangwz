@@ -7,7 +7,8 @@ import {
   activityViewConflicts, activityViewPath, buildHomeActivityWall, decodeActivityViews, encodeActivityViews,
   filterHomeActivityWall, HOME_ACTIVITY_VIEW_LIMIT, homeActivityWallMonths, homeActivityWallDay, homeActivityWallFacets,
   planActivityViewImport, readActivityViews, readSharedActivityView, serializeHomeActivityExport,
-  type ActivityView, type ActivityViewImportAction, type SavedActivityView,
+  appendViewResolutions, readViewResolutions, resolutionRecordKey, viewResolutionRecords,
+  type ActivityView, type ActivityViewImportAction, type SavedActivityView, type ViewResolutionRecord,
 } from '@/lib/home-activity-wall'
 
 const props = defineProps<{
@@ -30,6 +31,8 @@ const activeProfileKey = computed(() => props.profileKey === 'lixq' ? 'lixq' : '
 const savedViewsKey = computed(() => `tangwz:home-activity-views:${activeProfileKey.value}`)
 const savedViews = ref<SavedActivityView[]>([])
 const savedViewsNotice = ref('')
+const resolutionRecords = ref<ViewResolutionRecord[]>([])
+const resolutionNotice = ref('')
 const defaultView = computed(() => savedViews.value.find(view => view.isDefault))
 const temporaryViews = ref(false)
 const restoredFrom = ref('')
@@ -105,6 +108,20 @@ function confirmViewImport(): void {
   }
   const { views, added, replaced, skipped } = importPlan.value
   if (persistSavedViews(views)) {
+    const now = Date.now()
+    const records = viewResolutionRecords(importPlan.value, now)
+    try {
+      const key = resolutionRecordKey(activeProfileKey.value)
+      const baseline = safeStorage.get(key)
+      if (baseline !== null || records.length) {
+        const stored = appendViewResolutions({
+          getItem: safeStorage.get,
+          setItem: safeStorage.set,
+        }, activeProfileKey.value, baseline, records, now)
+        if (!stored) resolutionNotice.value = '视图已合并，但其他页面同时更新了冲突记录；本次记录未写入。'
+        else resolutionRecords.value = readViewResolutions(safeStorage.get(key), activeProfileKey.value, now)
+      }
+    } catch { resolutionNotice.value = '视图已合并，但本次有限冲突记录无法保存。' }
     if (replaced) share.value = undefined
     cancelViewImport()
     importNotice.value = `${temporaryViews.value ? '本机存储不可用；本次更改仅保留在当前活动墙会话。' : ''}已合并：另存 ${added} 个、替换 ${replaced} 个、跳过 ${skipped} 个。默认标记未从文件导入；当前筛选不变。`
@@ -118,6 +135,14 @@ function loadSavedViews(): void {
   temporaryViews.value = false
   lastRead = safeStorage.get(savedViewsKey.value)
   savedViews.value = readActivityViews(lastRead)
+  try {
+    const raw = safeStorage.get(resolutionRecordKey(activeProfileKey.value))
+    resolutionRecords.value = readViewResolutions(raw, activeProfileKey.value, Date.now())
+    resolutionNotice.value = ''
+  } catch {
+    resolutionRecords.value = []
+    resolutionNotice.value = '冲突记录格式无效，已忽略旧记录；视图数据未受影响。'
+  }
 }
 function persistSavedViews(next: SavedActivityView[]): boolean {
   const current = safeStorage.get(savedViewsKey.value)
@@ -443,6 +468,14 @@ function dateLabel(timestamp: number): string {
         </section>
       </div>
       <p v-if="restoredFrom" class="activity-state" role="status">{{ restoredFrom }}</p>
+      <details v-if="resolutionRecords.length || resolutionNotice" class="view-share">
+        <summary>最近冲突解决记录（{{ resolutionRecords.length }} / 16）</summary>
+        <p class="activity-scope">仅保存最近有限的本机元数据：时间、视图名称、跳过／另存／替换及结果名称。不含筛选文字、文章／动态正文、照片或完整活动墙数据；记录按主页身份隔离并在 30 天后忽略。</p>
+        <ul class="view-import-list">
+          <li v-for="(record, index) in resolutionRecords" :key="`${record.at}-${index}`">{{ new Date(record.at).toLocaleString() }} · 「{{ record.name }}」 · {{ record.action === 'skip' ? '跳过' : record.action === 'copy' ? '另存为' : '替换为' }}{{ record.result ? `「${record.result}」` : '' }} · 冲突：{{ record.conflict }}</li>
+        </ul>
+        <p v-if="resolutionNotice" class="activity-state" role="status">{{ resolutionNotice }}</p>
+      </details>
       <p v-if="savedViewsNotice" class="activity-state" role="status">{{ savedViewsNotice }}</p>
     </section>
     <div class="activity-explorer">

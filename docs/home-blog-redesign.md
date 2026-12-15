@@ -244,6 +244,23 @@ Ego 在当前 Linux 环境不可用；未启动系统 Edge 或重型 Playwright 
   - 本地范围脚本漏列简报允许的 `src/composables/blogBrowseCache.ts`。补入该精确路径后复查通过，10 个文件在授权范围内，62 个受保护文件未变，Pages 规则 100/100。9 个实现及测试文件指纹与 `git diff --check` 通过。验证日志位于 `output/home-redesign-20261213/{check,postbuild,budget,scope}-block32-final.log`。
   - Ego 不可用，未进行浏览器、真机和 Axe 验收。未合并 main、未部署、未操作生产数据或 Cloudflare。
 
+## Block76 搜索预设交接、标签统计、冲突记录与清理计划预览（2026-12-15，本地全量验收通过，待双推后停等评审）
+
+### 可见功能与状态边界
+
+- **搜索预设分享与导入**：保存方案可勾选导出为只含白名单 `/blog` 筛选链接的 v1 JSON；也可粘贴本站分享链接或读取文件进入预览。链接／文件不含本机名称、默认标记、搜索历史、收藏正文或动态数据。接收方在本机逐项命名，冲突可跳过、改名另存或明确替换；替换保留本机名称、位置和默认状态。确认前不写本机存储、不应用筛选、不访问链接。
+- **阅读清单标签统计**：在既有 v1 本机清单中增加可展开只读统计，区分全清单与当前筛选命中篇数，并列总篇数、已标记、未标记、多标签篇数、标签分配次数及逐标签频次。同一篇对同一标签只计一次，多个标签允许重叠；不读取或混计公开文章 tags、阅读进度和收藏，任一／全部筛选、分组和批量打标行为不变。
+- **主页冲突解决记录**：导入确认后仅按 profile 保存最多 16 条、30 天内有限元数据，记录视图名称、跳过／另存／替换、冲突类别和结果名称；不记录筛选文字、文章／动态正文、照片、活动载荷或完整视图。写记录采用存储基线复核，其他页面更新或存储不可用不覆盖新记录，记录与视图合并相互独立。
+- **离线计划预览与提醒**：自动清理计划保持默认关闭、原有 0／3／7 天门槛及 1／7 天周期。展开预览只读显示当前计划预计符合条数、UTF-16 字节、全库条数和下次检查时间；面板可见期间可关闭到期提醒。预览不推进计划、不清理副本；后台、卸载、阅读／导入／清理／编辑中的暂停和十分钟撤销边界不变。
+
+### 验证与交付边界
+
+- 起点为已评审 `0ec02ef30b13ba7777d5f7fdf74dda0fc152016f`；继续 fetch/merge `origin/main` 返回 Already up to date。没有新增子代理，主会话串行实现四轨，仅改 B lane 既有前端／测试路径；未改 Worker、Functions、Nest、生产或受保护 TODO。
+- 新增 Block76 helper 回归 **4/4**；与既有搜索、队列、主页和离线存储／面板回归合并后的串行聚焦回归 **142/142**；`vue-tsc --noEmit` 与 `git diff --check` 通过。
+- `taskset -c 0 env NODE_OPTIONS='--max-old-space-size=1536' npm run check` fresh 退出 0：Node **2,725 项／2,718 通过／0 失败／0 取消／7 个明确 build-gated skip／0 todo**；Worker／Functions／Vue 类型、生产构建、资源完整性和普通性能预算通过。相同 fresh `site-dist` 上 Stage4 3/3、Stage5 6/6、Stage6 5/5、BlogList Stage10 3/3、文章 Stage10 4/4、Home Stage10 3/3，合计 **24/24**、无失败／跳过／todo。
+- BlogList 冷静态闭包 gzip JS／CSS 为 **74,235／7,056 B**，JS 距 74,500 B 余 **265 B**，没有放宽预算。证据为 `/tmp/block76-check-final.log`、`/tmp/block76-focused-final.log`、`output/block76-bloglist-cold-gzip.json` 和 `output/block76-stage6-report.json`。
+- 未做 Ego／浏览器／真机／Axe 或真实跨设备文件交接验收，不声称实体浏览器实际下载／导入成功。未部署、不合 main、不操作 Worker／D1／生产数据／Cloudflare；两条生产 TODO及错误 `worker/migrations/0005_auth_rate_limit.sql` 保持不动不执行。仓库文档推前完成，下一步仅单一署名提交、origin／alt 各推一次并核对远端 SHA，之后更新外部 STATUS 并停等评审。
+
 ## Block75 搜索方案管理、队列标签、主页导入预览与离线撤销（2026-12-15，本地全量验收通过，交付核验记录于外部 STATUS）
 
 ### 可见功能与状态边界

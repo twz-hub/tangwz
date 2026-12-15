@@ -18,6 +18,10 @@ export interface BlogFilters {
 export interface SearchPreset extends BlogFilters { name: string; default?: true }
 export const presetKey = 'tangwz:blog-search-presets'
 export const presetLimit = 5
+export const presetShareLimit = 6_000
+// A canonical link is ASCII, with no quotes or backslashes to escape in the file.
+export const presetFileLimit = presetLimit * presetShareLimit + 128
+const presetFileFormat = 'tangwz-blog-search-presets'
 export const searchKey = (text: string) => text.normalize('NFKC').toLowerCase().replaceAll('ς', 'σ')
 
 // Only compute on opening the options panel. A repeated word in one title gets one vote.
@@ -62,11 +66,18 @@ function text(value: unknown, limit: number): value is string {
 }
 
 /** Only keep filter data, never other URL keys, date drilldowns or local result data. */
-export function readPresets(raw: string | null, decode: (value: string) => SearchClause[]): SearchPreset[] {
-  if (!raw || raw.length > 16_000) return []
-  const rows: unknown = JSON.parse(raw)
-  if (!Array.isArray(rows)) return []
-  if (rows.filter(item => item && typeof item === 'object' && (item as { default?: unknown }).default === true).length > 1) return []
+export function readPresets(raw: string | null, decode: (value: string) => SearchClause[], requireComplete = false): SearchPreset[] {
+  if (raw === null) return []
+  let rows: unknown
+  try { rows = raw && raw.length <= 16_000 ? JSON.parse(raw) : null }
+  catch {
+    if (requireComplete) throw new Error('invalid snapshot')
+    return []
+  }
+  if (!Array.isArray(rows) || rows.filter(item => item?.default === true).length > 1) {
+    if (requireComplete) throw new Error('invalid snapshot')
+    return []
+  }
   const result: SearchPreset[] = []
   for (const item of rows.slice(0, presetLimit)) {
     if (!item || !text(item.name, 32) || !item.name.trim() || !text(item.q, 80) || !text(item.tag, 120)
@@ -77,33 +88,39 @@ export function readPresets(raw: string | null, decode: (value: string) => Searc
       || (item.default !== undefined && typeof item.default !== 'boolean')) continue
     const name = item.name.trim().normalize('NFC')
     const where = decode(JSON.stringify(item.where))
-    if (where.length !== item.where.length || result.some(other => searchKey(other.name) === searchKey(name))) continue
+    if (!text(name, 32) || where.length !== item.where.length || result.some(other => searchKey(other.name) === searchKey(name))) continue
     const { q, tag, collection, saved, match, in: scope, sort } = item
     if (item.default === true && result.some(row => row.default)) continue
     result.push({ name, q, tag, collection, saved, match, in: scope, sort, where, ...(item.default === true ? { default: true as const } : {}) })
   }
+  // A partial read is useful for display but must never become the basis for a merge.
+  if (requireComplete && result.length !== rows.length) throw new Error('partial snapshot')
   return result
 }
 
+function shareableFilters(filters: BlogFilters): BlogFilters | null {
+  if (!filters || typeof filters !== 'object' || !text(filters.q, 80) || !text(filters.tag, 120)
+    || !text(filters.collection, 160) || (filters.collection && !parseBlogCollectionTag(filters.collection))
+    || typeof filters.saved !== 'boolean' || typeof filters.match !== 'string' || !Object.hasOwn(matchLabels, filters.match)
+    || typeof filters.in !== 'string' || !Object.hasOwn(scopeLabels, filters.in)
+    || typeof filters.sort !== 'string' || !Object.hasOwn(orderLabels, filters.sort)
+    || !Array.isArray(filters.where) || filters.where.length > 8) return null
+  const where: SearchClause[] = []
+  for (const row of filters.where) {
+    if (!row || !text(row.value, 80) || !row.value.trim() || typeof row.field !== 'string'
+      || !Object.hasOwn(scopeLabels, row.field) || typeof row.excluded !== 'boolean') return null
+    where.push({ value: row.value, field: row.field, excluded: row.excluded })
+  }
+  const { q, tag, collection, saved, match, in: scope, sort } = filters
+  return JSON.stringify(where).length <= 1200 ? { q, tag, collection, saved, match, in: scope, sort, where } : null
+}
+
 /** Share only the allowlisted filters; never include the local preset name or local data. */
-export function blogSearchPresetShareUrl(filters: BlogFilters, origin: string): string {
+export function blogSearchPresetShareUrl(input: BlogFilters, origin: string): string {
   try {
     const base = new URL(origin)
-    if ((base.protocol !== 'https:' && base.protocol !== 'http:') || base.origin !== origin
-      || !filters || typeof filters !== 'object' || !text(filters.q, 80) || !text(filters.tag, 120)
-      || !text(filters.collection, 160) || (filters.collection && !parseBlogCollectionTag(filters.collection))
-      || typeof filters.saved !== 'boolean' || typeof filters.match !== 'string' || !Object.hasOwn(matchLabels, filters.match)
-      || typeof filters.in !== 'string' || !Object.hasOwn(scopeLabels, filters.in)
-      || typeof filters.sort !== 'string' || !Object.hasOwn(orderLabels, filters.sort)
-      || !Array.isArray(filters.where) || filters.where.length > 8) return ''
-    const where: SearchClause[] = []
-    for (const row of filters.where) {
-      if (!row || !text(row.value, 80) || !row.value.trim() || typeof row.field !== 'string'
-        || !Object.hasOwn(scopeLabels, row.field) || typeof row.excluded !== 'boolean') return ''
-      where.push({ value: row.value, field: row.field, excluded: row.excluded })
-    }
-    const clauses = JSON.stringify(where)
-    if (clauses.length > 1200) return ''
+    const filters = shareableFilters(input)
+    if ((base.protocol !== 'https:' && base.protocol !== 'http:') || base.origin !== origin || !filters) return ''
     const url = new URL('/blog', base.origin)
     const params = new URLSearchParams()
     if (filters.q) params.set('q', filters.q)
@@ -113,8 +130,100 @@ export function blogSearchPresetShareUrl(filters: BlogFilters, origin: string): 
     if (filters.match !== 'phrase') params.set('match', filters.match)
     if (filters.in !== 'all') params.set('in', filters.in)
     if (filters.sort !== 'loaded') params.set('sort', filters.sort)
-    if (where.length) params.set('where', clauses)
+    if (filters.where.length) params.set('where', JSON.stringify(filters.where))
     url.search = params.toString()
-    return url.href.length <= 6_000 ? url.href : ''
+    return url.href.length <= presetShareLimit ? url.href : ''
   } catch { return '' }
+}
+
+/** Parse, never visit. A malformed constraint must not turn into a broader search. */
+export function readSharedSearchPreset(link: string, origin: string): BlogFilters | null {
+  if (!text(link, presetShareLimit) || link.includes('#')
+    || (link !== `${origin}/blog` && !link.startsWith(`${origin}/blog?`))) return null
+  try {
+    const url = new URL(link)
+    if (url.origin !== origin || url.pathname !== '/blog' || url.username || url.password) return null
+    // URLSearchParams silently replaces malformed UTF-8. Reject it before extracting values.
+    decodeURIComponent(url.search)
+    const params = url.searchParams
+    const keys = new Set(['q', 'tag', 'collection', 'saved', 'match', 'in', 'sort', 'where'])
+    for (const key of params.keys()) if (!keys.delete(key)) return null
+    if (params.has('saved') && params.get('saved') !== '1') return null
+    const clauses = params.get('where') ?? '[]'
+    if (clauses.length > 1200) return null
+    const filters: BlogFilters = {
+      q: params.get('q') ?? '', tag: params.get('tag') ?? '', collection: params.get('collection') ?? '',
+      saved: params.has('saved'), match: (params.get('match') ?? 'phrase') as BlogFilters['match'],
+      in: (params.get('in') ?? 'all') as SearchScope, sort: (params.get('sort') ?? 'loaded') as BlogFilters['sort'],
+      where: JSON.parse(clauses),
+    }
+    // Reuse the outbound enum, text, clause and encoded-length checks. Refuse extra
+    // clause fields rather than importing a projection different from what was sent.
+    if (!blogSearchPresetShareUrl(filters, origin) || filters.where.some(row => Object.keys(row).length !== 3)) return null
+    filters.collection = filters.collection.trim()
+    for (const row of filters.where) row.value = row.value.trim()
+    return filters
+  } catch { return null }
+}
+
+/** A file is a bounded set of the same public links, not a dump of localStorage. */
+export function encodePresetFile(presets: readonly BlogFilters[], origin: string): string {
+  if (!presets.length || presets.length > presetLimit) return ''
+  const links = presets.map(preset => blogSearchPresetShareUrl(preset, origin))
+  return links.every(Boolean) ? JSON.stringify({ format: presetFileFormat, version: 1, links }) : ''
+}
+
+export function decodePresetFile(raw: string, origin: string): BlogFilters[] {
+  if (raw.length > presetFileLimit) throw new Error('size')
+  const file = JSON.parse(raw)
+  if (file?.format !== presetFileFormat || file.version !== 1 || Object.keys(file).length !== 3
+    || !Array.isArray(file.links) || !file.links.length || file.links.length > presetLimit) throw new Error('format')
+  return file.links.map((link: string) => {
+    const filters = readSharedSearchPreset(link, origin)
+    if (!filters) throw new Error('link')
+    return filters
+  })
+}
+
+export interface PresetImportDraft {
+  filters: BlogFilters
+  name: string
+  include: boolean
+  replace: boolean
+}
+
+/** Resolve names against the original snapshot, never against another incoming row. */
+export function planPresetImport(current: readonly SearchPreset[], drafts: readonly PresetImportDraft[]) {
+  const local = new Map(current.map(row => [searchKey(row.name), row]))
+  const names = new Set<string>()
+  const next = [...current]
+  let added = 0
+  let replaced = 0
+  const rows = drafts.map(draft => {
+    const name = draft.name.trim().normalize('NFC')
+    const key = searchKey(name)
+    const target = local.get(key)
+    let error = ''
+    if (draft.include) {
+      const filters = shareableFilters(draft.filters)
+      if (!filters) error = '筛选条件无效，请重新导入。'
+      else if (!name || !text(name, 32)) error = '请填写 1–32 字的本机名称。'
+      else if (names.has(key)) error = '多项导入使用同一名称，请改名或取消勾选。'
+      else if (target && !draft.replace) error = '本机已有同名方案，请改名另存或明确选择替换。'
+      else if (!target && draft.replace) error = '没有可替换的方案，请重新核对。'
+      else if (target) {
+        // Preserve the local spelling, position and default. The sender controls none of them.
+        next[current.indexOf(target)] = { ...filters, name: target.name, ...(target.default ? { default: true as const } : {}) }
+        replaced++
+      } else {
+        next.push({ ...filters, name })
+        added++
+      }
+      names.add(key)
+    }
+    return { draft, name, target, error }
+  })
+  const overBy = Math.max(0, next.length - presetLimit)
+  const canApply = drafts.length <= presetLimit && added + replaced > 0 && !overBy && !rows.some(row => row.error)
+  return { rows, added, replaced, overBy, canApply, presets: canApply ? next : [...current] }
 }

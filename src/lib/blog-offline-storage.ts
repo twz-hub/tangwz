@@ -309,6 +309,36 @@ const intervalMs = (rule: CleanupRule) => rule.intervalDays * 86_400_000
 const validRule = (rule: CleanupRule) => BLOG_OFFLINE_EXPIRY_DAYS.includes(rule.minExpiredDays) &&
   BLOG_OFFLINE_INTERVAL_DAYS.includes(rule.intervalDays)
 
+export interface BlogOfflineCleanupPreview {
+  origin: string
+  at: number
+  dueAt: number
+  minExpiredDays: CleanupRule['minExpiredDays']
+  intervalDays: CleanupRule['intervalDays']
+  eligibleCount: number
+  eligibleBytes: number
+  totalCount: number
+  nextAfterRun: number
+  paused: boolean
+}
+
+/** Read-only plan preview. It does not claim a cleanup, advance dueAt, or expose article bodies. */
+export function previewBlogOfflineCleanup(storage: StoragePort, origin: string,
+  schedule: BlogOfflineCleanupSchedule | null, now = Date.now()): BlogOfflineCleanupPreview | null {
+  if (!schedule) return null
+  const current = readBlogOfflineCleanup(storage, origin, now)
+  if (!current || JSON.stringify(current) !== JSON.stringify(schedule)) return null
+  const inventory = listBlogOfflineArticles(storage, origin, now)
+  const cutoff = now - current.minExpiredDays * 86_400_000
+  const eligible = inventory.entries.filter(entry => entry.expiresAt <= cutoff)
+  return {
+    origin, at: now, dueAt: current.dueAt, minExpiredDays: current.minExpiredDays,
+    intervalDays: current.intervalDays, eligibleCount: eligible.length,
+    eligibleBytes: eligible.reduce((sum, entry) => sum + (inventory.details?.entryBytes.get(entry.slug) ?? 0), 0),
+    totalCount: inventory.entries.length, nextAfterRun: current.dueAt + intervalMs(current), paused: current.dueAt > now,
+  }
+}
+
 export function readBlogOfflineCleanup(storage: StoragePort, origin: string, now = Date.now()): BlogOfflineCleanupSchedule | null {
   checkContext(origin, now)
   let raw: string | null

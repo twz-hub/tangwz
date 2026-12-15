@@ -35,6 +35,69 @@ export const HOME_ACTIVITY_POST_LIMIT = 3
 export const HOME_ACTIVITY_MOMENT_LIMIT = 2
 export const HOME_ACTIVITY_VIEW_LIMIT = 8
 
+export const resolutionRecordLimit = 16
+export const resolutionRecordTTL = 30 * 86_400_000
+export const resolutionRecordKey = (profile: 'tangwz' | 'lixq') => `tangwz:home-view-resolutions:${profile}:v1`
+export interface ViewResolutionRecord {
+  at: number
+  name: string
+  action: 'skip' | 'copy' | 'replace'
+  conflict: 'none' | 'id' | 'name' | 'both' | 'multiple'
+  result: string
+}
+const validResolutionName = (value: unknown) => typeof value === 'string' && value.length <= 32
+  && !/[\u0000-\u001f\u007f\ud800-\udfff]/u.test(value)
+
+/** Read only bounded metadata; view filters and source payloads never enter this log. */
+export function readViewResolutions(raw: string | null, profile: 'tangwz' | 'lixq', now: number): ViewResolutionRecord[] {
+  if (raw === null) return []
+  if (raw.length > 12_000) throw Error('size')
+  const data = JSON.parse(raw)
+  if (data?.version !== 1 || data.profile !== profile || Object.keys(data).length !== 3
+    || !Array.isArray(data.records) || data.records.length > resolutionRecordLimit) throw Error('format')
+  const records: ViewResolutionRecord[] = []
+  for (const row of data.records) {
+    if (!row || Object.keys(row).length !== 5 || !Number.isSafeInteger(row.at) || row.at < 0 || row.at > now
+      || !validResolutionName(row.name) || !row.name || !validResolutionName(row.result)
+      || !['skip', 'copy', 'replace'].includes(row.action)
+      || !['none', 'id', 'name', 'both', 'multiple'].includes(row.conflict)
+      || (row.action === 'skip' ? row.result !== '' : !row.result)) throw Error('record')
+    if (row.at > now - resolutionRecordTTL) records.push(row)
+  }
+  return records
+}
+
+export function viewResolutionRecords(plan: ReturnType<typeof planActivityViewImport>, now: number): ViewResolutionRecord[] {
+  if (plan.error || (!plan.added && !plan.replaced)) return []
+  return plan.rows.map(row => {
+    const match = row.conflicts[0]
+    return {
+      at: now, name: row.view.name, action: row.action,
+      conflict: row.conflicts.length > 1 ? 'multiple' : !match ? 'none' : match.byId && match.byName ? 'both' : match.byId ? 'id' : 'name',
+      result: row.action === 'skip' ? '' : row.result!.name,
+    }
+  })
+}
+
+type ViewResolutionStorage = {
+  getItem(key: string): string | null
+  setItem(key: string, value: string): void | boolean
+}
+
+export function appendViewResolutions(storage: ViewResolutionStorage, profile: 'tangwz' | 'lixq',
+  baseline: string | null, incoming: readonly ViewResolutionRecord[], now: number): boolean {
+  const key = resolutionRecordKey(profile)
+  const records = [...incoming, ...readViewResolutions(baseline, profile, now)]
+    .sort((a, b) => b.at - a.at).slice(0, resolutionRecordLimit)
+  const raw = JSON.stringify({ version: 1, profile, records })
+  readViewResolutions(raw, profile, now)
+  if (storage.getItem(key) !== baseline) return false
+  try {
+    const result = storage.setItem(key, raw)
+    return result !== false
+  } catch { return false }
+}
+
 /** Export only the already-filtered public preview fields; never include source payloads. */
 export function serializeHomeActivityExport(items: readonly HomeActivityItem[]): string {
   return JSON.stringify(items.map(({ kind, author, createdAt, title, text, href }) => ({

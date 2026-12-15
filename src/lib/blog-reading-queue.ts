@@ -36,6 +36,45 @@ export function filterQueueItems<T extends QueueItem>(items: readonly T[], filte
   })
 }
 
+/** Counts describe this queue only, never public article tags or reading completion.
+ * A multi-labelled article counts once per label, so rows are not additive shares. */
+export function queueTagStatistics(items: readonly QueueItem[], visible: readonly QueueItem[] = items) {
+  const visibleSlugs = new Set(visible.map(item => item.slug))
+  const seen = new Set<string>()
+  const counts = new Map<string, { tag: string; key: string; count: number; visibleCount: number }>()
+  let total = 0
+  let visibleTotal = 0
+  let tagged = 0
+  let untagged = 0
+  let multiple = 0
+  let assignments = 0
+  let visibleUntagged = 0
+  for (const item of items) {
+    if (seen.has(item.slug)) continue
+    seen.add(item.slug)
+    total++
+    const shown = visibleSlugs.has(item.slug)
+    if (shown) visibleTotal++
+    const tags = queueTags(item.tags ?? [])
+    if (tags.length) tagged++
+    else {
+      untagged++
+      if (shown) visibleUntagged++
+    }
+    if (tags.length > 1) multiple++
+    assignments += tags.length
+    for (const tag of tags) {
+      const row = counts.get(tag) ?? { tag, key: queueTagFilterKey(tag), count: 0, visibleCount: 0 }
+      row.count++
+      if (shown) row.visibleCount++
+      counts.set(tag, row)
+    }
+  }
+  // Stable ties retain first queue occurrence; no ranking changes a label's identity.
+  const rows = [...counts.values()].sort((a, b) => b.count - a.count)
+  return { total, visibleTotal, tagged, untagged, multiple, assignments, visibleUntagged, rows }
+}
+
 /** Preview an atomic batch label edit; one over-limit article blocks the entire batch. */
 export function planQueueTagBatch(
   current: readonly QueueItem[], selected: ReadonlySet<string>, text: string, action: QueueTagBatchAction,
