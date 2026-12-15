@@ -389,6 +389,65 @@ const wallGames = [
   ['yarn-sort', '毛线归筐', '收纳能手', '从第一关连续完成三关归筐，中途不重开', 38, '步'],
 ]
 
+test('achievement management changes only stable display order, composes with filters, and rejects stale or inactive actions', async t => {
+  const ownerRecord = records.recordGameWin(records.createGameRecord(), 'memory', 6)
+  const localValues = new Map([
+    [games.puzzleBestKey('memory-challenge'), '6'],
+    [games.puzzleBestKey('sequence'), '6'], [games.puzzleBestKey('maze'), '12'],
+  ])
+  const c = component({ props: { record: ownerRecord, memoryWon: true }, localValues })
+  t.after(() => c.unmount())
+  await c.start()
+  const [first, second] = pairs(games.createMemoryRound(1))[0]
+  await c.flip(first)
+  const round = c.cards()[first]
+  const hint = badgeHint(c), writes = [...c.writes], events = [...c.events], reads = [...c.reads]
+  await c.click(wallSummary(c))
+  const management = value => c.find(node => node.props['data-game-achievement-management'] === value)
+  const labels = () => c.find(node => node.props['data-game-achievement-management'] === 'catalog')
+    .parent.children.filter(node => node.type === 'button').map(node => [node.props['data-game-achievement-management'], node.props['aria-pressed']])
+  assert.deepEqual(labels(), [['catalog', true], ['pending-first', false], ['earned-first', false]])
+  assert.deepEqual(visibleGames(c), wallGames.map(([id]) => id))
+  const captured = management('pending-first').props.onClick
+  for (const event of [null, {}, { type: 'keydown', isTrusted: true }, { type: 'click', isTrusted: false },
+    { type: 'click', isTrusted: true, isComposing: true }, { type: 'click', isTrusted: true, keyCode: 229 }]) captured(event)
+  c.setCurrentGame(false); captured(filterClick); c.setCurrentGame(true)
+  c.dialog().props.onCompositionstart(key('Process')); captured(filterClick); c.dialog().props.onCompositionend(key('Process')); captured(filterClick)
+  await vue.nextTick()
+  assert.deepEqual(labels()[0], ['catalog', true], 'invalid and inactive callbacks do not reorder')
+  const order = value => {
+    management(value).props.onClick(filterClick)
+    return vue.nextTick().then(() => visibleGames(c))
+  }
+  assert.deepEqual(await order('pending-first'), ['daily-lights', 'sliding', 'yarn-sort', 'memory', 'memory-challenge', 'sequence', 'maze'])
+  assert.deepEqual(await order('earned-first'), ['memory', 'memory-challenge', 'sequence', 'maze', 'daily-lights', 'sliding', 'yarn-sort'])
+  const stale = management('pending-first').props.onClick
+  await c.click(filterButton(c, '待获得'))
+  stale(filterClick); await vue.nextTick()
+  assert.deepEqual(labels()[2], ['earned-first', true], 'filter updates retire prior management callbacks')
+  assert.deepEqual(visibleGames(c), ['daily-lights', 'sliding', 'yarn-sort'])
+  await c.click(wallGameButton(c, 'daily-lights'))
+  assert.deepEqual(visibleGames(c), ['daily-lights'])
+  assert.equal(c.find(node => node.props['data-game-wall-empty'] !== undefined), undefined)
+  await c.click(wallGameButton(c, 'sequence'))
+  assert.deepEqual(visibleGames(c), [], 'presentation ordering composes with an empty game filter')
+  await c.click(c.find(node => node.props['data-game-wall-reset'] !== undefined))
+  assert.deepEqual(visibleGames(c), ['memory', 'memory-challenge', 'sequence', 'maze', 'daily-lights', 'sliding', 'yarn-sort'])
+  const preHide = management('pending-first').props.onClick
+  c.document.hidden = true; c.listeners.get('visibilitychange')(); c.document.hidden = false
+  preHide(filterClick); await vue.nextTick()
+  assert.equal(c.dialog().open, false)
+  assert.deepEqual(c.events, [['close']])
+  assert.deepEqual(c.writes, writes)
+  assert.deepEqual(c.events.slice(1), [])
+  assert.deepEqual(c.reads, reads)
+  assert.match(badgeHint(c), /下一枚徽章「六对巧手」/, 'closing clears the current game and recalculates existing next-badge guidance')
+  assert.notEqual(round, undefined)
+  assert.deepEqual(c.cards(), [], 'hide closes and clears the live round rather than altering its score')
+  c.unmount()
+  assert.ok(events.length === 0)
+})
+
 test('badge progress counts real board objectives without turning attempts into completion', () => {
   const memory = games.createMemoryRound(1)
   assert.equal(games.gameBadgeProgress(memory, 0, null), '本局配对 0 / 4，还差 4 对')
@@ -517,16 +576,21 @@ test('empty wall places seven named goals in one labelled read-only list and rej
     assert.equal(icon.children.some(child => child.type === 'path'), false)
   }
   function checkReadOnly(node) {
+    if (node.props['data-game-achievement-management'] !== undefined) return
     assert.ok(!['button', 'input', 'a'].includes(node.type))
     assert.ok(!Object.keys(node.props).some(prop => /^on[A-Z]/.test(prop)))
     node.children.forEach(checkReadOnly)
   }
-  // Only the four filter groups and conditional reset control are actionable.
+  // The management-order controls are presentation-only; filter groups remain the other actionable controls.
   assert.equal(details.children.filter(node => node.props.class === 'wall-filter').length, 4)
   assert.equal(details.children.some(node => node.props['data-game-wall-empty'] !== undefined), false)
   for (const child of details.children) {
     if (child.props.class !== 'wall-filter' && child.props['data-game-wall-reset'] === undefined) checkReadOnly(child)
   }
+  const management = descendants(details).find(node => node.props['data-game-achievement-management'] !== undefined)
+  assert.equal(management.props.role, 'group')
+  assert.deepEqual(management.children.filter(node => node.type === 'button').map(node => node.text), ['图鉴顺序', '待获得优先', '已获得优先'])
+  assert.ok(management.children.filter(node => node.type === 'button').every(node => typeof node.props.onClick === 'function'))
   assert.deepEqual(c.events, [])
   assert.deepEqual(c.writes, [])
   c.unmount()

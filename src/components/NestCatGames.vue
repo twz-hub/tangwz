@@ -101,7 +101,26 @@ type WallFilter = typeof wallFilters[number]['key']
 type WallScopeFilter = typeof wallScopeChoices[number]['value']
 type WallGameFilter = typeof wallGameChoices[number]['value']
 type WallFilterKey = WallFilter | 'scope' | 'game'
+type AchievementManagement = 'catalog' | 'earned-first' | 'pending-first'
 const wallFilter = ref<Record<WallFilter, boolean | null> & { scope: WallScopeFilter; game: WallGameFilter }>({ badge: null, best: null, scope: 'all', game: 'all' })
+const achievementManagement = ref<AchievementManagement>('catalog')
+const ACHIEVEMENT_MANAGEMENT_OPTIONS = Object.freeze([
+  Object.freeze({ value: 'catalog' as const, label: '图鉴顺序' }),
+  Object.freeze({ value: 'pending-first' as const, label: '待获得优先' }),
+  Object.freeze({ value: 'earned-first' as const, label: '已获得优先' }),
+])
+function setAchievementManagement(value: AchievementManagement): void {
+  if (!usable() || !props.isCurrentGame() || !ACHIEVEMENT_MANAGEMENT_OPTIONS.some(option => option.value === value)) return
+  achievementManagement.value = value
+}
+function achievementManagementClick(value: AchievementManagement) {
+  const filter = wallFilter.value, management = achievementManagement.value, generation = roundGeneration.value, revision = wallFilterRevision
+  return (event: MouseEvent & { isComposing?: boolean; keyCode?: number }): void => {
+    if (!usable() || !props.isCurrentGame() || filter !== wallFilter.value || management !== achievementManagement.value || generation !== roundGeneration.value
+      || revision !== wallFilterRevision || event?.type !== 'click' || event.isTrusted !== true || event.isComposing || event.keyCode === 229) return
+    setAchievementManagement(value)
+  }
+}
 function clearWallFilter(key: WallFilterKey): void {
   if (!usable() || !props.isCurrentGame()) return
   if (key === 'badge' || key === 'best') wallFilter.value = { ...wallFilter.value, [key]: null }
@@ -126,7 +145,15 @@ const matchingAchievements = computed(() => {
     && (best === null || (row.best !== null) === best)
     && (scope === 'all' || recordScope(row) === scope))
 })
-const visibleAchievements = computed(() => matchingAchievements.value.filter(row => wallFilter.value.game === 'all' || row.id === wallFilter.value.game))
+const visibleAchievements = computed(() => {
+  const rows = matchingAchievements.value.filter(row => wallFilter.value.game === 'all' || row.id === wallFilter.value.game)
+  if (achievementManagement.value === 'catalog') return rows
+  return rows.slice().sort((left, right) => {
+    const leftPriority = left.earned === (achievementManagement.value === 'earned-first') ? 0 : 1
+    const rightPriority = right.earned === (achievementManagement.value === 'earned-first') ? 0 : 1
+    return leftPriority - rightPriority || wall.value.rows.indexOf(left) - wall.value.rows.indexOf(right)
+  })
+})
 function wallGameCount(game: WallGameFilter): number {
   return game === 'all' ? matchingAchievements.value.length : Number(matchingAchievements.value.some(row => row.id === game))
 }
@@ -279,7 +306,7 @@ const keepsakeOpen = ref(false)
 const roundGeneration = ref(0)
 const ready = ref(false)
 const composing = ref(false)
-watch(() => [wallFilter.value, roundGeneration.value, ready.value, props.available, composing.value] as const,
+watch(() => [wallFilter.value, achievementManagement.value, roundGeneration.value, ready.value, props.available, composing.value] as const,
   () => { wallFilterRevision++ }, { flush: 'sync' })
 watch(() => [wall.value.earnedCount, wall.value.bestCount] as const, recordAchievementTrend, { flush: 'sync' })
 // Present the choices out of order; the authored answer never sets button order.
@@ -587,6 +614,7 @@ function clear(): void {
   ready.value = false
   priorLevels = []
   wallFilter.value = { badge: null, best: null, scope: 'all', game: 'all' }
+  achievementManagement.value = 'catalog'
   puzzleBests.value = {}
   unsaved.value.clear()
   slidingScores.value = []
@@ -700,6 +728,10 @@ onBeforeUnmount(() => {
           </div>
           <div class="wall-feedback">
             <p role="status" aria-atomic="true" data-game-wall-count>{{ wallFilterFeedback }}</p>
+            <div class="wall-filter" role="group" aria-label="成就图鉴管理顺序" data-game-achievement-management>
+              <button v-for="option in ACHIEVEMENT_MANAGEMENT_OPTIONS" :key="option.value" type="button" :data-game-achievement-management="option.value" :aria-pressed="achievementManagement === option.value" :disabled="!ready || !available || composing" :onClick="achievementManagementClick(option.value)">{{ option.label }}</button>
+            </div>
+            <p v-if="achievementManagement !== 'catalog'" data-game-achievement-management-note>仅调整成就墙的显示顺序；相同状态保持原图鉴顺序，不改筛选、成绩或徽章。</p>
             <div v-if="activeWallFilterControls.length" role="group" aria-label="移除单项成就筛选" data-game-wall-active-filters>
               <button v-for="filter in activeWallFilterControls" :key="filter.key" type="button" :data-game-wall-clear-filter="filter.key" :aria-label="`移除${filter.label}筛选`" :disabled="!ready || !available || composing" :onClick="wallFilterClick(() => clearWallFilter(filter.key))">{{ filter.label }} · 移除</button>
             </div>

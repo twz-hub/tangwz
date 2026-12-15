@@ -1976,6 +1976,134 @@ test('favorite-group export rejects untrusted, stale and noncanonical objects an
   empty.unmount()
 })
 
+test('favorite-count comparison export previews baseline/current canonical aggregates and confirms a separate privacy-bounded JSON download', () => {
+  const fixture = savedWall()
+  const { state, render, last, assign, blobs, downloads, revoked } = fixture
+  try {
+    assign(last, '祝福').onClick(click)
+    assert.deepEqual(state.favoriteTrendSnapshots.value.at(-1).counts, [2, 0, 0, 1])
+    const exportPreview = () => render().buttons.get('预览数量比较 JSON')
+    const confirm = () => render().buttons.get('确认下载比较 JSON')
+    assert.equal(blobs.length, 0)
+    exportPreview().onClick({ ...click })
+    assert.equal(blobs.length, 0, 'preview must not allocate a file')
+    assert.match(state.favoriteTrendExportStatus.value, /尚未下载/)
+    assert.ok(state.favoriteTrendExportPreview.value)
+    const payload = state.favoriteTrendExportPreview.value.payload
+    assert.equal(payload.kind, 'favorite-count-comparison')
+    assert.deepEqual(payload.baseline.counts.map(row => [row.groupId, row.count]), [['none', 0], ['company', 0], ['play', 0], ['wishes', 0]])
+    assert.deepEqual(payload.current.counts.map(row => [row.groupId, row.count]), [['none', 2], ['company', 0], ['play', 0], ['wishes', 1]])
+    assert.deepEqual(payload.delta.counts.map(row => [row.groupId, row.count, row.sharePercent, row.sharePointDelta]), [
+      ['none', 2, '66.7', '+66.7'], ['company', 0, '0.0', '0.0'], ['play', 0, '0.0', '0.0'], ['wishes', 1, '33.3', '+33.3'],
+    ])
+    assert.deepEqual([payload.baseline.total, payload.current.total, payload.delta.total], [0, 3, 3])
+    const json = JSON.stringify(payload)
+    assert.doesNotMatch(json, /text|label|mood|identity|notes|date|time|timestamp|blob:|https?:/i)
+    assert.deepEqual(Object.keys(payload).sort(), ['baseline', 'current', 'delta', 'kind', 'version'])
+    assert.match(render().text, /比较起点：打开时样本 · 0 张；当前 3 张/)
+    assert.deepEqual(fixture.calls, [])
+    assert.equal(state.notes.value.length, 0)
+    const stale = confirm().onClick
+    confirm().onClick({ ...click })
+    assert.equal(blobs[0].type, 'application/json;charset=utf-8')
+    assert.equal(blobs[0].parts.join(''), json)
+    assert.equal(downloads[0].download, 'maimai-favorite-count-comparison-v1.json')
+    assert.equal(state.favoriteTrendExportPreview.value, undefined, 'confirmation consumes this one-use preview')
+    stale(click)
+    assert.equal(downloads.length, 1)
+    assert.match(state.favoriteTrendExportStatus.value, /不含纸条内容/)
+
+    // Choose the middle retained sample as baseline; presentation-only filters do not change the payload.
+    const oldExportUrl = downloads[0].href
+    state.selectedFavoriteTrendBaseline.value = state.favoriteTrendSnapshots.value[1]
+    assert.equal(state.favoriteTrendExportPreview.value, undefined)
+    assert.ok(revoked.includes(oldExportUrl), 'changing the baseline retires a prior export URL')
+    exportPreview().onClick({ ...click })
+    const secondPayload = state.favoriteTrendExportPreview.value.payload
+    assert.equal(secondPayload.baseline.total, 1)
+    assert.equal(secondPayload.current.total, 3)
+    assert.equal(secondPayload.delta.total, 2)
+    assert.equal(secondPayload.baseline.counts[0].count, 1)
+    assert.equal(secondPayload.current.counts[0].count, 2)
+    assert.equal(secondPayload.delta.counts[0].count, 1)
+    assert.equal(secondPayload.delta.counts[0].sharePointDelta, '-33.3')
+    state.favoriteFilter.value = state.favoriteGroups.value[1]
+    assert.ok(state.favoriteTrendExportPreview.value, 'filtering the visible list does not change canonical totals or this preview')
+    assert.equal(state.favoriteTrendExportPreview.value.payload.current.total, 3)
+    const canceled = confirm().onClick
+    render().buttons.get('取消预览').onClick({ ...click })
+    canceled({ ...click })
+    assert.equal(downloads.length, 1)
+    assert.equal(state.favoriteTrendExportPreview.value, undefined)
+
+    // Zero denominators remain finite and format as zero, never NaN/Infinity.
+    state.favoriteRows.value = Object.freeze([])
+    state.favoriteFilter.value = null
+    state.recordFavoriteTrend()
+    assert.equal(state.favoriteTrendSnapshots.value.at(-1).total, 0)
+    exportPreview().onClick({ ...click })
+    const zero = state.favoriteTrendExportPreview.value.payload
+    assert.equal(zero.current.total, 0)
+    assert.ok(zero.delta.counts.every(row => row.sharePercent === '0.0'))
+    assert.deepEqual(zero.delta.counts.map(row => row.sharePointDelta), ['-100.0', '0.0', '0.0', '0.0'],
+      'an empty current sample still subtracts the nonempty selected baseline shares')
+    assert.doesNotMatch(JSON.stringify(zero), /NaN|Infinity/)
+    state.selectedFavoriteTrendBaseline.value = state.favoriteTrendSnapshots.value[0]
+    exportPreview().onClick({ ...click })
+    const bothZero = state.favoriteTrendExportPreview.value.payload
+    assert.equal(bothZero.baseline.total, 0)
+    assert.equal(bothZero.current.total, 0)
+    assert.ok(bothZero.delta.counts.every(row => row.sharePercent === '0.0' && row.sharePointDelta === '0.0'))
+    assert.deepEqual(fixture.calls, [])
+    assert.equal(state.notes.value.length, 0)
+    assert.deepEqual(revoked, [downloads[0].href], 'a successful new preview/export path revokes an earlier object URL when replaced')
+  } finally { fixture.unmount() }
+})
+
+test('favorite-count export confirmation is independent, trusted, freshness-guarded and revokes URLs on every lifecycle path', () => {
+  for (const reason of ['sample', 'baseline', 'favorite', 'groups', 'hide', 'close', 'unmount']) {
+    const fixture = savedWall()
+    const { state, render, first, middle, blobs, downloads, revoked, doc, listeners } = fixture
+    const previewButton = () => render().buttons.get('预览数量比较 JSON')
+    const confirmButton = () => render().buttons.get('确认下载比较 JSON')
+    const invalidEvents = [null, { ...click, type: 'keydown' }, { ...click, isTrusted: false }, { ...click, isTrusted: 1 },
+      { ...click, isComposing: true }, { ...click, keyCode: 229 }]
+    let handler = previewButton().onClick
+    for (const event of invalidEvents) handler(event)
+    doc.hidden = true; handler(click); doc.hidden = false
+    state.panel.value.open = false; handler(click); state.panel.value.open = true
+    assert.equal(blobs.length, 0)
+    handler = previewButton().onClick
+    handler({ ...click })
+    const staleConfirm = confirmButton().onClick
+    if (reason === 'sample' || reason === 'favorite') state.favoriteClick(state.selected.value)(click)
+    else if (reason === 'baseline') state.selectedFavoriteTrendBaseline.value = state.favoriteTrendSnapshots.value[0]
+    else if (reason === 'groups') state.favoriteGroups.value = Object.freeze([...state.favoriteGroups.value].reverse())
+    else if (reason === 'hide') { doc.hidden = true; listeners.get('visibilitychange')(); doc.hidden = false }
+    else if (reason === 'close') state.close()
+    else fixture.unmount()
+    staleConfirm(click)
+    assert.equal(downloads.length, 0, `${reason} retires a pending preview before confirmation`)
+    assert.equal(state.favoriteTrendExportPreview.value, undefined)
+    if (reason !== 'unmount') fixture.unmount()
+  }
+  const fixture = savedWall()
+  const { state, render, downloads, blobs, revoked } = fixture
+  try {
+    render().buttons.get('预览数量比较 JSON').onClick({ ...click })
+    const confirmation = render().buttons.get('确认下载比较 JSON').onClick
+    for (const event of [null, { ...click, type: 'keydown' }, { ...click, isTrusted: false }, { ...click, isComposing: true }]) confirmation(event)
+    assert.equal(blobs.length, 0)
+    confirmation({ ...click })
+    assert.equal(downloads.length, 1)
+    const url = downloads[0].href
+    state.close()
+    confirmation(click)
+    assert.equal(downloads.length, 1)
+    assert.ok(revoked.includes(url))
+  } finally { fixture.unmount() }
+})
+
 test('wall compiles with fixed stationery, bounded rename input, no persistence or network APIs', () => {
   assert.deepEqual(template.errors, [])
   assert.match(descriptor.template.content, /本次访问的本机留言墙/)

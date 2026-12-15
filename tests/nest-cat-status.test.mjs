@@ -346,6 +346,63 @@ test('preset sharing rejects noncanonical, extended, oversized and conflicting i
   assert.equal(mounted.all().filter(node => node.props['data-history-preset-apply'] !== undefined).length, 3)
 })
 
+test('share-code history records only successful generation, is capped, clearable, visit-local, and independent of dispatch history', async t => {
+  const at = () => sampleCatStatus({ available: true, routineDate: new Date(2026, 11, 15, 14, 5) })
+  const history = retainedReminders([new Date(2026, 11, 15, 7, 20)])
+  const mounted = component(at(), undefined, history)
+  t.after(() => mounted.app.unmount())
+  const find = key => mounted.all().find(node => key in node.props)
+  const click = async node => { node.props.onClick(new Click()); await vue.nextTick() }
+  const panel = () => mounted.all().find(node => node.props['data-preset-transfer'] !== undefined)
+  const rows = () => mounted.all(panel()).filter(node => node.type === 'li').map(node => node.text)
+  // Create three unique fixed tuples and confirm each via separate trusted activations.
+  await click(find('data-history-preset-save'))
+  const first = mounted.all(panel()).find(node => node.props['data-history-preset-share'] !== undefined)
+  first.props.onClick(new Click()); await vue.nextTick()
+  const firstConfirm = find('data-preset-share-confirm').props.onClick
+  firstConfirm(new Click()); await vue.nextTick()
+  assert.equal(rows().length, 1)
+  assert.equal(find('data-preset-share-code').props.value, JSON.stringify({ version: 1, advance: 'all', activity: 'all' }))
+  assert.match(find('data-preset-share-history').children.find(node => node.type === 'summary').text, /1\/5/)
+  assert.match(mounted.text(), /不表示已复制、发送、接收或应用/)
+  assert.doesNotMatch(rows().join(' '), /2026|午间|blob:|maimai-/)
+  const codeClear = find('data-preset-transfer-clear').props.onClick
+  codeClear(new Click()); await vue.nextTick()
+  assert.equal(find('data-preset-share-code'), undefined)
+  assert.equal(rows().length, 1, 'clearing the current share code does not erase generation history')
+  for (const [advance, activity] of [[5, 'play'], [10, 'sleep']]) {
+    // Select unique filters and save the canonical tuple.
+    await click(mounted.all().find(node => node.props['data-history-activity'] === activity))
+    await click(mounted.all().find(node => node.type === 'button' && node.text === `提前 ${advance} 分钟`))
+    await click(find('data-history-preset-save'))
+    const target = mounted.all(panel()).find(node => node.props['data-history-preset-share'] !== undefined && node.text.includes(activity === 'play' ? '玩耍' : '休息'))
+    target.props.onClick(new Click()); await vue.nextTick()
+    find('data-preset-share-confirm').props.onClick(new Click()); await vue.nextTick()
+  }
+  for (let index = 0; index < 3; index++) {
+    const repeated = mounted.all(panel()).find(node => node.props['data-history-preset-share'] !== undefined && node.text.includes('休息'))
+    repeated.props.onClick(new Click()); await vue.nextTick()
+    find('data-preset-share-confirm').props.onClick(new Click()); await vue.nextTick()
+  }
+  assert.deepEqual(rows(), [
+    '已生成分享码 · 提前 10 分钟 · 休息', '已生成分享码 · 提前 10 分钟 · 休息', '已生成分享码 · 提前 10 分钟 · 休息',
+    '已生成分享码 · 提前 10 分钟 · 休息', '已生成分享码 · 提前 5 分钟 · 玩耍',
+  ], 'history keeps only the latest five successful generations, including repeated tuples')
+  assert.match(find('data-preset-share-history').children.find(node => node.type === 'summary').text, /5\/5/)
+  // A same-day fresh scene sample preserves visit history but invalidates handlers.
+  const staleClear = find('data-preset-share-history-clear').props.onClick
+  await mounted.update(at(), undefined, history)
+  staleClear(new Click()); await vue.nextTick()
+  assert.equal(rows().length, 5)
+  const clearHistory = find('data-preset-share-history-clear').props.onClick
+  clearHistory(new Click()); await vue.nextTick()
+  assert.equal(find('data-preset-share-history'), undefined)
+  assert.deepEqual(mounted.events, [])
+  await mounted.update(sampleCatStatus({ available: true, routineDate: new Date(2026, 11, 16, 14, 5) }), undefined, history)
+  assert.equal(find('data-preset-share-history'), undefined, 'visit boundary clears the bounded generation history')
+  assert.equal(mounted.all().some(node => node.props['data-export-kind'] !== undefined), false, 'visit end clears dispatch history too')
+})
+
 test('preset share previews, exports filters and confirmations are invalidated by edits and lifecycle boundaries', async t => {
   const date = new Date(2026, 11, 15, 14, 5)
   const snapshot = () => sampleCatStatus({ available: true, routineDate: date })
@@ -624,7 +681,9 @@ test('bounded export activity records trusted dispatch metadata, never failed do
   const countFilters = () => activityControls().filter(node => node.props['data-export-count-filter'] !== undefined)
   assert.deepEqual(countFilters().map(node => node.text), ['任意数量 5', '零条提醒 0', '单条提醒 0', '多条提醒 5'])
   const countStatus = () => activityControls().find(node => node.props['data-export-activity-statistics'] !== undefined).text
-  assert.match(countStatus(), /提醒历史 4 次，作息周报 1 次，提醒条数合计 10；全部留存合计 10 条/)
+  const recencyFilters = () => activityControls().filter(node => node.props['data-export-recency-filter'] !== undefined)
+  assert.deepEqual(recencyFilters().map(node => node.text), ['全部留存记录 5', '最新 1 条先筛 1', '最新 3 条先筛 3'])
+  assert.match(countStatus(), /提醒历史 4 次，作息周报 1 次，提醒条数合计 10；最近范围 5 \/ 5 条中的提醒合计 10 条；全部留存 10 条/)
   const oldHistoryFilter = activityFilters().find(node => node.props['data-export-activity-filter'] === 'history').props.onClick
   await click('data-export-activity-filter')
   activityFilters().find(node => node.props['data-export-activity-filter'] === 'history').props.onClick(new Click()); await vue.nextTick()
@@ -641,8 +700,21 @@ test('bounded export activity records trusted dispatch metadata, never failed do
   assert.deepEqual(visibleKinds(), [], 'zero-reminder filter intersects with the selected weekly kind')
   assert.match(mounted.text(), /当前组合没有匹配的下载发起记录/)
   assert.match(countStatus(), /当前筛选统计：提醒历史 0 次，作息周报 0 次，提醒条数合计 0/)
-  assert.match(countStatus(), /全部留存合计 10 条/)
+  assert.match(countStatus(), /全部留存 10 条/)
   assert.deepEqual(activityFilters().map(node => node.props['aria-pressed']), [false, false, true], 'filters intersect without changing type selections')
+  countFilters().find(node => node.props['data-export-count-filter'] === 'all').props.onClick(new Click()); await vue.nextTick()
+  const recentOne = recencyFilters().find(node => node.props['data-export-recency-filter'] === 'latest-one')
+  const staleRecency = recentOne.props.onClick
+  recentOne.props.onClick(new Click()); await vue.nextTick()
+  assert.deepEqual(visibleKinds(), ['weekly'], 'recency takes the newest retained dispatch before the type intersection')
+  assert.deepEqual(recencyFilters().map(node => node.props['aria-pressed']), [false, true, false])
+  assert.match(countStatus(), /最近范围 1 \/ 5 条中的提醒合计 2 条；全部留存 10 条/)
+  staleRecency(new Click()); await vue.nextTick()
+  assert.deepEqual(visibleKinds(), ['weekly'], 'a detached selection cannot change a later filter generation')
+  const latestThree = recencyFilters().find(node => node.props['data-export-recency-filter'] === 'latest-three')
+  latestThree.props.onClick(new Click()); await vue.nextTick()
+  assert.deepEqual(visibleKinds(), ['weekly'], 'latest-three includes the recent weekly plus two history exports before type filtering')
+  assert.match(countStatus(), /提醒历史 0 次，作息周报 1 次，提醒条数合计 2/)
   countFilters().find(node => node.props['data-export-count-filter'] === 'all').props.onClick(new Click()); await vue.nextTick()
   assert.deepEqual(visibleKinds(), ['weekly'], 'restoring any quantity exposes the selected weekly dispatch')
   staleCountFilter(new Click()); await vue.nextTick()
@@ -650,6 +722,7 @@ test('bounded export activity records trusted dispatch metadata, never failed do
   await click('data-export-activity-reset')
   assert.deepEqual(visibleKinds(), ['weekly', 'history', 'history', 'history', 'history'])
   assert.deepEqual(activityFilters().map(node => node.props['aria-pressed']), [true, false, false])
+  assert.deepEqual(recencyFilters().map(node => node.props['aria-pressed']), [true, false, false])
   assert.match(entryText(entries()[0]), /已发起下载 · 作息周报 CSV · 2 条提醒.*2026-12-14 至 2026-12-20/)
   assert.match(mounted.text(), /仅记录已发起下载，不代表文件已保存/)
   assert.doesNotMatch(entries().map(entryText).join(' '), /blob:|data:|text\/csv|时段|午间小睡|晨间玩耍|maimai-/)
@@ -666,12 +739,15 @@ test('bounded export activity records trusted dispatch metadata, never failed do
   assert.deepEqual(visibleKinds(), ['weekly', 'history', 'history', 'history', 'history'])
   resetHandler(new Click())
   assert.deepEqual(countFilters().map(node => node.props['aria-pressed']), [true, false, false, false], 'stale reset handlers are retired with a same-day sample')
+  const staleRecencyAfterSample = recencyFilters().find(node => node.props['data-export-recency-filter'] === 'latest-three').props.onClick
   await click('data-routine-export-activity-clear')
+  staleRecencyAfterSample(new Click()); await vue.nextTick()
   assert.equal(entries().length, 0)
+  assert.equal(activityControls().find(node => node.props['data-export-recency-filter'] !== undefined), undefined)
   assert.equal(control('data-routine-export-activity-clear'), undefined)
   assert.match(mounted.text(), /暂无已发起下载/)
   assert.equal(activityControls().find(node => node.props['data-export-count-filter'] !== undefined), undefined)
-  assert.match(countStatus(), /提醒历史 0 次，作息周报 0 次，提醒条数合计 0；全部留存合计 0 条/)
+  assert.match(countStatus(), /提醒历史 0 次，作息周报 0 次，提醒条数合计 0；最近范围 0 \/ 0 条中的提醒合计 0 条；全部留存 0 条/)
   assert.deepEqual(mounted.events, [])
 })
 
@@ -1125,11 +1201,12 @@ test('statistics JSON is an explicit aggregate-only download and does not record
   assert.ok(blob instanceof Blob)
   assert.equal(blob.type, 'application/json;charset=utf-8')
   const payload = JSON.parse(await blob.text())
-  assert.deepEqual(payload, { version: 1, kind: 'download-dispatch-statistics', filter: { type: 'history', count: 'one' },
+  assert.deepEqual(payload, { version: 1, kind: 'download-dispatch-statistics', filter: { type: 'history', count: 'one', recency: 'all' },
     retainedDispatches: 2, matchedDispatches: 1, historyDispatches: 1, weeklyDispatches: 0,
     reminderCount: 1, retainedReminderCount: 2 })
   assert.equal(mounted.downloads.at(-1).download, 'maimai-download-statistics-v1.json')
   assert.deepEqual(Object.keys(payload).sort(), ['filter', 'historyDispatches', 'kind', 'matchedDispatches', 'reminderCount', 'retainedDispatches', 'retainedReminderCount', 'version', 'weeklyDispatches'].sort())
+  assert.deepEqual(Object.keys(payload.filter).sort(), ['count', 'recency', 'type'])
   assert.doesNotMatch(JSON.stringify(payload), /date|time|label|content|blob:|csv|午间|晨间/)
   assert.equal(mounted.all().filter(node => 'data-export-kind' in node.props).length, previousEntries, 'statistics export is not recorded as a CSV dispatch')
   assert.match(mounted.text(), /统计文件自身不计入提醒 CSV 发起记录/)
@@ -1140,13 +1217,24 @@ test('statistics JSON is an explicit aggregate-only download and does not record
   const latestStatisticsUrl = mounted.downloads.at(-1).href
   const beforeFilterRevocations = mounted.revoked.length
   const staleOnFilterChange = exportButton().props.onClick
-  await click(mounted.all().find(node => node.props['data-export-count-filter'] === 'all'))
-  assert.ok(mounted.revoked.slice(beforeFilterRevocations).includes(latestStatisticsUrl), 'filter changes revoke the active aggregate URL')
+  mounted.all().find(node => node.props['data-export-recency-filter'] === 'latest-three').props.onClick(new Click()); await vue.nextTick()
+  assert.ok(mounted.revoked.slice(beforeFilterRevocations).includes(latestStatisticsUrl), 'recency changes revoke the previous statistics URL')
   assert.doesNotMatch(mounted.text(), /已发起筛选统计 JSON 下载/)
   staleOnFilterChange(new Click()); await vue.nextTick()
-  assert.equal(mounted.downloads.length, 8)
+  assert.equal(mounted.downloads.length, 8, 'stale export callbacks cannot reuse the previous filter snapshot')
+  await click(exportButton())
+  assert.equal(mounted.downloads.length, 10, 'a changed recency requires a new explicit statistics download')
+  const recentPayload = JSON.parse(await mounted.downloads.at(-2).text())
+  assert.equal(recentPayload.filter.recency, 'latest-three')
+  const currentStatisticsUrl = mounted.downloads.at(-1).href
+  const beforeCountReset = mounted.revoked.length
+  await click(mounted.all().find(node => node.props['data-export-count-filter'] === 'all'))
+  assert.ok(mounted.revoked.slice(beforeCountReset).includes(currentStatisticsUrl), 'count filter changes revoke the current filtered download')
+  assert.doesNotMatch(mounted.text(), /已发起筛选统计 JSON 下载/)
+  staleOnFilterChange(new Click()); await vue.nextTick()
+  assert.equal(mounted.downloads.length, 10)
   assert.equal(mounted.all().filter(node => 'data-export-kind' in node.props).length, previousEntries)
-  assert.equal(mounted.downloads.length, 8)
+  assert.equal(mounted.downloads.length, 10)
   await mounted.update(sampleCatStatus({ available: true, routineDate: new Date(2026, 11, 16, 14, 5) }))
   assert.ok(mounted.revoked.includes(latestStatisticsUrl))
 })

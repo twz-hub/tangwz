@@ -43,6 +43,14 @@ const favoriteGroupDistribution = computed(() => {
 })
 
 type FavoriteCountSnapshot = Readonly<{ counts: readonly number[]; total: number }>
+type FavoriteTrendExport = Readonly<{
+  version: 1
+  kind: 'favorite-count-comparison'
+  baseline: Readonly<{ counts: readonly Readonly<{ groupId: VisitorWallFavoriteGroup['id']; count: number }>[]; total: number }>
+  current: Readonly<{ counts: readonly Readonly<{ groupId: VisitorWallFavoriteGroup['id']; count: number }>[]; total: number }>
+  delta: Readonly<{ counts: readonly Readonly<{ groupId: VisitorWallFavoriteGroup['id']; count: number; sharePercent: string; sharePointDelta: string }>[]; total: number }>
+}>
+type FavoriteTrendExportPreview = Readonly<{ samples: readonly FavoriteCountSnapshot[]; baseline: FavoriteCountSnapshot; current: FavoriteCountSnapshot; payload: FavoriteTrendExport }>
 const FAVORITE_TREND_SNAPSHOT_LIMIT = 24
 const favoriteTrendSnapshots = shallowRef<readonly FavoriteCountSnapshot[]>(Object.freeze([]))
 const selectedFavoriteTrendBaseline = shallowRef<FavoriteCountSnapshot>()
@@ -129,7 +137,83 @@ const favoriteGroupComparison = computed(() => {
     return { group, from, to, share: currentShare.toFixed(1), points: `${delta > 0 ? '+' : ''}${delta.toFixed(1)}` }
   })
 })
-
+const favoriteTrendExportPreview = shallowRef<FavoriteTrendExportPreview>()
+const favoriteTrendExportButton = ref<HTMLButtonElement>()
+const favoriteTrendExportStatus = ref('')
+let favoriteTrendExportUrl = ''
+let favoriteTrendPreviewEvent: MouseEvent | null = null
+let favoriteTrendExportRevision = 0
+function createFavoriteTrendExportPreview(): FavoriteTrendExportPreview | null {
+  const samples = favoriteTrendSnapshots.value
+  const baseline = samples[favoriteTrendBaselineIndex.value]
+  const current = samples.at(-1)
+  if (!samples.length || !baseline || !current || !samples.includes(baseline)) return null
+  const baselineCounts = VISITOR_WALL_FAVORITE_GROUPS.map((group, index) => Object.freeze({ groupId: group.id, count: baseline.counts[index] ?? 0 }))
+  const currentCounts = VISITOR_WALL_FAVORITE_GROUPS.map((group, index) => Object.freeze({ groupId: group.id, count: current.counts[index] ?? 0 }))
+  const baseTotal = baseline.total, currentTotal = current.total
+  const deltaCounts = VISITOR_WALL_FAVORITE_GROUPS.map((group, index) => {
+    const from = baseline.counts[index] ?? 0, to = current.counts[index] ?? 0
+    const fromShare = baseTotal ? from / baseTotal * 100 : 0
+    const toShare = currentTotal ? to / currentTotal * 100 : 0
+    const points = Math.round((toShare - fromShare) * 10) / 10
+    return Object.freeze({ groupId: group.id, count: to - from, sharePercent: toShare.toFixed(1), sharePointDelta: `${points > 0 ? '+' : ''}${points.toFixed(1)}` })
+  })
+  const payload = Object.freeze({ version: 1 as const, kind: 'favorite-count-comparison' as const,
+    baseline: Object.freeze({ counts: Object.freeze(baselineCounts), total: baseTotal }),
+    current: Object.freeze({ counts: Object.freeze(currentCounts), total: currentTotal }),
+    delta: Object.freeze({ counts: Object.freeze(deltaCounts), total: currentTotal - baseTotal }),
+  })
+  return Object.freeze({ samples, baseline, current, payload })
+}
+function favoriteTrendExportClick(action: 'preview' | 'confirm' | 'cancel') {
+  const existing = favoriteTrendExportPreview.value
+  const captured = action === 'confirm' ? existing : createFavoriteTrendExportPreview()
+  const revision = favoriteTrendExportRevision
+  const previousEvent = favoriteTrendPreviewEvent
+  return (event: MouseEvent): void => {
+    if (!usable(event) || revision !== favoriteTrendExportRevision) return
+    if (action === 'cancel') {
+      if (!existing || existing !== favoriteTrendExportPreview.value) return
+      clearFavoriteTrendExport()
+      favoriteTrendExportButton.value?.focus()
+      return
+    }
+    if (!captured || captured.samples !== favoriteTrendSnapshots.value || captured.baseline !== favoriteTrendSnapshots.value[favoriteTrendBaselineIndex.value]
+      || captured.current !== favoriteTrendSnapshots.value.at(-1)) return
+    if (action === 'preview') {
+      if (favoriteTrendExportPreview.value) clearFavoriteTrendExport()
+      favoriteTrendExportPreview.value = captured
+      favoriteTrendPreviewEvent = event
+      favoriteTrendExportStatus.value = '已准备收藏数量比较预览；尚未下载。'
+      return
+    }
+    if (action !== 'confirm' || !existing || existing !== favoriteTrendExportPreview.value || existing !== captured
+      || !previousEvent || event === previousEvent
+      || existing.samples !== favoriteTrendSnapshots.value || existing.baseline !== favoriteTrendSnapshots.value[favoriteTrendBaselineIndex.value]
+      || existing.current !== favoriteTrendSnapshots.value.at(-1)) return
+    if (favoriteTrendExportUrl) URL.revokeObjectURL(favoriteTrendExportUrl)
+    favoriteTrendExportUrl = ''
+    try {
+      favoriteTrendExportUrl = URL.createObjectURL(new Blob([JSON.stringify(existing.payload)], { type: 'application/json;charset=utf-8' }))
+      const anchor = document.createElement('a')
+      anchor.href = favoriteTrendExportUrl
+      anchor.download = 'maimai-favorite-count-comparison-v1.json'
+      anchor.click()
+      if (!usable(event) || existing !== favoriteTrendExportPreview.value || existing.samples !== favoriteTrendSnapshots.value) {
+        clearFavoriteTrendExport()
+        return
+      }
+      favoriteTrendExportPreview.value = undefined
+      favoriteTrendPreviewEvent = null
+      favoriteTrendExportRevision++
+      favoriteTrendExportStatus.value = '已发起收藏数量比较 JSON 下载；仅含固定分组聚合数据，不含纸条内容。'
+      favoriteTrendExportButton.value?.focus()
+    } catch {
+      clearFavoriteTrendExport()
+      if (usable(event)) favoriteTrendExportStatus.value = '未能导出收藏数量比较，请重试。'
+    }
+  }
+}
 // Retained count samples are not a complete event history after the cap is reached.
 function retainedCountComparison(values: readonly number[]) {
   const to = values.at(-1) ?? 0, from = values.at(-2) ?? to
@@ -148,6 +232,7 @@ const favoriteRetainedTrend = computed(() => {
 })
 
 const favoriteGroupNames = shallowRef<VisitorWallFavoriteGroupNames>(createVisitorWallFavoriteGroupNames())
+watch([favoriteTrendSnapshots, selectedFavoriteTrendBaseline, favoriteRows, favoriteGroups, favoriteGroupNames], clearFavoriteTrendExport, { flush: 'sync' })
 type FavoriteGroupExport = Readonly<{
   version: 1
   groupOrder: readonly VisitorWallFavoriteGroup['id'][]
@@ -175,6 +260,14 @@ function clearFavoriteExport(): void {
   releaseFavoriteExportUrl()
   favoriteExportPreview.value = undefined
   favoriteExportStatus.value = ''
+}
+function clearFavoriteTrendExport() {
+  favoriteTrendExportRevision++
+  favoriteTrendPreviewEvent = null
+  if (favoriteTrendExportUrl) URL.revokeObjectURL(favoriteTrendExportUrl)
+  favoriteTrendExportUrl = ''
+  favoriteTrendExportPreview.value = undefined
+  favoriteTrendExportStatus.value = ''
 }
 function exportFavoriteGroups() {
   const rows = favoriteRows.value, groups = favoriteGroups.value, names = favoriteGroupNames.value
@@ -557,6 +650,7 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   closed = true
+  clearFavoriteTrendExport()
   reset()
   release()
 })
@@ -680,6 +774,16 @@ onBeforeUnmount(() => {
             </table>
           </div>
           <small :id="`${id}-favorite-share-note`">分母为比较起点全部 {{ favoriteGroupTrend.total.from }} 张、当前全部 {{ favoriteGroupTrend.total.to }} 张收藏，不随筛选变化。总数为 0 时该侧占比按 0% 计；占比变化是当前减所选起点的百分点差，按未舍入占比计算后保留一位小数。仅为两端净比较，不是实时活动或时间线。</small>
+          <p :id="`${id}-favorite-trend-export-note`" data-favorite-trend-export-note>导出只含规范分组 ID、比较起点与当前数量以及净变化和占比，不含纸条内容、分组自定义名称、时间戳或收藏清单。</p>
+          <div class="form-row">
+            <button ref="favoriteTrendExportButton" type="button" data-favorite-trend-export-preview :aria-expanded="!!favoriteTrendExportPreview" :aria-describedby="`${id}-favorite-trend-export-note`" :onClick="favoriteTrendExportClick('preview')">预览数量比较 JSON</button>
+            <button v-if="favoriteTrendExportPreview" type="button" data-favorite-trend-export-cancel :onClick="favoriteTrendExportClick('cancel')">取消预览</button>
+          </div>
+          <div v-if="favoriteTrendExportPreview" data-favorite-trend-export-proposal>
+            <p>比较起点：{{ favoriteGroupTrend.baselineLabel }} · {{ favoriteTrendExportPreview.payload.baseline.total }} 张；当前 {{ favoriteTrendExportPreview.payload.current.total }} 张。确认后导出固定分组数量和占比净变化。</p>
+            <button type="button" data-favorite-trend-export-confirm :aria-describedby="`${id}-favorite-trend-export-note`" :onClick="favoriteTrendExportClick('confirm')">确认下载比较 JSON</button>
+          </div>
+          <p v-if="favoriteTrendExportStatus" data-favorite-trend-export-status role="status" aria-live="polite">{{ favoriteTrendExportStatus }}</p>
           <small>固定分组身份统计，筛选、改名或调整顺序不计变化。关闭、切到后台或离开即清空。</small>
           <details data-favorite-retained-trend>
             <summary>留存数量样本比较 · {{ favoriteRetainedTrend.count }}/{{ FAVORITE_TREND_SNAPSHOT_LIMIT }}</summary>
