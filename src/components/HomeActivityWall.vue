@@ -57,14 +57,49 @@ const incomingViews = ref<SavedActivityView[]>([])
 const importActions = shallowRef<Record<string, ActivityViewImportAction>>({})
 const importSelection = ref<string[]>([])
 const batchImportNotice = ref('')
+type BatchImportUndo = {
+  generation: number
+  before: Record<string, ActivityViewImportAction>
+  after: Record<string, ActivityViewImportAction>
+  changes: Record<string, { before?: ActivityViewImportAction; after?: ActivityViewImportAction }>
+}
+function sameImportActions(left: Readonly<Record<string, ActivityViewImportAction>>, right: Readonly<Record<string, ActivityViewImportAction>>): boolean {
+  const keys = new Set([...Object.keys(left), ...Object.keys(right)])
+  return [...keys].every(key => left[key] === right[key])
+}
+const batchImportUndo = shallowRef<BatchImportUndo>()
+function undoBatchImportAction(): void {
+  const undo = batchImportUndo.value
+  if (!undo || undo.generation !== importGeneration || !sameImportActions(importActions.value, undo.after)) {
+    batchImportUndo.value = undefined
+    batchImportNotice.value = '草案已发生变化，批量撤销已失效；逐项选择仍保留。'
+    return
+  }
+  const restored = { ...undo.before }
+  for (const [id, change] of Object.entries(undo.changes)) {
+    if (change.before === undefined) delete restored[id]
+    else restored[id] = change.before
+  }
+  importActions.value = restored
+  batchImportUndo.value = undefined
+  batchImportNotice.value = '已撤销最近一次批量操作；尚未写入本机。'
+}
 function selectImportView(id: string, checked: boolean): void {
   importSelection.value = checked ? [...new Set([...importSelection.value, id])]
     : importSelection.value.filter(value => value !== id)
   batchImportNotice.value = ''
 }
 function batchImportAction(action: ActivityViewImportAction): void {
-  const result = batchActivityViewActions(savedViews.value, incomingViews.value, importActions.value,
+  const before = { ...importActions.value }
+  const result = batchActivityViewActions(savedViews.value, incomingViews.value, before,
     new Set(importSelection.value), action)
+  if (result.changed) {
+    const changes: BatchImportUndo['changes'] = {}
+    for (const id of new Set([...Object.keys(before), ...Object.keys(result.actions)])) {
+      if (before[id] !== result.actions[id]) changes[id] = { before: before[id], after: result.actions[id] }
+    }
+    batchImportUndo.value = { generation: importGeneration, before, after: { ...result.actions }, changes }
+  }
   importActions.value = result.actions
   batchImportNotice.value = `已调整 ${result.changed} 项草案；${result.blocked} 项因目标不唯一或重复占用而保持原选择。尚未保存，仍需确认合并。`
 }
@@ -90,6 +125,7 @@ function cancelViewImport(): void {
   incomingViews.value = []
   importActions.value = {}
   importSelection.value = []
+  batchImportUndo.value = undefined
   batchImportNotice.value = ''
   importNotice.value = ''
 }
@@ -125,7 +161,11 @@ async function chooseViewFile(event: Event): Promise<void> {
 }
 function chooseViewAction(id: string, event: Event): void {
   const value = (event.target as HTMLSelectElement).value
-  if (value === 'skip' || value === 'copy' || value === 'replace') importActions.value = { ...importActions.value, [id]: value }
+  if ((value === 'skip' || value === 'copy' || value === 'replace') && value !== importActions.value[id]) {
+    importActions.value = { ...importActions.value, [id]: value }
+    batchImportUndo.value = undefined
+    batchImportNotice.value = '逐项选择已更新，之前的批量撤销已失效；尚未写入本机。'
+  }
 }
 function confirmViewImport(): void {
   if (!canConfirmImport.value) return
@@ -468,7 +508,9 @@ function dateLabel(timestamp: number): string {
                 <button type="button" :disabled="!importSelection.length" @click="batchImportAction('skip')">所选全部跳过</button>
                 <button type="button" :disabled="!importSelection.length" @click="batchImportAction('copy')">所选全部另存</button>
                 <button type="button" :disabled="!importSelection.length" @click="batchImportAction('replace')">所选唯一目标替换</button>
+                <button type="button" :disabled="!batchImportUndo" @click="undoBatchImportAction">撤销最近批量操作</button>
               </div>
+              <p class="activity-scope">仅可撤销最近一次实际改变草案的批量操作。逐项改动、换文件、切换主页或确认后失效；撤销不删除本机视图，也不撤回已保存结果。</p>
               <p class="activity-state" role="status">已选 {{ importSelection.length }} / {{ incomingViews.length }} 项。{{ batchImportNotice }}</p>
             </fieldset>
             <ul class="view-import-list" aria-label="待合并的视图">
