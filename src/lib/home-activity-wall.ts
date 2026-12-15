@@ -327,6 +327,40 @@ export function activityViewConflicts(current: readonly SavedActivityView[], inc
   return activityViewMatches(current, incoming).map(match => match.target)
 }
 
+/** Batch choices are only draft edits. A replacement must have one original target,
+ * and no other incoming replacement may claim that target in the resulting plan. */
+export function batchActivityViewActions(
+  current: readonly SavedActivityView[], incoming: readonly SavedActivityView[],
+  actions: Readonly<Record<string, ActivityViewImportAction>>, selected: ReadonlySet<string>,
+  action: ActivityViewImportAction,
+) {
+  const next: Record<string, ActivityViewImportAction> = { ...actions }
+  let changed = 0
+  let blocked = 0
+  if (!['skip', 'copy', 'replace'].includes(action)) return { actions: next, changed, blocked: selected.size }
+  const matches = new Map(incoming.map(view => [view.id, activityViewMatches(current, view)]))
+  const claimants = new Map<string, number>()
+  if (action === 'replace') {
+    for (const view of incoming) {
+      const targets = matches.get(view.id)!
+      const claimsTarget = selected.has(view.id) ? action === 'replace' : actions[view.id] === 'replace'
+      if (targets.length !== 1 || !claimsTarget) continue
+      const target = targets[0]!.target
+      claimants.set(target.id, (claimants.get(target.id) ?? 0) + 1)
+    }
+  }
+  for (const view of incoming) {
+    if (!selected.has(view.id)) continue
+    const targets = matches.get(view.id)!
+    if (action === 'replace' && (targets.length !== 1 || claimants.get(targets[0]!.target.id) !== 1)) {
+      blocked++
+      continue
+    }
+    if (next[view.id] !== action) { next[view.id] = action; changed++ }
+  }
+  return { actions: next, changed, blocked }
+}
+
 interface ActivityViewImportRow {
   view: SavedActivityView
   action: ActivityViewImportAction

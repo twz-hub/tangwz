@@ -4,6 +4,19 @@ Status checked: 2026-12-15 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
+## B lane Block78 — 批量视图冲突、个人标签趋势、清理报告导出与预设差异预览（2026-12-15）
+
+- [x] 主页视图导入增加多选及批量跳过／另存／唯一目标替换；批处理仅变更尚未确认的草案，多个导入项争抢原目标、目标歧义时保持该项原动作。最终整份导入仍经过原目标冲突、profile／存储快照、容量和二次确认守卫。
+- [x] 阅读队列标签统计内新增手动快照比较，限制六次全清单聚合、仅在已打开工具会话的内存，收起／卸载清除；可比较标签出现／消失／篇数变化及未标记、总篇数、标签关联数。不自动记录，不涉及文章标识、标题、正文或阅读进度。
+- [x] 计划清理报告增加 CSV／JSON 显式格式、当前过滤摘要及成功／失败／未知数量和确认数量汇总；只有成功报告贡献删除／保留总量，失败／未知不推断为零删除。复用现有六条／90 天数据和 4,000 字符上限，CSV 公式前缀防护保留。
+- [x] 搜索预设逐项对照全部筛选字段，明确展示拟议顺序与本机默认状态。重名／重复候选和容量阻塞仍可见但不保存，实际可写集合与只读候选清单分开；同筛选本机项提供警示，确认才写存储且不应用搜索。
+- [x] 博客合集目录与搜索空状态恢复提示改为异步组件。冻结 fresh 构建相对 Block77 74,268 B JS／7,056 B CSS 基线节省 **723 B JS、67 B CSS**；不放宽 74,500 B 预算。
+- [x] B lane 前端及回归源码相对起点 `927baf9` 净增 **385 行**（471 增、86 删）；只使用最多两个子代理（本次续作未启动新代理）。聚焦回归 **182/182**，失败／取消／跳过／todo 均为 0；`git diff --check` 通过。预设容量冲突行回归为 Block78 新增，防止候选列表静默遗漏与重复名额计数。
+- [x] 冻结源码后，以 CPU 0、Node 堆上限 1,536 MiB、`--test-concurrency=1` 串行执行完整等效 `npm run check` 流水线，退出 0：Node **2,775 项，2,768 通过、7 项构建门控明确跳过，0 失败／取消／todo**；Worker／Functions 类型、Vue 类型、fresh 生产构建、资源检查及原性能预算均通过。资源检查 **198 项引用／110 个扫描文件／缺失与孤儿 0**。构建仅报告本机未设置 `%VITE_API_BASE%` 提示。
+- [x] 同一 fresh `site-dist` 的 Stage4／5／6、BlogList Stage10、Post Stage10、Home Stage10 门控 **24/24** 通过，0 失败／跳过／todo。冷访问 gzip（JS／CSS）：入口 **54,234／3,793 B**，Home **74,741／10,645 B**，BlogList **73,545／6,989 B**，文章 **69,160／6,396 B**。BlogList 距 74,500 B JS 上限余 **955 B**。证据：`output/block78-final/{focused-final.log,check-fresh-final.log,gates-fresh.log,stage6-fresh.json}`。
+- [x] 仓库文档在提交前完成；仅创建一个署名提交。origin／alt 各推送一次并用各自 SSH key、`/home/hatch/workspace/agent-runs/github-known-hosts` 做认证 `ls-remote` 完整 SHA 核验；推送结果、SHA 和干净工作树状态仅记录于外部 STATUS。仅此分支，停等评审；不合 main、不部署。
+- 未做 Ego／浏览器／真机／Axe、实际 CSV 下载视觉验收；不操作生产／Worker／D1／Cloudflare。两条生产 TODO、错误 `worker/migrations/0005_auth_rate_limit.sql` 和所有保护路径保持不变。
+
 ## B lane Block77 — 预设导入冲突、标签统计导出、冲突记录搜索与清理报告（2026-12-15）
 
 - [x] 导入搜索预设时可逐项跳过、另存或替换。预览提示重名、重复筛选、无效数据和名额不足。替换保留本机名称、位置和默认标记。确认前不写入或应用筛选，超限不驱逐本机方案。

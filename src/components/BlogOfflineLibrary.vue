@@ -8,7 +8,7 @@ import {
   type BlogOfflineCleanupReceipt,
   BLOG_OFFLINE_CLEANUP_KEY, BLOG_OFFLINE_INTERVAL_DAYS, readBlogOfflineCleanup, scheduleBlogOfflineCleanup,
   disableBlogOfflineCleanup, runDueBlogOfflineCleanup, previewBlogOfflineCleanup, filterBlogOfflineCleanupReports,
-  encodeBlogOfflineCleanupReports,
+  encodeBlogOfflineCleanupReports, encodeBlogOfflineCleanupReportsCsv, summarizeBlogOfflineCleanupReports,
   type BlogOfflineCleanupSchedule, type BlogOfflineCleanupPreview, type BlogOfflineCleanupReport,
   type BlogOfflineEntry, type BlogOfflineExpiryPolicy, type BlogOfflineInventory, type BlogOfflineRemovalPlan,
 } from '@/lib/blog-offline-storage'
@@ -531,11 +531,25 @@ const reportHistory = computed(() => {
 const visibleReports = computed(() => filterBlogOfflineCleanupReports(reportHistory.value, {
   query: reportQuery.value, outcome: reportOutcome.value, minExpiredDays: reportAge.value, period: reportPeriod.value,
 }, Date.now()))
-const reportExport = computed(() => {
-  try { return encodeBlogOfflineCleanupReports(visibleReports.value, Date.now()) } catch { return '' }
+const visibleReportSummary = computed(() => {
+  try { return summarizeBlogOfflineCleanupReports(visibleReports.value, Date.now()) } catch { return null }
 })
-const reportExportHref = computed(() => `data:application/json;charset=utf-8,${encodeURIComponent(reportExport.value)}`)
-const reportFilename = computed(() => `tangwz-blog-cleanup-reports-${reportPeriod.value}-${reportOutcome.value}.json`)
+const reportFormat = ref<'json' | 'csv'>('json')
+const reportExport = computed(() => {
+  try {
+    return reportFormat.value === 'json'
+      ? encodeBlogOfflineCleanupReports(visibleReports.value, Date.now())
+      : encodeBlogOfflineCleanupReportsCsv(visibleReports.value, Date.now())
+  } catch { return '' }
+})
+const reportExportHref = computed(() => reportFormat.value === 'json'
+  ? `data:application/json;charset=utf-8,${encodeURIComponent(reportExport.value)}`
+  : `data:text/csv;charset=utf-8,${encodeURIComponent(`﻿${reportExport.value}`)}`)
+const reportFilename = computed(() => `tangwz-blog-cleanup-reports-${reportPeriod.value}-${reportOutcome.value}.${reportFormat.value}`)
+function setReportFormat(event: Event): void {
+  const value = (event.target as HTMLSelectElement).value
+  if (value === 'json' || value === 'csv') reportFormat.value = value
+}
 const reportFilterCount = computed(() => Number(!!reportQuery.value.trim()) + Number(reportOutcome.value !== 'all') +
   Number(reportAge.value !== 'all') + Number(reportPeriod.value !== 'all'))
 const schedulePreview = shallowRef<BlogOfflineCleanupPreview | null>(null)
@@ -811,7 +825,11 @@ onBeforeUnmount(() => {
           <button type="button" :disabled="!reportFilterCount" @click="reportQuery = ''; reportOutcome = 'all'; reportAge = 'all'; reportPeriod = 'all'">清除报告筛选</button>
         </div>
         <p role="status">匹配 {{ visibleReports.length }} / {{ reportHistory.length }} 条。搜索仅检查报告日期、结果类别、清理门槛和数量，不读取阅读库内容。</p>
-        <a v-if="visibleReports.length && reportExport" :href="reportExportHref" :download="reportFilename">下载当前筛选的执行报告 JSON</a>
+        <p v-if="visibleReportSummary">当前筛选摘要：成功 {{ visibleReportSummary.ok }} 次、失败 {{ visibleReportSummary.failed }} 次、结果未知 {{ visibleReportSummary.unknown }} 次；仅累计已确认成功的移除 {{ visibleReportSummary.confirmedRemoved }} 篇、保留 {{ visibleReportSummary.confirmedRetained }} 篇。失败和未知的数量不推测为零次删除。<template v-if="visibleReportSummary.thresholds.length">门槛分布：{{ visibleReportSummary.thresholds.map(row => `${row.minExpiredDays} 天门槛 ${row.count} 次`).join('、') }}。</template></p>
+        <div class="library-actions report-export">
+          <label>导出格式<select :value="reportFormat" aria-label="清理报告导出格式" @change="setReportFormat"><option value="json">JSON（结构化数据）</option><option value="csv">CSV（表格软件）</option></select></label>
+          <a v-if="visibleReports.length && reportExport" :href="reportExportHref" :download="reportFilename">下载当前筛选的执行报告 {{ reportFormat.toUpperCase() }}</a>
+        </div>
         <ol v-if="visibleReports.length" aria-label="匹配的计划清理执行报告">
           <li v-for="(report, index) in visibleReports" :key="`${report.at}-${index}`">
             <strong>{{ date(report.at) }} · {{ policyLabel(report.minExpiredDays) }}</strong>
@@ -905,6 +923,9 @@ p { margin-block: 10px; }
 .library-actions + .library-actions { margin-block-start: 8px; }
 button { min-height: 44px; min-width: 44px; max-width: 100%; padding: 8px 12px; border: 1px solid var(--blog-line); border-radius: 8px; background: var(--surface-0); color: var(--blog-ink-strong); font: inherit; cursor: pointer; white-space: normal; overflow-wrap: anywhere; }
 button:focus-visible, iframe:focus-visible, .library-preview:focus-visible { outline: 2px solid var(--accent-soft); outline-offset: 3px; }
+.report-export label { display: grid; gap: 4px; }
+.report-export select { min-height: 44px; padding: 8px 12px; border: 1px solid var(--blog-line); border-radius: 8px; background: var(--surface-0); color: var(--blog-ink-strong); font: inherit; }
+.report-export a { display: inline-flex; align-items: center; min-height: 44px; }
 button[aria-pressed="true"] { border-color: currentColor; font-weight: 700; }
 button:hover:enabled { text-decoration: underline; }
 button:disabled { opacity: .65; cursor: default; }

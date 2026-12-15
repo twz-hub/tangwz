@@ -9,6 +9,10 @@ import {
   type QueueItem, type QueueMergePolicy, type QueueTagMatch,
 } from '@/lib/blog-reading-queue'
 
+import {
+  appendQueueTagSnapshot, captureQueueTagSnapshot, compareQueueTagSnapshots, queueTagSnapshotLimit, type QueueTagSnapshot,
+} from '@/lib/blog-queue-tag-trends'
+
 const props = defineProps<{ posts: PostSummary[]; results: PostSummary[]; saved: ReadonlySet<string> }>()
 const ReadingMemoryTools = defineAsyncComponent(() => import('@/components/BlogReadingMemoryTools.vue'))
 const progressToolsOpen = ref(false)
@@ -61,6 +65,34 @@ const statisticsScope = ref<'queue' | 'filtered'>('queue')
 const statisticsRows = computed(() => tagStatistics.value.rows.filter(row => statisticsScope.value === 'queue' || row.visibleCount > 0))
 const statisticsFormat = ref<'json' | 'csv'>('json')
 const statisticsNotice = ref('')
+const tagSnapshots = shallowRef<QueueTagSnapshot[]>([])
+const trendFrom = ref(0)
+const trendTo = ref(0)
+const trendChangedOnly = ref(false)
+const trendNotice = ref('')
+const trend = computed(() => {
+  const before = tagSnapshots.value.find(row => row.at === trendFrom.value)
+  const after = tagSnapshots.value.find(row => row.at === trendTo.value)
+  return before && after ? compareQueueTagSnapshots(before, after) : null
+})
+const trendRows = computed(() => trend.value?.rows.filter(row => !trendChangedOnly.value || row.delta !== 0) ?? [])
+const signedCount = (value: number) => value > 0 ? `+${value}` : String(value)
+function captureTagTrend(): void {
+  try {
+    const next = captureQueueTagSnapshot(queue.value, Date.now())
+    const history = appendQueueTagSnapshot(tagSnapshots.value, next)
+    tagSnapshots.value = history
+    trendFrom.value = history.length > 1 ? history[history.length - 2]!.at : next.at
+    trendTo.value = next.at
+    trendNotice.value = `已记录全清单汇总 ${history.length} / ${queueTagSnapshotLimit} 次；不受当前筛选影响，未写入本机存储。`
+  } catch { trendNotice.value = '无法记录快照，请检查清单；同一时刻或时钟回拨时请稍后再试。' }
+}
+function clearTagTrends(): void {
+  tagSnapshots.value = []
+  trendFrom.value = 0
+  trendTo.value = 0
+  trendNotice.value = '本面板趋势快照已清空；清单、标签和统计导出未变。'
+}
 const statisticsPayload = computed(() => {
   try {
     return statisticsFormat.value === 'json'
@@ -422,6 +454,34 @@ onBeforeUnmount(() => {
           </table>
         </div>
         <p v-if="!statisticsRows.length">此统计范围没有个人标签，未标记篇数仍列在表中。</p>
+        <details class="tag-trends">
+          <summary>标签统计趋势 · 手动快照 {{ tagSnapshots.length }} / {{ queueTagSnapshotLimit }}</summary>
+          <p>这里只比较手动记录的全清单汇总，不代表历史访问、阅读完成或每日趋势。最多保留最近六次，收起阅读清单卸载面板后清空；没有自动采样、后台记录或持久化。</p>
+          <div class="actions">
+            <button type="button" @click="captureTagTrend">记录当前全清单快照</button>
+            <button type="button" :disabled="!tagSnapshots.length" @click="clearTagTrends">清空趋势快照</button>
+          </div>
+          <p role="status">{{ trendNotice }}</p>
+          <ol v-if="tagSnapshots.length" aria-label="本面板标签汇总快照">
+            <li v-for="(snapshot, index) in tagSnapshots" :key="snapshot.at">第 {{ index + 1 }} 次 · {{ new Date(snapshot.at).toLocaleString() }} · 全清单 {{ snapshot.total }} 篇、未标记 {{ snapshot.untagged }} 篇、{{ snapshot.rows.length }} 种标签</li>
+          </ol>
+          <div v-if="tagSnapshots.length > 1" class="actions" role="group" aria-label="选择标签趋势比较时点">
+            <label>起点<select :value="trendFrom" aria-label="趋势起点" @change="trendFrom = Number(($event.target as HTMLSelectElement).value)"><option v-for="(snapshot, index) in tagSnapshots" :key="snapshot.at" :value="snapshot.at">第 {{ index + 1 }} 次 · {{ new Date(snapshot.at).toLocaleTimeString() }}</option></select></label>
+            <label>终点<select :value="trendTo" aria-label="趋势终点" @change="trendTo = Number(($event.target as HTMLSelectElement).value)"><option v-for="(snapshot, index) in tagSnapshots" :key="snapshot.at" :value="snapshot.at">第 {{ index + 1 }} 次 · {{ new Date(snapshot.at).toLocaleTimeString() }}</option></select></label>
+            <button type="button" :aria-pressed="trendChangedOnly" @click="trendChangedOnly = !trendChangedOnly">仅显示变化标签</button>
+          </div>
+          <template v-if="trend">
+            <p>所选起点 → 终点：清单篇数变化 {{ signedCount(trend.totalDelta) }}；未标记篇数变化 {{ signedCount(trend.untaggedDelta) }}；标签关联次数变化 {{ signedCount(trend.assignmentsDelta) }}。{{ trend.changed }} 种标签篇数改变。</p>
+            <p>改名视为旧标签消失与新标签出现；多标签篇数可重叠，净变化为零也不代表文章或标签从未改变。</p>
+            <div class="statistics-table"><table>
+              <caption>全清单标签篇数比较（按变化绝对值降序）</caption>
+              <thead><tr><th scope="col">标签</th><th scope="col">起点</th><th scope="col">终点</th><th scope="col">变化篇数</th><th scope="col">状态</th></tr></thead>
+              <tbody><tr v-for="row in trendRows" :key="row.tag"><th scope="row">#{{ row.tag }}</th><td>{{ row.previous }}</td><td>{{ row.current }}</td><td>{{ signedCount(row.delta) }}</td><td>{{ row.state }}</td></tr></tbody>
+            </table></div>
+            <p v-if="!trendRows.length">所选范围没有符合显示条件的个人标签变化。</p>
+          </template>
+          <p v-else>{{ tagSnapshots.length > 1 ? '请选择先后不同的起点和终点，不倒推或补造时间。' : '至少手动记录两次，才可比较变化。' }}</p>
+        </details>
       </details>
       <p v-if="group" role="status">{{ group }} · {{ visible.length }} 篇，序号为清单原位。切回「全部」可调整顺序。导出范围单独选择。</p>
       <fieldset v-if="queue.length" class="tag-batch">
@@ -617,6 +677,10 @@ legend { padding-inline: 6px; font-weight: 600; }
 .statistics-export a { display: inline-flex; align-items: center; min-height: 44px; color: inherit; text-decoration: underline; text-underline-offset: 3px; }
 .statistics-export select { min-height: 44px; max-width: 100%; padding: 8px 12px; border: 1px solid var(--blog-line); border-radius: 10px; color: inherit; background: #182339; font: inherit; }
 table { width: 100%; border-collapse: collapse; text-align: left; font-variant-numeric: tabular-nums; }
+.tag-trends { margin-block: 12px; }
+.tag-trends summary { cursor: pointer; min-height: 44px; padding-block: 10px; }
+.tag-trends label { display: grid; gap: 4px; }
+.tag-trends select { min-height: 44px; padding: 8px; border: 1px solid var(--blog-line); border-radius: 10px; color: inherit; background: #182339; font: inherit; }
 caption { text-align: left; padding-block: 8px; }
 th, td { padding: 8px; border-bottom: 1px solid var(--blog-line); overflow-wrap: anywhere; }
 section + section, li + li { border-top: 1px solid var(--blog-line); }

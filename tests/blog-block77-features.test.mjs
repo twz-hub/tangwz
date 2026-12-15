@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { planPresetImport } from '../src/lib/blog-search-filters.ts'
+import { comparePresetFilters, planPresetImport } from '../src/lib/blog-search-filters.ts'
 import { encodeQueueTagStatistics, encodeQueueTagStatisticsCsv, queueTagStatistics } from '../src/lib/blog-reading-queue.ts'
+import { appendQueueTagSnapshot, captureQueueTagSnapshot, compareQueueTagSnapshots, queueTagSnapshotLimit } from '../src/lib/blog-queue-tag-trends.ts'
+import { encodeBlogOfflineCleanupReportsCsv, summarizeBlogOfflineCleanupReports } from '../src/lib/blog-offline-storage.ts'
+import { batchActivityViewActions } from '../src/lib/home-activity-wall.ts'
 import { filterViewResolutionRecords, readViewResolutions, resolutionRecordTTL } from '../src/lib/home-activity-wall.ts'
 import {
   BLOG_OFFLINE_CLEANUP_KEY, BLOG_OFFLINE_CLEANUP_REPORT_LIMIT, BLOG_OFFLINE_CLEANUP_REPORT_TTL,
@@ -41,6 +44,12 @@ test('Block77 preset planning handles skip, copy, replace, duplicate filters and
     { filters: filters('b'), name: 'A', include: true, replace: false, action: 'copy' },
   ])
   assert.equal(duplicateName.rows[1].conflict, 'duplicate-name')
+  const equivalent = planPresetImport([{ ...filters('same'), name: 'Existing' }], [
+    { filters: filters('same'), name: 'Alias', include: true, replace: false, action: 'copy' },
+  ])
+  assert.match(equivalent.rows[0].warning, /本机「Existing」/u)
+  assert.deepEqual(comparePresetFilters({ ...filters('old'), name: 'x' }, filters('new')).filter(row => row.changed).map(row => row.field), ['关键词'])
+  assert.equal(comparePresetFilters(undefined, filters('new')).every(row => row.changed), true)
 })
 
 test('Block77 preset capacity overflow leaves the original local list untouched', () => {
@@ -51,7 +60,21 @@ test('Block77 preset capacity overflow leaves the original local list untouched'
   ])
   assert.equal(plan.canApply, false)
   assert.equal(plan.overBy, 1)
+  assert.equal(plan.added, 2, 'preview keeps proposed copy count visible even when blocked')
+  assert.equal(plan.remaining, -1)
+  assert.equal(plan.proposed.length, 6)
+  assert.equal(plan.proposedCount, 6)
   assert.equal(plan.rows.every(row => row.error), true)
+  const blockedRows = planPresetImport(current, [
+    { filters: filters('a'), name: 'A', include: true, replace: false, action: 'copy' },
+    { filters: filters('b'), name: 'A', include: true, replace: false, action: 'copy' },
+  ])
+  assert.equal(blockedRows.proposedCount, 6, 'candidate count includes both selected duplicate rows')
+  assert.equal(blockedRows.proposed.length, 6)
+  assert.equal(blockedRows.proposed.filter(row => row.name === 'A').length, 2, 'the preview surfaces both incoming proposals instead of silently hiding one')
+  assert.equal(blockedRows.proposed.filter(row => row.default).length, 0, 'duplicate proposals cannot displace the local default')
+  assert.equal(blockedRows.canApply, false)
+  assert.deepEqual(blockedRows.presets, current)
   assert.deepEqual(plan.presets, current)
   const duplicateLocal = [current[0], { ...current[0], q: 'duplicate copy' }]
   const unsafeReplace = planPresetImport(duplicateLocal, [
@@ -78,6 +101,57 @@ test('Block77 queue tag JSON and CSV exports stay aggregate-only, scoped and bou
   assert.match(csv, /待读/u)
   assert.match(csv, /未标记（无标签）/u)
   assert.throws(() => encodeQueueTagStatistics(stats, 'bad'), /scope/)
+})
+
+test('Block78 batch actions only update selected safe drafts and block ambiguous or multiply claimed replacements', () => {
+  const current = [
+    { id: 'a', name: 'A', ...filters('a') },
+    { id: 'b', name: 'B', ...filters('b') },
+  ]
+  const incoming = [
+    { id: 'a', name: 'A', ...filters('incoming-a') },
+    { id: 'b', name: 'B', ...filters('incoming-b') },
+    { id: 'new', name: 'New', ...filters('new') },
+  ]
+  const safe = batchActivityViewActions(current, incoming, {}, new Set(['a', 'new']), 'copy')
+  assert.deepEqual(safe.actions, { a: 'copy', new: 'copy' })
+  assert.equal(safe.blocked, 0)
+  assert.deepEqual(batchActivityViewActions(current, incoming, safe.actions, new Set(['a']), 'skip').actions,
+    { a: 'skip', new: 'copy' }, 'bulk skip does not alter unselected drafts')
+  const contested = [{ ...incoming[0] }, { ...incoming[0], id: 'other' }]
+  const replace = batchActivityViewActions(current, contested, {}, new Set(['a', 'other']), 'replace')
+  assert.equal(replace.changed, 0)
+  assert.equal(replace.blocked, 2, 'two incoming names cannot both replace the same target')
+  const ambiguous = [{ ...current[0], id: 'c', name: 'A' }, { ...current[0], id: 'd', name: 'A' }]
+  const ambiguousIncoming = { ...incoming[0], name: 'A', id: 'imported' }
+  assert.equal(batchActivityViewActions(ambiguous, [ambiguousIncoming], {}, new Set(['imported']), 'replace').blocked, 1)
+  assert.equal(batchActivityViewActions(current, incoming, {}, new Set(['new']), 'replace').blocked, 1)
+})
+
+test('Block78 personal tag trends compare manual bounded aggregate snapshots only', () => {
+  const first = captureQueueTagSnapshot([
+    { slug: 'private-one', title: 'Secret one', tags: ['read', 'later'] }, { slug: 'private-two', title: 'Secret two' },
+  ], 1_000)
+  const second = captureQueueTagSnapshot([
+    { slug: 'private-one', title: 'Secret one', tags: ['read'] }, { slug: 'private-three', title: 'Secret three', tags: ['new'] },
+  ], 2_000)
+  assert.deepEqual(Object.keys(first).sort(), ['assignments', 'at', 'multiple', 'rows', 'tagged', 'total', 'untagged'])
+  assert.equal(JSON.stringify(first).includes('private-one'), false)
+  assert.equal(JSON.stringify(first).includes('Secret one'), false)
+  const history = appendQueueTagSnapshot([first], second)
+  const delta = compareQueueTagSnapshots(first, second)
+  assert.equal(delta.totalDelta, 0)
+  assert.equal(delta.untaggedDelta, -1)
+  assert.deepEqual(delta.rows.map(row => [row.tag, row.delta, row.state]), [
+    ['later', -1, '已消失标签'], ['new', 1, '新增标签'], ['read', 0, '未变化'],
+  ])
+  assert.equal(queueTagSnapshotLimit, 6)
+  assert.throws(() => appendQueueTagSnapshot(history, second), /time order/)
+  assert.throws(() => captureQueueTagSnapshot([], NaN), /time/)
+  const bounded = Array.from({ length: 8 }, (_, index) => ({ ...first, at: 3_000 + index }))
+    .reduce((rows, row) => appendQueueTagSnapshot(rows, row), [])
+  assert.equal(bounded.length, 6)
+  assert.equal(compareQueueTagSnapshots(second, first), null)
 })
 
 test('Block77 resolution search examines bounded metadata and respects 7/30-day windows', () => {
@@ -110,6 +184,16 @@ test('Block77 cleanup report search and JSON export preserve bounded metadata on
   assert.equal(raw.includes('slug'), false)
   assert.equal(BLOG_OFFLINE_CLEANUP_REPORT_LIMIT, 6)
   assert.equal(BLOG_OFFLINE_CLEANUP_REPORT_TTL, 90 * 86_400_000)
+  const csv = encodeBlogOfflineCleanupReportsCsv([report(now - 1_000, 'failed', 3, 0, 0)], now)
+  assert.match(csv, /^执行时间,到期门槛（天）,结果,移除篇数,保留篇数\n/u)
+  assert.match(csv, /失败/u)
+  assert.equal(csv.endsWith('\n'), true)
+  assert.equal(csv.includes('slug'), false)
+  assert.deepEqual(summarizeBlogOfflineCleanupReports(reports, now), {
+    total: 3, ok: 1, failed: 1, unknown: 1, confirmedRemoved: 2, confirmedRetained: 1,
+    thresholds: [{ minExpiredDays: 3, count: 1 }, { minExpiredDays: 7, count: 1 }, { minExpiredDays: 0, count: 1 }],
+  })
+  assert.throws(() => encodeBlogOfflineCleanupReportsCsv([report(now + 1)], now), /invalid reports/)
 })
 
 test('Block77 only reports can extend legacy schedules, an unknown scope cannot authorize a cleanup', () => {

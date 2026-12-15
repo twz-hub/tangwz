@@ -4,7 +4,7 @@ import { safeStorage } from '@/utils'
 import type { PostSummary } from '@/lib/api'
 import { resolveProfile } from '@/composables/useSiteConfig'
 import {
-  activityViewConflicts, activityViewPath, buildHomeActivityWall, decodeActivityViews, encodeActivityViews,
+  activityViewConflicts, activityViewPath, batchActivityViewActions, buildHomeActivityWall, decodeActivityViews, encodeActivityViews,
   filterHomeActivityWall, HOME_ACTIVITY_VIEW_LIMIT, homeActivityWallMonths, homeActivityWallDay, homeActivityWallFacets,
   planActivityViewImport, readActivityViews, readSharedActivityView, serializeHomeActivityExport,
   appendViewResolutions, filterViewResolutionRecords, readViewResolutions, resolutionRecordKey, viewResolutionRecords,
@@ -55,6 +55,19 @@ const importOpen = ref(false)
 const importReading = ref(false)
 const incomingViews = ref<SavedActivityView[]>([])
 const importActions = shallowRef<Record<string, ActivityViewImportAction>>({})
+const importSelection = ref<string[]>([])
+const batchImportNotice = ref('')
+function selectImportView(id: string, checked: boolean): void {
+  importSelection.value = checked ? [...new Set([...importSelection.value, id])]
+    : importSelection.value.filter(value => value !== id)
+  batchImportNotice.value = ''
+}
+function batchImportAction(action: ActivityViewImportAction): void {
+  const result = batchActivityViewActions(savedViews.value, incomingViews.value, importActions.value,
+    new Set(importSelection.value), action)
+  importActions.value = result.actions
+  batchImportNotice.value = `已调整 ${result.changed} 项草案；${result.blocked} 项因目标不唯一或重复占用而保持原选择。尚未保存，仍需确认合并。`
+}
 const importNotice = ref('')
 const importPlan = computed(() => planActivityViewImport(savedViews.value, incomingViews.value, importActions.value))
 const canConfirmImport = computed(() => !importPlan.value.error && importPlan.value.added + importPlan.value.replaced > 0)
@@ -76,6 +89,8 @@ function cancelViewImport(): void {
   importReading.value = false
   incomingViews.value = []
   importActions.value = {}
+  importSelection.value = []
+  batchImportNotice.value = ''
   importNotice.value = ''
 }
 function toggleViewImport(): void {
@@ -443,8 +458,22 @@ function dateLabel(timestamp: number): string {
           <p v-if="importReading" role="status">正在读取文件，尚未更改视图…</p>
           <template v-if="incomingViews.length">
             <p class="activity-scope">按文件顺序预览。只有另存占用新名额。确认合并只保存视图，当前筛选保持不变，也不会读取动态。</p>
+            <fieldset class="view-import-batch">
+              <legend>批量冲突解决（仅调整所选草案）</legend>
+              <p class="activity-scope">批量操作不会写入。替换仅适用于唯一且未被其他导入项占用的原本机目标；名额不足仍阻止整次合并，可逐项覆盖批量选择。</p>
+              <div class="activity-view-transfer">
+                <button type="button" @click="importSelection = incomingViews.map(view => view.id)">选择全部导入项</button>
+                <button type="button" @click="importSelection = importPlan.rows.filter(row => row.conflicts.length).map(row => row.view.id)">仅选择冲突项</button>
+                <button type="button" :disabled="!importSelection.length" @click="importSelection = []; batchImportNotice = ''">清空批量选择</button>
+                <button type="button" :disabled="!importSelection.length" @click="batchImportAction('skip')">所选全部跳过</button>
+                <button type="button" :disabled="!importSelection.length" @click="batchImportAction('copy')">所选全部另存</button>
+                <button type="button" :disabled="!importSelection.length" @click="batchImportAction('replace')">所选唯一目标替换</button>
+              </div>
+              <p class="activity-state" role="status">已选 {{ importSelection.length }} / {{ incomingViews.length }} 项。{{ batchImportNotice }}</p>
+            </fieldset>
             <ul class="view-import-list" aria-label="待合并的视图">
               <li v-for="({ view, action, conflicts, result }, index) in importPlan.rows" :key="view.id">
+                <label class="view-batch-choice"><input type="checkbox" :checked="importSelection.includes(view.id)" :aria-label="`批量处理视图：${view.name}`" @change="selectImportView(view.id, ($event.target as HTMLInputElement).checked)" />加入批量操作</label>
                 <div :id="`${id}-view-match-${index}`">
                   <strong>文件第 {{ index + 1 }} 项「{{ view.name }}」</strong>
                   <p class="activity-scope">{{ describeView(view) }}{{ view.isDefault ? ' · 文件内默认（忽略此标记）' : '' }}</p>
@@ -562,6 +591,9 @@ function dateLabel(timestamp: number): string {
 
 <style scoped>
 .activity-wall { min-width: 0; color: var(--home-ink); font-family: var(--home-font-body); overflow-wrap: anywhere; }
+.view-import-batch { min-width: 0; padding: 12px; border: 1px solid var(--home-line); border-radius: 10px; }
+.view-batch-choice { display: flex; align-items: center; min-height: 44px; gap: 8px; cursor: pointer; }
+.view-batch-choice input[type=checkbox] { width: 18px; min-height: 18px; flex: none; }
 .activity-scope,.activity-state,.activity-meta,.activity-destination { color: var(--home-ink-muted); font-size: var(--home-size-meta); line-height: var(--home-leading-body); }
 .activity-scope,.activity-state { margin: var(--home-space-2) 0; }
 .activity-filters { display: flex; align-items: end; flex-wrap: wrap; gap: var(--home-space-3); margin: var(--home-space-4) 0; }

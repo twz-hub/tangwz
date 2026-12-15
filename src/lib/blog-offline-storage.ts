@@ -359,12 +359,53 @@ export function filterBlogOfflineCleanupReports(reports: readonly BlogOfflineCle
 }
 
 export const BLOG_OFFLINE_CLEANUP_EXPORT_LIMIT = 4_000
-export function encodeBlogOfflineCleanupReports(reports: readonly BlogOfflineCleanupReport[], now = Date.now()): string {
+export type BlogOfflineCleanupExportFormat = 'json' | 'csv'
+export interface BlogOfflineCleanupReportSummary {
+  total: number
+  ok: number
+  failed: number
+  unknown: number
+  confirmedRemoved: number
+  confirmedRetained: number
+  thresholds: Array<{ minExpiredDays: CleanupRule['minExpiredDays']; count: number }>
+}
+export function summarizeBlogOfflineCleanupReports(reports: readonly BlogOfflineCleanupReport[], now = Date.now()): BlogOfflineCleanupReportSummary {
+  const rows = reportExportRows(reports, now)
+  const thresholds = new Map<CleanupRule['minExpiredDays'], number>()
+  let ok = 0, failed = 0, unknown = 0, confirmedRemoved = 0, confirmedRetained = 0
+  for (const row of rows) {
+    thresholds.set(row.minExpiredDays, (thresholds.get(row.minExpiredDays) ?? 0) + 1)
+    if (row.outcome === 'ok') { ok++; confirmedRemoved += row.removedCount; confirmedRetained += row.retainedCount }
+    else if (row.outcome === 'failed') failed++
+    else unknown++
+  }
+  return { total: rows.length, ok, failed, unknown, confirmedRemoved, confirmedRetained,
+    thresholds: [...thresholds].map(([minExpiredDays, count]) => ({ minExpiredDays, count })) }
+}
+function reportExportRows(reports: readonly BlogOfflineCleanupReport[], now: number): BlogOfflineCleanupReport[] {
   const selected = boundedCleanupReports(reports.slice(0, BLOG_OFFLINE_CLEANUP_REPORT_LIMIT), now)
   if (selected.length !== reports.length) throw new Error('invalid reports')
+  return selected
+}
+export function encodeBlogOfflineCleanupReports(reports: readonly BlogOfflineCleanupReport[], now = Date.now()): string {
+  const selected = reportExportRows(reports, now)
   const raw = JSON.stringify({ format: 'tangwz-blog-offline-cleanup-reports', version: 1, reports: selected }, null, 2)
   if (raw.length > BLOG_OFFLINE_CLEANUP_EXPORT_LIMIT) throw new Error('size')
   return raw
+}
+function cleanupCsvCell(value: string | number): string {
+  const raw = String(value)
+  const safe = typeof value === 'string' && /^[\s]*[=+@-]/u.test(raw) ? `'${raw}` : raw
+  return /[",\n\r]/u.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe
+}
+/** A second explicit format for spreadsheets; no article or undo metadata is added. */
+export function encodeBlogOfflineCleanupReportsCsv(reports: readonly BlogOfflineCleanupReport[], now = Date.now()): string {
+  const rows = reportExportRows(reports, now)
+  const output = [['执行时间', '到期门槛（天）', '结果', '移除篇数', '保留篇数'],
+    ...rows.map(row => [new Date(row.at).toISOString(), row.minExpiredDays, row.outcome === 'ok' ? '成功' : row.outcome === 'failed' ? '失败' : '未知', row.removedCount, row.retainedCount])]
+    .map(row => row.map(cell => cleanupCsvCell(cell)).join(',')).join('\n') + '\n'
+  if (output.length > BLOG_OFFLINE_CLEANUP_EXPORT_LIMIT) throw new Error('size')
+  return output
 }
 
 function appendCleanupReport(reports: readonly BlogOfflineCleanupReport[], report: BlogOfflineCleanupReport, now: number) {

@@ -214,6 +214,25 @@ function presetFilterSignature(filters: BlogFilters): string {
   return safe ? JSON.stringify(safe) : ''
 }
 
+export interface PresetFilterDifference { field: string; before: string; after: string; changed: boolean }
+/** An exact, labelled comparison; clause order is retained rather than guessing equivalence. */
+export function comparePresetFilters(before: BlogFilters | undefined, after: BlogFilters): PresetFilterDifference[] {
+  const describe = (filters: BlogFilters): Array<[string, string]> => [
+    ['关键词', filters.q ? `关键词「${filters.q}」` : '不限关键词'], ['标签', filters.tag ? `标签「${filters.tag}」` : '不限标签'],
+    ['合集', filters.collection ? `合集「${filters.collection}」` : '不限合集'], ['文章范围', filters.saved ? '本机收藏' : '已加载文章'],
+    ['匹配方式', matchLabels[filters.match]], ['搜索字段', scopeLabels[filters.in]],
+    ['排序', orderLabels[filters.sort]],
+    ['附加条件', filters.where.map(row => `${row.excluded ? '排除' : '包含'}${scopeLabels[row.field]}「${row.value}」`).join('；') || '无附加条件'],
+  ]
+  const previous = before ? describe(before) : []
+  const values = (filters: BlogFilters) => [filters.q, filters.tag, filters.collection, filters.saved,
+    filters.match, filters.in, filters.sort, JSON.stringify(filters.where)]
+  const oldValues = before ? values(before) : []
+  const newValues = values(after)
+  return describe(after).map(([field, value], index) => ({ field, before: previous[index]?.[1] ?? '无本机目标',
+    after: value, changed: !before || oldValues[index] !== newValues[index] }))
+}
+
 function suggestedPresetAction(draft: PresetImportDraft, target: SearchPreset | undefined): PresetImportAction {
   if (draft.action === 'skip' || draft.action === 'copy' || draft.action === 'replace') return draft.action
   if (draft.replace) return 'replace'
@@ -232,6 +251,7 @@ export function planPresetImport(current: readonly SearchPreset[], drafts: reado
   const local = new Map(current.map(row => [searchKey(row.name), row]))
   const names = new Set<string>()
   const signatures = new Set<string>()
+  const proposed = [...current]
   const next = [...current]
   let added = 0
   let replaced = 0
@@ -247,6 +267,10 @@ export function planPresetImport(current: readonly SearchPreset[], drafts: reado
     let warning = ''
     let result: SearchPreset | undefined
     const filters = validDraft && draft.include ? shareableFilters(draft.filters) : null
+    if (action === 'copy' && filters && name && text(name, 32)) {
+      result = { ...filters, name }
+      proposed.push(result)
+    }
     if (!validDraft || typeof draft.include !== 'boolean') {
       conflict = 'invalid'
       error = '导入项格式无效，请重新导入。'
@@ -274,10 +298,9 @@ export function planPresetImport(current: readonly SearchPreset[], drafts: reado
         conflict = 'duplicate-name'
         error = '本机存在多个同名方案，无法安全替换；请先在方案列表中修复重复名称。'
       } else {
-        // Preserve the local spelling, position and default. The sender controls none of them.
+        // Keep the proposed row visible, but do not mutate the preview until every
+        // competing replacement and its final name have been checked.
         result = { ...filters, name: target.name, ...(target.default ? { default: true as const } : {}) }
-        next[current.indexOf(target)] = result
-        replaced++
         conflict = 'name'
       }
     } else if (action === 'copy' && target) {
@@ -287,21 +310,41 @@ export function planPresetImport(current: readonly SearchPreset[], drafts: reado
       conflict = 'invalid'
       error = '请选择跳过、改名另存或替换同名方案。'
     } else {
-      result = { ...filters, name }
-      next.push(result)
+      next.push(result!)
       added++
     }
     const signature = validDraft ? presetFilterSignature(draft.filters) : ''
     if (!error && signature) {
-      if (signatures.has(signature)) {
+      const sameLocal = current.filter(row => row !== target && presetFilterSignature(row) === signature)
+      if (sameLocal.length || signatures.has(signature)) {
         conflict = 'same-filters'
-        warning = '这项筛选条件与本次导入的另一项相同；名称仍可不同，确认前请核对。'
+        warning = [sameLocal.length ? `与本机「${sameLocal.map(row => row.name).join('」、「')}」筛选条件相同。` : '',
+          signatures.has(signature) ? '与本次导入的另一项筛选条件相同。' : '',
+          '名称仍可不同，确认前请核对。'].join('')
       }
       signatures.add(signature)
     }
     if (!error) names.add(key)
     return { draft, name, target, action, conflict, error, warning, result }
   })
+  const replacedTargets = new Set<string>()
+  for (const row of rows) {
+    if (row.action !== 'replace' || !row.result || !row.target || row.error) continue
+    if (replacedTargets.has(row.target.name)) {
+      row.error = `多项同时替换本机「${row.target.name}」，请只保留一项替换，其余另存或跳过。`
+      continue
+    }
+    if (current.some(item => item !== row.target && searchKey(item.name) === searchKey(row.result!.name))) {
+      row.error = `替换后的名称「${row.result.name}」与另一项本机方案冲突，请另存或跳过。`
+      continue
+    }
+    replacedTargets.add(row.target.name)
+    next[current.indexOf(row.target)] = row.result
+    proposed[current.indexOf(row.target)] = row.result
+    replaced++
+  }
+  const proposedCopies = rows.filter(row => row.action === 'copy' && row.draft?.include && row.result).length
+  const proposedCount = proposed.length
   const overBy = Math.max(0, next.length - presetLimit)
   if (overBy) {
     for (const row of rows) {
@@ -315,7 +358,9 @@ export function planPresetImport(current: readonly SearchPreset[], drafts: reado
   const conflictCount = rows.filter(row => row.conflict !== 'none').length
   const canApply = drafts.length <= presetLimit && included > 0 && added + replaced > 0 && !overBy && !rows.some(row => row.error) && rows.every(row => row.draft && typeof row.draft === 'object')
   return {
-    rows, added, replaced, skipped, included, conflictCount, overBy, canApply,
+    rows, added: proposedCopies, addedValid: added, replaced, skipped, included, conflictCount, overBy, canApply,
+    proposed, proposedCount,
+    remaining: presetLimit - proposedCount,
     presets: canApply ? next : [...current],
   }
 }
