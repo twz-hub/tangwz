@@ -4,6 +4,17 @@ Status checked: 2026-12-15 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
+## B lane Block79 — 批量操作撤销、趋势导出、清理报告筛选与预设批量确认（2026-12-15，本地全量验收通过，待双推后停等评审）
+
+- [x] 主页视图导入可撤销最近一次有实际变化的批量草案操作；仅当导入代际与完整操作图仍等于该批操作后的快照时恢复，逐项编辑、身份／文件／预览生命周期变化使撤销失效。不接触已保存数据，不替代最终整份合并确认。
+- [x] 阅读队列支持手动选择两份本面板聚合快照导出 JSON／CSV，可选择全部或仅变化标签。仅输出时间、数量与个人标签篇数差异，不输出文章标识、标题、正文或阅读状态；拒绝倒序及超过 24,000 字符的文件，CSV 公式起始符加安全前缀。原最多六份内存快照边界不变。
+- [x] 离线清理报告可按 7／30／90 天时间及最少移除／保留数筛选；数值过滤仅接受可信成功报告，包括可验证的零值，失败／未知仍不冒充成功零计数。统一当前报告时钟，摘要、列表和导出基于同一过滤集。
+- [x] 搜索预设导入加入已选项批量跳过／另存／唯一同名目标替换，以及整份计划二次确认。动作只修改草案；选集、计划序列化快照、组件生命期与存储代际变动使旧回调失效，最终只走现有一次 CAS 保护写入，不应用搜索。
+- [x] 仅使用最多两个子代理额度，本次重启续作未新增代理；仅改 B lane 博客／主页组件、helper 与测试。实现／测试共 10 个文件净增 **440 行**（+499／−59）；4 个聚焦套件 **127/127**，`git diff --check` 通过。fetch／merge `origin/main` 为 Already up to date。
+- [x] 最终源码冻结后 fresh 全量等效 `npm run check` 流水线完整退出 0（CPU 0、1,536 MiB Node 堆、串行测试），Node **2,786 项／2,779 通过／7 项构建门控跳过／0 失败、取消或 todo**；Worker／Functions／Vue 类型、生产构建、资源检查与原性能预算通过。资源检查 **204 项引用／114 个扫描文件／缺失与孤儿 0**。构建仅提示本机 `%VITE_API_BASE%` 未设置及既有 `INEFFECTIVE_DYNAMIC_IMPORT`／`PLUGIN_TIMINGS` 警告。中断轮未计验收；完整退出 0 证据为 `check-fresh-final3.log`。
+- [x] 同一最终 fresh 构建的 Stage4／5／6、BlogList Stage10、Post Stage10、Home Stage10 门控 **24/24**，无失败／跳过／todo。冷访问 gzip JS／CSS：入口 **54,243／3,793 B**，Home **74,761／10,645 B**，BlogList **73,566／6,989 B**，文章 **69,170／6,396 B**。BlogList 冷 JS ≤74,500 B、余量 **934 B**；不改预算。证据：`output/block79-final/{focused-final.log,check-fresh-final3.log,gates-final3.log,stage6-final3.json,preset-confirmation-focused.log}`。
+- 未做 Ego／浏览器／真机／Axe 或真实下载验收；不操作生产／Worker／D1／Cloudflare，不合 main、不部署。两条生产 TODO、错误 `worker/migrations/0005_auth_rate_limit.sql` 与保护路径保持不动。提交前更新文档；本地全绿后一个署名提交，origin／alt 各显式 SSH key 推一次并用已知 hosts 核 SHA，更新外部 STATUS 后干净工作树停等评审。
+
 ## B lane Block78 — 批量视图冲突、个人标签趋势、清理报告导出与预设差异预览（2026-12-15）
 
 - [x] 主页视图导入增加多选及批量跳过／另存／唯一目标替换；批处理仅变更尚未确认的草案，多个导入项争抢原目标、目标歧义时保持该项原动作。最终整份导入仍经过原目标冲突、profile／存储快照、容量和二次确认守卫。

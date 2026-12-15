@@ -260,7 +260,11 @@ function failure(error: unknown): void {
 function refresh(): void {
   if (disposed) return
   if (schedule.value && !document.hidden && !scheduleIssue.value) {
-    try { showSchedule(readBlogOfflineCleanup(window.localStorage, window.location.origin, Date.now())) }
+    try {
+      const now = Date.now()
+      reportClock.value = now
+      showSchedule(readBlogOfflineCleanup(window.localStorage, window.location.origin, now))
+    }
     catch (error) { scheduleFailure(error) }
   }
   inspection.value = null
@@ -521,7 +525,10 @@ const lastReport = computed(() => localReport.value ?? schedule.value?.last)
 const reportQuery = ref('')
 const reportOutcome = ref<'all' | BlogOfflineCleanupReport['outcome']>('all')
 const reportAge = ref<'all' | 0 | 3 | 7>('all')
-const reportPeriod = ref<'all' | '7d' | '30d'>('all')
+const reportPeriod = ref<'all' | '7d' | '30d' | '90d'>('all')
+const reportMinRemoved = ref<'all' | 0 | 1 | 3>('all')
+const reportMinRetained = ref<'all' | 0 | 1 | 3>('all')
+const reportClock = ref(Date.now())
 const reportHistory = computed(() => {
   const stored = schedule.value?.reports ?? (schedule.value?.last ? [schedule.value.last] : [])
   const reports = localReport.value
@@ -530,16 +537,17 @@ const reportHistory = computed(() => {
 })
 const visibleReports = computed(() => filterBlogOfflineCleanupReports(reportHistory.value, {
   query: reportQuery.value, outcome: reportOutcome.value, minExpiredDays: reportAge.value, period: reportPeriod.value,
-}, Date.now()))
+  minRemoved: reportMinRemoved.value, minRetained: reportMinRetained.value,
+}, reportClock.value))
 const visibleReportSummary = computed(() => {
-  try { return summarizeBlogOfflineCleanupReports(visibleReports.value, Date.now()) } catch { return null }
+  try { return summarizeBlogOfflineCleanupReports(visibleReports.value, reportClock.value) } catch { return null }
 })
 const reportFormat = ref<'json' | 'csv'>('json')
 const reportExport = computed(() => {
   try {
     return reportFormat.value === 'json'
-      ? encodeBlogOfflineCleanupReports(visibleReports.value, Date.now())
-      : encodeBlogOfflineCleanupReportsCsv(visibleReports.value, Date.now())
+      ? encodeBlogOfflineCleanupReports(visibleReports.value, reportClock.value)
+      : encodeBlogOfflineCleanupReportsCsv(visibleReports.value, reportClock.value)
   } catch { return '' }
 })
 const reportExportHref = computed(() => reportFormat.value === 'json'
@@ -551,7 +559,8 @@ function setReportFormat(event: Event): void {
   if (value === 'json' || value === 'csv') reportFormat.value = value
 }
 const reportFilterCount = computed(() => Number(!!reportQuery.value.trim()) + Number(reportOutcome.value !== 'all') +
-  Number(reportAge.value !== 'all') + Number(reportPeriod.value !== 'all'))
+  Number(reportAge.value !== 'all') + Number(reportPeriod.value !== 'all') + Number(reportMinRemoved.value !== 'all') +
+  Number(reportMinRetained.value !== 'all'))
 const schedulePreview = shallowRef<BlogOfflineCleanupPreview | null>(null)
 const previewOpen = ref(false)
 const reminderEnabled = ref(true)
@@ -626,8 +635,10 @@ function scheduleFailure(error: unknown): void {
 function checkSchedule(): void {
   stopTimer()
   if (disposed || document.hidden || scheduleIssue.value) return
+  const now = Date.now()
+  reportClock.value = now
   try {
-    const storage = window.localStorage, origin = window.location.origin, now = Date.now()
+    const storage = window.localStorage, origin = window.location.origin
     showSchedule(readBlogOfflineCleanup(storage, origin, now))
     refreshSchedulePreview()
     if (schedule.value && schedule.value.dueAt <= now) {
@@ -808,7 +819,7 @@ onBeforeUnmount(() => {
       <p v-if="schedule" role="status">
         <template v-if="lastReport">上次执行 {{ date(lastReport.at) }} · {{ policyLabel(lastReport.minExpiredDays) }} ·
           <template v-if="lastReport.outcome === 'ok'">清理 {{ lastReport.removedCount }} 篇，跳过 {{ lastReport.retainedCount }} 篇已变化或不再符合条件的副本。</template>
-          <template v-else-if="lastReport.outcome === 'failed'">执行失败，清理 0 篇。请刷新列表，检查阅读库和存储权限。</template>
+          <template v-else-if="lastReport.outcome === 'failed'">执行失败，未能确认清理数量。请刷新列表，检查阅读库和存储权限。</template>
           <template v-else>尚无完整报告，清理数量未知。</template>
           <template v-if="localReport">最近一次报告未能保存，仅本面板可见。</template>
         </template>
@@ -819,10 +830,12 @@ onBeforeUnmount(() => {
         <p>仅保存最近有限的成功、失败或未知执行元数据；不含文章名称、标识、正文或清理撤销票据。完整报告未写入时，当前面板以显著提示补入本次真实结果；重新打开后仍以已存“未知”为准。搜索只在保留的六条报告中进行。</p>
         <div class="library-actions report-filters" role="group" aria-label="搜索和筛选清理报告">
           <label>查找报告<input :value="reportQuery" @input="reportQuery = ($event.target as HTMLInputElement).value" type="search" maxlength="80" placeholder="日期、状态、门槛或数量" /></label>
-          <label>执行状态<select :value="reportOutcome" @change="reportOutcome = ($event.target as HTMLSelectElement).value as BlogOfflineCleanupReport['outcome'] | 'all'"><option value="all">全部状态</option><option value="ok">成功</option><option value="failed">失败</option><option value="unknown">结果未知</option></select></label>
+          <label>执行状态<select :value="reportOutcome" aria-label="清理报告状态" @change="reportOutcome = ($event.target as HTMLSelectElement).value as BlogOfflineCleanupReport['outcome'] | 'all'"><option value="all">全部状态</option><option value="ok">成功</option><option value="failed">失败</option><option value="unknown">结果未知</option></select></label>
           <label>到期门槛<select :value="reportAge" @change="reportAge = (($event.target as HTMLSelectElement).value === 'all' ? 'all' : Number(($event.target as HTMLSelectElement).value)) as typeof reportAge"><option value="all">全部门槛</option><option value="0">不限过期天数</option><option value="3">过期满 3 天</option><option value="7">过期满 7 天</option></select></label>
-          <label>时间范围<select :value="reportPeriod" @change="reportPeriod = ($event.target as HTMLSelectElement).value as typeof reportPeriod"><option value="all">不限时间</option><option value="7d">近 7 天</option><option value="30d">近 30 天</option></select></label>
-          <button type="button" :disabled="!reportFilterCount" @click="reportQuery = ''; reportOutcome = 'all'; reportAge = 'all'; reportPeriod = 'all'">清除报告筛选</button>
+          <label>时间范围<select :value="reportPeriod" aria-label="清理报告时间范围" @change="reportPeriod = ($event.target as HTMLSelectElement).value as typeof reportPeriod"><option value="all">不限时间</option><option value="7d">近 7 天</option><option value="30d">近 30 天</option><option value="90d">近 90 天</option></select></label>
+          <label>至少移除<select :value="reportMinRemoved" aria-label="清理报告最少移除数" @change="reportMinRemoved = (($event.target as HTMLSelectElement).value === 'all' ? 'all' : Number(($event.target as HTMLSelectElement).value)) as typeof reportMinRemoved"><option value="all">不限</option><option value="0">含 0 篇</option><option value="1">至少 1 篇</option><option value="3">至少 3 篇</option></select></label>
+          <label>至少保留<select :value="reportMinRetained" aria-label="清理报告最少保留数" @change="reportMinRetained = (($event.target as HTMLSelectElement).value === 'all' ? 'all' : Number(($event.target as HTMLSelectElement).value)) as typeof reportMinRetained"><option value="all">不限</option><option value="0">含 0 篇</option><option value="1">至少 1 篇</option><option value="3">至少 3 篇</option></select></label>
+          <button type="button" :disabled="!reportFilterCount" @click="reportQuery = ''; reportOutcome = 'all'; reportAge = 'all'; reportPeriod = 'all'; reportMinRemoved = 'all'; reportMinRetained = 'all'">清除报告筛选</button>
         </div>
         <p role="status">匹配 {{ visibleReports.length }} / {{ reportHistory.length }} 条。搜索仅检查报告日期、结果类别、清理门槛和数量，不读取阅读库内容。</p>
         <p v-if="visibleReportSummary">当前筛选摘要：成功 {{ visibleReportSummary.ok }} 次、失败 {{ visibleReportSummary.failed }} 次、结果未知 {{ visibleReportSummary.unknown }} 次；仅累计已确认成功的移除 {{ visibleReportSummary.confirmedRemoved }} 篇、保留 {{ visibleReportSummary.confirmedRetained }} 篇。失败和未知的数量不推测为零次删除。<template v-if="visibleReportSummary.thresholds.length">门槛分布：{{ visibleReportSummary.thresholds.map(row => `${row.minExpiredDays} 天门槛 ${row.count} 次`).join('、') }}。</template></p>
@@ -834,7 +847,7 @@ onBeforeUnmount(() => {
           <li v-for="(report, index) in visibleReports" :key="`${report.at}-${index}`">
             <strong>{{ date(report.at) }} · {{ policyLabel(report.minExpiredDays) }}</strong>
             <template v-if="report.outcome === 'ok'"> · 成功，移除 {{ report.removedCount }} 篇、保留 {{ report.retainedCount }} 篇。</template>
-            <template v-else-if="report.outcome === 'failed'"> · 失败，未确认任何删除。</template>
+            <template v-else-if="report.outcome === 'failed'"> · 失败，没有可信的清理结果数量。</template>
             <template v-else> · 结果未知，持久化记录不完整，删除数量不能推断。</template>
             <span v-if="localReport?.at === report.at"> · 实际结果仅本面板可见</span>
           </li>

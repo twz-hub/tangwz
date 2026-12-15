@@ -443,6 +443,8 @@ test('saved search presets enforce one valid default and keep malformed duplicat
 test('lazy search options add bounded clauses and persist a saved compound preset', async t => {
   const originalWindow = globalThis.window
   const values = new Map()
+  const writes = []
+  const storageListeners = new Map()
   const clipboard = []
   const delayed = Promise.withResolvers()
   const writeText = async value => {
@@ -450,11 +452,16 @@ test('lazy search options add bounded clauses and persist a saved compound prese
     if (clipboard.length === 2) return delayed.promise
     if (clipboard.length > 2) throw new Error('copy unavailable')
   }
-  globalThis.window = { location: { origin: 'https://example.test' }, localStorage: {
-    getItem: key => values.get(key) ?? null,
-    setItem: (key, value) => values.set(key, value),
-    removeItem: key => values.delete(key),
-  } }
+  globalThis.window = {
+    location: { origin: 'https://example.test' },
+    addEventListener: (type, listener) => storageListeners.set(type, listener),
+    removeEventListener: (type, listener) => { if (storageListeners.get(type) === listener) storageListeners.delete(type) },
+    localStorage: {
+      getItem: key => values.get(key) ?? null,
+      setItem: (key, value) => { writes.push([key, value]); values.set(key, value) },
+      removeItem: key => values.delete(key),
+    },
+  }
   try {
     const source = readFileSync(new URL('../src/components/BlogSearchOptions.vue', import.meta.url), 'utf8')
     const { descriptor, errors } = parse(source)
@@ -700,6 +707,106 @@ test('lazy search options add bounded clauses and persist a saved compound prese
         await click(button('确认导入方案'))
         assert.deepEqual(JSON.parse(values.get(searchFilters.presetKey)).map(row => row.name), ['Newer tab', 'Copied search'])
         assert.equal(applied.length, beforeApply)
+      })
+      const previewBatch = async rows => {
+        const raw = searchFilters.encodePresetFile(rows.map(({ q }) => ({ q, tag: '', collection: '', saved: false,
+          match: 'phrase', in: 'all', sort: 'loaded', where: [] })), 'https://example.test')
+        assert.ok(raw)
+        const input = nodes().find(node => node.type === 'input' && node.props.type === 'file')
+        await input.props.onChange({ target: { files: [{ size: Buffer.byteLength(raw), text: async () => raw }], value: 'selected.json' } })
+        await vue.nextTick()
+        for (const [index, row] of rows.entries()) {
+          labelled(`导入方案名称 ${index + 1}`).props.onInput({ target: { value: row.name } })
+          await vue.nextTick()
+        }
+      }
+      await t.test('Block79 selected preset conflicts require a preview and persist the whole guarded plan exactly once', async () => {
+        const beforeWrites = writes.length
+        const beforeApplied = applied.length
+        await previewBatch([{ name: 'Newer tab', q: 'batch replacement' }, { name: 'Batch copy', q: 'batch new filters' }])
+        await click(button('所选冲突替换'))
+        assert.match(textOf(root), /1 项没有唯一冲突目标，保留原选择/)
+        assert.equal(labelled('导入冲突处理：第 1 项').props.value, 'replace')
+        assert.equal(labelled('导入冲突处理：第 2 项').props.value, 'copy')
+        await click(button('预览所选冲突的批量确认'))
+        assert.equal(writes.length, beforeWrites, 'batch preview performs no persistence')
+        await click(button('取消批量确认'))
+        assert.equal(writes.length, beforeWrites, 'cancelling keeps the existing presets untouched')
+        await click(button('预览所选冲突的批量确认'))
+        const confirm = button('确认批量导入方案').props.onClick
+        await confirm(); await vue.nextTick()
+        await confirm(); await vue.nextTick()
+        assert.equal(writes.length, beforeWrites + 1, 'repeated captured callback cannot write twice')
+        assert.deepEqual(JSON.parse(values.get(searchFilters.presetKey)).map(row => [row.name, row.q, !!row.default]), [
+          ['Newer tab', 'batch replacement', true], ['Copied search', 'copied filters', false], ['Batch copy', 'batch new filters', false],
+        ])
+        assert.equal(applied.length, beforeApplied, 'batch import never applies filters')
+      })
+      await t.test('Block79 old batch confirmations cannot adopt renamed, reselected or replacement-file drafts', async () => {
+        const before = values.get(searchFilters.presetKey)
+        const beforeWrites = writes.length
+        await previewBatch([{ name: 'Fourth view', q: 'fourth' }, { name: 'Fifth view', q: 'fifth' }])
+        await click(button('预览所选冲突的批量确认'))
+        const stale = button('确认批量导入方案').props.onClick
+        labelled('导入方案名称 2').props.onInput({ target: { value: 'Renamed fifth' } }); await vue.nextTick()
+        await click(button('预览所选冲突的批量确认'))
+        await stale(); await vue.nextTick()
+        assert.equal(values.get(searchFilters.presetKey), before)
+        assert.ok(button('确认批量导入方案'), 'old confirmation must not consume a newer preview')
+        const current = button('确认批量导入方案').props.onClick
+        labelled('导入第 2 个方案').props.onChange({ target: { checked: false } }); await vue.nextTick()
+        const beforeStaleCall = writes.length
+        await current(); await vue.nextTick()
+        assert.equal(writes.length, beforeStaleCall, 'changing the selection invalidates the captured confirmation')
+        assert.equal(button('确认批量导入方案'), undefined)
+        assert.equal(button('预览所选冲突的批量确认').props.disabled, false)
+        await click(button('清空批量选择'))
+        assert.equal(button('预览所选冲突的批量确认').props.disabled, true)
+        await click(button('选择全部导入项'))
+        await click(button('预览所选冲突的批量确认'))
+        const previousFile = button('确认批量导入方案').props.onClick
+        await previewBatch([{ name: 'Replacement file', q: 'replacement file' }])
+        await click(button('预览所选冲突的批量确认'))
+        await previousFile(); await vue.nextTick()
+        assert.equal(values.get(searchFilters.presetKey), before)
+        const beforeClose = button('确认批量导入方案').props.onClick
+        await click(button('取消方案导入'))
+        await beforeClose(); await vue.nextTick()
+        assert.equal(writes.length, beforeWrites)
+        assert.equal(values.get(searchFilters.presetKey), before)
+      })
+      await t.test('Block79 batch confirmation respects storage CAS both with and without a storage event', async () => {
+        const beforeWrites = writes.length
+        const beforeApplied = applied.length
+        for (const notify of [false, true]) {
+          await previewBatch([{ name: `Candidate ${notify}`, q: 'candidate' }])
+          await click(button('预览所选冲突的批量确认'))
+          const stale = button('确认批量导入方案').props.onClick
+          const newer = JSON.stringify(JSON.parse(values.get(searchFilters.presetKey)).map((row, index) =>
+            index === 0 ? { ...row, q: `other-tab-${notify}` } : row))
+          values.set(searchFilters.presetKey, newer)
+          if (notify) { storageListeners.get('storage')({ key: searchFilters.presetKey }); await vue.nextTick() }
+          await stale(); await vue.nextTick()
+          assert.equal(values.get(searchFilters.presetKey), newer, 'no stale batch can replace another tab revision')
+          assert.equal(button('确认批量导入方案'), undefined)
+        }
+        assert.equal(writes.length, beforeWrites)
+        assert.equal(applied.length, beforeApplied)
+      })
+      await t.test('Block79 batch skip and five-preset capacity blockers cannot partially write a selection', async () => {
+        const beforeWrites = writes.length
+        const before = values.get(searchFilters.presetKey)
+        await previewBatch([{ name: 'Fourth', q: 'fourth' }, { name: 'Fifth', q: 'fifth' }, { name: 'Sixth', q: 'sixth' }])
+        assert.match(textOf(root), /超出 1 个/)
+        assert.equal(button('预览所选冲突的批量确认').props.disabled, true)
+        await click(button('预览所选冲突的批量确认'))
+        assert.equal(button('确认批量导入方案'), undefined)
+        await click(button('所选全部跳过'))
+        assert.match(textOf(root), /已选 0 \/ 3 项/)
+        assert.equal(button('所选全部另存').props.disabled, true)
+        assert.equal(button('预览所选冲突的批量确认').props.disabled, true)
+        assert.equal(writes.length, beforeWrites)
+        assert.equal(values.get(searchFilters.presetKey), before)
       })
     } finally { app.unmount() }
   } finally {

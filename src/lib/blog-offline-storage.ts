@@ -303,7 +303,9 @@ export interface BlogOfflineCleanupReportFilter {
   query?: string
   outcome?: 'all' | BlogOfflineCleanupReport['outcome']
   minExpiredDays?: 'all' | CleanupRule['minExpiredDays']
-  period?: 'all' | '7d' | '30d'
+  period?: 'all' | '7d' | '30d' | '90d'
+  minRemoved?: 'all' | 0 | 1 | 3
+  minRetained?: 'all' | 0 | 1 | 3
 }
 export interface BlogOfflineCleanupSchedule extends CleanupRule {
   version: 1
@@ -347,13 +349,19 @@ export function filterBlogOfflineCleanupReports(reports: readonly BlogOfflineCle
   const outcome = filter.outcome ?? 'all'
   const age = filter.minExpiredDays ?? 'all'
   const period = filter.period ?? 'all'
+  const minRemoved = filter.minRemoved ?? 'all'
+  const minRetained = filter.minRetained ?? 'all'
   if (!['all', 'ok', 'failed', 'unknown'].includes(outcome) || (age !== 'all' && !BLOG_OFFLINE_EXPIRY_DAYS.includes(age))
-    || !['all', '7d', '30d'].includes(period)) return []
+    || !['all', '7d', '30d', '90d'].includes(period)
+    || (minRemoved !== 'all' && ![0, 1, 3].includes(minRemoved))
+    || (minRetained !== 'all' && ![0, 1, 3].includes(minRetained))) return []
   const labels = { ok: '成功 清理', failed: '失败', unknown: '未知 不完整' }
-  const threshold = period === 'all' ? 0 : now - (period === '7d' ? 7 : 30) * 86_400_000
+  const threshold = period === 'all' ? 0 : now - (period === '7d' ? 7 : period === '30d' ? 30 : 90) * 86_400_000
   return boundedCleanupReports(reports.slice(0, BLOG_OFFLINE_CLEANUP_REPORT_LIMIT), now)
     .filter(report => report.at >= threshold && (outcome === 'all' || report.outcome === outcome)
       && (age === 'all' || report.minExpiredDays === age)
+      && (minRemoved === 'all' || (report.outcome === 'ok' && report.removedCount >= minRemoved))
+      && (minRetained === 'all' || (report.outcome === 'ok' && report.retainedCount >= minRetained))
       && (!query || `${report.at} ${new Date(report.at).toISOString()} ${labels[report.outcome]} ${report.minExpiredDays} ${report.removedCount} ${report.retainedCount}`
         .normalize('NFKC').toLowerCase().includes(query)))
 }
