@@ -46,15 +46,18 @@ function component({ available = true, result = 'accepted', silentFailure = fals
   const cache = []
   function render() {
     const root = module.exports.render({}, cache, props, vue.proxyRefs(state))
-    const buttons = new Map()
+    const buttons = new Map(), named = new Map()
     function collect(node) {
       if (typeof node === 'string') return node
       if (!node || node.type === vue.Comment) return ''
       const text = Array.isArray(node.children) ? node.children.map(collect).join('') : node.children ?? ''
-      if (node.type === 'button') buttons.set(text.trim(), node.props)
+      if (node.type === 'button') {
+        buttons.set(text.trim(), node.props)
+        if (node.props['aria-label']) named.set(node.props['aria-label'], node.props)
+      }
       return text
     }
-    return { text: collect(root), buttons }
+    return { text: collect(root), buttons, named }
   }
   state.panel.value = { open: false, showModal() { this.open = !silentFailure }, close() { this.open = false } }
   mount()
@@ -165,6 +168,61 @@ test('only the eight immutable featured cards can be favorited, with bounded ind
   assert.throws(() => saved.pop(), TypeError)
   assert.deepEqual(wall.toggleVisitorWallFavorite(saved, first), featured.slice(1))
   assert.equal(saved.length, 8)
+})
+
+test('favorite moves swap just two neighbors, stop at either end and return frozen snapshots', () => {
+  const first = wall.visitorWallFeature(new Date(2026, 3, 15))
+  const all = []
+  for (let pick of [first, wall.nextVisitorWallFeature(first, true)]) {
+    for (let i = 0; i < 4; i++) {
+      all.push(pick.card)
+      pick = wall.nextVisitorWallFeature(pick)
+    }
+  }
+  const saved = Object.freeze([...all])
+  for (const [index, card] of all.entries()) {
+    for (const [action, offset] of [['up', -1], ['down', 1]]) {
+      const next = wall.manageVisitorWallFavorite(saved, card, action)
+      if (!all[index + offset]) {
+        assert.equal(next, null)
+        continue
+      }
+      const expected = [...all]
+      expected.splice(index, 1)
+      expected.splice(index + offset, 0, card)
+      assert.ok(Object.isFrozen(next))
+      expected.forEach((original, i) => assert.equal(next[i], original))
+      assert.deepEqual(wall.manageVisitorWallFavorite(next, card, offset === 1 ? 'up' : 'down'), all)
+    }
+    const removed = wall.manageVisitorWallFavorite(saved, card, 'remove')
+    assert.ok(Object.isFrozen(removed))
+    assert.deepEqual(removed, all.filter(other => other !== card))
+    assert.equal(wall.manageVisitorWallFavorite(removed, card, 'remove'), null)
+    assert.deepEqual(wall.toggleVisitorWallFavorite(removed, card), [...removed, card])
+    assert.deepEqual(saved, all)
+  }
+  const empty = wall.manageVisitorWallFavorite([first.card], first.card, 'remove')
+  assert.deepEqual(empty, [])
+  assert.ok(Object.isFrozen(empty))
+})
+
+test('list edits reject nonmembers, forged cards, malformed snapshots and unknown actions', () => {
+  const { card, other } = wall.visitorWallFeature(new Date(2026, 3, 15))
+  const saved = [card, other]
+  const invalid = [null, false, 0, card.id, card.label, card.text, [card.id], ...cards, { ...card }, { ...other, text: 'forged' }]
+  for (const action of ['up', 'down', 'remove']) {
+    for (const value of invalid) {
+      assert.equal(wall.manageVisitorWallFavorite(saved, value, action), null)
+      assert.equal(wall.manageVisitorWallFavorite([value, card, other], card, action), null)
+    }
+    for (const list of [null, card, {}, [], [other], [card, other, card], [card, , other], Array(9)]) {
+      assert.equal(wall.manageVisitorWallFavorite(list, card, action), null)
+    }
+  }
+  for (const action of [null, undefined, false, 1, -1, 'down ', 'move', ['remove'], { toString: () => 'down' }]) {
+    assert.equal(wall.manageVisitorWallFavorite(saved, card, action), null)
+  }
+  assert.deepEqual(saved, [card, other])
 })
 
 test('local posting works without the scene and never implicitly greets or auto-retries', () => {
@@ -387,6 +445,429 @@ test('favorite controls reject forged cards, stale previews, repeat callbacks, s
   greet.onClick(click)
   assert.deepEqual(calls, [])
   assert.equal(state.notes.value.length, 0)
+})
+
+function savedWall(options) {
+  const wall = component(options)
+  const { render, state } = wall
+  const press = name => render().buttons.get(name).onClick(click)
+  function save() {
+    const card = state.feature.value.card
+    press(`预览「${card.label}」`)
+    press(`收藏「${card.label}」`)
+    return card
+  }
+  const first = save()
+  press('换一张')
+  const middle = save()
+  press('看节日纸条')
+  const last = save()
+  const control = (action, card) => render().named.get(`${action}收藏「${card.label}」`)
+  const assign = (card, label) => render().named.get(`将「${card.label}」移到「${label}」`)
+  return { ...wall, press, control, assign, first, middle, last }
+}
+
+test('each saved card has named controls in display order, with native end stops and live position feedback', () => {
+  const { state, render, control, calls, first, middle, last } = savedWall({ available: false })
+  const pick = state.feature.value
+  function order(expected) {
+    const { buttons, named } = render()
+    assert.deepEqual([...state.favorites.value], expected)
+    assert.ok(Object.isFrozen(state.favorites.value))
+    assert.deepEqual([...buttons.keys()].filter(label => label.startsWith('预览收藏')), expected.map(card => `预览收藏「${card.label}」`))
+    for (const [index, card] of expected.entries()) {
+      assert.equal(named.get(`上移收藏「${card.label}」`).disabled, index === 0)
+      assert.equal(named.get(`下移收藏「${card.label}」`).disabled, index === expected.length - 1)
+      assert.equal(named.get(`移除收藏「${card.label}」`).disabled, false)
+    }
+  }
+  order([first, middle, last])
+  const before = state.selected.value
+  control('上移', first).onClick(click)
+  control('下移', last).onClick(click)
+  assert.equal(state.selected.value, before)
+  const down = control('下移', first).onClick
+  down(click); down(click)
+  order([middle, first, last])
+  assert.ok(render().text.includes(`「${first.label}」已移至第 2 位`))
+  assert.equal(state.selected.value.card, last)
+  assert.notEqual(state.selected.value, before)
+  control('上移', last).onClick(click)
+  order([middle, last, first])
+  assert.equal(render().buttons.get(`预览收藏「${last.label}」`)['aria-pressed'], true)
+  control('移除', first).onClick(click)
+  order([middle, last])
+  assert.equal(state.selected.value.card, last)
+  control('移除', middle).onClick(click)
+  order([last])
+  control('移除', last).onClick(click)
+  order([])
+  assert.doesNotMatch(render().text, /本次收藏/)
+  assert.equal(state.feature.value, pick)
+  assert.equal(state.selected.value, undefined)
+  assert.equal(state.notes.value.length, 0)
+  assert.deepEqual(calls, [])
+})
+
+test('invalid input, IME and stale list controls cannot act after a preview change, move, remove or re-add', () => {
+  const { state, render, control, press, doc, calls, first, middle, last } = savedWall()
+  const saved = state.favorites.value
+  const preview = state.selected.value
+  const actions = ['上移', '下移', '移除'].map(label => control(label, middle).onClick)
+  for (const act of actions) {
+    for (const event of [null, { ...click, type: 'keyup' }, { ...click, isTrusted: false }, { ...click, isTrusted: 1 },
+      { ...click, isComposing: true }, { ...click, keyCode: 229 }]) act(event)
+    doc.hidden = true; act(click); doc.hidden = false
+    state.panel.value.open = false; act(click); state.panel.value.open = true
+  }
+  for (const card of [first.id, { ...first }, { ...middle, text: 'forged' }, cards[0], wall.nextVisitorWallFeature(state.feature.value).card]) {
+    state.manageFavoriteClick(card, 'remove')(click)
+  }
+  state.manageFavoriteClick(middle, 'other')(click)
+  assert.equal(state.favorites.value, saved)
+  assert.equal(state.selected.value, preview)
+  press(`预览收藏「${last.label}」`)
+  for (const act of actions) act(click)
+  assert.equal(state.favorites.value, saved)
+  function capture() {
+    const { buttons } = render()
+    return [control('移除', last).onClick, control('上移', last).onClick,
+      buttons.get(`预览收藏「${middle.label}」`).onClick, buttons.get(`取消收藏「${last.label}」`).onClick,
+      buttons.get('只贴纸条').onClick, buttons.get(`贴上并招呼麦麦 · ${state.greeting.value}`).onClick]
+  }
+  function replay(stale) {
+    const snapshot = state.favorites.value, selected = state.selected.value, status = state.status.value
+    for (const act of stale) act(click)
+    assert.equal(state.favorites.value, snapshot)
+    assert.equal(state.selected.value, selected)
+    assert.equal(state.status.value, status)
+    assert.equal(state.notes.value.length, 0)
+    assert.deepEqual(calls, [])
+  }
+  const old = capture()
+  control('下移', first).onClick(click)
+  replay(old)
+  const retiring = capture()
+  control('移除', last).onClick(click)
+  assert.equal(state.selected.value, undefined)
+  assert.ok(!render().buttons.has('只贴纸条'))
+  assert.ok(!render().buttons.has(`预览收藏「${last.label}」`))
+  assert.ok(render().text.includes(`已从收藏中移除「${last.label}」`))
+  replay(retiring)
+  press(`预览「${last.label}」`)
+  press(`收藏「${last.label}」`)
+  assert.deepEqual([...state.favorites.value], [middle, first, last])
+  replay(retiring)
+  press('只贴纸条')
+  const unselected = control('下移', middle).onClick
+  control('上移', first).onClick(click)
+  unselected(click)
+  assert.deepEqual([...state.favorites.value], [first, middle, last])
+  assert.equal(state.selected.value, undefined)
+  assert.equal(state.notes.value[0].template, last)
+  assert.deepEqual(calls, [])
+})
+
+test('sorting and removing a posted favorite leave a full wall and its reactions untouched', () => {
+  const storageAccess = []
+  const { state, choose, control, press, calls, last, first, middle } = savedWall({ storageAccess })
+  press(`贴上并招呼麦麦 · ${state.greeting.value}`)
+  for (const card of cards.slice(0, 5)) choose(card)(click)
+  const notes = state.notes.value
+  const posted = JSON.stringify(notes)
+  press(`预览收藏「${last.label}」`)
+  control('上移', last).onClick(click)
+  control('移除', last).onClick(click)
+  assert.equal(state.full.value, true)
+  assert.equal(state.notes.value, notes)
+  assert.equal(JSON.stringify(notes), posted)
+  assert.equal(notes[5].template, last)
+  assert.equal(notes[5].reaction, 'accepted')
+  assert.equal(state.selected.value, undefined)
+  assert.deepEqual(calls, [[last.mood]])
+  press('清空纸条')
+  assert.deepEqual([...state.favorites.value], [first, middle])
+  assert.deepEqual(storageAccess, [])
+})
+
+test('keyboard focus follows moves, falls back to a nearby preview and returns to the deck when empty', async () => {
+  const { doc, state, control, first, middle, last } = savedWall()
+  const focused = []
+  state.panel.value.querySelector = selector => ({ focus: () => focused.push(selector) })
+  async function activate(label, card, button) {
+    doc.activeElement = button
+    control(label, card).onClick({ ...click, currentTarget: button })
+    await vue.nextTick()
+  }
+  await activate('下移', first, { isConnected: true, focus: () => focused.push('same button') })
+  await activate('下移', first, { isConnected: true, disabled: true })
+  await activate('移除', first, { isConnected: false })
+  await activate('移除', middle, { isConnected: false })
+  await activate('移除', last, { isConnected: false })
+  assert.deepEqual(focused, ['same button', `[data-favorite="${first.id}"]`, `[data-favorite="${last.id}"]`, `[data-favorite="${last.id}"]`, '.featured'])
+})
+
+test('dialog cleanup retires list actions and pending focus restoration on close, hide and unmount', async () => {
+  for (const reason of ['close', 'hide', 'unmount']) {
+    const { state, calls, opener, control, doc, listeners, unmount, middle } = savedWall()
+    const focus = []
+    state.panel.value.querySelector = selector => ({ focus: () => focus.push(selector) })
+    const button = { isConnected: false }
+    doc.activeElement = button
+    control('移除', middle).onClick({ ...click, currentTarget: button })
+    const actions = [...state.favorites.value].flatMap(card => ['上移', '下移', '移除'].map(label => control(label, card).onClick))
+    if (reason === 'hide') { doc.hidden = true; listeners.get('visibilitychange')(); doc.hidden = false }
+    else if (reason === 'unmount') unmount()
+    else state.close()
+    await vue.nextTick()
+    for (const action of actions) action(click)
+    assert.deepEqual(focus, [])
+    assert.equal(opener.focused, true)
+    assert.equal(state.favorites.value.length, 0)
+    assert.equal(state.notes.value.length, 0)
+    assert.equal(state.selected.value, undefined)
+    assert.equal(state.status.value, '')
+    assert.deepEqual(calls, [])
+  }
+})
+
+test('only the fixed group objects and saved originals can change immutable favorite rows', () => {
+  const { state, first, last, render, assign } = savedWall()
+  const groups = wall.VISITOR_WALL_FAVORITE_GROUPS
+  assert.deepEqual(groups.map(group => group.label), ['未分组', '陪伴', '玩耍', '祝福'])
+  assert.equal(new Set(groups.map(group => group.id)).size, groups.length)
+  assert.ok(Object.isFrozen(groups))
+  const initial = state.favoriteRows.value
+  assert.ok(Object.isFrozen(initial) && initial.every(row => Object.isFrozen(row) && row.group === groups[0]))
+  for (const group of groups) {
+    assert.ok(Object.isFrozen(group) && wall.isVisitorWallFavoriteGroup(group))
+    for (const invalid of [undefined, false, 1, 'all', '__proto__', group.id, group.label, [group], { ...group }, { ...group, label: 'custom' }]) {
+      assert.equal(wall.isVisitorWallFavoriteGroup(invalid), false)
+      state.groupFavoriteClick(first, invalid)(click)
+      state.filterFavoritesClick(invalid)(click)
+    }
+  }
+  state.groupFavoriteClick(first, null)(click)
+  for (const card of [null, first.id, { ...first }, ...cards, wall.nextVisitorWallFeature(state.feature.value).card]) {
+    state.groupFavoriteClick(card, groups[1])(click)
+  }
+  assign(first, '未分组').onClick(click)
+  assert.equal(state.favoriteRows.value, initial)
+  assert.equal(state.favoriteFilter.value, null)
+  assert.equal(state.selected.value.card, last)
+  for (const group of [...groups.slice(1), groups[0]]) {
+    assign(first, group.label).onClick(click)
+    const next = state.favoriteRows.value
+    assert.ok(Object.isFrozen(next) && Object.isFrozen(next[0]))
+    assert.equal(next[0].card, first)
+    assert.equal(next[0].group, group)
+    assert.equal(next[1], initial[1])
+    assert.equal(initial[0].group, groups[0])
+    assert.ok(render().text.includes(`更改分组 · ${group.label}`))
+    for (const candidate of groups) assert.equal(assign(first, candidate.label)['aria-pressed'], candidate === group)
+  }
+})
+
+test('group counts and previews follow global order, filtered controls cannot move or edit hidden neighbors', () => {
+  const { state, first, middle, last, press, render, assign, control, calls } = savedWall()
+  const visible = () => [...render().buttons.keys()].filter(name => name.startsWith('预览收藏'))
+  assert.equal(render().buttons.get('全部 3')['aria-pressed'], true)
+  assert.ok(render().buttons.has('未分组 3'))
+  assign(first, '陪伴').onClick(click)
+  assign(last, '陪伴').onClick(click)
+  const down = control('下移', first).onClick
+  const before = state.favoriteRows.value
+  press('陪伴 2')
+  assert.ok(Object.isFrozen(state.visibleFavorites.value))
+  assert.equal(render().buttons.get('陪伴 2')['aria-pressed'], true)
+  assert.deepEqual(visible(), [first, last].map(card => `预览收藏「${card.label}」`))
+  assert.ok(!control('上移', last) && !control('下移', first) && !control('移除', middle))
+  assert.ok(render().buttons.has('移除收藏'))
+  down(click)
+  state.manageFavoriteClick(first, 'down')(click)
+  state.manageFavoriteClick(last, 'up')(click)
+  state.manageFavoriteClick(middle, 'remove')(click)
+  state.favoritePreviewClick(middle)(click)
+  state.groupFavoriteClick(middle, state.favoriteFilter.value)(click)
+  assert.equal(state.favoriteRows.value, before)
+  assert.equal(state.selected.value.card, last)
+  press(`预览收藏「${first.label}」`)
+  assert.equal(state.selected.value.card, first)
+  press('玩耍 0')
+  assert.equal(state.selected.value, undefined)
+  assert.deepEqual(visible(), [])
+  assert.match(render().text, /「玩耍」还没有收藏/)
+  press('全部 3')
+  down(click)
+  assert.equal(state.favoriteRows.value, before)
+  control('上移', last).onClick(click)
+  control('下移', first).onClick(click)
+  press('陪伴 2')
+  assert.deepEqual(visible(), [last, first].map(card => `预览收藏「${card.label}」`))
+  assign(last, '未分组').onClick(click)
+  assert.deepEqual(visible(), [`预览收藏「${first.label}」`])
+  assert.ok(render().buttons.has('未分组 2'))
+  press(`预览收藏「${first.label}」`)
+  assign(first, '祝福').onClick(click)
+  assert.match(render().text, /「陪伴」还没有收藏/)
+  assert.equal(state.selected.value, undefined)
+  press('全部 3')
+  assert.deepEqual([...state.favorites.value], [last, first, middle])
+  assert.equal(assign(first, '祝福')['aria-pressed'], true)
+  assert.equal(state.notes.value.length, 0)
+  assert.deepEqual(calls, [])
+})
+
+test('both removal paths forget the old assignment and a fresh save appends to ungrouped, even under a filter', () => {
+  const { state, first, middle, last, assign, press, render, control, calls } = savedWall()
+  for (const removeInList of [false, true]) {
+    control('上移', last).onClick(click)
+    assert.deepEqual([...state.favorites.value], [first, last, middle])
+    assign(last, '祝福').onClick(click)
+    press('祝福 1')
+    const move = assign(last, '陪伴').onClick
+    press(`预览收藏「${last.label}」`)
+    if (removeInList) {
+      control('移除', last).onClick(click)
+      assert.equal(state.selected.value, undefined)
+      press(`预览「${last.label}」`)
+    } else press(`取消收藏「${last.label}」`)
+    assert.match(render().text, /「祝福」还没有收藏/)
+    assert.deepEqual([...state.favorites.value], [first, middle])
+    press(`收藏「${last.label}」`)
+    assert.equal(render().buttons.get('祝福 0')['aria-pressed'], true)
+    assert.ok(!control('移除', last))
+    press('未分组 3')
+    move(click)
+    assert.equal(assign(last, '未分组')['aria-pressed'], true)
+    assert.deepEqual([...state.favorites.value], [first, middle, last])
+    press('全部 3')
+  }
+  press('未分组 3')
+  for (const card of [middle, last, first]) control('移除', card).onClick(click)
+  assert.equal(state.favoriteFilter.value, null)
+  assert.match(render().text, /还没有收藏/)
+  assert.deepEqual(calls, [])
+})
+
+test('filter and assignment require fresh trusted clicks and retire all captured actions across group changes', () => {
+  const { state, first, middle, last, assign, press, control, render, doc, calls } = savedWall()
+  const rows = state.favoriteRows.value, preview = state.selected.value
+  const group = assign(first, '陪伴').onClick
+  const filter = render().buttons.get('陪伴 0').onClick
+  for (const act of [group, filter]) {
+    for (const event of [null, { ...click, type: 'keydown' }, { ...click, isTrusted: false }, { ...click, isTrusted: 1 },
+      { ...click, isComposing: true }, { ...click, keyCode: 229 }]) act(event)
+    doc.hidden = true; act(click); doc.hidden = false
+    state.panel.value.open = false; act(click); state.panel.value.open = true
+  }
+  assert.equal(state.favoriteRows.value, rows)
+  assert.equal(state.favoriteFilter.value, null)
+  assert.equal(state.selected.value, preview)
+  const capture = () => [assign(last, '祝福').onClick, control('移除', last).onClick, render().buttons.get('玩耍 0').onClick,
+    render().buttons.get(`预览收藏「${middle.label}」`).onClick, render().buttons.get(`取消收藏「${last.label}」`).onClick,
+    render().buttons.get('只贴纸条').onClick, render().buttons.get(`贴上并招呼麦麦 · ${state.greeting.value}`).onClick]
+  function replay(actions) {
+    const before = state.favoriteRows.value, selected = state.selected.value, current = state.favoriteFilter.value, status = state.status.value
+    for (const act of actions) act(click)
+    assert.equal(state.favoriteRows.value, before)
+    assert.equal(state.selected.value, selected)
+    assert.equal(state.favoriteFilter.value, current)
+    assert.equal(state.status.value, status)
+    assert.equal(state.notes.value.length, 0)
+    assert.deepEqual(calls, [])
+  }
+  const stale = capture()
+  group(click)
+  assert.notEqual(state.selected.value, preview)
+  replay([...stale, group, filter])
+  const old = capture()
+  press('未分组 2')
+  replay(old)
+  press('全部 3')
+  replay(old)
+  const beforePreview = capture()
+  press(`预览收藏「${last.label}」`)
+  replay(beforePreview)
+})
+
+test('all eight favorites can share one group while a full wall, deck and scene stay unchanged', () => {
+  const storageAccess = []
+  const { state, render, calls, choose } = component({ storageAccess })
+  for (const card of cards) choose(card)(click)
+  const notes = state.notes.value, posted = JSON.stringify(notes)
+  const press = name => render().buttons.get(name).onClick(click)
+  const saved = []
+  for (let deck = 0; deck < 2; deck++) {
+    for (let i = 0; i < 4; i++) {
+      const card = state.feature.value.card
+      saved.push(card)
+      press(`预览「${card.label}」`)
+      press(`收藏「${card.label}」`)
+      press('换一张')
+    }
+    if (deck === 0) press('看节日纸条')
+  }
+  const deck = state.feature.value
+  for (const card of saved) render().named.get(`将「${card.label}」移到「玩耍」`).onClick(click)
+  press('玩耍 8')
+  assert.deepEqual(Array.from(state.visibleFavorites.value, row => row.card), saved)
+  assert.equal(state.full.value, true)
+  assert.equal(state.feature.value, deck)
+  assert.equal(state.notes.value, notes)
+  assert.equal(JSON.stringify(notes), posted)
+  assert.equal(state.selected.value, undefined)
+  press('清空纸条')
+  assert.equal(render().buttons.get('玩耍 8')['aria-pressed'], true)
+  assert.deepEqual(calls, [])
+  assert.deepEqual(storageAccess, [])
+})
+
+test('focus stays in the filtered rows, falls back to the active group and respects newer focus', async () => {
+  const { doc, state, assign, press, first, middle, last, control } = savedWall()
+  const focused = []
+  state.panel.value.querySelector = selector => ({ focus: () => focused.push(selector) })
+  function activate(action, isConnected = false) {
+    const button = { isConnected, focus: () => focused.push('same button') }
+    doc.activeElement = button
+    action({ ...click, currentTarget: button })
+  }
+  activate(assign(middle, '玩耍').onClick, true)
+  await vue.nextTick()
+  press('未分组 2')
+  activate(assign(first, '祝福').onClick)
+  await vue.nextTick()
+  activate(control('移除', last).onClick)
+  await vue.nextTick()
+  press('祝福 1')
+  activate(assign(first, '未分组').onClick)
+  doc.activeElement = { isConnected: true }
+  await vue.nextTick()
+  assert.deepEqual(focused, ['same button', `[data-favorite="${last.id}"]`, '[data-filter][aria-pressed="true"]'])
+})
+
+test('close, hide and unmount discard assignments, filters, delayed focus and callbacks', async () => {
+  for (const reason of ['close', 'hide', 'unmount']) {
+    const { doc, state, calls, assign, first, middle, press, render, listeners, unmount, opener } = savedWall()
+    press('未分组 3')
+    const button = { isConnected: false }
+    doc.activeElement = button
+    state.panel.value.querySelector = () => assert.fail('late focus')
+    assign(first, '陪伴').onClick({ ...click, currentTarget: button })
+    const actions = [assign(middle, '玩耍').onClick, render().buttons.get('陪伴 1').onClick]
+    if (reason === 'hide') { doc.hidden = true; listeners.get('visibilitychange')(); doc.hidden = false }
+    else if (reason === 'unmount') unmount()
+    else state.close()
+    await vue.nextTick()
+    for (const act of actions) act(click)
+    assert.equal(state.favoriteRows.value.length, 0)
+    assert.equal(state.visibleFavorites.value.length, 0)
+    assert.equal(state.favoriteFilter.value, null)
+    assert.equal(state.selected.value, undefined)
+    assert.equal(opener.focused, true)
+    assert.deepEqual(calls, [])
+    assert.ok(savedWall().render().buttons.has('未分组 3'))
+  }
 })
 
 test('holiday greeting stays explicit, forwards one mood on cooldown and shares the six spaces', () => {

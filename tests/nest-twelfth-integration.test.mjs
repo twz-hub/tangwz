@@ -59,7 +59,7 @@ class TrustedMouseEvent {
 
 // A small native-host stand-in runs real Vue renders, watchers, emits and child lifecycles.
 // The parent uses its actual compiled template, not a reconstructed event/prop recipe.
-function fixture(t, { storageFails = false, enhancedModule = {} } = {}) {
+function fixture(t, { storageFails = false, enhancedModule = {}, stored = {} } = {}) {
   const writes = [], mounted = [], unmounted = [], calls = [], events = [], frames = []
   const listeners = new Map()
   class HTMLElement {
@@ -111,7 +111,7 @@ function fixture(t, { storageFails = false, enhancedModule = {} } = {}) {
     '@/nest/build-cat': {}, '@/nest/enhanced-scene': enhancedModule,
     '@/config': { coupleConfig: { names: ['A', 'B'] } },
     '@/composables/useProfileHome': { useProfileHome: () => ({ homePath: vue.ref('/') }) },
-    '@/utils': { safeStorage: { get: () => null, set: (...args) => { writes.push(args); return !storageFails } } },
+    '@/utils': { safeStorage: { get: key => stored[key] ?? null, set: (...args) => { writes.push(args); return !storageFails } } },
   }
   for (const name of ['NestStation', 'NestVisitorNote', 'NestVisitorGreetings', 'NestCatInteractionCards', 'NestRoomGrowth', 'NestAudioControls', 'NestObjectAtlas', 'NestPhotoMode', 'NestVisitorWall', 'NestVisitorPhotos', 'NestCatDiaryLane13', 'NestVisitorActivity', 'NestDecorationPlanner', 'NestWeatherPreview']) {
     shared[`@/components/${name}.vue`] = { default: { name } }
@@ -460,11 +460,11 @@ test('rendered favorite controls identify the preset and switch only when the cu
   assert.equal(f.writes.length, 2, 'unmounted controls cannot write to storage')
 })
 
-async function roomFrameFixture(t) {
+async function roomFrameFixture(t, options = {}) {
   const owners = [], switches = []
   let minute = 439, available = true, accept = true
   let frame = new Date(2026, 11, 15, 0, minute)
-  const f = fixture(t, { enhancedModule: { EnhancedNestScene: class {
+  const f = fixture(t, { ...options, enhancedModule: { EnhancedNestScene: class {
     constructor(_canvas, _reduced, _builder, onState, _options, onPresentation) {
       this.onState = onState
       this.onPresentation = onPresentation
@@ -510,6 +510,129 @@ async function roomFrameFixture(t) {
     && typeof node.children === 'string' && /(?:开始|暂停)自动轮换/.test(node.children))
   return { ...f, owners, switches, inside, sample, rotationButton, reject: () => { accept = false }, accept: () => { accept = true } }
 }
+
+test('reminder history reaches the real status panel only for live transitions and rejects hidden or retired scene callbacks', async t => {
+  const f = await roomFrameFixture(t)
+  assert.deepEqual([...f.state.routineReminderHistory.value], [])
+  f.sample(439)
+  assert.equal(f.state.routineReminderHistory.value.length, 0, 'first sample is a silent baseline')
+  f.sample(440)
+  const first = f.state.routineReminderHistory.value
+  assert.equal(first.length, 1)
+  assert.equal(first[0].label, '晨间玩耍')
+  f.sample(441)
+  assert.equal(f.state.routineReminderHistory.value, first)
+  f.state.actionsOpen.value = true
+  await f.panel('status', 'NestCatStatus')
+  assert.equal(f.childVNode('NestCatStatus').props.history, first)
+  assert.match(f.text(), /本次访问近期提醒 · 1 条/)
+  const historyList = f.find(node => 'data-routine-reminder-history' in node.props)
+  assert.equal(historyList.type, 'details')
+  assert.equal(Object.hasOwn(historyList.props, 'open'), false)
+  f.document.hidden = true
+  f.state.visibilityChanged()
+  f.sample(600)
+  assert.equal(f.state.routineReminderHistory.value, first)
+  f.document.hidden = false
+  f.sample(601)
+  assert.equal(f.state.routineReminderHistory.value, first, 'a missed reminder is not delivered on recovery')
+  f.sample(960)
+  const second = f.state.routineReminderHistory.value
+  assert.deepEqual(second.map(entry => entry.label), ['醒来整理', '晨间玩耍'])
+  f.sample(1320)
+  assert.equal(f.state.routineReminderHistory.value, second, 'quiet hours add no history')
+  const oldOwner = f.owners.at(-1)
+  await f.state.initialize()
+  f.frames.at(-1)()
+  f.inside()
+  f.sample(1800)
+  oldOwner.publish()
+  assert.equal(f.state.routineReminderHistory.value, second, 'replacement and old callbacks cannot replay a missed transition')
+  const owner = f.owners.at(-1)
+  f.unmount()
+  owner.publish()
+  assert.equal(f.state.routineReminderHistory.value, second)
+  assert.deepEqual(f.writes, [], 'history is visit-local memory, not persisted')
+})
+
+test('ambience combination controls save and remove only the explicit order, without applying lighting or rotation', async t => {
+  const f = await roomFrameFixture(t, { stored: {
+    [ambienceFavorites.ROOM_AMBIENCE_FAVORITES_KEY]: '{"version":1,"ids":["home","reading","cinema"]}',
+    [ambienceFavorites.ROOM_AMBIENCE_COMBOS_KEY]: '{"version":1,"combos":[{"ids":["cinema","reading"]}]}',
+  } })
+  assert.deepEqual(f.writes, [])
+  assert.deepEqual(f.switches, [], 'loading combinations never applies them')
+  f.sample(500)
+  f.state.actionsOpen.value = true
+  const button = text => f.parentNodes().find(node => node.type === 'button' && typeof node.children === 'string' && node.children.trim() === text)
+  const current = f.state.roomAmbience.value
+  const rotation = f.state.ambienceRotation.value
+  const favorites = f.state.roomAmbienceFavorites.value
+  const staleSave = button('保存当前组合')
+  for (const event of [new TrustedMouseEvent(false), { isTrusted: true, type: 'click' },
+    Object.assign(new TrustedMouseEvent(), { type: 'keydown' }),
+    Object.assign(new TrustedMouseEvent(), { isComposing: true }), Object.assign(new TrustedMouseEvent(), { keyCode: 229 })]) staleSave.props.onClick(event)
+  assert.deepEqual(f.writes, [])
+  await f.click(staleSave)
+  assert.deepEqual(f.state.roomAmbienceCombos.value.map(combo => [...combo.ids]), [['cinema', 'reading'], ['home', 'reading', 'cinema']])
+  assert.deepEqual(f.writes.map(([key, raw]) => [key, JSON.parse(raw).combos.map(combo => combo.ids)]), [
+    [ambienceFavorites.ROOM_AMBIENCE_COMBOS_KEY, [['cinema', 'reading'], ['home', 'reading', 'cinema']]],
+  ])
+  await f.click(staleSave)
+  assert.equal(f.writes.length, 1, 'a detached save handler cannot write twice')
+  await f.click(button('保存当前组合'))
+  assert.equal(f.writes.length, 1, 'a duplicate combination is not another write')
+  assert.match(f.state.roomAmbienceComboNotice.value, /当前顺序已收藏/)
+  const staleSecond = button('移除组合 2')
+  const first = button('移除组合 1')
+  const descriptionId = first.props['aria-describedby']
+  assert.equal(f.parentNodes().filter(node => node.props?.id === descriptionId).length, 1)
+  await f.click(first)
+  assert.deepEqual(f.state.roomAmbienceCombos.value.map(combo => [combo.slot, [...combo.ids]]), [[0, ['home', 'reading', 'cinema']]])
+  await f.click(staleSecond)
+  assert.equal(f.writes.length, 2, 'reindexing revokes old remove controls')
+  assert.equal(f.state.roomAmbience.value, current)
+  assert.equal(f.state.ambienceRotation.value, rotation)
+  assert.equal(f.state.roomAmbienceFavorites.value, favorites)
+  assert.deepEqual(f.switches, [], 'saving and deleting never call the lighting setter')
+})
+
+test('ambience combination writes degrade to page memory and lifecycle changes retire captured controls', async t => {
+  const f = await roomFrameFixture(t, { storageFails: true })
+  f.state.roomAmbienceFavorites.value = ambienceFavorites.parseRoomAmbienceFavorites('{"version":1,"ids":["reading","cinema"]}')
+  f.sample(500)
+  f.state.actionsOpen.value = true
+  const button = text => f.parentNodes().find(node => node.type === 'button' && typeof node.children === 'string' && node.children.trim() === text)
+  await f.click(button('保存当前组合'))
+  assert.equal(f.state.roomAmbienceCombos.value.length, 1)
+  assert.match(f.state.roomAmbienceComboNotice.value, /未能保存.*本次页面/)
+  const hiddenRemove = button('移除组合 1')
+  f.document.hidden = true
+  f.state.visibilityChanged()
+  f.document.hidden = false
+  f.sample(501)
+  f.state.actionsOpen.value = true
+  await f.click(hiddenRemove)
+  assert.equal(f.writes.length, 1)
+  const favoriteRemove = button('移除组合 1')
+  f.state.roomAmbienceFavorites.value = ambienceFavorites.parseRoomAmbienceFavorites('{"version":1,"ids":["home","cinema"]}')
+  await f.click(favoriteRemove)
+  assert.equal(f.writes.length, 1)
+  const sceneRemove = button('移除组合 1')
+  await f.state.initialize()
+  f.frames.at(-1)()
+  f.inside()
+  f.sample(600)
+  f.state.actionsOpen.value = true
+  await f.click(sceneRemove)
+  assert.equal(f.writes.length, 1)
+  const unmountedRemove = button('移除组合 1')
+  f.unmount()
+  await f.click(unmountedRemove)
+  assert.equal(f.writes.length, 1)
+  assert.equal(f.state.roomAmbienceCombos.value.length, 1)
+  assert.deepEqual(f.switches, [])
+})
 
 test('real reminder controls mute and snooze only the current scene slot, never stale or synthetic clicks', async t => {
   const f = await roomFrameFixture(t)
@@ -588,6 +711,102 @@ test('routine notices use only live slot transitions, quiet hours, mute and fres
   assert.equal(f.state.routineNotice.value, '')
   assert.equal(f.state.routineReminder.value.muted, true, 'visit-local mute survives fresh frames and is not cleared by hidden state')
   assert.deepEqual(f.writes, [])
+})
+
+test('parent applies lead choices only to the current panel and announces live windows without replay', async t => {
+  const f = await roomFrameFixture(t)
+  f.sample(580)
+  f.state.actionsOpen.value = true
+  await f.panel('status', 'NestCatStatus')
+  const button = text => f.find(node => node.type === 'button' && node.text === text)
+  const five = button('提前 5 分钟')
+  await f.click(five, false)
+  assert.equal(f.state.routineReminder.value.advanceMinutes, 0)
+  await f.click(five)
+  assert.equal(f.state.routineReminder.value.advanceMinutes, 5)
+  await f.sync('NestCatStatus')
+  const stale = button('提前 10 分钟').props.onClick
+  f.state.actionsOpen.value = false
+  f.sample(594)
+  assert.equal(f.state.routineNotice.value, '')
+  f.sample(595)
+  assert.match(f.state.routineNotice.value, /即将开始 · 10:00–16:00 · 午间小睡/)
+  f.sample(599)
+  assert.match(f.state.routineNotice.value, /午间小睡/)
+  f.sample(600)
+  assert.equal(f.state.routineNotice.value, '', 'the target slot clears the old upcoming notice')
+  f.document.hidden = true
+  f.state.visibilityChanged()
+  f.document.hidden = false
+  f.sample(955)
+  f.sample(956)
+  assert.equal(f.state.routineNotice.value, '', 'recovery inside a missed lead window establishes a silent baseline')
+  assert.equal(f.state.routineReminder.value.advanceMinutes, 5)
+  f.state.actionsOpen.value = true
+  await f.panel('status', 'NestCatStatus')
+  stale(new TrustedMouseEvent())
+  assert.equal(f.state.routineReminder.value.advanceMinutes, 5)
+  await f.click(button('静音作息提醒'))
+  await f.sync('NestCatStatus')
+  await f.click(button('提前 10 分钟'))
+  assert.equal(f.state.routineReminder.value.advanceMinutes, 10)
+  assert.equal(f.state.routineReminder.value.muted, true, 'lead preference never unmutes the reminder')
+  assert.equal(f.state.routineNotice.value, '')
+  assert.deepEqual(f.writes, [])
+})
+
+test('parent cadence controls pause, preserve preferences, reject stale clicks and use the actual applied reverse order', async t => {
+  const f = await roomFrameFixture(t)
+  f.state.roomAmbienceFavorites.value = ambienceFavorites.parseRoomAmbienceFavorites('{"version":1,"ids":["cinema","home","reading"]}')
+  f.sample(500)
+  f.state.actionsOpen.value = true
+  const option = text => f.parentNodes().find(node => node.type === 'button' && node.children === text)
+  await f.click(option('10 分钟'), false)
+  assert.equal(f.state.ambienceRotation.value.intervalMinutes, 5)
+  const staleFive = option('5 分钟')
+  await f.click(option('10 分钟'))
+  await f.click(option('逆序'))
+  assert.equal(f.state.ambienceRotation.value.intervalMinutes, 10)
+  assert.equal(f.state.ambienceRotation.value.direction, 'reverse')
+  assert.equal(f.state.ambienceRotation.value.paused, true)
+  assert.deepEqual(f.switches, [])
+  await f.click(staleFive)
+  assert.equal(f.state.ambienceRotation.value.intervalMinutes, 10)
+  await f.click(f.rotationButton())
+  f.sample(509)
+  assert.deepEqual(f.switches, [])
+  f.sample(510)
+  assert.deepEqual(f.switches, ['cinema'], 'reverse follows the previous saved ID from actual home')
+  const stalePause = f.rotationButton()
+  await f.click(option('15 分钟'))
+  assert.equal(f.state.ambienceRotation.value.paused, true)
+  assert.equal(f.state.ambienceRotation.value.lastMinute, null)
+  f.sample(900)
+  await f.click(stalePause)
+  assert.equal(f.state.ambienceRotation.value.paused, true)
+  await f.click(f.rotationButton())
+  f.sample(914)
+  assert.equal(f.switches.length, 1)
+  f.reject()
+  f.sample(915)
+  assert.deepEqual(f.switches, ['cinema', 'reading'])
+  f.accept()
+  f.sample(930)
+  assert.deepEqual(f.switches, ['cinema', 'reading', 'reading'])
+  f.document.hidden = true
+  f.state.visibilityChanged()
+  assert.equal(f.state.ambienceRotation.value.direction, 'reverse')
+  assert.equal(f.state.ambienceRotation.value.intervalMinutes, 15)
+  f.document.hidden = false
+  f.sample(1000)
+  assert.equal(f.state.ambienceRotation.value.paused, true)
+  f.state.actionsOpen.value = true
+  await f.click(f.rotationButton())
+  f.sample(1014)
+  assert.equal(f.switches.length, 3)
+  f.sample(1015)
+  assert.equal(f.switches.at(-1), 'home')
+  assert.deepEqual(f.writes, [], 'cadence and order are visit memory only')
 })
 
 test('trusted rotation follows saved order, consumes reentrant frames and retries rejected candidates without skipping', async t => {

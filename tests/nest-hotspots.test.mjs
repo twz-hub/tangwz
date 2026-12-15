@@ -46,7 +46,7 @@ const viewCode = compile('../src/views/NestView.vue')
 const lazyViewComponents = [
   'NestHotspots', 'NestAudioControls', 'NestJournal', 'NestReadingBook', 'NestObjectAtlas',
   'NestCatDiary', 'NestPhotoMode', 'NestVisitorWall', 'NestVisitorPhotos', 'NestCatGames',
-  'NestCatOutfits', 'NestRoomFestivals', 'NestAchievements',
+  'NestCatOutfits', 'NestRoomFestivals', 'NestAchievements', 'NestCatStatus',
   'NestVoiceBubbles', 'NestFurnitureEditor', 'NestVisitorLeaderboard', 'NestCatGrowth', 'NestCatCollection', 'NestVisitorBoard',
   'NestCatDiaryLane13', 'NestVisitorActivity', 'NestDecorationPlanner', 'NestWeatherPreview', 'NestCatInteractionCards', 'NestAchievementWall',
 ]
@@ -73,7 +73,6 @@ function fixture(t, code = hotspotCode, initial = {}) {
     '@/components/NestCatInteractionCards.vue': { __esModule: true, default: { name: 'NestCatInteractionCards' } },
     '@/components/NestDecorationShop.vue': {},
     '@/components/NestAchievementWall.vue': { __esModule: true, default: { name: 'NestAchievementWall' } },
-    '@/components/NestCatStatus.vue': {},
     '@/nest/cat-status': catStatus,
     '@/components/NestRoomGrowth.vue': {},
     '@/nest/visitor-reaction': visitor,

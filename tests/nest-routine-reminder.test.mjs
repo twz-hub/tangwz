@@ -5,7 +5,11 @@ import vm from 'node:vm'
 import { CAT_ROUTINE_SCHEDULE } from '../src/nest/cat-routine.ts'
 import {
   changeRoutineReminder as change,
+  createRoutineReminderHistory,
   createRoutineReminderState as create,
+  recordRoutineReminder,
+  ROUTINE_REMINDER_ADVANCE_OPTIONS,
+  routineReminderText as notice,
   sampleRoutineReminder as sample,
 } from '../src/nest/routine-reminder.ts'
 
@@ -99,6 +103,128 @@ test('a late callback cannot lift the current snooze or reintroduce a past slot'
     assert.equal(restored.snoozed, true)
     assert.equal(sample(restored, at(600), true).snoozed, false)
   }
+})
+
+test('advance preferences use fixed windows once, without replay or quiet-hour notices', () => {
+  assert.deepEqual(ROUTINE_REMINDER_ADVANCE_OPTIONS, [0, 5, 10])
+  assert.ok(Object.isFrozen(ROUTINE_REMINDER_ADVANCE_OPTIONS))
+  for (const lead of ROUTINE_REMINDER_ADVANCE_OPTIONS) {
+    let state = change(sample(create(), at(580), true), lead)
+    const before = sample(state, at(600 - lead - 1), true)
+    assert.equal(notice(state, before), '')
+    const due = sample(before, at(600 - lead), true)
+    assert.match(notice(before, due), /10:00–16:00 · 午间小睡/)
+    assert.equal(notice(before, due).startsWith('即将开始'), lead !== 0)
+    assert.equal(sample(due, at(600 - lead), true), due)
+    state = sample(due, at(600), true)
+    assert.equal(notice(due, state), '', 'the same target must not repeat at its boundary')
+    const silent = sample(state, at(1320 - lead), true)
+    assert.equal(notice(state, silent), '')
+    const midnight = sample(silent, at(1440), true)
+    assert.equal(notice(silent, midnight), '')
+  }
+})
+
+test('lead changes and mute are independent visit preferences; choosing within a due window is consumed silently', () => {
+  let state = sample(create(), at(592), true)
+  const muted = change(state, 'mute')
+  const advance = change(muted, 10)
+  assert.equal(advance.advanceMinutes, 10)
+  assert.equal(advance.muted, true)
+  const sampled = sample(advance, at(592), true)
+  assert.equal(notice(advance, sampled), '')
+  const restored = sample(change(sampled, 'unmute'), at(592), true)
+  assert.equal(restored.muted, false)
+  assert.equal(restored.advanceMinutes, 10)
+  assert.equal(notice(sampled, restored), '')
+  state = sample(restored, at(600), true)
+  assert.equal(notice(restored, state), '')
+  assert.equal(create().advanceMinutes, 0)
+  for (const action of [-1, 1, 15, '5', NaN, Infinity, { valueOf: () => 10 }]) {
+    assert.equal(change(state, action), state)
+  }
+})
+
+test('hidden and invalid frames retain lead preferences but recovery never delivers a missed window', () => {
+  for (const lead of [5, 10]) {
+    const active = change(sample(create(), at(580), true), lead)
+    const hidden = sample(active, at(600 - lead), true, true)
+    assert.equal(hidden.slot, null)
+    assert.equal(hidden.advanceMinutes, lead)
+    const restored = sample(hidden, at(600 - lead + 1), true)
+    assert.equal(notice(hidden, restored), '')
+    const repeated = sample(restored, at(599), true)
+    assert.equal(notice(restored, repeated), '')
+    const next = sample(repeated, at(960 - lead), true)
+    assert.match(notice(repeated, next), /醒来整理/)
+    assert.equal(sample(next, at(960 - lead + 1), true), next)
+  }
+})
+
+test('all live minutes emit each eligible lead window at most once and quiet hours stay silent', () => {
+  for (const lead of ROUTINE_REMINDER_ADVANCE_OPTIONS) {
+    let state = change(sample(create(), at(0), true), lead)
+    const emitted = []
+    for (let minute = 1; minute < 1440; minute++) {
+      const next = sample(state, at(minute), true)
+      const text = notice(state, next)
+      if (text) emitted.push([minute, text])
+      state = next
+    }
+    const expected = CAT_ROUTINE_SCHEDULE.filter(slot => slot.startMinute >= 360 + lead && slot.startMinute < 1320)
+    assert.deepEqual(emitted.map(([minute]) => minute), expected.map(slot => slot.startMinute - lead))
+    assert.equal(new Set(emitted.map(([, text]) => text)).size, emitted.length)
+  }
+})
+
+test('recent reminder history is newest first, bounded, immutable and records only live delivered transitions', () => {
+  let history = createRoutineReminderHistory()
+  assert.deepEqual(history, [])
+  assert.ok(Object.isFrozen(history))
+  assert.equal(recordRoutineReminder(history, create(), at(600)), history, 'first sample is a silent baseline')
+  const lead = change(sample(create(), at(580), true), 10)
+  assert.equal(recordRoutineReminder(history, lead, at(589)), history)
+  const due = sample(lead, at(590), true)
+  history = recordRoutineReminder(history, lead, at(590))
+  assert.deepEqual(history[0], { key: due.notifiedKey, dateLabel: '2026-12-15', timeLabel: '10:00–16:00', label: '午间小睡', advanceMinutes: 10 })
+  assert.ok(Object.isFrozen(history) && Object.isFrozen(history[0]))
+  assert.equal(recordRoutineReminder(history, lead, at(590)), history, 'duplicate callbacks do not duplicate records')
+  assert.equal(recordRoutineReminder(history, due, at(600)), history, 'the target boundary does not repeat an advance')
+  const captured = history
+  for (let day = 16; day < 24; day++) {
+    const previous = sample(create(), at(599, day), true)
+    history = recordRoutineReminder(history, previous, at(600, day))
+  }
+  assert.equal(history.length, 5)
+  assert.equal(history[0].dateLabel, '2026-12-23')
+  assert.equal(history.at(-1).dateLabel, '2026-12-19')
+  assert.ok(history.slice(1).every((entry, index) => entry.key < history[index].key))
+  assert.equal(captured.length, 1)
+  assert.deepEqual(createRoutineReminderHistory(), [])
+  assert.throws(() => history.push({}), TypeError)
+  assert.throws(() => { history[0].label = 'forged' }, TypeError)
+})
+
+test('reminder history rejects muted, snoozed, recovery, quiet, invalid and forged samples without replay', () => {
+  const empty = createRoutineReminderHistory()
+  const previous = sample(create(), at(599), true)
+  for (const blocked of [change(previous, 'mute'), change(previous, 'snooze'),
+    sample(previous, at(600), false), sample(previous, at(600), true, true),
+    { ...previous, slot: { ...previous.slot, label: 'forged' } }, { ...previous, advanceMinutes: 9 }]) {
+    assert.equal(recordRoutineReminder(empty, blocked, at(600)), empty)
+  }
+  for (const invalid of [undefined, null, at(598), at(599, 14), new Date(NaN), '2026-12-15',
+    { getTime: () => 0 }, new Proxy(at(600), {})]) assert.equal(recordRoutineReminder(empty, previous, invalid), empty)
+  const evening = sample(create(), at(1319), true)
+  assert.equal(recordRoutineReminder(empty, evening, at(1319)), empty)
+  assert.equal(recordRoutineReminder(empty, evening, at(1320)), empty)
+  assert.equal(recordRoutineReminder(empty, evening, at(1440)), empty)
+  const crossRealm = vm.runInNewContext('new Date(2026, 11, 15, 10, 0)')
+  crossRealm.getDate = () => 1
+  const history = recordRoutineReminder(empty, previous, crossRealm)
+  assert.equal(history[0].dateLabel, '2026-12-15')
+  const malformed = Object.freeze([{ key: 2, dateLabel: 'bad', timeLabel: 'bad', label: 'forged', advanceMinutes: 0 }])
+  assert.deepEqual(recordRoutineReminder(malformed, previous, crossRealm), history, 'caller text never enters the history')
 })
 
 test('only the fixed reminder commands and frozen schedule entries are accepted', () => {

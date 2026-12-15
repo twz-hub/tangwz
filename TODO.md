@@ -66,6 +66,26 @@ Shared project backlog. Agents should update this file when an item is completed
 
 ## Nest Cartoon Redesign (2026-12-12, Branch Only)
 
+### 第八十五块 Nest（2026-12-15，本地工程验收完成，交付核验见外部 STATUS）
+- 基于已评审 `54282e9`，本块先 fetch/merge `origin/main`；`3776714` 已是当前基线且 merge 为 Already up to date，未合回 main。总子代理严格两名，续验未新增；仅改 Nest 专属源码/回归、本块 TODO 和交付证据，未改共享配置/预算、Worker/Functions、B lane、生产 TODO、subhub-worker 或错误 `0005_auth_rate_limit.sql`。
+- [x] 作息提醒历史复用 canonical 十段作息与真实场景帧，只记录本次访问真实发出的提醒，倒序最多5条、冻结且不持久化；首帧基线、静音、暂缓、静默时段、无效日期、恢复补发和旧场景回调均不入历史。状态面板用默认收起的原生 details 只读展示。
+- [x] 光影轮换组合收藏复用 home／reading／cinema 收藏顺序，支持最多4组版本化、校验且冻结的本机组合，并通过可信点击显式移除；保存／删除不应用光影、不启动轮换、不改当前场景，safeStorage 失败时保留本页内存状态，生命周期与旧代际回调均失效。
+- [x] 成就分享卡只读展示既有七项游戏徽章摘要、已获数／总数、已有最佳纪录游戏数及临时成绩边界；默认收起、手动展开供截图，不上传、不下载、不复制、不写存储、不新增奖励／进度／完成事件；四对记忆最佳与 memoryWon 保持独立。
+- [x] 八张 authored 精选纸条支持全部视图、固定陪伴／玩耍／祝福／未分组筛选、计数和空态；全部视图可上移／下移，分组视图保留预览、改组和移除，重新收藏默认未分组。分组只在当前弹窗内存，不发纸条、不招呼麦麦、不触发反应、不改六条容量，隐藏／关闭／卸载／IME／旧回调和焦点保护保持。
+- [x] 最终 Nest 聚焦及相邻回归 **207/207**；fresh `npm run check` 退出 0：Node **2,719 项，2,712 通过、0 失败、0 取消、7 项既有构建门控跳过、0 todo**；Worker/Functions 类型、Vue 类型和生产构建通过。fresh build 上七项门控 **24/24** 通过、0 跳过；资源 **194** 项引用／**108** 文件，缺失／孤儿 **0/0**，12 路由及 28 项原预算全过。
+- [x] 同次构建复算首包 JS/CSS gzip **54,232/3,793 B**、Nest 主 chunk **55,408 B**、Three **159,441 B**、Nest 静态路由闭包 JS/CSS **275,727/11,304 B**；用户 57,000 B 上限余 **1,592 B**，原 60,000 B 配置未改。Node gzip 是本地构建估算，不代表线上传输/GPU/FPS。证据 `output/nest-eightyfifth-summary.json`、`output/nest-eightyfifth-performance-budget.json` 及其列出的日志／校验文件。
+- 前一次 fresh check 因时间限制中断且不计通过；本次最终轮退出0，保留本地中间日志。构建保留本机 `%VITE_API_BASE%` 未设置与既有 `visitor-journey` 动静态导入提示，不影响退出码。Ego 不可用，桌面／窄屏／横屏、真实浏览器/WebGL、Axe、实体设备及 GPU/FPS 未验；未部署、未写生产、未迁移、未改 Cloudflare。
+
+### 第八十四块 Nest（2026-12-15，本地工程验收完成，交付核验见外部 STATUS）
+- 基于已评审 `974275f`，本块先 fetch/merge `origin/main`，`3776714` 已是当前基线且 merge 为 Already up to date；未合回 main。总子代理严格两名，续验未新增；仅改 Nest 专属源码/回归、本块 TODO 和交付证据，未改共享配置、预算、Worker/Functions、B lane、生产 TODO 或错误 `0005_auth_rate_limit.sql`。
+- [x] 作息提醒偏好复用 canonical 十段作息与真实场景帧，增加本次访问的准点／提前 5 分钟／提前 10 分钟选择；保留静音、暂缓与恢复。无计时器、轮询、独立时钟、网络或持久化；22:00–06:00 静默，隐藏、场景不可用／替换、卸载和旧面板回调不能复活旧提醒。
+- [x] 光影轮换复用既有收藏与可信 `setRoomAmbience()`，支持 5／10／15 分钟间隔及正序／逆序收藏；修改选择先暂停并清基线，仍需新的可信开始／恢复，不追赶隐藏或暂停期间遗漏。候选从实际已应用氛围计算，setter 拒绝不跳过收藏，加载／建议／预览不自动切换。
+- [x] 七项游戏成就保持只读，展示距下一枚徽章的可验证当前局面进度；不伪造百分比、不把步数／尝试数当完成目标，四对记忆最佳与 `memoryWon` 徽章继续独立。未改玩法、完成事件、奖励、持久化 schema、访客徽章或进度语义。
+- [x] 八张既有 authored 精选纸条支持独立可信的上移／下移／移除收藏，再次收藏仍需新的可信操作；拒绝调用者文本、任意 ID、伪造对象和非精选模板。管理不发纸条、不招呼猫、不触发反应、不改变六条容量，隐藏／关闭／卸载／IME／旧预览保护保持。
+- [x] 最终 Nest 聚焦及相邻回归 **229/229**；fresh `npm run check` 退出 0：Node **2,701 项，2,694 通过、0 失败、0 取消、7 项既有构建门控跳过、0 todo**；Worker/Functions 类型、Vue 类型和生产构建通过。fresh build 上七项门控 **24/24** 通过、0 跳过；资源 **194** 项引用／**108** 文件，缺失／孤儿 **0/0**，12 路由及 28 项原预算全过。
+- [x] 同次构建复算首包 JS/CSS gzip **54,240/3,793 B**、Nest 主 chunk **54,142 B**、Three **159,441 B**、Nest 静态闭包 JS/CSS **274,469/11,254 B**；用户 57,000 B 上限余 **2,858 B**，原 60,000 B 配置未改。Node gzip 是本地估算，不代表线上传输/GPU/FPS。证据 `output/nest-eightyfourth-summary.json`、`output/nest-eightyfourth-performance-budget.json` 及其列出的日志／校验文件。
+- 前一轮热点测试因新增异步 `NestCatStatus` 未登记 fixture 而失败，已补入显式依赖并保留失败日志；最终热点和全量均为绿色。Ego 不可用，桌面／窄屏／横屏、真实浏览器/WebGL、Axe、实体设备及 GPU/FPS 未验；未部署、未写生产、未迁移、未改 Cloudflare。
+
 ### 第八十三块 Nest（2026-12-15，本地工程验收完成，交付核验见外部 STATUS）
 - 基于已评审 `c09e25a`，本块及重启续验已 fetch/merge `origin/main`，`ca559ea` 已包含且 merge 为 Already up to date；未合回 main。总子代理严格两名，续验未新增；仅改 Nest 专属源码/回归、本节 TODO 和交付摘要，未改共享配置、预算、Worker/Functions、B lane、生产 TODO 或错误 `0005_auth_rate_limit.sql`。
 - [x] 作息时段提醒复用原十段 canonical 日程，只消费真实场景帧；首次有效帧和隐藏/失效后的恢复帧仅建立静默基线，真实时段切换才提示，22:00–06:00 静默。本次访问可可信静音/取消静音、暂缓至下个时段/取消暂缓；面板、场景和页面代际守卫拒绝旧按钮/旧回调，无新时钟、轮询、计时器或存储。

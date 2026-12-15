@@ -2,11 +2,11 @@
 import { computed, useId } from 'vue'
 import { CAT_ROUTINE_WEEKDAYS, type CatStatusSnapshot } from '@/nest/cat-status'
 import { CAT_ROUTINE_SCHEDULE } from '@/nest/cat-routine'
-import type { RoutineReminderAction, RoutineReminderState } from '@/nest/routine-reminder'
+import { ROUTINE_REMINDER_ADVANCE_OPTIONS, type RoutineReminderAction, type RoutineReminderHistory, type RoutineReminderState } from '@/nest/routine-reminder'
 
 export type { CatStatusSnapshot } from '@/nest/cat-status'
 
-const props = defineProps<{ snapshot: CatStatusSnapshot; reminder?: RoutineReminderState }>()
+const props = defineProps<{ snapshot: CatStatusSnapshot; reminder?: RoutineReminderState; history?: RoutineReminderHistory }>()
 const emit = defineEmits<{
   reminder: [event: MouseEvent, action: RoutineReminderAction, sample: RoutineReminderState]
 }>()
@@ -67,7 +67,19 @@ function reminderHandler(action: RoutineReminderAction) {
       <button type="button" :disabled="!reminderSlot || props.reminder.muted" :onClick="reminderHandler(props.reminder.snoozed ? 'resume' : 'snooze')">
         {{ props.reminder.snoozed ? '取消暂缓' : '暂缓至下个时段' }}
       </button>
+      <div class="reminder-advance" role="group" aria-label="提前提醒量">
+        <span>提前提醒</span>
+        <button v-for="minutes in ROUTINE_REMINDER_ADVANCE_OPTIONS" :key="minutes" type="button" :aria-pressed="props.reminder.advanceMinutes === minutes" :disabled="!reminderSlot" :onClick="reminderHandler(minutes)">
+          {{ minutes === 0 ? '准点' : `提前 ${minutes} 分钟` }}
+        </button>
+      </div>
     </div>
+    <details v-if="props.history?.length" class="reminder-history" data-routine-reminder-history>
+      <summary>本次访问近期提醒 · {{ props.history.length }} 条</summary>
+      <ul>
+        <li v-for="entry in props.history" :key="entry.key">{{ entry.dateLabel }} · {{ entry.timeLabel }} · {{ entry.label }}<small>{{ entry.advanceMinutes ? `提前 ${entry.advanceMinutes} 分钟` : '准点' }}</small></li>
+      </ul>
+    </details>
     <details class="routine" data-cat-routine-schedule>
       <summary>查看麦麦的一周作息</summary>
       <p>按访客本地时间安排的虚构作息；一周七天沿用同一套固定日程。进食只是姿态，不代表饥饿值。睡眠与进食等到安全静止处才开始，不打断走动、跳跃或当前互动。手动室内昼夜不改变作息。</p>
@@ -118,6 +130,15 @@ dd { margin: 0; text-align: end; }
 .reminder button { flex: 1 1 auto; min-height: 36px; border: 1px solid #ffffff38; border-radius: 8px; background: transparent; color: inherit; font-size: 12px; cursor: pointer; }
 .reminder button:disabled { opacity: .6; cursor: default; }
 .reminder button:focus-visible { outline: 2px solid #fff1cf; outline-offset: 2px; }
+.reminder-advance { display: flex; flex: 1 1 100%; flex-wrap: wrap; align-items: center; gap: 4px; }
+.reminder-advance span { color: #d5d9e0; font-size: 12px; }
+.reminder-advance button { min-height: 30px; }
+.reminder button[aria-pressed='true'] { background: #ffffff24; outline: 1px solid #ffffff80; }
+.reminder-history { margin: 10px 0; border-top: 1px solid #ffffff26; padding-top: 8px; }
+.reminder-history summary { cursor: pointer; color: #d5d9e0; font-size: 12px; }
+.reminder-history ul { display: grid; gap: 4px; margin: 6px 0 0; padding-left: 18px; }
+.reminder-history li { font-size: 12px; }
+.reminder-history small { display: block; color: #d5d9e0; }
 .routine { margin: 12px 0; }
 .routine summary { cursor: pointer; }
 .routine p { margin-top: 8px; color: #d5d9e0; font-size: 12px; }

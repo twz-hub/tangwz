@@ -44,15 +44,57 @@ export function isVisitorWallFeaturedCard(card: unknown): card is VisitorWallFea
 }
 
 /** Only the eight original cards may be bookmarked in this dialog. No caller text or IDs. */
-export function toggleVisitorWallFavorite(favorites: readonly VisitorWallFeaturedCard[], card: unknown): readonly VisitorWallFeaturedCard[] | null {
-  if (!isVisitorWallFeaturedCard(card) || !Array.isArray(favorites) || favorites.length > featured.length) return null
-  const next = new Set<VisitorWallFeaturedCard>()
-  for (const existing of favorites) {
-    if (!isVisitorWallFeaturedCard(existing) || next.has(existing)) return null
-    next.add(existing)
+function copyFavorites(favorites: readonly VisitorWallFeaturedCard[]) {
+  if (!Array.isArray(favorites) || favorites.length > featured.length) return null
+  const next: VisitorWallFeaturedCard[] = []
+  for (let i = 0; i < favorites.length; i++) {
+    const card = favorites[i]
+    if (!isVisitorWallFeaturedCard(card) || next.includes(card)) return null
+    next.push(card)
   }
-  if (!next.delete(card)) next.add(card)
-  return Object.freeze([...next])
+  return next
+}
+
+export function toggleVisitorWallFavorite(favorites: readonly VisitorWallFeaturedCard[], card: unknown): readonly VisitorWallFeaturedCard[] | null {
+  const next = copyFavorites(favorites)
+  if (!next || !isVisitorWallFeaturedCard(card)) return null
+  const index = next.indexOf(card)
+  if (index < 0) next.push(card)
+  else next.splice(index, 1)
+  return Object.freeze(next)
+}
+
+// These are manual assignments, independent of the daily and holiday decks.
+export const VISITOR_WALL_FAVORITE_GROUPS = Object.freeze([
+  Object.freeze({ id: 'none', label: '未分组' }),
+  Object.freeze({ id: 'company', label: '陪伴' }),
+  Object.freeze({ id: 'play', label: '玩耍' }),
+  Object.freeze({ id: 'wishes', label: '祝福' }),
+] as const)
+export type VisitorWallFavoriteGroup = typeof VISITOR_WALL_FAVORITE_GROUPS[number]
+
+export function isVisitorWallFavoriteGroup(group: unknown): group is VisitorWallFavoriteGroup {
+  return VISITOR_WALL_FAVORITE_GROUPS.some(option => option === group)
+}
+
+export type VisitorWallFavoriteAction = 'up' | 'down' | 'remove'
+
+/** List actions never add a missing card or wrap around at either end. */
+export function manageVisitorWallFavorite(
+  favorites: readonly VisitorWallFeaturedCard[], card: unknown, action: VisitorWallFavoriteAction,
+): readonly VisitorWallFeaturedCard[] | null {
+  const next = copyFavorites(favorites)
+  if (!next || !isVisitorWallFeaturedCard(card)) return null
+  const index = next.indexOf(card)
+  if (index < 0) return null
+  if (action === 'remove') next.splice(index, 1)
+  else {
+    const target = action === 'up' ? index - 1 : action === 'down' ? index + 1 : -1
+    if (target < 0 || target >= next.length) return null
+    next[index] = next[target]!
+    next[target] = card
+  }
+  return Object.freeze(next)
 }
 
 export function visitorWallFeature(date: Date): VisitorWallFeature {

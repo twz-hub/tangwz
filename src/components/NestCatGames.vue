@@ -11,7 +11,8 @@ import {
   createDailyLightsRound, dailyGameDay, pressDailyLight, DAILY_LIGHTS_MAX_MOVES, type DailyLightsRound,
   createSlidingRound, moveSlidingTile, SLIDING_MAX_MOVES, type SlidingRound,
   createMazeRound, moveMazeCat, MAZE_SIZE, MAZE_MAX_MOVES, MAZE_WALLS, type MazeRound,
-  type CatGameId, type PuzzleGameId, PUZZLE_GAMES, puzzleBestKey, parsePuzzleBest, isPuzzleScore, deriveGameAchievementWall,
+  type CatGameId, type PuzzleGameId, PUZZLE_GAMES, puzzleBestKey, parsePuzzleBest, isPuzzleScore,
+  deriveGameAchievementWall, gameBadgeProgress, litCellCount,
 } from '@/nest/cat-games'
 import { safeStorage } from '@/utils'
 import { createGameRecord, type GameRecord } from '@/nest/game-record'
@@ -90,6 +91,17 @@ const challenge = ref<MemoryChallengeRound | null>(null)
 const challengeBestStreak = computed(() => challenge.value?.bestStreak ?? 0)
 const challengeReward = computed(() => challengeBestStreak.value >= 4 ? '四连彩带' : challengeBestStreak.value >= 3 ? '三连花签' : challengeBestStreak.value >= 2 ? '双叶纸饰' : '')
 const sequence = ref<SequenceRound | null>(null)
+const currentRound = computed(() => round.value ?? challenge.value ?? daily.value ?? sliding.value ?? maze.value ?? yarnSort.value ?? sequence.value)
+const badgeProgress = computed(() => {
+  const { rows } = wall.value
+  const next = rows.find(row => row.id === gameId.value && !row.earned) ?? rows.find(row => !row.earned)
+  if (!next) return '已获得全部游戏徽章。'
+  const { label, badge } = catalog[next.id]
+  const hint = next.id === gameId.value && currentRound.value
+    ? gameBadgeProgress(currentRound.value, priorLevels.length, dailyDay.value)
+    : `尚未开始本局；目标是${next.goal}`
+  return `下一枚徽章「${badge}」 · ${label} · ${hint}。`
+})
 const keepsake = computed(() => sequenceKeepsake(sequence.value))
 const keepsakeOpen = ref(false)
 const roundGeneration = ref(0)
@@ -112,7 +124,7 @@ const status = computed(() => {
     const game = daily.value
     if (!game) return '准备好后点击“开始每日熄灯”。'
     if (game.phase === 'expired') return '本地日期已变化，这一题已失效；点击重新开始读取今天的题目。'
-    const progress = `还亮着 ${game.lights.toString(2).split('1').length - 1} 格，已走 ${game.moves} / ${DAILY_LIGHTS_MAX_MOVES} 步。`
+    const progress = `还亮着 ${litCellCount(game)} 格，已走 ${game.moves} / ${DAILY_LIGHTS_MAX_MOVES} 步。`
     if (game.phase === 'won') return `今日熄灯完成！${progress}${dailyBest.value?.day === game.day ? ` 本页最佳 ${dailyBest.value.moves} 步。` : ''}`
     if (game.phase === 'exhausted') return `步数已用完，请重新开始今天的题目。${progress}`
     return `${game.moves ? '继续点按相邻灯格。' : '把九格灯全部熄灭。'}${progress}`
@@ -474,6 +486,7 @@ onBeforeUnmount(() => {
         </div>
         <details :key="ready ? 'active' : 'inactive'" class="game-wall" data-game-achievement-wall>
           <summary :id="`${id}-wall`">游戏成就墙 · 有纪录 {{ wall.bestCount }} / {{ wall.rows.length }} · 已获徽章 {{ wall.earnedCount }} / {{ wall.rows.length }}{{ unsaved.size ? '（含本弹窗成绩）' : '' }}</summary>
+          <p data-game-badge-progress>{{ badgeProgress }}</p>
           <p :id="`${id}-wall-note`">这里列出各项最佳成绩，查看不打断游戏。记忆搭档沿用访客徽章，与四对最佳分别记录。其余徽章随最佳显示，不另存，也不计入访客成就。</p>
           <ul :aria-labelledby="`${id}-wall`" :aria-describedby="`${id}-wall-note`">
             <li v-for="row in wall.rows" :key="row.id" :data-game-achievement="row.id" :class="{ earned: row.earned }">
@@ -493,11 +506,31 @@ onBeforeUnmount(() => {
             </li>
           </ul>
         </details>
+        <details v-if="ready" class="game-share" data-game-share>
+          <summary>成就分享卡 · 可自行截图，不会上传</summary>
+          <article class="share-card" data-game-share-card :aria-labelledby="`${id}-share-title`">
+            <svg viewBox="0 0 128 40" width="128" height="40" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M46 28q-3-5 0-12L45 5l11 6q8-3 16 0l11-6-1 11q3 7 0 12M53 19q2 3 5 0m12 0q2 3 5 0M60 24q2 3 4 0 2 3 4 0" />
+              <path d="M4 31h40m12 0h16m12 0h40M44 31a6 5 0 1 1 12 0q0 4-6 4t-6-4Zm28 0a6 5 0 1 1 12 0q0 4-6 4t-6-4ZM24 11v8m-4-4h8m76-4v8m-4-4h8" />
+            </svg>
+            <h3 :id="`${id}-share-title`">麦麦小游戏 · {{ wall.earnedCount === wall.rows.length ? '徽章集齐' : '徽章册' }}</h3>
+            <p>已获 {{ wall.earnedCount }} / {{ wall.rows.length }} 枚徽章，{{ wall.bestCount }} 款游戏有最佳纪录。</p>
+            <ul v-if="wall.earnedCount" aria-label="已获游戏徽章">
+              <li v-for="row in wall.earnedRows" :key="row.id">
+                {{ catalog[row.id].badge }}<small v-if="row.scope === '本弹窗'">成绩仅限本弹窗</small>
+              </li>
+            </ul>
+            <small v-else-if="!wall.bestCount">第一枚徽章等你来收集。</small>
+            <small v-if="wall.memory.earned && wall.memory.best === null">四对记忆已获徽章，暂无最佳纪录。</small>
+            <small v-else-if="!wall.memory.earned && wall.memory.best !== null">四对记忆已有最佳纪录，尚未获得徽章。</small>
+            <small v-if="wall.memory.scope && wall.memory.scope !== '本机'">四对最佳成绩暂留本页，尚未确认保存。</small>
+          </article>
+        </details>
         <p class="score-note">本机最佳取最低分。排序和归筐按连续三关合计；重开本关会作废本次合计，可切换游戏后从第一关重试。每日熄灯跨日期比较。切换游戏会清空当前棋局。</p>
         <p v-if="unsaved.size" class="score-note" data-puzzle-fallback>保存失败，标有「本弹窗」的成绩只保留到关闭。</p>
         <p :id="`${id}-rules`">{{ gameId === 'memory' ? '翻开两张卡片，找齐四对相同的猫咪小物。不同的卡片会等你确认后再盖回，没有计时或失败惩罚。可用 Tab 选择按钮、Enter 或空格翻牌。' : gameId === 'sequence' ? '三关排序：按提示排列四步并提交。正确后可展开本轮纸签，再手动进入下一关。重开只重算本关。无计时，支持 Tab、Enter 或空格。' : gameId === 'memory-challenge' ? '六对挑战：限 24 次配对尝试，不限时间。错牌需手动确认盖回。连对纸饰只在本轮生效。' : gameId === 'sliding' ? '滑动相邻数字，排成 1–8 和末尾空格。题目由合法移动生成，120 步封顶，无倒计时。' : gameId === 'maze' ? '在 5×5 小屋地图里用方向键寻三个毛线球，避开家具。24 步封顶，不计时。' : gameId === 'yarn-sort' ? yarnRules : dailyRules }}</p>
         <div class="form-row">
-          <button type="button" data-game-start :disabled="!ready || !available || composing" :onClick="startClick(roundGeneration)">{{ (round || challenge || daily || sliding || maze || yarnSort || sequence) ? '重新开始（清空本轮）' : catalog[gameId].start }}</button>
+          <button type="button" data-game-start :disabled="!ready || !available || composing" :onClick="startClick(roundGeneration)">{{ currentRound ? '重新开始（清空本轮）' : catalog[gameId].start }}</button>
         </div>
         <p :id="`${id}-status`" class="status" role="status" aria-live="polite" aria-atomic="true">{{ status }}</p>
         <section v-if="gameId === 'daily-lights' || gameId === 'sliding'" data-play-garden>
@@ -663,9 +696,17 @@ p { margin: 0 0 14px; overflow-wrap: anywhere; }
 .game-picker button { flex-direction: column; align-items: start; text-align: start; padding: 8px 10px; overflow-wrap: anywhere; }
 .game-picker small, .score-note { font-size: 12px; color: #d3dfd6; }
 .game-picker button[aria-pressed="true"] { background: #385445; border-style: dashed; }
-.game-wall { margin: 0 0 8px; border: 1px solid #ffffff40; border-radius: 6px; padding: 0 10px; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
-.game-wall summary { padding: 11px 0; font-weight: 600; cursor: pointer; }
-.game-wall summary:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.game-wall, .game-share { margin: 0 0 8px; border: 1px solid #ffffff40; border-radius: 6px; padding: 0 10px; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.game-wall summary, .game-share summary { padding: 11px 0; font-weight: 600; cursor: pointer; }
+.game-wall summary:focus-visible, .game-share summary:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.share-card { margin-bottom: 10px; padding: 16px 12px; border: 3px double #ffffff65; border-radius: 12px; background: radial-gradient(ellipse at top, #385445, #203832); text-align: center; text-wrap: balance; }
+.share-card svg { max-width: 100%; color: #fff; }
+.share-card h3 { margin: 2px 0 6px; font: 500 20px/1.5 'Songti SC', SimSun, serif; }
+.share-card p { margin: 0; }
+.share-card ul { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin: 12px 0 0; padding: 12px 0 0; border-top: 1px dashed #ffffff55; list-style: none; }
+.share-card li { padding: 4px 10px; border: 1px solid #ffffff55; border-radius: 12px; }
+.share-card small { display: block; font-size: 12px; color: #d7e3da; }
+.share-card > small { margin-top: 8px; }
 .game-wall ul { margin: 0; padding: 0; list-style: none; }
 .game-wall li { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 8px; align-items: start; border-top: 1px solid #ffffff26; }
 .game-wall li svg { margin-top: 11px; }
