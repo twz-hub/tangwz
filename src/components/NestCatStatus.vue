@@ -24,10 +24,32 @@ const activityLabels = { all: '全部活动', play: '玩耍', sleep: '休息', f
 const historyActivity = ref<keyof typeof activityLabels>('all')
 type HistoryPreset = Readonly<{ advance: ReminderHistoryFilter; activity: keyof typeof activityLabels }>
 type ExportActivity = Readonly<{ kind: 'history' | 'weekly'; count: number; scope: string }>
+type ExportStatsSnapshot = Readonly<{ history: number; weekly: number; reminders: number }>
+const EXPORT_TREND_LIMIT = 12
 const historyPresets = ref<readonly HistoryPreset[]>(Object.freeze([]))
 const presetShareHistory = ref<readonly HistoryPreset[]>(Object.freeze([]))
 const PRESET_SHARE_HISTORY_LIMIT = 5
 const exportActivities = ref<readonly ExportActivity[]>(Object.freeze([]))
+const exportTrend = ref<readonly ExportStatsSnapshot[]>(Object.freeze([]))
+function exportStatsSnapshot(): ExportStatsSnapshot {
+  return Object.freeze({
+    history: exportActivities.value.filter(entry => entry.kind === 'history').length,
+    weekly: exportActivities.value.filter(entry => entry.kind === 'weekly').length,
+    reminders: exportActivities.value.reduce((sum, entry) => sum + entry.count, 0),
+  })
+}
+function beginExportTrend(): void { exportTrend.value = Object.freeze([exportStatsSnapshot()]) }
+function recordExportTrend(): void {
+  const next = exportStatsSnapshot(), previous = exportTrend.value.at(-1)
+  if (previous && previous.history === next.history && previous.weekly === next.weekly && previous.reminders === next.reminders) return
+  const samples = [...exportTrend.value, next]
+  if (samples.length > EXPORT_TREND_LIMIT) samples.splice(1, samples.length - EXPORT_TREND_LIMIT)
+  exportTrend.value = Object.freeze(samples)
+}
+const exportTrendSummary = computed(() => {
+  const start = exportTrend.value[0] ?? { history: 0, weekly: 0, reminders: 0 }, current = exportTrend.value.at(-1) ?? start
+  return Object.freeze({ start, current, historyDelta: current.history - start.history, weeklyDelta: current.weekly - start.weekly, reminderDelta: current.reminders - start.reminders })
+})
 const currentPresetSaved = computed(() => historyPresets.value.some(preset =>
   preset.advance === historyFilter.value && preset.activity === historyActivity.value))
 const PRESET_SHARE_LIMIT = 256
@@ -39,10 +61,18 @@ const presetView = ref<HistoryPreset | null>(null)
 const SHARE_FILTERS = Object.freeze({ all: '全部预设', current: '与当前相同', other: '与当前不同' })
 type ShareFilter = keyof typeof SHARE_FILTERS
 const shareFilter = ref<ShareFilter>('all')
-function matchesShareFilter(preset: HistoryPreset, filter: ShareFilter): boolean {
-  if (filter === 'all') return true
-  const current = preset.advance === historyFilter.value && preset.activity === historyActivity.value
-  return filter === 'current' ? current : !current
+const SHARE_ADVANCE_FILTERS = REMINDER_HISTORY_FILTERS
+const shareActivityFilters = Object.freeze(Object.keys(activityLabels) as (keyof typeof activityLabels)[])
+type ShareActivityFilter = keyof typeof activityLabels
+const shareAdvanceFilter = ref<ReminderHistoryFilter>('all')
+const shareActivityFilter = ref<ShareActivityFilter>('all')
+function matchesShareFilter(preset: HistoryPreset, filter: ShareFilter, advance = shareAdvanceFilter.value, activity = shareActivityFilter.value): boolean {
+  if (filter !== 'all') {
+    const current = preset.advance === historyFilter.value && preset.activity === historyActivity.value
+    if (filter === 'current' ? !current : current) return false
+  }
+  if (advance !== 'all' && preset.advance !== advance) return false
+  return activity === 'all' || preset.activity === activity
 }
 const sharePresets = computed(() => historyPresets.value.filter(preset => matchesShareFilter(preset, shareFilter.value)))
 const transferRevision = ref(0)
@@ -106,9 +136,12 @@ function invalidateReportDownload(clearVisit = false): void {
   clearStatisticsDownload()
   if (clearVisit) {
     shareFilter.value = 'all'
+    shareAdvanceFilter.value = 'all'
+    shareActivityFilter.value = 'all'
     clearPresetTransfer()
     historyPresets.value = Object.freeze([])
     exportActivities.value = Object.freeze([])
+    exportTrend.value = Object.freeze([])
     presetShareHistory.value = Object.freeze([])
     exportActivityFilter.value = 'all'
     exportCountFilter.value = 'all'
@@ -122,6 +155,7 @@ function visibilityChanged(): void {
   if (document.hidden) invalidateReportDownload(true)
 }
 onMounted(() => {
+  beginExportTrend()
   document.addEventListener('visibilitychange', visibilityChanged)
   document.addEventListener('compositionstart', compositionStart)
   document.addEventListener('compositionend', compositionEnd)
@@ -207,7 +241,11 @@ function presetHandler(action: 'save' | 'apply' | 'remove' | 'move-up' | 'move-d
 }
 watch([historyFilter, historyActivity, historyPresets], (next, previous) => {
   clearPresetTransfer()
-  if (next[0] !== previous[0] || next[1] !== previous[1]) shareFilter.value = 'all'
+  if (next[0] !== previous[0] || next[1] !== previous[1]) {
+    shareFilter.value = 'all'
+    shareAdvanceFilter.value = 'all'
+    shareActivityFilter.value = 'all'
+  }
 }, { flush: 'sync' })
 function shareFilterClick(filter: ShareFilter) {
   const previous = shareFilter.value, presets = historyPresets.value, revision = transferRevision.value
@@ -216,6 +254,28 @@ function shareFilterClick(filter: ShareFilter) {
       || !Object.hasOwn(SHARE_FILTERS, filter)) return
     if (shareFilter.value !== filter) {
       shareFilter.value = filter
+      clearPresetTransfer()
+    }
+  })
+}
+function shareAdvanceFilterClick(filter: ReminderHistoryFilter) {
+  const previous = shareAdvanceFilter.value, presets = historyPresets.value, revision = transferRevision.value
+  return localHandler(() => {
+    if (previous !== shareAdvanceFilter.value || presets !== historyPresets.value || revision !== transferRevision.value
+      || !SHARE_ADVANCE_FILTERS.includes(filter)) return
+    if (shareAdvanceFilter.value !== filter) {
+      shareAdvanceFilter.value = filter
+      clearPresetTransfer()
+    }
+  })
+}
+function shareActivityFilterClick(activity: ShareActivityFilter) {
+  const previous = shareActivityFilter.value, presets = historyPresets.value, revision = transferRevision.value
+  return localHandler(() => {
+    if (previous !== shareActivityFilter.value || presets !== historyPresets.value || revision !== transferRevision.value
+      || !shareActivityFilters.includes(activity)) return
+    if (shareActivityFilter.value !== activity) {
+      shareActivityFilter.value = activity
       clearPresetTransfer()
     }
   })
@@ -308,6 +368,7 @@ function clearExportActivity() {
   return localHandler(() => {
     if (entries !== exportActivities.value || revision !== activityFilterRevision) return
     exportActivities.value = Object.freeze([])
+    exportTrend.value = Object.freeze([exportStatsSnapshot()])
     exportActivityFilter.value = 'all'
     exportCountFilter.value = 'all'
     exportRecencyFilter.value = 'all'
@@ -408,6 +469,7 @@ function dispatchDownload(rows: string[][], filename: string, metadata: ExportAc
     anchor.click()
     if (!current()) { clearReportDownload(); return false }
     exportActivities.value = Object.freeze([Object.freeze(metadata), ...exportActivities.value].slice(0, 5))
+    recordExportTrend()
     return true
   } catch {
     clearReportDownload()
@@ -545,6 +607,12 @@ function reminderHandler(action: RoutineReminderAction) {
       <div class="reminder-history-filters" role="group" aria-label="筛选待分享预设" :aria-describedby="`${id}-share-filter-note`">
         <button v-for="(label, filter) in SHARE_FILTERS" :key="filter" type="button" :data-preset-share-filter="filter" :aria-pressed="shareFilter === filter" :disabled="!localControlsAvailable" :onClick="shareFilterClick(filter)">{{ label }} {{ historyPresets.filter(preset => matchesShareFilter(preset, filter)).length }}</button>
       </div>
+      <div class="reminder-history-filters" role="group" aria-label="按提前提醒量筛选待分享预设">
+        <button v-for="filter in SHARE_ADVANCE_FILTERS" :key="filter" type="button" :data-preset-share-advance="filter" :aria-pressed="shareAdvanceFilter === filter" :disabled="!localControlsAvailable" :onClick="shareAdvanceFilterClick(filter)">{{ reminderAdvanceLabel(filter) }} {{ historyPresets.filter(preset => matchesShareFilter(preset, shareFilter, filter, shareActivityFilter)).length }}</button>
+      </div>
+      <div class="reminder-history-filters" role="group" aria-label="按活动筛选待分享预设">
+        <button v-for="activity in shareActivityFilters" :key="activity" type="button" :data-preset-share-activity="activity" :aria-pressed="shareActivityFilter === activity" :disabled="!localControlsAvailable" :onClick="shareActivityFilterClick(activity)">{{ activityLabels[activity] }} {{ historyPresets.filter(preset => matchesShareFilter(preset, shareFilter, shareAdvanceFilter, activity)).length }}</button>
+      </div>
       <p data-preset-share-count role="status" aria-live="polite" aria-atomic="true">待分享预设 {{ sharePresets.length }} / {{ historyPresets.length }} 组。</p>
       <div class="reminder-history-filters">
         <button v-for="preset in sharePresets" :key="`${preset.advance}-${preset.activity}`" type="button" data-history-preset-share :disabled="!localControlsAvailable" :onClick="presetTransferClick('share-preview', preset)">预览分享 {{ presetLabel(preset) }}</button>
@@ -632,6 +700,7 @@ function reminderHandler(action: RoutineReminderAction) {
       </div>
       <p data-export-activity-count role="status" aria-live="polite" aria-atomic="true" :aria-describedby="`${id}-export-statistics`">当前显示 {{ filteredExportActivities.length }} / {{ exportActivities.length }} 条下载发起记录。</p>
       <p :id="`${id}-export-statistics`" data-export-activity-statistics :aria-describedby="`${id}-export-activity-note`">当前筛选统计：提醒历史 {{ exportActivityStats.history }} 次，作息周报 {{ exportActivityStats.weekly }} 次，提醒条数合计 {{ exportActivityStats.reminders }}；最近范围 {{ retainedExportActivities.length }} / {{ exportActivities.length }} 条中的提醒合计 {{ exportActivityStats.windowReminders }} 条；全部留存 {{ exportActivityStats.retainedReminders }} 条（重复累加）。</p>
+      <p data-export-activity-trend>本次弹窗下载趋势：提醒历史 {{ exportTrendSummary.start.history }} → {{ exportTrendSummary.current.history }}（净变化 {{ exportTrendSummary.historyDelta >= 0 ? '+' : '' }}{{ exportTrendSummary.historyDelta }}），作息周报 {{ exportTrendSummary.start.weekly }} → {{ exportTrendSummary.current.weekly }}（净变化 {{ exportTrendSummary.weeklyDelta >= 0 ? '+' : '' }}{{ exportTrendSummary.weeklyDelta }}），提醒条数 {{ exportTrendSummary.start.reminders }} → {{ exportTrendSummary.current.reminders }}（净变化 {{ exportTrendSummary.reminderDelta >= 0 ? '+' : '' }}{{ exportTrendSummary.reminderDelta }}）。仅聚合本次弹窗，最多留存 {{ EXPORT_TREND_LIMIT }} 份变化样本，不代表时间序列。</p>
       <p v-if="!exportActivities.length" class="reminder-history-empty">暂无已发起下载。</p>
       <p v-else-if="!filteredExportActivities.length" class="reminder-history-empty">当前组合没有匹配的下载发起记录，可调整类型或数量筛选。</p>
       <ul v-else>

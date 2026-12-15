@@ -52,6 +52,8 @@ type FavoriteTrendExport = Readonly<{
 }>
 type FavoriteTrendExportPreview = Readonly<{ samples: readonly FavoriteCountSnapshot[]; baseline: FavoriteCountSnapshot; current: FavoriteCountSnapshot; payload: FavoriteTrendExport }>
 const FAVORITE_TREND_SNAPSHOT_LIMIT = 24
+const FAVORITE_COMPARISON_HISTORY_LIMIT = 8
+const favoriteComparisonHistory = shallowRef<readonly FavoriteTrendExport[]>(Object.freeze([]))
 const favoriteTrendSnapshots = shallowRef<readonly FavoriteCountSnapshot[]>(Object.freeze([]))
 const selectedFavoriteTrendBaseline = shallowRef<FavoriteCountSnapshot>()
 const favoriteTrendBaselineOptions = computed(() => favoriteTrendSnapshots.value.map((_, index) =>
@@ -206,6 +208,7 @@ function favoriteTrendExportClick(action: 'preview' | 'confirm' | 'cancel') {
       favoriteTrendExportPreview.value = undefined
       favoriteTrendPreviewEvent = null
       favoriteTrendExportRevision++
+      favoriteComparisonHistory.value = Object.freeze([existing.payload, ...favoriteComparisonHistory.value].slice(0, FAVORITE_COMPARISON_HISTORY_LIMIT))
       favoriteTrendExportStatus.value = '已发起收藏数量比较 JSON 下载；仅含固定分组聚合数据，不含纸条内容。'
       favoriteTrendExportButton.value?.focus()
     } catch {
@@ -440,6 +443,7 @@ function release(): void {
   // Clearing posted notes is independent of the dialog's private bookmarks.
   replaceFavorites([])
   clearFavoriteTrend()
+  favoriteComparisonHistory.value = Object.freeze([])
   favoriteGroups.value = VISITOR_WALL_FAVORITE_GROUPS
   favoriteGroupNames.value = createVisitorWallFavoriteGroupNames()
   feature.value = undefined
@@ -785,6 +789,13 @@ onBeforeUnmount(() => {
           </div>
           <p v-if="favoriteTrendExportStatus" data-favorite-trend-export-status role="status" aria-live="polite">{{ favoriteTrendExportStatus }}</p>
           <small>固定分组身份统计，筛选、改名或调整顺序不计变化。关闭、切到后台或离开即清空。</small>
+          <details v-if="favoriteComparisonHistory.length" data-favorite-comparison-history>
+            <summary>本次比较下载历史 · {{ favoriteComparisonHistory.length }}/{{ FAVORITE_COMPARISON_HISTORY_LIMIT }}</summary>
+            <p>仅保留本次弹窗成功发起的最近 {{ FAVORITE_COMPARISON_HISTORY_LIMIT }} 次聚合比较，不含下载时间、卡片、分组名称或纸条内容；不代表完整事件历史。</p>
+            <ol>
+              <li v-for="(entry, index) in favoriteComparisonHistory" :key="index">比较 {{ index + 1 }} · 基线 {{ entry.baseline.total }} 张 → 当前 {{ entry.current.total }} 张 · 净变化 {{ entry.delta.total >= 0 ? '+' : '' }}{{ entry.delta.total }}</li>
+            </ol>
+          </details>
           <details data-favorite-retained-trend>
             <summary>留存数量样本比较 · {{ favoriteRetainedTrend.count }}/{{ FAVORITE_TREND_SNAPSHOT_LIMIT }}</summary>
             <p :id="`${id}-favorite-retained-note`">仅使用已有留存样本：最多 {{ FAVORITE_TREND_SNAPSHOT_LIMIT }} 份，保留打开时与最近 {{ FAVORITE_TREND_SNAPSHOT_LIMIT - 1 }} 份数量变化。最低/最高仅指留存范围，旧样本移出后可能变化，不是全程极值；最近两份不是时间区间，不推断频率、次数或累计增减。不足两份时比较起点与最新样本相同，净变化按 0 计。</p>

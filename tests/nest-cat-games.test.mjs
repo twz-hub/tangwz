@@ -222,7 +222,7 @@ const compiled = ts.transpileModule(script.content, { compilerOptions: { module:
 // Mount the actual compiled SFC with real Vue reactivity/lifecycles and native-dialog stand-ins.
 // The host uses a controllable in-memory safeStorage stand-in.
 function component(settings = {}) {
-  const calls = [], events = [], listeners = new Map()
+  const calls = [], events = [], listeners = new Map(), downloads = []
   class HTMLElement {
     isConnected = true
     focus(options) { calls.push(['focus', options]) }
@@ -278,9 +278,15 @@ function component(settings = {}) {
     remove(value) { if (value.parent) value.parent.children.splice(value.parent.children.indexOf(value), 1); value.parent = null },
     querySelector(selector) { assert.equal(selector, 'body'); return body },
   })
+  const URL = { createObjectURL(blob) { downloads.push(blob); return `blob:achievement-${downloads.length}` }, revokeObjectURL() {} }
+  const Blob = class TestBlob { constructor(parts, options) { this.parts = parts; this.type = options?.type } }
   const module = { exports: {} }
+  document.createElement = type => {
+    assert.equal(type, 'a')
+    return { href: '', download: '', click() { downloads.push({ href: this.href, download: this.download }) } }
+  }
   vm.runInNewContext(compiled, {
-    module, exports: module.exports, document, HTMLElement, Date: TestDate,
+    module, exports: module.exports, document, HTMLElement, Date: TestDate, URL, Blob,
     require(id) {
       if (id === 'vue') return { ...vue, useId: () => settings.uid ?? 'cat-games-test' }
       if (id === '@/utils') return { safeStorage }
@@ -330,7 +336,7 @@ function component(settings = {}) {
   const flip = index => click(cards()[index])
   const text = () => all().map(value => value.text).join(' ')
   const best = game => find(node => node.props['data-game-best'] === game)?.text
-  return { localValues, reads, writes, best, document, opener, calls, events, listeners, render, dialog, cards, sequenceSteps, challengeCards, dailyCells, yarnBaskets, click, start, selectGame, flip, text, find,
+  return { localValues, reads, writes, downloads, best, document, opener, calls, events, listeners, render, dialog, cards, sequenceSteps, challengeCards, dailyCells, yarnBaskets, click, start, selectGame, flip, text, find,
     setCurrentGame(value) { currentGame = value },
     unmount() { renderer.render(null, root) } }
 }
@@ -576,7 +582,10 @@ test('empty wall places seven named goals in one labelled read-only list and rej
     assert.equal(icon.children.some(child => child.type === 'path'), false)
   }
   function checkReadOnly(node) {
-    if (node.props['data-game-achievement-management'] !== undefined) return
+    if (node.props['data-game-achievement-management'] !== undefined
+      || node.props['data-game-achievement-export-preview'] !== undefined
+      || node.props['data-game-achievement-export-cancel'] !== undefined
+      || node.props['data-game-achievement-export-confirm'] !== undefined) return
     assert.ok(!['button', 'input', 'a'].includes(node.type))
     assert.ok(!Object.keys(node.props).some(prop => /^on[A-Z]/.test(prop)))
     node.children.forEach(checkReadOnly)
@@ -2472,6 +2481,41 @@ test('record confirmation cannot emit during IME or hidden state', async () => {
   c.unmount()
 })
 
+test('achievement export previews canonical aggregate rows and confirms a bounded JSON download', async t => {
+  const ownerRecord = records.recordGameWin(records.createGameRecord(), 'memory', 6)
+  const c = component({ props: { record: ownerRecord, memoryWon: true }, localValues: new Map([[games.puzzleBestKey('maze'), '12']]) })
+  t.after(() => c.unmount())
+  await c.click(wallSummary(c))
+  const preview = c.find(node => node.props['data-game-achievement-export-preview'] !== undefined)
+  preview.props.onClick({ type: 'click', isTrusted: true })
+  await vue.nextTick()
+  const proposal = c.find(node => node.props['data-game-achievement-export-proposal'] !== undefined)
+  assert.ok(proposal)
+  assert.match(c.text(), /7 款游戏/)
+  const confirm = c.find(node => node.props['data-game-achievement-export-confirm'] !== undefined)
+  const stale = confirm.props.onClick
+  confirm.props.onClick({ type: 'click', isTrusted: true })
+  await vue.nextTick()
+  assert.equal(c.downloads.at(-1).download, 'maimai-achievements-v1.json')
+  const payload = JSON.parse(c.downloads.at(-2).parts.join(''))
+  assert.deepEqual(Object.keys(payload).sort(), ['kind', 'rows', 'summary', 'version'])
+  assert.equal(payload.rows.length, 7)
+  assert.equal(payload.summary.earned, 2)
+  assert.equal(payload.rows.find(row => row.id === 'maze').best, 12)
+  assert.doesNotMatch(JSON.stringify(payload), /moves|date|identity|round|notes/i)
+  stale({ type: 'click', isTrusted: true })
+  assert.equal(c.downloads.filter(entry => entry.download === 'maimai-achievements-v1.json').length, 1)
+
+  const secondPreview = c.find(node => node.props['data-game-achievement-export-preview'] !== undefined)
+  secondPreview.props.onClick({ type: 'click', isTrusted: true })
+  await vue.nextTick()
+  const secondConfirm = c.find(node => node.props['data-game-achievement-export-confirm'] !== undefined)
+  const oldConfirm = secondConfirm.props.onClick
+  c.setCurrentGame(false)
+  oldConfirm({ type: 'click', isTrusted: true })
+  assert.equal(c.downloads.filter(entry => entry.download === 'maimai-achievements-v1.json').length, 1)
+})
+
 test('template compiles with named native controls, live feedback, reduced motion and no external side effects', () => {
   const result = compileTemplate({ source: descriptor.template.content, filename: filename.pathname, id: 'cat-games-test', compilerOptions: { bindingMetadata: script.bindings } })
   assert.deepEqual(result.errors, [])
@@ -2493,7 +2537,7 @@ test('template compiles with named native controls, live feedback, reduced motio
   assert.match(source, /关闭、切到后台或离开即清空本轮牌局/)
   const helper = readFileSync(new URL('../src/nest/cat-games.ts', import.meta.url), 'utf8')
   assert.doesNotMatch(source + helper, /localStorage|sessionStorage|fetch\(|sendBeacon|https?:\/\/|setTimeout|setInterval|requestAnimationFrame|Math\.random|AudioContext|Date\.now/)
-  assert.doesNotMatch(source + helper, /navigator\s*\??\.\s*(?:canShare|share|clipboard)|\bdownload\b|createObjectURL|toDataURL|toBlob/)
+  assert.doesNotMatch(helper, /navigator\s*\??\.\s*(?:canShare|share|clipboard)|\bdownload\b|createObjectURL|toDataURL|toBlob/)
 })
 
 // Independent breadth-first search over the authored baskets (bottom to top).

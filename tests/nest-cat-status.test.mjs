@@ -270,6 +270,12 @@ test('shared reminder presets contain only the strict fixed tuple, preview befor
   saved.props.onClick(firstShareClick); await vue.nextTick()
   assert.ok(nodes(source).find(node => node.props['data-preset-share-proposal'] !== undefined), 'sharing starts with a read-only preview')
   assert.equal(nodes(source).find(node => node.props['data-preset-share-code'] !== undefined), undefined, 'preview does not generate the share code')
+  const shareAdvance = nodes(source).filter(node => node.props['data-preset-share-advance'] !== undefined)
+  const shareActivity = nodes(source).filter(node => node.props['data-preset-share-activity'] !== undefined)
+  assert.equal(shareAdvance.length, 4)
+  assert.equal(shareActivity.length, 5)
+  assert.equal(shareAdvance.every(node => node.props['aria-pressed'] === (node.text.startsWith('全部'))), true)
+  assert.equal(shareActivity.every(node => node.props['aria-pressed'] === (node.text.startsWith('全部活动'))), true)
   const shareConfirm = nodes(source).find(node => node.props['data-preset-share-confirm'] !== undefined)
   shareConfirm.props.onClick(firstShareClick); await vue.nextTick()
   assert.equal(nodes(source).find(node => node.props['data-preset-share-code'] !== undefined), undefined, 'the preview click cannot also confirm')
@@ -286,19 +292,19 @@ test('shared reminder presets contain only the strict fixed tuple, preview befor
   assert.deepEqual(Object.keys(JSON.parse(code.props.value)).sort(), ['activity', 'advance', 'version'])
   assert.doesNotMatch(code.props.value, /2026|午间|晨间|\/|提醒|下载/)
 
-  const before = nodes(target).filter(node => node.props['aria-pressed'] === true && node.props['data-preset-share-filter'] === undefined).map(node => node.text)
+  const before = nodes(target).filter(node => node.props['aria-pressed'] === true && node.props['data-preset-share-filter'] === undefined && node.props['data-preset-share-advance'] === undefined && node.props['data-preset-share-activity'] === undefined).map(node => node.text)
   const reads = [], writes = [...target.downloads]
   const validCode = JSON.stringify({ version: 1, advance: 5, activity: 'play' })
   await enter(target, validCode)
   await click(target, 'data-preset-import-preview')
   assert.match(target.text(), /拟保存：提前 5 分钟 · 玩耍/)
   assert.equal(nodes(target).filter(node => node.props['data-history-preset-apply'] !== undefined).length, 0)
-  assert.deepEqual(nodes(target).filter(node => node.props['aria-pressed'] === true && node.props['data-preset-share-filter'] === undefined).map(node => node.text), before, 'preview does not change active filters')
+  assert.deepEqual(nodes(target).filter(node => node.props['aria-pressed'] === true && node.props['data-preset-share-filter'] === undefined && node.props['data-preset-share-advance'] === undefined && node.props['data-preset-share-activity'] === undefined).map(node => node.text), before, 'preview does not change active filters')
   const confirm = nodes(target).find(node => node.props['data-preset-import-confirm'] !== undefined)
   assert.ok(confirm)
   confirm.props.onClick(new Click()); await vue.nextTick()
   assert.match(target.text(), /尚未应用筛选/)
-  assert.deepEqual(nodes(target).filter(node => node.props['aria-pressed'] === true && node.props['data-preset-share-filter'] === undefined).map(node => node.text), before, 'confirm saves without applying')
+  assert.deepEqual(nodes(target).filter(node => node.props['aria-pressed'] === true && node.props['data-preset-share-filter'] === undefined && node.props['data-preset-share-advance'] === undefined && node.props['data-preset-share-activity'] === undefined).map(node => node.text), before, 'confirm saves without applying')
   assert.equal(nodes(target).filter(node => node.props['data-history-preset-apply'] !== undefined).length, 1)
   assert.deepEqual(target.events, [])
   assert.deepEqual(target.downloads, writes)
@@ -1237,6 +1243,32 @@ test('statistics JSON is an explicit aggregate-only download and does not record
   assert.equal(mounted.downloads.length, 10)
   await mounted.update(sampleCatStatus({ available: true, routineDate: new Date(2026, 11, 16, 14, 5) }))
   assert.ok(mounted.revoked.includes(latestStatisticsUrl))
+})
+
+test('statistics trend reports bounded aggregate changes and clears at visit end', async t => {
+  const date = new Date(2026, 11, 15, 14, 5)
+  const mounted = component(sampleCatStatus({ available: true, routineDate: date }), undefined,
+    retainedReminders([new Date(2026, 11, 15, 7, 20)]))
+  t.after(() => mounted.app.unmount())
+  const find = key => mounted.all().find(node => key in node.props)
+  const click = async node => { node.props.onClick(new Click()); await vue.nextTick() }
+  const trend = () => find('data-export-activity-trend').text
+  assert.match(trend(), /提醒历史 0 → 0/)
+  await click(find('data-routine-history-export'))
+  assert.match(trend(), /提醒历史 0 → 1/)
+  await click(find('data-routine-report-export'))
+  assert.match(trend(), /作息周报 0 → 1/)
+  assert.match(trend(), /提醒条数 0 → 2/)
+  await click(find('data-routine-export-activity-clear'))
+  assert.match(trend(), /提醒历史 0 → 0/)
+  assert.match(trend(), /作息周报 0 → 0/)
+  assert.match(trend(), /提醒条数 0 → 0/)
+  await click(find('data-routine-history-export'))
+  mounted.document.hidden = true
+  mounted.documentListeners.get('visibilitychange')()
+  mounted.document.hidden = false
+  await vue.nextTick()
+  assert.equal(find('data-export-activity-trend').text.includes('提醒历史 0 → 0'), true)
 })
 
 test('statistics export failures revoke their URL and never append activity metadata', async t => {

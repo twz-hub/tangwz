@@ -2009,6 +2009,8 @@ test('favorite-count comparison export previews baseline/current canonical aggre
     assert.equal(blobs[0].parts.join(''), json)
     assert.equal(downloads[0].download, 'maimai-favorite-count-comparison-v1.json')
     assert.equal(state.favoriteTrendExportPreview.value, undefined, 'confirmation consumes this one-use preview')
+    assert.equal(state.favoriteComparisonHistory.value.length, 1)
+    assert.deepEqual(state.favoriteComparisonHistory.value[0].delta.total, 3)
     stale(click)
     assert.equal(downloads.length, 1)
     assert.match(state.favoriteTrendExportStatus.value, /不含纸条内容/)
