@@ -7,8 +7,10 @@ import {
   saveBlogOfflineArticle, inspectBlogOfflineSave, planBlogOfflineRemoval, applyBlogOfflineRemoval,
   type BlogOfflineCleanupReceipt,
   BLOG_OFFLINE_CLEANUP_KEY, BLOG_OFFLINE_INTERVAL_DAYS, readBlogOfflineCleanup, scheduleBlogOfflineCleanup,
-  disableBlogOfflineCleanup, runDueBlogOfflineCleanup, previewBlogOfflineCleanup,
-  type BlogOfflineCleanupSchedule, type BlogOfflineCleanupPreview, type BlogOfflineEntry, type BlogOfflineExpiryPolicy, type BlogOfflineInventory, type BlogOfflineRemovalPlan,
+  disableBlogOfflineCleanup, runDueBlogOfflineCleanup, previewBlogOfflineCleanup, filterBlogOfflineCleanupReports,
+  encodeBlogOfflineCleanupReports,
+  type BlogOfflineCleanupSchedule, type BlogOfflineCleanupPreview, type BlogOfflineCleanupReport,
+  type BlogOfflineEntry, type BlogOfflineExpiryPolicy, type BlogOfflineInventory, type BlogOfflineRemovalPlan,
 } from '@/lib/blog-offline-storage'
 import type { BlogOfflineArticle, BlogOfflinePackage } from '@/lib/blog-offline-package'
 
@@ -516,6 +518,26 @@ const scheduleIssue = ref('')
 const scheduleNotice = ref('')
 const localReport = shallowRef<BlogOfflineCleanupSchedule['last']>(null)
 const lastReport = computed(() => localReport.value ?? schedule.value?.last)
+const reportQuery = ref('')
+const reportOutcome = ref<'all' | BlogOfflineCleanupReport['outcome']>('all')
+const reportAge = ref<'all' | 0 | 3 | 7>('all')
+const reportPeriod = ref<'all' | '7d' | '30d'>('all')
+const reportHistory = computed(() => {
+  const stored = schedule.value?.reports ?? (schedule.value?.last ? [schedule.value.last] : [])
+  const reports = localReport.value
+    ? [localReport.value, ...stored.filter(row => row.at !== localReport.value!.at)] : stored
+  return reports.slice(0, 6)
+})
+const visibleReports = computed(() => filterBlogOfflineCleanupReports(reportHistory.value, {
+  query: reportQuery.value, outcome: reportOutcome.value, minExpiredDays: reportAge.value, period: reportPeriod.value,
+}, Date.now()))
+const reportExport = computed(() => {
+  try { return encodeBlogOfflineCleanupReports(visibleReports.value, Date.now()) } catch { return '' }
+})
+const reportExportHref = computed(() => `data:application/json;charset=utf-8,${encodeURIComponent(reportExport.value)}`)
+const reportFilename = computed(() => `tangwz-blog-cleanup-reports-${reportPeriod.value}-${reportOutcome.value}.json`)
+const reportFilterCount = computed(() => Number(!!reportQuery.value.trim()) + Number(reportOutcome.value !== 'all') +
+  Number(reportAge.value !== 'all') + Number(reportPeriod.value !== 'all'))
 const schedulePreview = shallowRef<BlogOfflineCleanupPreview | null>(null)
 const previewOpen = ref(false)
 const reminderEnabled = ref(true)
@@ -629,7 +651,7 @@ function disableSchedule(): void {
   if (disposed || document.hidden || (!schedule.value && !scheduleIssue.value)) return
   stopTimer()
   try {
-    const disabled = disableBlogOfflineCleanup(window.localStorage, window.location.origin, schedule.value)
+    const disabled = disableBlogOfflineCleanup(window.localStorage, window.location.origin, schedule.value, Date.now())
     scheduleIssue.value = scheduleNotice.value = ''
     if (disabled) showSchedule(null)
     else {
@@ -753,7 +775,7 @@ onBeforeUnmount(() => {
     <section class="library-cleanup" :aria-labelledby="`${id}-auto-title`">
       <h4 :id="`${id}-auto-title`">自动清理过期副本</h4>
       <p :id="`${id}-auto-scope`">开启后按计划删除全库中符合条件的副本，忽略筛选和勾选，无需再次确认；实际移除后仅本面板可在 10 分钟内尝试撤销。保存或更改计划后满一个周期才首次执行。保存文章时仍会清理所有过期副本。</p>
-      <p>仅在打开阅读库、页面恢复可见和可见期间每分钟检查。错过多个周期只补跑一次。关闭面板或切到后台即暂停，不联网。</p>
+      <p>仅在打开阅读库、页面恢复可见和可见期间每分钟检查。错过多个周期只补跑一次。关闭面板或切到后台即暂停，不联网。计划报告只保留最近 6 条、90 天内的状态和汇总数量，不保存文章正文、标题或撤销票据。</p>
       <p role="status">
         <template v-if="scheduleIssue">{{ scheduleIssue }}</template>
         <template v-else-if="schedule">已开启 · {{ policyLabel(schedule.minExpiredDays) }} · 每 {{ schedule.intervalDays }} 天 · 下次计划时间 {{ date(schedule.dueAt) }}。{{ pendingAction || editingSchedule ? '本面板正阅读、勾选、比较、导入、等待确认或编辑计划，暂缓执行。' : '' }}</template>
@@ -778,6 +800,29 @@ onBeforeUnmount(() => {
         </template>
         <template v-else>尚未执行。</template>
       </p>
+      <details v-if="schedule && reportHistory.length" class="library-preview report-history">
+        <summary>计划清理执行报告（{{ reportHistory.length }} / 6）</summary>
+        <p>仅保存最近有限的成功、失败或未知执行元数据；不含文章名称、标识、正文或清理撤销票据。完整报告未写入时，当前面板以显著提示补入本次真实结果；重新打开后仍以已存“未知”为准。搜索只在保留的六条报告中进行。</p>
+        <div class="library-actions report-filters" role="group" aria-label="搜索和筛选清理报告">
+          <label>查找报告<input :value="reportQuery" @input="reportQuery = ($event.target as HTMLInputElement).value" type="search" maxlength="80" placeholder="日期、状态、门槛或数量" /></label>
+          <label>执行状态<select :value="reportOutcome" @change="reportOutcome = ($event.target as HTMLSelectElement).value as BlogOfflineCleanupReport['outcome'] | 'all'"><option value="all">全部状态</option><option value="ok">成功</option><option value="failed">失败</option><option value="unknown">结果未知</option></select></label>
+          <label>到期门槛<select :value="reportAge" @change="reportAge = (($event.target as HTMLSelectElement).value === 'all' ? 'all' : Number(($event.target as HTMLSelectElement).value)) as typeof reportAge"><option value="all">全部门槛</option><option value="0">不限过期天数</option><option value="3">过期满 3 天</option><option value="7">过期满 7 天</option></select></label>
+          <label>时间范围<select :value="reportPeriod" @change="reportPeriod = ($event.target as HTMLSelectElement).value as typeof reportPeriod"><option value="all">不限时间</option><option value="7d">近 7 天</option><option value="30d">近 30 天</option></select></label>
+          <button type="button" :disabled="!reportFilterCount" @click="reportQuery = ''; reportOutcome = 'all'; reportAge = 'all'; reportPeriod = 'all'">清除报告筛选</button>
+        </div>
+        <p role="status">匹配 {{ visibleReports.length }} / {{ reportHistory.length }} 条。搜索仅检查报告日期、结果类别、清理门槛和数量，不读取阅读库内容。</p>
+        <a v-if="visibleReports.length && reportExport" :href="reportExportHref" :download="reportFilename">下载当前筛选的执行报告 JSON</a>
+        <ol v-if="visibleReports.length" aria-label="匹配的计划清理执行报告">
+          <li v-for="(report, index) in visibleReports" :key="`${report.at}-${index}`">
+            <strong>{{ date(report.at) }} · {{ policyLabel(report.minExpiredDays) }}</strong>
+            <template v-if="report.outcome === 'ok'"> · 成功，移除 {{ report.removedCount }} 篇、保留 {{ report.retainedCount }} 篇。</template>
+            <template v-else-if="report.outcome === 'failed'"> · 失败，未确认任何删除。</template>
+            <template v-else> · 结果未知，持久化记录不完整，删除数量不能推断。</template>
+            <span v-if="localReport?.at === report.at"> · 实际结果仅本面板可见</span>
+          </li>
+        </ol>
+        <p v-else>没有符合条件的计划执行报告。</p>
+      </details>
       <div class="library-actions" role="group" aria-label="自动清理条件">
         <button v-for="age in BLOG_OFFLINE_EXPIRY_DAYS" :key="age" type="button" :aria-pressed="age === autoAge" @click="autoAge = age">自动清理 · {{ policyLabel(age) }}</button>
       </div>

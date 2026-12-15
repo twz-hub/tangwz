@@ -7,8 +7,8 @@ import {
   activityViewConflicts, activityViewPath, buildHomeActivityWall, decodeActivityViews, encodeActivityViews,
   filterHomeActivityWall, HOME_ACTIVITY_VIEW_LIMIT, homeActivityWallMonths, homeActivityWallDay, homeActivityWallFacets,
   planActivityViewImport, readActivityViews, readSharedActivityView, serializeHomeActivityExport,
-  appendViewResolutions, readViewResolutions, resolutionRecordKey, viewResolutionRecords,
-  type ActivityView, type ActivityViewImportAction, type SavedActivityView, type ViewResolutionRecord,
+  appendViewResolutions, filterViewResolutionRecords, readViewResolutions, resolutionRecordKey, viewResolutionRecords,
+  type ActivityView, type ActivityViewImportAction, type SavedActivityView, type ViewResolutionFilter, type ViewResolutionRecord,
 } from '@/lib/home-activity-wall'
 
 const props = defineProps<{
@@ -33,6 +33,19 @@ const savedViews = ref<SavedActivityView[]>([])
 const savedViewsNotice = ref('')
 const resolutionRecords = ref<ViewResolutionRecord[]>([])
 const resolutionNotice = ref('')
+const resolutionConflictOptions = [
+  { value: 'all', label: '全部冲突' }, { value: 'none', label: '无冲突' }, { value: 'id', label: '仅 ID' },
+  { value: 'name', label: '仅名称' }, { value: 'both', label: 'ID 和名称' }, { value: 'multiple', label: '多重冲突' },
+] as const
+const resolutionQuery = ref('')
+const resolutionAction = ref<ViewResolutionFilter['action']>('all')
+const resolutionConflict = ref<ViewResolutionFilter['conflict']>('all')
+const resolutionPeriod = ref<ViewResolutionFilter['period']>('all')
+const filteredResolutionRecords = computed(() => filterViewResolutionRecords(resolutionRecords.value, {
+  query: resolutionQuery.value, action: resolutionAction.value, conflict: resolutionConflict.value, period: resolutionPeriod.value,
+}, Date.now()))
+const resolutionFilterCount = computed(() => Number(!!resolutionQuery.value.trim()) + Number(resolutionAction.value !== 'all') +
+  Number(resolutionConflict.value !== 'all') + Number(resolutionPeriod.value !== 'all'))
 const defaultView = computed(() => savedViews.value.find(view => view.isDefault))
 const temporaryViews = ref(false)
 const restoredFrom = ref('')
@@ -106,10 +119,11 @@ function confirmViewImport(): void {
     importNotice.value = '预览后其他页面已更新视图，合并已取消。请重新选择文件核对。'
     return
   }
-  const { views, added, replaced, skipped } = importPlan.value
+  const confirmedPlan = importPlan.value
+  const { views, added, replaced, skipped } = confirmedPlan
   if (persistSavedViews(views)) {
     const now = Date.now()
-    const records = viewResolutionRecords(importPlan.value, now)
+    const records = viewResolutionRecords(confirmedPlan, now)
     try {
       const key = resolutionRecordKey(activeProfileKey.value)
       const baseline = safeStorage.get(key)
@@ -471,9 +485,18 @@ function dateLabel(timestamp: number): string {
       <details v-if="resolutionRecords.length || resolutionNotice" class="view-share">
         <summary>最近冲突解决记录（{{ resolutionRecords.length }} / 16）</summary>
         <p class="activity-scope">仅保存最近有限的本机元数据：时间、视图名称、跳过／另存／替换及结果名称。不含筛选文字、文章／动态正文、照片或完整活动墙数据；记录按主页身份隔离并在 30 天后忽略。</p>
+        <div class="resolution-filters" role="group" aria-label="搜索冲突解决记录">
+          <label>查找记录<input type="search" maxlength="80" placeholder="名称、日期、动作或冲突类型" :value="resolutionQuery" @input="resolutionQuery = ($event.target as HTMLInputElement).value" /></label>
+          <label>处理动作<select :value="resolutionAction" @change="resolutionAction = ($event.target as HTMLSelectElement).value as ViewResolutionFilter['action']"><option value="all">全部动作</option><option value="skip">跳过</option><option value="copy">另存</option><option value="replace">替换</option></select></label>
+          <label>冲突类型<select :value="resolutionConflict" @change="resolutionConflict = ($event.target as HTMLSelectElement).value as ViewResolutionFilter['conflict']"><option v-for="option in resolutionConflictOptions" :key="option.value" :value="option.value">{{ option.label }}</option></select></label>
+          <label>时间范围<select :value="resolutionPeriod" @change="resolutionPeriod = ($event.target as HTMLSelectElement).value as ViewResolutionFilter['period']"><option value="all">近 30 天</option><option value="7d">近 7 天</option><option value="30d">近 30 天</option></select></label>
+          <button type="button" :disabled="!resolutionFilterCount" @click="resolutionQuery = ''; resolutionAction = 'all'; resolutionConflict = 'all'; resolutionPeriod = 'all'">清除记录筛选</button>
+        </div>
+        <p role="status">匹配 {{ filteredResolutionRecords.length }} / {{ resolutionRecords.length }} 条；搜索只检查这些有限元数据，不读取活动墙内容。</p>
         <ul class="view-import-list">
-          <li v-for="(record, index) in resolutionRecords" :key="`${record.at}-${index}`">{{ new Date(record.at).toLocaleString() }} · 「{{ record.name }}」 · {{ record.action === 'skip' ? '跳过' : record.action === 'copy' ? '另存为' : '替换为' }}{{ record.result ? `「${record.result}」` : '' }} · 冲突：{{ record.conflict }}</li>
+          <li v-for="(record, index) in filteredResolutionRecords" :key="`${record.at}-${index}`">{{ new Date(record.at).toLocaleString() }} · 「{{ record.name }}」 · {{ record.action === 'skip' ? '跳过' : record.action === 'copy' ? '另存为' : '替换为' }}{{ record.result ? `「${record.result}」` : '' }} · 冲突：{{ record.conflict }}</li>
         </ul>
+        <p v-if="!filteredResolutionRecords.length">没有符合当前记录筛选的元数据。</p>
         <p v-if="resolutionNotice" class="activity-state" role="status">{{ resolutionNotice }}</p>
       </details>
       <p v-if="savedViewsNotice" class="activity-state" role="status">{{ savedViewsNotice }}</p>
@@ -562,6 +585,9 @@ select { width: 100%; color-scheme: dark; }
 .view-share { display: grid; flex: 1 1 100%; gap: var(--home-space-2); min-width: min(100%, 420px); padding: var(--home-space-3); border: 1px solid var(--home-ink-line); border-radius: 6px; }
 .view-share label { display: grid; gap: var(--home-space-1); color: var(--home-ink-muted); font-size: var(--home-size-meta); }
 .view-share input { font-family: var(--home-font-mono); font-size: var(--home-size-meta); }
+.resolution-filters { display: flex; flex-wrap: wrap; align-items: end; gap: var(--home-space-2); }
+.resolution-filters label { display: grid; flex: 1 1 150px; gap: var(--home-space-1); color: var(--home-ink-muted); font-size: var(--home-size-meta); }
+.resolution-filters select { width: 100%; }
 select option { background: #151824; color: #fff; }
 button,input { white-space: normal; overflow-wrap: anywhere; cursor: pointer; }
 input { min-width: 44px; min-height: 44px; max-width: 100%; width: 100%; padding: var(--home-space-2) var(--home-space-3); border: 1px solid var(--home-ink-line); border-radius: 6px; background: transparent; color: var(--home-ink-strong); font: inherit; }

@@ -4,6 +4,17 @@ Status checked: 2026-12-15 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
+## B lane Block77 — 预设导入冲突、标签统计导出、冲突记录搜索与清理报告（2026-12-15）
+
+- [x] 导入搜索预设时可逐项跳过、另存或替换。预览提示重名、重复筛选、无效数据和名额不足。替换保留本机名称、位置和默认标记。确认前不写入或应用筛选，超限不驱逐本机方案。
+- [x] 阅读清单可将全部或当前筛选命中的个人标签统计下载为 JSON 或 CSV。导出仅含标签名、范围和汇总数，不含文章标题、slug、正文、公开标签、收藏或阅读位置。
+- [x] 主页冲突记录按身份隔离，可按名称、日期、动作、冲突类型或时间范围查询。搜索限于最近 30 天的 16 条元数据，不读取活动内容或视图筛选条件。
+- [x] 离线清理计划保留最近 90 天内最多 6 条执行报告，可搜索、筛选并导出匹配的 JSON。报告只含时间、状态、门槛和数量。旧版计划只允许增加 `reports` 字段，未知范围不会触发清理或写入。
+- [x] 从已评审的 `67e0c25` 继续，B 分支快进至 `origin/main` 的 `719b47b`。本块限 8 个前端文件、4 个测试和 2 份文档，源码净增 **402 行**（+455 / −53）。最终 4 个改动套件 **119/119** 通过，含 7 项 Block77 工具函数回归。
+- [x] 重启后以 CPU 0、Node 堆上限 1,536 MiB、`--test-concurrency=1` 重跑 `npm run check`，退出 0。Node 共 2,773 项，2,766 通过，0 失败、取消或 todo，7 项依赖构建跳过。Worker、Functions、Vue 类型检查、生产构建及原性能预算通过。扫描 108 个文件和 194 项资源引用，缺失与孤儿均为 0。中断轮不计入验收。
+- [x] 同一构建的 Stage4、5、6、10 及 Home 门控 **24/24** 通过，逐名覆盖以上 7 项。BlogList 冷静态依赖合计 gzip JS **74,268 B**、CSS **7,056 B**，JS 距 74,500 B 上限余 **232 B**。未调整预算。证据见 `output/block77-final/` 下的 `check-restart.log`、`gates.log`、`stage6.json` 和 `bloglist.json`。
+- 双端分支 SHA 和工作树核验记录见外部 STATUS。未向 main 合并或部署，未改生产数据、Worker、D1、Cloudflare、两条受保护 TODO 或错误的 `0005_auth_rate_limit.sql`。未做浏览器、真机或 Axe 验收。
+
 ## B lane Block76 — 搜索预设交接、标签统计、冲突记录与清理计划预览（2026-12-15，本地全量验收通过，待双推后停等评审）
 
 - [x] 搜索预设支持只导出白名单筛选链接的 v1 JSON、粘贴本站 `/blog` 分享链接预览及文件预览；导入前由本机填写名称，逐项跳过／改名另存／明确替换同名项，替换保留本机位置、名称和默认状态。文件与链接不含本机方案名称、历史、收藏正文或动态数据；确认前不写存储、不应用筛选、不访问链接。

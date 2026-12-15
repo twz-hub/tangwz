@@ -285,17 +285,25 @@ export function undoBlogOfflineCleanup(storage: StoragePort, origin: string, rec
 
 // A separate, small key keeps opt-in local to this browser and out of v1 exports.
 export const BLOG_OFFLINE_CLEANUP_KEY = 'tangwz:blog-offline-cleanup:v1'
+export const BLOG_OFFLINE_CLEANUP_REPORT_LIMIT = 6
+export const BLOG_OFFLINE_CLEANUP_REPORT_TTL = 90 * 86_400_000
 export const BLOG_OFFLINE_INTERVAL_DAYS = [1, 7] as const
 interface CleanupRule {
   minExpiredDays: BlogOfflineExpiryPolicy['minExpiredDays']
   intervalDays: typeof BLOG_OFFLINE_INTERVAL_DAYS[number]
 }
-interface CleanupReport {
+export interface BlogOfflineCleanupReport {
   at: number
   minExpiredDays: CleanupRule['minExpiredDays']
   outcome: 'ok' | 'failed' | 'unknown'
   removedCount: number
   retainedCount: number
+}
+export interface BlogOfflineCleanupReportFilter {
+  query?: string
+  outcome?: 'all' | BlogOfflineCleanupReport['outcome']
+  minExpiredDays?: 'all' | CleanupRule['minExpiredDays']
+  period?: 'all' | '7d' | '30d'
 }
 export interface BlogOfflineCleanupSchedule extends CleanupRule {
   version: 1
@@ -303,11 +311,65 @@ export interface BlogOfflineCleanupSchedule extends CleanupRule {
   enabled: true
   revision: number
   dueAt: number
-  last: CleanupReport | null
+  last: BlogOfflineCleanupReport | null
+  /** Optional bounded history keeps existing v1 schedules readable. */
+  reports?: BlogOfflineCleanupReport[]
 }
 const intervalMs = (rule: CleanupRule) => rule.intervalDays * 86_400_000
 const validRule = (rule: CleanupRule) => BLOG_OFFLINE_EXPIRY_DAYS.includes(rule.minExpiredDays) &&
   BLOG_OFFLINE_INTERVAL_DAYS.includes(rule.intervalDays)
+
+function validCleanupReport(report: unknown, now: number): report is BlogOfflineCleanupReport {
+  if (!report || typeof report !== 'object') return false
+  const row = report as BlogOfflineCleanupReport
+  return Object.keys(row).length === 5 && BLOG_OFFLINE_EXPIRY_DAYS.includes(row.minExpiredDays) &&
+    Number.isSafeInteger(row.at) && row.at >= 0 && row.at <= now &&
+    ['ok', 'failed', 'unknown'].includes(row.outcome) && Number.isSafeInteger(row.removedCount) &&
+    Number.isSafeInteger(row.retainedCount) && row.removedCount >= 0 && row.retainedCount >= 0 &&
+    row.removedCount + row.retainedCount <= (row.outcome === 'ok' ? BLOG_OFFLINE_STORAGE_COUNT : 0)
+}
+
+function boundedCleanupReports(reports: readonly BlogOfflineCleanupReport[], now: number): BlogOfflineCleanupReport[] {
+  const unique = new Map<number, BlogOfflineCleanupReport>()
+  for (const report of reports) {
+    if (!validCleanupReport(report, now) || report.at < now - BLOG_OFFLINE_CLEANUP_REPORT_TTL) continue
+    unique.set(report.at, report)
+  }
+  return [...unique.values()].sort((a, b) => b.at - a.at).slice(0, BLOG_OFFLINE_CLEANUP_REPORT_LIMIT)
+}
+
+/** Search only the six bounded metadata reports; never examines library entries or bodies. */
+export function filterBlogOfflineCleanupReports(reports: readonly BlogOfflineCleanupReport[],
+  filter: BlogOfflineCleanupReportFilter = {}, now = Date.now()): BlogOfflineCleanupReport[] {
+  if (filter.query !== undefined && typeof filter.query !== 'string') return []
+  const query = (filter.query ?? '').trim().normalize('NFKC').toLowerCase()
+  if (query.length > 80 || /[\u0000-\u001f\u007f\ud800-\udfff]/u.test(query) || !Number.isSafeInteger(now) || now < 0) return []
+  const outcome = filter.outcome ?? 'all'
+  const age = filter.minExpiredDays ?? 'all'
+  const period = filter.period ?? 'all'
+  if (!['all', 'ok', 'failed', 'unknown'].includes(outcome) || (age !== 'all' && !BLOG_OFFLINE_EXPIRY_DAYS.includes(age))
+    || !['all', '7d', '30d'].includes(period)) return []
+  const labels = { ok: '成功 清理', failed: '失败', unknown: '未知 不完整' }
+  const threshold = period === 'all' ? 0 : now - (period === '7d' ? 7 : 30) * 86_400_000
+  return boundedCleanupReports(reports.slice(0, BLOG_OFFLINE_CLEANUP_REPORT_LIMIT), now)
+    .filter(report => report.at >= threshold && (outcome === 'all' || report.outcome === outcome)
+      && (age === 'all' || report.minExpiredDays === age)
+      && (!query || `${report.at} ${new Date(report.at).toISOString()} ${labels[report.outcome]} ${report.minExpiredDays} ${report.removedCount} ${report.retainedCount}`
+        .normalize('NFKC').toLowerCase().includes(query)))
+}
+
+export const BLOG_OFFLINE_CLEANUP_EXPORT_LIMIT = 4_000
+export function encodeBlogOfflineCleanupReports(reports: readonly BlogOfflineCleanupReport[], now = Date.now()): string {
+  const selected = boundedCleanupReports(reports.slice(0, BLOG_OFFLINE_CLEANUP_REPORT_LIMIT), now)
+  if (selected.length !== reports.length) throw new Error('invalid reports')
+  const raw = JSON.stringify({ format: 'tangwz-blog-offline-cleanup-reports', version: 1, reports: selected }, null, 2)
+  if (raw.length > BLOG_OFFLINE_CLEANUP_EXPORT_LIMIT) throw new Error('size')
+  return raw
+}
+
+function appendCleanupReport(reports: readonly BlogOfflineCleanupReport[], report: BlogOfflineCleanupReport, now: number) {
+  return boundedCleanupReports([report, ...reports.filter(item => item.at !== report.at)], now)
+}
 
 export interface BlogOfflineCleanupPreview {
   origin: string
@@ -349,14 +411,15 @@ export function readBlogOfflineCleanup(storage: StoragePort, origin: string, now
     const rule = JSON.parse(raw) as BlogOfflineCleanupSchedule
     // Never interpret a partial, unknown-scope or disabled record as permission to clean the whole library.
     if (!rule || rule.version !== 1 || rule.origin !== origin || rule.enabled !== true || !validRule(rule) ||
-      Object.keys(rule).length !== 8 || !Number.isSafeInteger(rule.revision) || rule.revision < 0 || rule.revision > 0xffff_ffff ||
+      Object.keys(rule).length !== (Object.hasOwn(rule, 'reports') ? 9 : 8) ||
+      !Number.isSafeInteger(rule.revision) || rule.revision < 0 || rule.revision > 0xffff_ffff ||
       !Number.isSafeInteger(rule.dueAt) || rule.dueAt < intervalMs(rule) || rule.dueAt > MAX_DATE) return fail('corrupt')
-    const last = rule.last
-    if (last !== null && (!last || Object.keys(last).length !== 5 || !BLOG_OFFLINE_EXPIRY_DAYS.includes(last.minExpiredDays) ||
-      !Number.isSafeInteger(last.at) || last.at < 0 || last.at > rule.dueAt - intervalMs(rule) ||
-      !['ok', 'failed', 'unknown'].includes(last.outcome) || !Number.isSafeInteger(last.removedCount) ||
-      !Number.isSafeInteger(last.retainedCount) || last.removedCount < 0 || last.retainedCount < 0 ||
-      last.removedCount + last.retainedCount > (last.outcome === 'ok' ? BLOG_OFFLINE_STORAGE_COUNT : 0))) return fail('corrupt')
+    if (rule.last !== null && (!validCleanupReport(rule.last, now) || rule.last.at > rule.dueAt - intervalMs(rule))) return fail('corrupt')
+    if (Object.hasOwn(rule, 'reports') && (!Array.isArray(rule.reports) || rule.reports.length > BLOG_OFFLINE_CLEANUP_REPORT_LIMIT ||
+      rule.reports.some((report: unknown) => !validCleanupReport(report, now)) ||
+      new Set(rule.reports.map((report: BlogOfflineCleanupReport) => report.at)).size !== rule.reports.length ||
+      rule.reports.some((report: BlogOfflineCleanupReport) => report.at > rule.dueAt - intervalMs(rule)))) return fail('corrupt')
+    if (rule.reports) rule.reports = boundedCleanupReports(rule.reports, now)
     return rule
   } catch { return fail('corrupt') }
 }
@@ -365,16 +428,20 @@ export function readBlogOfflineCleanup(storage: StoragePort, origin: string, now
 export function scheduleBlogOfflineCleanup(storage: StoragePort, origin: string, previous: BlogOfflineCleanupSchedule | null,
   rule: CleanupRule, now = Date.now()) {
   if (!rule || !validRule(rule)) return fail('invalid')
-  return writeSchedule(storage, origin, previous, rule, now, previous?.last ?? null)
+  return writeSchedule(storage, origin, previous, rule, now, previous?.last ?? null,
+    previous?.reports ?? (previous?.last ? [previous.last] : undefined))
 }
 function writeSchedule(storage: StoragePort, origin: string, previous: BlogOfflineCleanupSchedule | null,
-  rule: CleanupRule, now: number, last: CleanupReport | null) {
+  rule: CleanupRule, now: number, last: BlogOfflineCleanupReport | null,
+  reports?: readonly BlogOfflineCleanupReport[]) {
   const current = readBlogOfflineCleanup(storage, origin, now)
   if (JSON.stringify(current) !== JSON.stringify(previous)) return null
+  const currentReports = reports ?? previous?.reports ?? (previous?.last ? [previous.last] : [])
+  const nextReports = last ? appendCleanupReport(currentReports, last, now) : boundedCleanupReports(currentReports, now)
   const schedule: BlogOfflineCleanupSchedule = {
     version: 1, origin, enabled: true, revision: crypto.getRandomValues(new Uint32Array(1))[0],
     minExpiredDays: rule.minExpiredDays, intervalDays: rule.intervalDays, dueAt: now + intervalMs(rule),
-    last: last && last.at <= now ? last : null,
+    last: last && last.at <= now ? last : null, reports: nextReports,
   }
   const raw = JSON.stringify(schedule)
   if (raw.length > 1024) return fail('invalid')
@@ -406,13 +473,14 @@ export function runDueBlogOfflineCleanup(storage: StoragePort, origin: string, n
   const current = readBlogOfflineCleanup(storage, origin, now)
   if (!current || current.dueAt > now) return null
   const { minExpiredDays } = current
-  const claim = writeSchedule(storage, origin, current, current, now,
-    { at: now, minExpiredDays, outcome: 'unknown', removedCount: 0, retainedCount: 0 })
+  const unknown: BlogOfflineCleanupReport = { at: now, minExpiredDays, outcome: 'unknown', removedCount: 0, retainedCount: 0 }
+  const claim = writeSchedule(storage, origin, current, current, now, unknown,
+    appendCleanupReport(current.reports ?? (current.last ? [current.last] : []), unknown, now))
   if (!claim) return null
   const claimed = JSON.stringify(claim)
   let inventory: BlogOfflineInventory | undefined
   let receipt: BlogOfflineCleanupReceipt | undefined
-  let last: CleanupReport
+  let last: BlogOfflineCleanupReport
   try {
     const plan = planBlogOfflineRemoval(storage, origin, { minExpiredDays, slugs: null }, now)
     // Keep the manual exact-snapshot check, then recheck both keys just before the single article write.
@@ -431,7 +499,9 @@ export function runDueBlogOfflineCleanup(storage: StoragePort, origin: string, n
     last = { at: now, minExpiredDays, outcome: 'failed', removedCount: 0, retainedCount: 0 }
   }
   // A separate report write can fail after a successful deletion. Keep the actual result for this panel.
-  const schedule = { ...claim, last }
+  const schedule: BlogOfflineCleanupSchedule = {
+    ...claim, last, reports: appendCleanupReport(claim.reports ?? [], last, now),
+  }
   try {
     if (storage.getItem(BLOG_OFFLINE_CLEANUP_KEY) !== claimed) {
       if (!receipt?.removed.length) return null

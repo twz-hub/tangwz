@@ -1569,6 +1569,61 @@ test('Block74 automatic cleanup requires explicit opt-in, waits a full cycle and
   }
 })
 
+test('Block77 scheduled report history can be filtered and downloaded without exposing article metadata', async () => {
+  const h = scheduledPanel()
+  try {
+    await h.click('开启自动清理')
+    const plan = scheduled(h)
+    const reports = [
+      { at: h.now - day, minExpiredDays: 3, outcome: 'ok', removedCount: 2, retainedCount: 1 },
+      { at: h.now - 8 * day, minExpiredDays: 7, outcome: 'failed', removedCount: 0, retainedCount: 0 },
+    ]
+    const stored = { ...plan, dueAt: h.now + 20 * day, last: reports[0], reports }
+    h.values.set(scheduleKey, JSON.stringify(stored))
+    await h.listeners.get('storage')({ storageArea: h.storage, key: scheduleKey })
+    await vue.nextTick()
+    await h.click('刷新本机列表')
+    await vue.nextTick()
+    const reportSummary = h.nodes('details').at(-1)
+    assert.ok(reportSummary)
+    const search = h.nodes('input').find(node => node.props.type === 'search' && node.props.placeholder === '日期、状态、门槛或数量')
+    assert.ok(search)
+    assert.match(h.text(), /匹配 2 \/ 2 条/)
+    const reportLink = () => h.nodes('a').find(node => node.props.download?.startsWith('tangwz-blog-cleanup-reports-'))
+    assert.equal(reportLink().props.download, 'tangwz-blog-cleanup-reports-all-all.json')
+    const parsed = JSON.parse(decodeURIComponent(reportLink().props.href.split(',')[1]))
+    assert.deepEqual(parsed.reports.map(row => row.outcome), ['ok', 'failed'])
+    assert.equal(JSON.stringify(parsed).includes('current'), false)
+    assert.equal(JSON.stringify(parsed).includes('slug'), false)
+    search.props.onInput({ target: { value: '失败' } }); await vue.nextTick()
+    assert.match(h.text(), /匹配 1 \/ 2 条/)
+    assert.equal(reportLink().props.download, 'tangwz-blog-cleanup-reports-all-all.json')
+    const filters = h.nodes('div').find(node => node.props['aria-label'] === '搜索和筛选清理报告')
+    const selects = () => h.nodes('select')
+    assert.equal(selects().length, 3)
+    selects()[0].props.onChange({ target: { value: 'ok' } }); await vue.nextTick()
+    assert.match(h.text(), /匹配 0 \/ 2 条/)
+    selects()[0].props.onChange({ target: { value: 'failed' } }); await vue.nextTick()
+    selects()[2].props.onChange({ target: { value: '7d' } }); await vue.nextTick()
+    assert.match(h.text(), /匹配 0 \/ 2 条/)
+    selects()[2].props.onChange({ target: { value: 'all' } }); await vue.nextTick()
+    selects()[0].props.onChange({ target: { value: 'all' } }); await vue.nextTick()
+    search.props.onInput({ target: { value: '' } }); await vue.nextTick()
+    assert.match(h.text(), /匹配 2 \/ 2 条/)
+    search.props.onInput({ target: { value: '失败' } }); await vue.nextTick()
+    assert.match(h.text(), /匹配 1 \/ 2 条/)
+    selects()[0].props.onChange({ target: { value: 'ok' } }); await vue.nextTick()
+    assert.match(h.text(), /匹配 0 \/ 2 条/)
+    selects()[0].props.onChange({ target: { value: 'all' } }); await vue.nextTick()
+    const ages = selects()[1]
+    ages.props.onChange({ target: { value: '3' } }); await vue.nextTick()
+    assert.match(h.text(), /匹配 0 \/ 2 条/)
+    ages.props.onChange({ target: { value: '7' } }); await vue.nextTick()
+    assert.match(h.text(), /匹配 1 \/ 2 条/)
+    assert.equal(JSON.stringify(JSON.parse(decodeURIComponent(reportLink().props.href.split(',')[1]))).includes('current'), false)
+  } finally { h.stop() }
+})
+
 test('Block74 hidden and detached panels stop polling, resuming and reopening catch up once and preserve the last report', async () => {
   const h = scheduledPanel()
   try {

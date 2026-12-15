@@ -3,7 +3,8 @@ import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, shallo
 import type { PostSummary } from '@/lib/api'
 import { readReadingMemory, refreshReadingMemoryExport, READING_MEMORY_KEY } from '@/lib/blog-reading-memory'
 import {
-  decodeQueue, encodeQueue, planQueueImport, queueItem, queueKey, queueLimit, queueStore, reminderKey,
+  decodeQueue, encodeQueue, encodeQueueTagStatistics, encodeQueueTagStatisticsCsv,
+  planQueueImport, queueItem, queueKey, queueLimit, queueStore, reminderKey,
   filterQueueItems, planQueueTagBatch, queueTagFilterKey, queueTagLength, queueTagLimit, queueTags, queueTagStatistics,
   type QueueItem, type QueueMergePolicy, type QueueTagMatch,
 } from '@/lib/blog-reading-queue'
@@ -58,6 +59,24 @@ const filtered = computed(() => filterQueueItems(visible.value, selectedTags.val
 const tagStatistics = computed(() => queueTagStatistics(queue.value, filtered.value))
 const statisticsScope = ref<'queue' | 'filtered'>('queue')
 const statisticsRows = computed(() => tagStatistics.value.rows.filter(row => statisticsScope.value === 'queue' || row.visibleCount > 0))
+const statisticsFormat = ref<'json' | 'csv'>('json')
+const statisticsNotice = ref('')
+const statisticsPayload = computed(() => {
+  try {
+    return statisticsFormat.value === 'json'
+      ? encodeQueueTagStatistics(tagStatistics.value, statisticsScope.value, statisticsRows.value)
+      : encodeQueueTagStatisticsCsv(tagStatistics.value, statisticsScope.value, statisticsRows.value)
+  } catch { return '' }
+})
+const statisticsDownload = computed(() => statisticsFormat.value === 'json'
+  ? `data:application/json;charset=utf-8,${encodeURIComponent(statisticsPayload.value)}`
+  : `data:text/csv;charset=utf-8,${encodeURIComponent(`﻿${statisticsPayload.value}`)}`)
+const statisticsFilename = computed(() => `tangwz-reading-queue-tags-${statisticsScope.value}.${statisticsFormat.value}`)
+function setStatisticsFormat(event: Event): void {
+  const value = (event.target as HTMLSelectElement).value
+  if (value === 'json' || value === 'csv') statisticsFormat.value = value
+}
+watch([statisticsScope, statisticsFormat], () => { statisticsNotice.value = '' })
 watch(tagFilters, filters => {
   const present = new Set(filters.map(row => row.key))
   selectedTags.value = selectedTags.value.filter(key => present.has(key))
@@ -378,6 +397,20 @@ onBeforeUnmount(() => {
           <button type="button" :aria-pressed="statisticsScope === 'filtered'" @click="statisticsScope = 'filtered'">仅列筛选命中标签</button>
         </div>
         <p role="status">当前结果 {{ tagStatistics.visibleTotal }} / {{ tagStatistics.total }} 篇，其中未标记 {{ tagStatistics.visibleUntagged }} 篇。切换统计范围只改变表格，不改变清单、筛选或批量选择。</p>
+        <div class="statistics-export">
+          <label>导出格式
+            <select :value="statisticsFormat" aria-label="个人标签统计导出格式" @change="setStatisticsFormat">
+              <option value="json">JSON（结构化数据）</option>
+              <option value="csv">CSV（表格软件）</option>
+            </select>
+          </label>
+          <a v-if="statisticsPayload" :href="statisticsDownload" :download="statisticsFilename">
+            下载{{ statisticsFormat.toUpperCase() }}标签统计 · {{ statisticsScope === 'queue' ? '全部清单' : '筛选范围' }}
+          </a>
+          <span v-else role="status">统计导出数据无效或超出本机导出上限，未生成文件。</span>
+        </div>
+        <p role="note">导出文件仅包含本机标签名称、汇总篇数与范围，不包含文章标题、标识、正文、公开标签、收藏或阅读位置。标签名称可能属于个人信息，请妥善保管。</p>
+        <p v-if="statisticsNotice" role="status">{{ statisticsNotice }}</p>
         <div class="statistics-table">
           <table>
             <caption>个人标签篇数（按全清单频次降序，同数保留首次出现顺序）</caption>
@@ -579,6 +612,10 @@ legend { padding-inline: 6px; font-weight: 600; }
 .tag-filters input[type=checkbox], .batch-choice input[type=checkbox] { flex: none; width: 18px; min-height: 18px; padding: 0; }
 .tag-batch > label { display: block; margin-block: 8px; }
 .statistics-table { max-width: 100%; overflow-x: auto; }
+.statistics-export { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
+.statistics-export label { display: grid; gap: 5px; }
+.statistics-export a { display: inline-flex; align-items: center; min-height: 44px; color: inherit; text-decoration: underline; text-underline-offset: 3px; }
+.statistics-export select { min-height: 44px; max-width: 100%; padding: 8px 12px; border: 1px solid var(--blog-line); border-radius: 10px; color: inherit; background: #182339; font: inherit; }
 table { width: 100%; border-collapse: collapse; text-align: left; font-variant-numeric: tabular-nums; }
 caption { text-align: left; padding-block: 8px; }
 th, td { padding: 8px; border-bottom: 1px solid var(--blog-line); overflow-wrap: anywhere; }
