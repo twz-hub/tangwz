@@ -93,12 +93,20 @@ test('recent reminder history is a collapsed read-only list and follows the visi
   assert.equal(Object.hasOwn(details.props, 'open'), false)
   const nodes = mounted.all(details)
   assert.match(nodes.find(value => value.type === 'summary').text, /本次访问近期提醒 · 2 条/)
-  assert.deepEqual(nodes.filter(value => value.type === 'li').map(value =>
-    mounted.all(value).map(child => child.text).join(' ').trim()), [
-    '2026-12-15 · 16:00–18:00 · 醒来整理 提前 10 分钟',
-    '2026-12-15 · 10:00–16:00 · 午间小睡 准点',
-  ])
-  assert.equal(nodes.filter(value => ['button', 'input', 'textarea', 'a', 'img', 'canvas'].includes(value.type)).length, 0)
+  const rows = () => mounted.all(list()).filter(value => value.type === 'li').map(value =>
+    mounted.all(value).map(child => child.text).join(' ').trim())
+  const early = '2026-12-15 · 16:00–18:00 · 醒来整理 提前 10 分钟'
+  const onTime = '2026-12-15 · 10:00–16:00 · 午间小睡 准点'
+  assert.deepEqual(rows(), [early, onTime])
+  const filters = () => mounted.all(list()).filter(value => value.type === 'button')
+  assert.deepEqual(filters().map(value => value.text), ['全部', '准点', '提前 5 分钟', '提前 10 分钟'])
+  for (const [label, expected] of [['提前 10 分钟', [early]], ['提前 5 分钟', []], ['准点', [onTime]], ['全部', [early, onTime]]]) {
+    filters().find(value => value.text === label).props.onClick()
+    await vue.nextTick()
+    assert.deepEqual(filters().filter(value => value.props['aria-pressed']).map(value => value.text), [label])
+    assert.deepEqual(rows(), expected)
+    assert.equal(mounted.all(list()).some(value => value.text === '当前筛选没有提醒。'), !expected.length)
+  }
   assert.deepEqual(mounted.events, [])
   await mounted.update(sampleCatStatus({ available: false }), reminder, history)
   assert.ok(list(), 'past reminders are not a claim that the current scene is available')

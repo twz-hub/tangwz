@@ -46,18 +46,19 @@ function component({ available = true, result = 'accepted', silentFailure = fals
   const cache = []
   function render() {
     const root = module.exports.render({}, cache, props, vue.proxyRefs(state))
-    const buttons = new Map(), named = new Map()
+    const buttons = new Map(), named = new Map(), inputs = []
     function collect(node) {
       if (typeof node === 'string') return node
       if (!node || node.type === vue.Comment) return ''
       const text = Array.isArray(node.children) ? node.children.map(collect).join('') : node.children ?? ''
+      if (node.type === 'input') inputs.push(node.props)
       if (node.type === 'button') {
         buttons.set(text.trim(), node.props)
         if (node.props['aria-label']) named.set(node.props['aria-label'], node.props)
       }
       return text
     }
-    return { text: collect(root), buttons, named }
+    return { text: collect(root), buttons, named, inputs }
   }
   state.panel.value = { open: false, showModal() { this.open = !silentFailure }, close() { this.open = false } }
   mount()
@@ -631,6 +632,175 @@ test('dialog cleanup retires list actions and pending focus restoration on close
   }
 })
 
+function editGroup({ state, render, press }, label, focus = () => {}) {
+  press(`重命名分组「${label}」`)
+  const { inputs, buttons } = render()
+  assert.equal(inputs.length, 1)
+  const [input] = inputs
+  assert.equal(input.value, label)
+  assert.equal(input.maxlength, wall.VISITOR_WALL_FAVORITE_GROUP_NAME_LIMIT)
+  state.renameInput.value = { value: label, focus }
+  const currentTarget = state.renameInput.value
+  return {
+    type(value) { currentTarget.value = value; input.onInput({ type: 'input', currentTarget }) },
+    start() { input.onCompositionstart({ type: 'compositionstart', currentTarget }) },
+    end() { input.onCompositionend({ type: 'compositionend', currentTarget }) },
+    save: buttons.get('保存名称').onClick,
+    cancel: buttons.get('取消').onClick,
+  }
+}
+
+test('one editor renames empty and populated groups without changing favorites, order or scene state', () => {
+  const storageAccess = []
+  const fixture = savedWall({ storageAccess })
+  const { state, first, middle, last, render, assign, press, calls } = fixture
+  assert.doesNotMatch(render().text, /重命名分组/)
+  const group = wall.VISITOR_WALL_FAVORITE_GROUPS[1]
+  press('陪伴 0')
+  const empty = editGroup(fixture, '陪伴')
+  empty.type('  一起  玩耍  ')
+  empty.save(click)
+  assert.match(render().text, /「一起 玩耍」还没有收藏/)
+  assert.equal(state.favoriteFilter.value, group)
+  press('全部 3')
+  for (const card of [first, last]) assign(card, '一起 玩耍').onClick(click)
+  press('一起 玩耍 2')
+  const rows = state.favoriteRows.value, selected = state.selected.value
+  const edit = editGroup(fixture, '一起 玩耍')
+  edit.type('午后')
+  edit.save(click)
+  assert.equal(render().inputs.length, 0)
+  assert.equal(render().buttons.get('午后 2')['aria-pressed'], true)
+  assert.equal(assign(first, '午后')['aria-pressed'], true)
+  assert.equal(state.favoriteRows.value, rows)
+  assert.equal(state.selected.value, selected)
+  assert.deepEqual([...state.favorites.value], [first, middle, last])
+  assert.ok(state.visibleFavorites.value.every(row => row.group === group))
+  assert.equal(group.label, '陪伴')
+  press('未分组 1')
+  const ungrouped = editGroup(fixture, '未分组')
+  ungrouped.type('私藏')
+  ungrouped.save(click)
+  press('换一张')
+  const card = state.feature.value.card
+  press(`预览「${card.label}」`)
+  press(`收藏「${card.label}」`)
+  assert.match(state.status.value, /可在「私藏」中查看/)
+  assert.equal(render().buttons.get('私藏 2')['aria-pressed'], true)
+  assert.equal(state.notes.value.length, 0)
+  assert.deepEqual(calls, [])
+  assert.deepEqual(storageAccess, [])
+})
+
+test('invalid, duplicate and reserved names leave the draft editable and the original filter intact', () => {
+  const fixture = savedWall()
+  fixture.press('未分组 3')
+  const edit = editGroup(fixture, '未分组')
+  const limit = wall.VISITOR_WALL_FAVORITE_GROUP_NAME_LIMIT
+  for (const name of ['  ', 'a\0b', '长'.repeat(limit + 1), ' 陪伴 ', '全部']) {
+    edit.type(name)
+    edit.save(click)
+    const { inputs, buttons, text } = fixture.render()
+    assert.equal(inputs[0].value, name)
+    assert.equal(inputs[0]['aria-invalid'], true)
+    assert.equal(inputs[0]['aria-describedby'], 'wall-test-group-error')
+    assert.match(text, /请输入|已在使用/)
+    assert.equal(buttons.get('未分组 3')['aria-pressed'], true)
+  }
+  edit.type('好'.repeat(limit))
+  assert.equal(fixture.render().inputs[0]['aria-invalid'], false)
+  edit.save(click)
+  assert.ok(fixture.render().buttons.has(`${'好'.repeat(limit)} 3`))
+})
+
+test('editing needs trusted visible clicks, respects composition and restores focus after explicit save', async () => {
+  const fixture = savedWall()
+  const { state, doc, render, press, events, calls } = fixture
+  press('未分组 3')
+  function rejected(action) {
+    for (const event of [null, { ...click, isTrusted: false }, { ...click, type: 'keydown' }, { ...click, isComposing: true }, { ...click, keyCode: 229 }]) action(event)
+    doc.hidden = true; action(click); doc.hidden = false
+    state.panel.value.open = false; action(click); state.panel.value.open = true
+  }
+  rejected(render().buttons.get('重命名分组「未分组」').onClick)
+  assert.equal(render().inputs.length, 0)
+  const focus = []
+  const edit = editGroup(fixture, '未分组', () => focus.push('input'))
+  await vue.nextTick()
+  assert.deepEqual(focus, ['input'])
+  edit.type('草稿')
+  rejected(edit.save)
+  rejected(edit.cancel)
+  edit.start()
+  edit.type('珍藏')
+  edit.save(click); edit.cancel(click); press('陪伴 0'); press('只贴纸条')
+  for (const key of ['Enter', 'Escape']) {
+    const event = { key, stopPropagation() {}, preventDefault() { this.prevented = true } }
+    state.keydown(event)
+    assert.ok(event.prevented)
+  }
+  assert.equal(render().inputs[0].value, '草稿')
+  assert.deepEqual(events, [])
+  edit.end()
+  assert.equal(render().inputs[0].value, '珍藏')
+  state.renameButton.value = { focus: () => focus.push('button') }
+  edit.save(click)
+  await vue.nextTick()
+  assert.deepEqual(focus, ['input', 'button'])
+  assert.ok(render().buttons.has('珍藏 3'))
+  assert.equal(state.notes.value.length, 0)
+  assert.deepEqual(calls, [])
+})
+
+test('retired input, save and cancel handlers cannot affect a new edit of the same or another group', () => {
+  const fixture = savedWall()
+  const { press, first, render, assign } = fixture
+  press('未分组 3')
+  const old = editGroup(fixture, '未分组')
+  old.type('丢弃')
+  old.cancel(click)
+  const reopened = editGroup(fixture, '未分组')
+  reopened.type('新稿')
+  old.type('旧稿'); old.save(click); old.cancel(click)
+  assert.equal(render().inputs[0].value, '新稿')
+  press('祝福 0')
+  assert.equal(render().inputs.length, 0)
+  const other = editGroup(fixture, '祝福')
+  other.type('新祝福')
+  reopened.save(click); reopened.cancel(click)
+  assert.equal(render().inputs[0].value, '新祝福')
+  press('未分组 3')
+  editGroup(fixture, '未分组')
+  press(`预览收藏「${first.label}」`)
+  assert.equal(render().inputs.length, 0)
+  editGroup(fixture, '未分组')
+  assign(first, '陪伴').onClick(click)
+  assert.equal(render().inputs.length, 0)
+  assert.equal(render().buttons.get('未分组 2')['aria-pressed'], true)
+})
+
+test('close, background and unmount clear names, drafts and queued focus', async () => {
+  for (const reason of ['close', 'hide', 'unmount']) {
+    const fixture = savedWall()
+    const { state, press, doc, listeners, unmount, calls } = fixture
+    press('未分组 3')
+    const edit = editGroup(fixture, '未分组')
+    edit.type('私藏'); edit.save(click)
+    const stale = editGroup(fixture, '私藏', () => assert.fail('late focus'))
+    stale.type('草稿')
+    if (reason === 'hide') { doc.hidden = true; listeners.get('visibilitychange')(); doc.hidden = false }
+    else if (reason === 'unmount') unmount()
+    else state.close()
+    await vue.nextTick()
+    stale.type('重放'); stale.save(click); stale.cancel(click)
+    assert.equal(state.renameEdit.value, null)
+    assert.deepEqual(state.favoriteGroupNames.value, wall.createVisitorWallFavoriteGroupNames())
+    assert.equal(state.favoriteRows.value.length, 0)
+    assert.equal(state.status.value, '')
+    assert.deepEqual(calls, [])
+  }
+})
+
 test('only the fixed group objects and saved originals can change immutable favorite rows', () => {
   const { state, first, last, render, assign } = savedWall()
   const groups = wall.VISITOR_WALL_FAVORITE_GROUPS
@@ -927,7 +1097,8 @@ test('Escape stays inside the dialog and closes it without any composition or im
   assert.ok(escape.stopped && escape.prevented)
   assert.deepEqual(calls, [])
   assert.deepEqual(events, [['close']])
-  assert.doesNotMatch(source, /compositionstart|compositionend|contenteditable|textarea|<input/i)
+  assert.match(source, /重命名分组|rename-group/)
+  assert.doesNotMatch(source, /contenteditable|textarea/i)
 })
 
 test('close, hiding and unmount clear notes and selection, restore scroll and focus, and retire detached actions', () => {
@@ -971,13 +1142,14 @@ test('close, hiding and unmount clear notes and selection, restore scroll and fo
   assert.deepEqual(failed.events, [['close']])
 })
 
-test('wall compiles with fixed stationery, no text entry, persistence or network APIs', () => {
+test('wall compiles with fixed stationery, bounded rename input, no persistence or network APIs', () => {
   assert.deepEqual(template.errors, [])
   assert.match(descriptor.template.content, /本次访问的本机留言墙/)
   assert.match(descriptor.template.content, /不会上传、发送给站主或共享给其他访客/)
   assert.match(descriptor.template.content, /\{\{ note\.template\.text \}\}/)
   assert.match(descriptor.template.content, /只贴纸条/)
   assert.match(descriptor.template.content, /贴上并招呼麦麦/)
-  assert.doesNotMatch(source + readFileSync(new URL('../src/nest/visitor-wall.ts', import.meta.url), 'utf8'), /<input|textarea|contenteditable|v-html|v-model|localStorage|sessionStorage|fetch\(|sendBeacon|setInterval|setTimeout/i)
+  assert.match(source, /maxlength="VISITOR_WALL_FAVORITE_GROUP_NAME_LIMIT"/)
+  assert.doesNotMatch(source + readFileSync(new URL('../src/nest/visitor-wall.ts', import.meta.url), 'utf8'), /textarea|contenteditable|v-html|localStorage|sessionStorage|fetch\(|sendBeacon|setInterval|setTimeout/i)
   assert.match(descriptor.styles[0].content, /max-height: calc\(100dvh - 24px\)/)
 })

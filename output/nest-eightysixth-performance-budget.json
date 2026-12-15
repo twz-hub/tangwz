@@ -1,0 +1,72 @@
+{
+  "label": "block86-719b47b",
+  "measuredAt": "2026-12-15T03:58:25.817Z",
+  "gzipBytes": {
+    "initialJs": 54237,
+    "initialCss": 3793,
+    "nest": 48361,
+    "three": 159441
+  },
+  "limits": {
+    "initialJs": 90000,
+    "initialCss": 16000,
+    "nest": 60000,
+    "three": 200000
+  },
+  "userTargets": {
+    "nest": 54000,
+    "userCeiling": 57000,
+    "targetHeadroom": 5639,
+    "ceilingHeadroom": 8639
+  },
+  "integratedBaseline": {
+    "label": "719b47b",
+    "nest": 55399,
+    "nestStaticJs": 275715,
+    "nestStaticCss": 11304,
+    "nestReduction": 7038,
+    "nestStaticClosureReduction": 10863
+  },
+  "staticClosures": {
+    "nestJs": 265971,
+    "nestCss": 10185
+  },
+  "lazyPanels": {
+    "NestCatDiaryLane13": {
+      "files": [
+        "assets/NestCatDiaryLane13-Cx-Cdk4B.css",
+        "assets/NestCatDiaryLane13-DUTwk50r.js",
+        "assets/cat-diary-BAESoKay.js"
+      ],
+      "gzipBytes": 6120,
+      "jsGzipBytes": 5517,
+      "cssGzipBytes": 603
+    },
+    "NestDecorationPlanner": {
+      "files": [
+        "assets/NestDecorationPlanner-CQIdbsKg.js",
+        "assets/NestDecorationPlanner-Dq-IrAnJ.css",
+        "assets/furniture-editor-CRVDviBg.js"
+      ],
+      "gzipBytes": 9468,
+      "jsGzipBytes": 8073,
+      "cssGzipBytes": 1395
+    }
+  },
+  "budgetChecks": 28,
+  "budgetPassed": true,
+  "routes": 12,
+  "pagesRules": 100,
+  "pagesRuleLimit": 100,
+  "resources": {
+    "references": 200,
+    "files": 112,
+    "missing": 0,
+    "orphans": 0
+  },
+  "warnings": [
+    "%VITE_API_BASE% is not defined in env variables found in /index.html",
+    "INEFFECTIVE_DYNAMIC_IMPORT for src/nest/visitor-journey.ts"
+  ],
+  "source": "output/performance-budget.json plus output/nest-eightysixth/bundle-integrated.json"
+}

@@ -5,15 +5,23 @@ import NestStation from '@/components/NestStation.vue'
 import NestVisitorNote from '@/components/NestVisitorNote.vue'
 // Keep the small companion panel in the lazy Nest route, without separate Pages asset routes.
 import NestVisitorGreetings from '@/components/NestVisitorGreetings.vue'
-const NestCatInteractionCards = defineAsyncComponent({ loader: () => import('@/components/NestCatInteractionCards.vue'), errorComponent: { render: () => '互动卡暂时无法打开，请关闭后重试' } })
 import NestRoomGrowth from '@/components/NestRoomGrowth.vue'
 import NestDecorationShop from '@/components/NestDecorationShop.vue'
-const NestAchievementWall = defineAsyncComponent({ loader: () => import('@/components/NestAchievementWall.vue'), errorComponent: { render: () => '徽章墙暂时无法打开，请关闭后重试' } })
-const NestCatStatus = defineAsyncComponent({ loader: () => import('@/components/NestCatStatus.vue'), errorComponent: { render: () => '麦麦的状态暂时无法打开，请关闭后重试' } })
-import NestCatDiaryLane13 from '@/components/NestCatDiaryLane13.vue'
-import NestDecorationPlanner from '@/components/NestDecorationPlanner.vue'
 import NestVisitorActivity from '@/components/NestVisitorActivity.vue'
 import NestWeatherPreview from '@/components/NestWeatherPreview.vue'
+const NestCatInteractionCards = defineAsyncComponent({ loader: () => import('@/components/NestCatInteractionCards.vue'), errorComponent: { render: () => '互动卡暂时无法打开，请关闭后重试' } })
+const NestAchievementWall = defineAsyncComponent({ loader: () => import('@/components/NestAchievementWall.vue'), errorComponent: { render: () => '徽章墙暂时无法打开，请关闭后重试' } })
+const NestCatStatus = defineAsyncComponent({ loader: () => import('@/components/NestCatStatus.vue'), errorComponent: { render: () => '麦麦的状态暂时无法打开，请关闭后重试' } })
+const NestCatDiaryLane13 = defineAsyncComponent({
+  loader: () => import('@/components/NestCatDiaryLane13.vue'),
+  loadingComponent: { render: () => '成长小笺加载中…' },
+  errorComponent: { render: () => '成长小笺暂时无法打开，请关闭后重试' },
+})
+const NestDecorationPlanner = defineAsyncComponent({
+  loader: () => import('@/components/NestDecorationPlanner.vue'),
+  loadingComponent: { render: () => '墙饰预演加载中…' },
+  errorComponent: { render: () => '墙饰预演暂时无法打开，请关闭后重试' },
+})
 import { ROOM_GROWTH_KEY, parseRoomGrowth, recordRoomGrowthInteraction, serializeRoomGrowth, toggleRoomGrowthDecoration, type RoomGrowthState } from '@/nest/room-growth'
 import { VISITOR_ACHIEVEMENTS_KEY, serializeVisitorAchievements, applyVisitorAchievementEvent, createVisitorAchievementState, loadVisitorAchievements } from '@/nest/visitor-achievements'
 import type { NestCatSound } from '@/nest/nest-audio'
