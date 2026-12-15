@@ -38,10 +38,26 @@ export function filterQueueItems<T extends QueueItem>(items: readonly T[], filte
 
 /** Counts describe this queue only, never public article tags or reading completion.
  * A multi-labelled article counts once per label, so rows are not additive shares. */
-export function queueTagStatistics(items: readonly QueueItem[], visible: readonly QueueItem[] = items) {
+export interface QueueTagStatisticsRow {
+  tag: string
+  key: string
+  count: number
+  visibleCount: number
+}
+export interface QueueTagStatistics {
+  total: number
+  visibleTotal: number
+  tagged: number
+  untagged: number
+  multiple: number
+  assignments: number
+  visibleUntagged: number
+  rows: QueueTagStatisticsRow[]
+}
+export function queueTagStatistics(items: readonly QueueItem[], visible: readonly QueueItem[] = items): QueueTagStatistics {
   const visibleSlugs = new Set(visible.map(item => item.slug))
   const seen = new Set<string>()
-  const counts = new Map<string, { tag: string; key: string; count: number; visibleCount: number }>()
+  const counts = new Map<string, QueueTagStatisticsRow>()
   let total = 0
   let visibleTotal = 0
   let tagged = 0
@@ -73,6 +89,71 @@ export function queueTagStatistics(items: readonly QueueItem[], visible: readonl
   // Stable ties retain first queue occurrence; no ranking changes a label's identity.
   const rows = [...counts.values()].sort((a, b) => b.count - a.count)
   return { total, visibleTotal, tagged, untagged, multiple, assignments, visibleUntagged, rows }
+}
+
+export type QueueTagStatisticsScope = 'queue' | 'filtered'
+export const queueTagStatisticsExportLimit = 24_000
+export interface QueueTagStatisticsExport {
+  format: 'tangwz-reading-queue-tag-statistics'
+  version: 1
+  scope: QueueTagStatisticsScope
+  total: number
+  visibleTotal: number
+  tagged: number
+  untagged: number
+  visibleUntagged: number
+  multiple: number
+  assignments: number
+  rows: Array<{ tag: string; count: number; visibleCount: number }>
+}
+
+function statisticsExportPayload(stats: QueueTagStatistics, scope: QueueTagStatisticsScope,
+  rows: readonly QueueTagStatisticsRow[] = stats.rows): QueueTagStatisticsExport {
+  const selected = scope === 'filtered' ? rows.filter(row => row.visibleCount > 0) : rows
+  if (selected.length > stats.rows.length || selected.some(row => !stats.rows.includes(row))) throw new Error('rows')
+  return {
+    format: 'tangwz-reading-queue-tag-statistics', version: 1, scope,
+    total: stats.total, visibleTotal: stats.visibleTotal, tagged: stats.tagged,
+    untagged: stats.untagged, visibleUntagged: stats.visibleUntagged,
+    multiple: stats.multiple, assignments: stats.assignments,
+    // Article slugs, titles, public tags and reading positions are intentionally absent.
+    rows: selected.map(({ tag, count, visibleCount }) => ({ tag, count, visibleCount })),
+  }
+}
+
+/** Export only bounded aggregate metadata; no queue item or article data is serialized. */
+export function encodeQueueTagStatistics(stats: QueueTagStatistics, scope: QueueTagStatisticsScope,
+  rows: readonly QueueTagStatisticsRow[] = stats.rows): string {
+  if (scope !== 'queue' && scope !== 'filtered') throw new Error('scope')
+  const raw = JSON.stringify(statisticsExportPayload(stats, scope, rows))
+  if (raw.length > queueTagStatisticsExportLimit) throw new Error('size')
+  return raw
+}
+
+function csvCell(value: string | number): string {
+  const raw = String(value)
+  // Prefix spreadsheet formula starters so personal tag labels remain inert on open.
+  const text = typeof value === 'string' && /^[\s]*[=+@-]/u.test(raw) ? `'${raw}` : raw
+  return /[",\n\r]/u.test(text) ? `"${text.replaceAll('"', '""')}"` : text
+}
+
+/** A spreadsheet-friendly companion export with the same metadata-only boundary. */
+export function encodeQueueTagStatisticsCsv(stats: QueueTagStatistics, scope: QueueTagStatisticsScope,
+  rows: readonly QueueTagStatisticsRow[] = stats.rows): string {
+  if (scope !== 'queue' && scope !== 'filtered') throw new Error('scope')
+  const payload = statisticsExportPayload(stats, scope, rows)
+  const lines = [
+    ['范围', payload.scope === 'queue' ? '全清单' : '筛选命中标签'],
+    ['总篇数', payload.total], ['当前筛选篇数', payload.visibleTotal], ['已标记篇数', payload.tagged],
+    ['未标记篇数', payload.untagged], ['当前筛选未标记篇数', payload.visibleUntagged],
+    ['多标签篇数', payload.multiple], ['标签分配次数', payload.assignments],
+    [], ['标签', '全清单篇数', '当前筛选篇数'],
+    ...payload.rows.map(row => [row.tag, row.count, row.visibleCount]),
+    ['未标记（无标签）', payload.untagged, payload.visibleUntagged],
+  ].map(row => row.map(cell => csvCell(cell ?? '')).join(','))
+  const raw = `${lines.join('\n')}\n`
+  if (raw.length > queueTagStatisticsExportLimit) throw new Error('size')
+  return raw
 }
 
 /** Preview an atomic batch label edit; one over-limit article blocks the entire batch. */

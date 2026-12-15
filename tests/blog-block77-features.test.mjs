@@ -1,0 +1,229 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { comparePresetFilters, planPresetImport } from '../src/lib/blog-search-filters.ts'
+import { encodeQueueTagStatistics, encodeQueueTagStatisticsCsv, queueTagStatistics } from '../src/lib/blog-reading-queue.ts'
+import { appendQueueTagSnapshot, captureQueueTagSnapshot, compareQueueTagSnapshots, queueTagSnapshotLimit } from '../src/lib/blog-queue-tag-trends.ts'
+import { encodeBlogOfflineCleanupReportsCsv, summarizeBlogOfflineCleanupReports } from '../src/lib/blog-offline-storage.ts'
+import { batchActivityViewActions } from '../src/lib/home-activity-wall.ts'
+import { filterViewResolutionRecords, readViewResolutions, resolutionRecordTTL } from '../src/lib/home-activity-wall.ts'
+import {
+  BLOG_OFFLINE_CLEANUP_KEY, BLOG_OFFLINE_CLEANUP_REPORT_LIMIT, BLOG_OFFLINE_CLEANUP_REPORT_TTL,
+  encodeBlogOfflineCleanupReports, filterBlogOfflineCleanupReports, readBlogOfflineCleanup, runDueBlogOfflineCleanup,
+} from '../src/lib/blog-offline-storage.ts'
+
+const filters = (q = '') => ({ q, tag: '', collection: '', saved: false, match: 'phrase', in: 'all', sort: 'loaded', where: [] })
+const report = (at, outcome = 'ok', minExpiredDays = 3, removedCount = 1, retainedCount = 0) => ({
+  at, outcome, minExpiredDays, removedCount, retainedCount,
+})
+
+test('Block77 preset planning handles skip, copy, replace, duplicate filters and malformed rows safely', () => {
+  const current = [
+    { ...filters('old'), name: '本机', default: true },
+    { ...filters('keep'), name: '保留' },
+  ]
+  const preview = planPresetImport(current, [
+    { filters: filters('new'), name: '本机', include: true, replace: false },
+    { filters: filters('same'), name: '另存', include: true, replace: false, action: 'copy' },
+    { filters: filters('same'), name: '另存二', include: true, replace: false, action: 'copy' },
+  ])
+  assert.equal(preview.canApply, true)
+  assert.equal(preview.rows[0].action, 'skip')
+  assert.equal(preview.rows[0].conflict, 'name')
+  assert.equal(preview.rows[2].warning.includes('相同'), true)
+  const resolved = planPresetImport(current, [
+    { filters: filters('new'), name: '本机', include: true, replace: false, action: 'replace' },
+    { filters: filters('newer'), name: '复制', include: true, replace: false, action: 'copy' },
+  ])
+  assert.equal(resolved.canApply, true)
+  assert.deepEqual(resolved.presets.map(row => row.name), ['本机', '保留', '复制'])
+  assert.equal(resolved.presets[0].default, true)
+  assert.equal(resolved.presets[0].q, 'new')
+  assert.equal(planPresetImport(current, [null]).canApply, false)
+  const duplicateName = planPresetImport([], [
+    { filters: filters('a'), name: 'A', include: true, replace: false, action: 'copy' },
+    { filters: filters('b'), name: 'A', include: true, replace: false, action: 'copy' },
+  ])
+  assert.equal(duplicateName.rows[1].conflict, 'duplicate-name')
+  const equivalent = planPresetImport([{ ...filters('same'), name: 'Existing' }], [
+    { filters: filters('same'), name: 'Alias', include: true, replace: false, action: 'copy' },
+  ])
+  assert.match(equivalent.rows[0].warning, /本机「Existing」/u)
+  assert.deepEqual(comparePresetFilters({ ...filters('old'), name: 'x' }, filters('new')).filter(row => row.changed).map(row => row.field), ['关键词'])
+  assert.equal(comparePresetFilters(undefined, filters('new')).every(row => row.changed), true)
+})
+
+test('Block77 preset capacity overflow leaves the original local list untouched', () => {
+  const current = Array.from({ length: 4 }, (_, i) => ({ ...filters(`local-${i}`), name: `Local ${i}` }))
+  const plan = planPresetImport(current, [
+    { filters: filters('a'), name: 'A', include: true, replace: false, action: 'copy' },
+    { filters: filters('b'), name: 'B', include: true, replace: false, action: 'copy' },
+  ])
+  assert.equal(plan.canApply, false)
+  assert.equal(plan.overBy, 1)
+  assert.equal(plan.added, 2, 'preview keeps proposed copy count visible even when blocked')
+  assert.equal(plan.remaining, -1)
+  assert.equal(plan.proposed.length, 6)
+  assert.equal(plan.proposedCount, 6)
+  assert.equal(plan.rows.every(row => row.error), true)
+  const blockedRows = planPresetImport(current, [
+    { filters: filters('a'), name: 'A', include: true, replace: false, action: 'copy' },
+    { filters: filters('b'), name: 'A', include: true, replace: false, action: 'copy' },
+  ])
+  assert.equal(blockedRows.proposedCount, 6, 'candidate count includes both selected duplicate rows')
+  assert.equal(blockedRows.proposed.length, 6)
+  assert.equal(blockedRows.proposed.filter(row => row.name === 'A').length, 2, 'the preview surfaces both incoming proposals instead of silently hiding one')
+  assert.equal(blockedRows.proposed.filter(row => row.default).length, 0, 'duplicate proposals cannot displace the local default')
+  assert.equal(blockedRows.canApply, false)
+  assert.deepEqual(blockedRows.presets, current)
+  assert.deepEqual(plan.presets, current)
+  const duplicateLocal = [current[0], { ...current[0], q: 'duplicate copy' }]
+  const unsafeReplace = planPresetImport(duplicateLocal, [
+    { filters: filters('untrusted'), name: 'Local 0', include: true, replace: true, action: 'replace' },
+  ])
+  assert.equal(unsafeReplace.canApply, false)
+  assert.match(unsafeReplace.rows[0].error, /多个同名方案/u)
+  assert.deepEqual(unsafeReplace.presets, duplicateLocal)
+})
+
+test('Block77 queue tag JSON and CSV exports stay aggregate-only, scoped and bounded', () => {
+  const items = [
+    { slug: 'private-slug', title: 'Private title', tags: ['待读', '含逗号'] },
+    { slug: 'other', title: 'Other title' },
+  ]
+  const stats = queueTagStatistics(items, items.slice(0, 1))
+  const json = JSON.parse(encodeQueueTagStatistics(stats, 'filtered', stats.rows))
+  assert.equal(json.scope, 'filtered')
+  assert.equal(json.rows.length, 2)
+  assert.equal('slug' in json, false)
+  assert.equal(JSON.stringify(json).includes('private-slug'), false)
+  assert.equal(JSON.stringify(json).includes('Private title'), false)
+  const csv = encodeQueueTagStatisticsCsv(stats, 'queue')
+  assert.match(csv, /待读/u)
+  assert.match(csv, /未标记（无标签）/u)
+  assert.throws(() => encodeQueueTagStatistics(stats, 'bad'), /scope/)
+})
+
+test('Block78 batch actions only update selected safe drafts and block ambiguous or multiply claimed replacements', () => {
+  const current = [
+    { id: 'a', name: 'A', ...filters('a') },
+    { id: 'b', name: 'B', ...filters('b') },
+  ]
+  const incoming = [
+    { id: 'a', name: 'A', ...filters('incoming-a') },
+    { id: 'b', name: 'B', ...filters('incoming-b') },
+    { id: 'new', name: 'New', ...filters('new') },
+  ]
+  const safe = batchActivityViewActions(current, incoming, {}, new Set(['a', 'new']), 'copy')
+  assert.deepEqual(safe.actions, { a: 'copy', new: 'copy' })
+  assert.equal(safe.blocked, 0)
+  assert.deepEqual(batchActivityViewActions(current, incoming, safe.actions, new Set(['a']), 'skip').actions,
+    { a: 'skip', new: 'copy' }, 'bulk skip does not alter unselected drafts')
+  const contested = [{ ...incoming[0] }, { ...incoming[0], id: 'other' }]
+  const replace = batchActivityViewActions(current, contested, {}, new Set(['a', 'other']), 'replace')
+  assert.equal(replace.changed, 0)
+  assert.equal(replace.blocked, 2, 'two incoming names cannot both replace the same target')
+  const ambiguous = [{ ...current[0], id: 'c', name: 'A' }, { ...current[0], id: 'd', name: 'A' }]
+  const ambiguousIncoming = { ...incoming[0], name: 'A', id: 'imported' }
+  assert.equal(batchActivityViewActions(ambiguous, [ambiguousIncoming], {}, new Set(['imported']), 'replace').blocked, 1)
+  assert.equal(batchActivityViewActions(current, incoming, {}, new Set(['new']), 'replace').blocked, 1)
+})
+
+test('Block78 personal tag trends compare manual bounded aggregate snapshots only', () => {
+  const first = captureQueueTagSnapshot([
+    { slug: 'private-one', title: 'Secret one', tags: ['read', 'later'] }, { slug: 'private-two', title: 'Secret two' },
+  ], 1_000)
+  const second = captureQueueTagSnapshot([
+    { slug: 'private-one', title: 'Secret one', tags: ['read'] }, { slug: 'private-three', title: 'Secret three', tags: ['new'] },
+  ], 2_000)
+  assert.deepEqual(Object.keys(first).sort(), ['assignments', 'at', 'multiple', 'rows', 'tagged', 'total', 'untagged'])
+  assert.equal(JSON.stringify(first).includes('private-one'), false)
+  assert.equal(JSON.stringify(first).includes('Secret one'), false)
+  const history = appendQueueTagSnapshot([first], second)
+  const delta = compareQueueTagSnapshots(first, second)
+  assert.equal(delta.totalDelta, 0)
+  assert.equal(delta.untaggedDelta, -1)
+  assert.deepEqual(delta.rows.map(row => [row.tag, row.delta, row.state]), [
+    ['later', -1, '已消失标签'], ['new', 1, '新增标签'], ['read', 0, '未变化'],
+  ])
+  assert.equal(queueTagSnapshotLimit, 6)
+  assert.throws(() => appendQueueTagSnapshot(history, second), /time order/)
+  assert.throws(() => captureQueueTagSnapshot([], NaN), /time/)
+  const bounded = Array.from({ length: 8 }, (_, index) => ({ ...first, at: 3_000 + index }))
+    .reduce((rows, row) => appendQueueTagSnapshot(rows, row), [])
+  assert.equal(bounded.length, 6)
+  assert.equal(compareQueueTagSnapshots(second, first), null)
+})
+
+test('Block77 resolution search examines bounded metadata and respects 7/30-day windows', () => {
+  const now = Date.now()
+  const records = [
+    { at: now - 1_000, name: '秋日', action: 'copy', conflict: 'name', result: '秋日（导入 1）' },
+    { at: now - 8 * 86_400_000, name: '冬日', action: 'replace', conflict: 'both', result: '冬日' },
+    { at: now - resolutionRecordTTL - 1, name: '旧', action: 'skip', conflict: 'id', result: '' },
+  ]
+  assert.equal(filterViewResolutionRecords(records, { query: '秋日' }, now).length, 1)
+  assert.equal(filterViewResolutionRecords(records, { action: 'replace', period: '7d' }, now).length, 0)
+  assert.equal(filterViewResolutionRecords(records, { period: '30d' }, now).length, 2)
+  assert.deepEqual(filterViewResolutionRecords(records, { query: 1 }, now), [])
+  assert.throws(() => readViewResolutions(JSON.stringify({ version: 1, profile: 'lixq', records }), 'tangwz', now), /record|format/)
+})
+
+test('Block77 cleanup report search and JSON export preserve bounded metadata only', () => {
+  const now = Date.now()
+  const reports = [
+    report(now - 1_000, 'ok', 3, 2, 1), report(now - 8 * 86_400_000, 'failed', 7, 0, 0),
+    report(now - 31 * 86_400_000, 'unknown', 0, 0, 0),
+  ]
+  assert.equal(filterBlogOfflineCleanupReports(reports, { outcome: 'failed' }, now).length, 1)
+  assert.equal(filterBlogOfflineCleanupReports(reports, { query: '失败', period: 'all' }, now).length, 1)
+  assert.equal(filterBlogOfflineCleanupReports(reports, { period: '30d' }, now).length, 2)
+  assert.deepEqual(filterBlogOfflineCleanupReports(reports, { query: 1 }, now), [])
+  const raw = encodeBlogOfflineCleanupReports(reports.slice(0, 2), now)
+  assert.equal(JSON.parse(raw).reports.length, 2)
+  assert.equal(raw.includes('article'), false)
+  assert.equal(raw.includes('slug'), false)
+  assert.equal(BLOG_OFFLINE_CLEANUP_REPORT_LIMIT, 6)
+  assert.equal(BLOG_OFFLINE_CLEANUP_REPORT_TTL, 90 * 86_400_000)
+  const csv = encodeBlogOfflineCleanupReportsCsv([report(now - 1_000, 'failed', 3, 0, 0)], now)
+  assert.match(csv, /^执行时间,到期门槛（天）,结果,移除篇数,保留篇数\n/u)
+  assert.match(csv, /失败/u)
+  assert.equal(csv.endsWith('\n'), true)
+  assert.equal(csv.includes('slug'), false)
+  assert.deepEqual(summarizeBlogOfflineCleanupReports(reports, now), {
+    total: 3, ok: 1, failed: 1, unknown: 1, confirmedRemoved: 2, confirmedRetained: 1,
+    thresholds: [{ minExpiredDays: 3, count: 1 }, { minExpiredDays: 7, count: 1 }, { minExpiredDays: 0, count: 1 }],
+  })
+  assert.throws(() => encodeBlogOfflineCleanupReportsCsv([report(now + 1)], now), /invalid reports/)
+})
+
+test('Block77 only reports can extend legacy schedules, an unknown scope cannot authorize a cleanup', () => {
+  const now = Date.now()
+  const origin = 'https://example.test'
+  const legacy = { version: 1, origin, enabled: true, revision: 1, minExpiredDays: 3, intervalDays: 7, dueAt: now, last: null }
+  const writes = []
+  let raw = JSON.stringify(legacy)
+  const storage = {
+    getItem: key => key === BLOG_OFFLINE_CLEANUP_KEY ? raw : null,
+    setItem: key => writes.push(key),
+    removeItem: key => writes.push(key),
+  }
+  assert.deepEqual(readBlogOfflineCleanup(storage, origin, now), legacy)
+  raw = JSON.stringify({ ...legacy, reports: [] })
+  assert.deepEqual(readBlogOfflineCleanup(storage, origin, now), { ...legacy, reports: [] })
+  raw = JSON.stringify({ ...legacy, scope: 'selected' })
+  assert.throws(() => runDueBlogOfflineCleanup(storage, origin, now), { code: 'corrupt' })
+  assert.deepEqual(writes, [])
+})
+
+test('Block77 six retained cleanup reports fit within the persisted v1 schedule bound', () => {
+  const now = Date.now()
+  const origin = 'https://example.test'
+  const reports = Array.from({ length: BLOG_OFFLINE_CLEANUP_REPORT_LIMIT }, (_, index) =>
+    report(now - index * 86_400_000, 'unknown', [0, 3, 7][index % 3], 0, 0))
+  const schedule = { version: 1, origin, enabled: true, revision: 0xffff_ffff, minExpiredDays: 3,
+    intervalDays: 7, dueAt: now + 7 * 86_400_000, last: reports[0], reports }
+  const values = new Map([[BLOG_OFFLINE_CLEANUP_KEY, JSON.stringify(schedule)]])
+  assert.ok(values.get(BLOG_OFFLINE_CLEANUP_KEY).length <= 1024)
+  assert.equal(readBlogOfflineCleanup({ getItem: key => values.get(key) ?? null }, origin, now).reports.length,
+    BLOG_OFFLINE_CLEANUP_REPORT_LIMIT)
+})

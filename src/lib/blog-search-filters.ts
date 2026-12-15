@@ -185,45 +185,182 @@ export function decodePresetFile(raw: string, origin: string): BlogFilters[] {
   })
 }
 
+export type PresetImportAction = 'skip' | 'copy' | 'replace'
+export type PresetImportConflict = 'none' | 'name' | 'duplicate-name' | 'same-filters' | 'capacity' | 'invalid'
+
 export interface PresetImportDraft {
   filters: BlogFilters
   name: string
   include: boolean
+  /** Kept for v1 callers; an explicit action takes precedence when present. */
   replace: boolean
+  /** Omitted means the safe default: skip an existing name, copy a new name. */
+  action?: PresetImportAction
 }
 
-/** Resolve names against the original snapshot, never against another incoming row. */
+export interface PresetImportRow {
+  draft: PresetImportDraft
+  name: string
+  target?: SearchPreset
+  action: PresetImportAction
+  conflict: PresetImportConflict
+  error: string
+  warning: string
+  result?: SearchPreset
+}
+
+function presetFilterSignature(filters: BlogFilters): string {
+  const safe = shareableFilters(filters)
+  return safe ? JSON.stringify(safe) : ''
+}
+
+export interface PresetFilterDifference { field: string; before: string; after: string; changed: boolean }
+/** An exact, labelled comparison; clause order is retained rather than guessing equivalence. */
+export function comparePresetFilters(before: BlogFilters | undefined, after: BlogFilters): PresetFilterDifference[] {
+  const describe = (filters: BlogFilters): Array<[string, string]> => [
+    ['关键词', filters.q ? `关键词「${filters.q}」` : '不限关键词'], ['标签', filters.tag ? `标签「${filters.tag}」` : '不限标签'],
+    ['合集', filters.collection ? `合集「${filters.collection}」` : '不限合集'], ['文章范围', filters.saved ? '本机收藏' : '已加载文章'],
+    ['匹配方式', matchLabels[filters.match]], ['搜索字段', scopeLabels[filters.in]],
+    ['排序', orderLabels[filters.sort]],
+    ['附加条件', filters.where.map(row => `${row.excluded ? '排除' : '包含'}${scopeLabels[row.field]}「${row.value}」`).join('；') || '无附加条件'],
+  ]
+  const previous = before ? describe(before) : []
+  const values = (filters: BlogFilters) => [filters.q, filters.tag, filters.collection, filters.saved,
+    filters.match, filters.in, filters.sort, JSON.stringify(filters.where)]
+  const oldValues = before ? values(before) : []
+  const newValues = values(after)
+  return describe(after).map(([field, value], index) => ({ field, before: previous[index]?.[1] ?? '无本机目标',
+    after: value, changed: !before || oldValues[index] !== newValues[index] }))
+}
+
+function suggestedPresetAction(draft: PresetImportDraft, target: SearchPreset | undefined): PresetImportAction {
+  if (draft.action === 'skip' || draft.action === 'copy' || draft.action === 'replace') return draft.action
+  if (draft.replace) return 'replace'
+  return target ? 'skip' : 'copy'
+}
+
+/**
+ * Resolve names against the original snapshot, never against another incoming row.
+ *
+ * The planner deliberately separates a row's proposal from the final capacity check:
+ * a preview can explain every choice even when one copy would overflow the five-item
+ * limit. Nothing in this function reads or writes storage, and the sender never
+ * controls local spelling, order, default state, or IDs.
+ */
 export function planPresetImport(current: readonly SearchPreset[], drafts: readonly PresetImportDraft[]) {
   const local = new Map(current.map(row => [searchKey(row.name), row]))
   const names = new Set<string>()
+  const signatures = new Set<string>()
+  const proposed = [...current]
   const next = [...current]
   let added = 0
   let replaced = 0
-  const rows = drafts.map(draft => {
-    const name = draft.name.trim().normalize('NFC')
+  let skipped = 0
+  const rows: PresetImportRow[] = drafts.map(draft => {
+    const validDraft = !!draft && typeof draft === 'object'
+    const name = validDraft && typeof draft.name === 'string' ? draft.name.trim().normalize('NFC') : ''
     const key = searchKey(name)
     const target = local.get(key)
+    const action = validDraft ? suggestedPresetAction(draft, target) : 'skip'
+    let conflict: PresetImportConflict = 'none'
     let error = ''
-    if (draft.include) {
-      const filters = shareableFilters(draft.filters)
-      if (!filters) error = '筛选条件无效，请重新导入。'
-      else if (!name || !text(name, 32)) error = '请填写 1–32 字的本机名称。'
-      else if (names.has(key)) error = '多项导入使用同一名称，请改名或取消勾选。'
-      else if (target && !draft.replace) error = '本机已有同名方案，请改名另存或明确选择替换。'
-      else if (!target && draft.replace) error = '没有可替换的方案，请重新核对。'
-      else if (target) {
-        // Preserve the local spelling, position and default. The sender controls none of them.
-        next[current.indexOf(target)] = { ...filters, name: target.name, ...(target.default ? { default: true as const } : {}) }
-        replaced++
-      } else {
-        next.push({ ...filters, name })
-        added++
-      }
-      names.add(key)
+    let warning = ''
+    let result: SearchPreset | undefined
+    const filters = validDraft && draft.include ? shareableFilters(draft.filters) : null
+    if (action === 'copy' && filters && name && text(name, 32)) {
+      result = { ...filters, name }
+      proposed.push(result)
     }
-    return { draft, name, target, error }
+    if (!validDraft || typeof draft.include !== 'boolean') {
+      conflict = 'invalid'
+      error = '导入项格式无效，请重新导入。'
+    } else if (!draft.include || action === 'skip') {
+      skipped++
+      if (target) conflict = 'name'
+      return { draft, name, target, action, conflict, error, warning, result }
+    }
+    if (!filters) {
+      conflict = 'invalid'
+      error = '筛选条件无效，请重新导入。'
+    } else if (!name || !text(name, 32)) {
+      conflict = 'invalid'
+      error = '请填写 1–32 字的本机名称。'
+    } else if (names.has(key)) {
+      conflict = 'duplicate-name'
+      error = '多项导入使用同一名称，请改名或取消勾选。'
+    } else if (action === 'replace' && !target) {
+      conflict = 'name'
+      error = '没有可替换的本机方案，请改名另存或重新核对。'
+    } else if (action === 'replace' && target) {
+      // A plan built against a malformed or duplicate local snapshot must not replace
+      // more than one row, even though normal reads already reject that state.
+      if (current.filter(row => searchKey(row.name) === key).length !== 1) {
+        conflict = 'duplicate-name'
+        error = '本机存在多个同名方案，无法安全替换；请先在方案列表中修复重复名称。'
+      } else {
+        // Keep the proposed row visible, but do not mutate the preview until every
+        // competing replacement and its final name have been checked.
+        result = { ...filters, name: target.name, ...(target.default ? { default: true as const } : {}) }
+        conflict = 'name'
+      }
+    } else if (action === 'copy' && target) {
+      conflict = 'name'
+      error = '本机已有同名方案，请改名另存或明确选择替换。'
+    } else if (action !== 'copy') {
+      conflict = 'invalid'
+      error = '请选择跳过、改名另存或替换同名方案。'
+    } else {
+      next.push(result!)
+      added++
+    }
+    const signature = validDraft ? presetFilterSignature(draft.filters) : ''
+    if (!error && signature) {
+      const sameLocal = current.filter(row => row !== target && presetFilterSignature(row) === signature)
+      if (sameLocal.length || signatures.has(signature)) {
+        conflict = 'same-filters'
+        warning = [sameLocal.length ? `与本机「${sameLocal.map(row => row.name).join('」、「')}」筛选条件相同。` : '',
+          signatures.has(signature) ? '与本次导入的另一项筛选条件相同。' : '',
+          '名称仍可不同，确认前请核对。'].join('')
+      }
+      signatures.add(signature)
+    }
+    if (!error) names.add(key)
+    return { draft, name, target, action, conflict, error, warning, result }
   })
+  const replacedTargets = new Set<string>()
+  for (const row of rows) {
+    if (row.action !== 'replace' || !row.result || !row.target || row.error) continue
+    if (replacedTargets.has(row.target.name)) {
+      row.error = `多项同时替换本机「${row.target.name}」，请只保留一项替换，其余另存或跳过。`
+      continue
+    }
+    if (current.some(item => item !== row.target && searchKey(item.name) === searchKey(row.result!.name))) {
+      row.error = `替换后的名称「${row.result.name}」与另一项本机方案冲突，请另存或跳过。`
+      continue
+    }
+    replacedTargets.add(row.target.name)
+    next[current.indexOf(row.target)] = row.result
+    proposed[current.indexOf(row.target)] = row.result
+    replaced++
+  }
+  const proposedCopies = rows.filter(row => row.action === 'copy' && row.draft?.include && row.result).length
+  const proposedCount = proposed.length
   const overBy = Math.max(0, next.length - presetLimit)
-  const canApply = drafts.length <= presetLimit && added + replaced > 0 && !overBy && !rows.some(row => row.error)
-  return { rows, added, replaced, overBy, canApply, presets: canApply ? next : [...current] }
+  if (overBy) {
+    for (const row of rows) {
+      if (row.action === 'copy' && row.result && !row.error) {
+        row.conflict = 'capacity'
+        row.error = `本机最多 ${presetLimit} 个方案，还需减少 ${overBy} 个另存项或改为替换。`
+      }
+    }
+  }
+  const included = rows.filter(row => !!row.draft?.include).length
+  const conflictCount = rows.filter(row => row.conflict !== 'none').length
+  const canApply = drafts.length <= presetLimit && included > 0 && added + replaced > 0 && !overBy && !rows.some(row => row.error) && rows.every(row => row.draft && typeof row.draft === 'object')
+  return {
+    rows, added: proposedCopies, addedValid: added, replaced, skipped, included, conflictCount, overBy, canApply,
+    proposed, proposedCount,
+    remaining: presetLimit - proposedCount,
+    presets: canApply ? next : [...current],
+  }
 }

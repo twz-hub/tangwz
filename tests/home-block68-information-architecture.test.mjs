@@ -294,6 +294,12 @@ test('home import recalculates the whole selection, default and exact results be
     await vue.nextTick()
     assert.equal(choice(renamed.name).props.value, 'skip')
     assert.equal(choice(copy.name).props.value, 'skip')
+    const batchChoice = name => byLabel(h, `批量处理视图：${name}`)
+    batchChoice(renamed.name).props.onChange({ target: { checked: true } }); await vue.nextTick()
+    h.nodes().find(n => n.tag === 'button' && text(n).includes('所选唯一目标替换')).props.onClick(); await vue.nextTick()
+    assert.equal(choice(renamed.name).props.value, 'replace')
+    assert.match(text(h.root), /已选 1 \/ 3 项/u)
+    assert.match(text(h.root), /合并后本机默认视图为/u)
     assert.match(text(h.root), /8 \/ 8 个名额，还可另存 0 个/)
     await choose(renamed.name, 'replace')
     await choose(copy.name, 'replace')
@@ -436,6 +442,41 @@ test('Block73 view sharing previews only controls and ignores a stale clipboard 
     await click(byLabel(h, '分享视图：second'))
     assert.equal(input(), undefined)
   } finally { pending.resolve(); h.unmount() }
+})
+
+test('Block77 resolution records can be searched and filtered without reading or changing activity payloads', async () => {
+  storage.clear()
+  const now = Date.now()
+  const key = helper.resolutionRecordKey('tangwz')
+  const records = [
+    { at: now - 1_000, name: 'Autumn set', action: 'copy', conflict: 'name', result: 'Autumn set（导入 1）' },
+    { at: now - 8 * 86_400_000, name: 'Winter set', action: 'replace', conflict: 'both', result: 'Winter set' },
+  ]
+  storage.set(key, JSON.stringify({ version: 1, profile: 'tangwz', records }))
+  const h = mount(Wall, { ...wallProps(), profileKey: 'tangwz' })
+  try {
+    assert.match(text(h.root), /最近冲突解决记录（2 \/ 16）/)
+    const search = h.nodes().find(n => n.tag === 'input' && n.props.placeholder === '名称、日期、动作或冲突类型')
+    search.props.onInput({ target: { value: 'autumn' } }); await vue.nextTick()
+    assert.match(text(h.root), /匹配 1 \/ 2 条/)
+    assert.match(text(h.root), /Autumn set/)
+    assert.doesNotMatch(text(h.root), /Winter set/)
+    search.props.onInput({ target: { value: 'winter' } }); await vue.nextTick()
+    assert.match(text(h.root), /匹配 1 \/ 2 条/)
+    const actionFilter = h.nodes().find(n => n.tag === 'select' && text(n.parent).includes('处理动作'))
+    actionFilter.props.onChange({ target: { value: 'copy' } }); await vue.nextTick()
+    assert.match(text(h.root), /匹配 0 \/ 2 条/)
+    search.props.onInput({ target: { value: '' } }); await vue.nextTick()
+    actionFilter.props.onChange({ target: { value: 'replace' } }); await vue.nextTick()
+    assert.match(text(h.root), /匹配 1 \/ 2 条/)
+    const period = h.nodes().find(n => n.tag === 'select' && text(n.parent).includes('时间范围'))
+    period.props.onChange({ target: { value: '7d' } }); await vue.nextTick()
+    assert.match(text(h.root), /匹配 0 \/ 2 条/)
+    assert.equal(storage.get(key), JSON.stringify({ version: 1, profile: 'tangwz', records }), 'search is read-only')
+    h.props.profileKey = 'lixq'; await vue.nextTick()
+    assert.doesNotMatch(text(h.root), /Autumn set|Winter set/)
+    assert.equal(storage.get(key), JSON.stringify({ version: 1, profile: 'tangwz', records }), 'profile switch does not migrate records')
+  } finally { h.unmount(); storage.clear() }
 })
 
 test('Block73 default writes re-read competing changes and disclose unavailable storage', async () => {

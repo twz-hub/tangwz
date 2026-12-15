@@ -4,7 +4,10 @@ import { onBeforeRouteLeave, useRoute, useRouter, type LocationQueryRaw, type Lo
 
 const SocialLinks = defineAsyncComponent(() => import('@/components/SocialLinks.vue'))
 const PageFooter = defineAsyncComponent(() => import('@/components/PageFooter.vue'))
-const EmptyState = defineAsyncComponent(() => import('@/components/EmptyState.vue'))
+const BlogListEmpty = defineAsyncComponent({
+  loader: () => import('@/components/BlogListEmpty.vue'),
+  errorComponent: () => h('p', { role: 'status' }, '暂无匹配文章，请修改筛选条件。'),
+})
 const BlogPostTags = defineAsyncComponent(() => import('@/components/BlogPostTags.vue'))
 const BlogBookmarkButton = defineAsyncComponent(() => import('@/components/BlogBookmarkButton.vue'))
 import { blogConfig, coupleConfig } from '@/config'
@@ -22,7 +25,7 @@ import {
 } from '@/composables/blogBrowseCache'
 import { fetchPosts, type PostSummary } from '@/lib/api'
 import { extractBlogCollections, parseBlogCollectionTag } from '@/lib/blog-collections-minimal'
-import { browseBlogCollections, loadedBlogCollectionDirectory } from '@/lib/blog-collection-browser'
+import { browseBlogCollections } from '@/lib/blog-collection-browser'
 import { suggestLoadedBlogFilters } from '@/lib/blog-search-suggestions'
 import type { BlogArchiveFilter, matchesBlogArchiveFilter } from '@/lib/blog-archive'
 
@@ -657,10 +660,10 @@ const selectedCollectionInfo = computed(() => {
     ?? parseBlogCollectionTag(selectedCollection.value)
 })
 
-const collectionDirectory = computed(() => loadedBlogCollectionDirectory(posts.value, selectedCollection.value))
-const collectionDirectoryLimit = ref(12)
-watch(selectedCollection, () => { collectionDirectoryLimit.value = 12 })
-const visibleCollectionDirectory = computed(() => collectionDirectory.value.slice(0, collectionDirectoryLimit.value))
+const BlogCollectionDirectory = defineAsyncComponent({
+  loader: () => import('@/components/BlogCollectionDirectory.vue'),
+  errorComponent: () => h('p', { role: 'alert' }, '专题目录加载失败，请重新选择合集。'),
+})
 
 interface SearchEntry { tags: string[]; author: string; fields: Record<SearchScope, string[]> }
 const searchIndex = new WeakMap<PostSummary, SearchEntry>()
@@ -1089,15 +1092,8 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
             <p v-else-if="reportError" role="status">年报工具加载失败，请收起后重试。</p>
           </details>
 
-          <details v-if="selectedCollectionInfo" :key="selectedCollectionInfo.key" class="archive-disclosure collection-directory">
-            <summary>{{ selectedCollectionInfo.kindLabel }}专题目录 · {{ selectedCollectionInfo.name }}（已加载 {{ collectionDirectory.length }} 篇）</summary>
-            <p class="discovery-note">按发布日期从早到晚排列，非章节顺序；仅含已加载公开摘要，不代表完整合集。此目录独立于关键词、收藏和年月筛选，不额外请求。</p>
-            <ol class="collection-directory-list" aria-label="已加载合集专题目录">
-              <li v-for="item in visibleCollectionDirectory" :key="item.slug"><RouterLink :to="{ name: 'blog-post', params: { slug: item.slug } }">{{ item.title || item.slug }}</RouterLink><span>{{ formatDate(item.created_at) }}</span></li>
-            </ol>
-            <p v-if="!collectionDirectory.length" class="discovery-note">已加载范围尚无此合集文章，不代表合集为空。</p>
-            <button v-if="collectionDirectory.length > collectionDirectoryLimit" class="tag-chip" type="button" @click="collectionDirectoryLimit += 12">展开更多已加载目录项</button>
-          </details>
+          <BlogCollectionDirectory v-if="selectedCollectionInfo" :key="selectedCollectionInfo.tag"
+            :collection="selectedCollectionInfo" :posts="posts" :format-date="formatDate" />
 
           <!-- 文章列表 -->
           <section class="posts glass enter" style="--d: 0.22s" :aria-busy="loading || loadingMore">
@@ -1156,14 +1152,10 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
               <button class="btn ghost" type="button" @click="loadInitial">重试</button>
             </div>
             <div v-else-if="filteredPosts.length === 0" class="state">
-              <EmptyState :text="savedOnly && !savedSlugs.size ? '还没有收藏文章' : listFiltering ? '已加载文章中没有匹配项' : savedOnly ? (hasMore ? '已加载范围内暂无收藏内容' : '收藏的文章目前没有公开内容') : '这里还没有公开的文章'" />
-              <p v-if="listFiltering">试试其他年月、更短的关键词、换个已加载标签，或清除筛选重新浏览。</p>
-              <div v-if="search.trim() && !searchTooLong" class="search-recovery">
-                <p>只查找标题、摘要、标签与作者，不搜索正文。<template v-if="hasMore">当前没有命中不代表全部文章都没有；继续查找仍只读取最多 3 批摘要。</template></p>
-                <button v-if="activeTag || selectedCollection || archiveFiltering" class="tag-chip" type="button" @click="relaxSearchFacets">保留关键词，移除标签／专栏／年月限制</button>
-                <button v-if="savedOnly && savedSlugs.size" class="tag-chip" type="button" @click="savedOnly = false; searchInput?.focus()">保留关键词，查看已加载的非收藏文章</button>
-                <button class="tag-chip" type="button" @click="searchInput?.focus()">修改关键词</button>
-              </div>
+              <BlogListEmpty :saved-only="savedOnly" :has-saved="!!savedSlugs.size" :filtering="listFiltering"
+                :has-posts="!!posts.length" :has-more="hasMore" :searching="!!search.trim() && !searchTooLong"
+                :has-facets="!!(activeTag || selectedCollection || archiveFiltering)"
+                @relax="relaxSearchFacets" @show-all="savedOnly = false; searchInput?.focus()" @edit="searchInput?.focus()" />
               <ul v-if="searchSuggestions.length" class="search-suggestions" aria-label="已加载标签建议">
                 <li v-for="suggestion in searchSuggestions" :key="`${suggestion.kind}:${suggestion.value}`">
                   <button class="tag-chip suggestion-chip" type="button" :aria-label="`按已加载${suggestion.kind === 'collection' ? '专栏或系列' : '标签'}筛选：${suggestion.label}，${suggestion.count} 篇`" @click="selectSearchSuggestion(suggestion)">
@@ -1171,8 +1163,6 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
                   </button>
                 </li>
               </ul>
-              <p v-if="savedOnly && !savedSlugs.size">先浏览文章，点击书签即可加入本机收藏。</p>
-              <p v-if="!savedOnly && !posts.length">新的文字还在路上，可以先去主页逛逛。</p>
               <p v-if="moreResults" role="status">{{ loadingMore ? '正在查找更多文章…' : '还有文章未加载，可用下方按钮继续；每次查找最多读取 3 批摘要。' }}</p>
               <button v-if="filtering || savedOnly" class="btn ghost" type="button" @click="resetFilters">清除全部筛选，浏览文章</button>
               <RouterLink v-else :to="homePath" class="btn ghost">返回主页</RouterLink>
@@ -1223,7 +1213,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 </template>
 
 <style scoped>
-.search-location-bar, .search-recovery {
+.search-location-bar {
   display: grid;
   gap: 10px;
   margin: 12px 0 18px;
@@ -1236,7 +1226,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
   gap: 10px;
   align-items: center;
 }
-.search-location-actions .tag-chip, .search-recovery .tag-chip { min-height: 40px; }
+.search-location-actions .tag-chip { min-height: 40px; }
 .search-location-actions .tag-chip:disabled { opacity: 0.5; cursor: default; }
 .search-location-bar small { color: var(--blog-ink); }
 .history-undo { font-size: 12px; margin-top: 8px; }
@@ -1659,10 +1649,6 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
   cursor: pointer;
 }
 .collection-back { margin-right: 0; }
-.collection-directory-list { padding-inline-start: 24px; }
-.collection-directory-list li { padding-block: 4px; overflow-wrap: anywhere; }
-.collection-directory-list a { display: inline-flex; min-height: 44px; align-items: center; margin-inline-end: 12px; color: var(--blog-ink-strong); }
-.collection-directory-list span { color: var(--blog-ink-muted); font-size: 12px; }
 .collection-browser { display: grid; gap: 8px; margin-block: 10px; }
 .collection-browser label { display: grid; gap: 4px; color: var(--blog-ink-muted); font-size: 12px; }
 .collection-browser input, .collection-browser select { width: 100%; max-width: 100%; min-width: 0; min-height: 44px; padding: 8px; border: 1px solid var(--blog-line); border-radius: 8px; background: var(--surface-0, #111827); color: var(--blog-ink-strong); font: inherit; }

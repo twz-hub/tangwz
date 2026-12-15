@@ -45,6 +45,12 @@ export interface ViewResolutionRecord {
   conflict: 'none' | 'id' | 'name' | 'both' | 'multiple'
   result: string
 }
+export interface ViewResolutionFilter {
+  query?: string
+  action?: 'all' | ViewResolutionRecord['action']
+  conflict?: 'all' | ViewResolutionRecord['conflict']
+  period?: 'all' | '7d' | '30d'
+}
 const validResolutionName = (value: unknown) => typeof value === 'string' && value.length <= 32
   && !/[\u0000-\u001f\u007f\ud800-\udfff]/u.test(value)
 
@@ -77,6 +83,28 @@ export function viewResolutionRecords(plan: ReturnType<typeof planActivityViewIm
       result: row.action === 'skip' ? '' : row.result!.name,
     }
   })
+}
+
+/** Search the profile's already-loaded, bounded records; never reads activity items or view filters. */
+export function filterViewResolutionRecords(records: readonly ViewResolutionRecord[],
+  filter: ViewResolutionFilter = {}, now = Date.now()): ViewResolutionRecord[] {
+  if (filter.query !== undefined && typeof filter.query !== 'string') return []
+  const query = (filter.query ?? '').trim().normalize('NFKC').toLowerCase().replaceAll('ς', 'σ')
+  if (query.length > 80 || /[\u0000-\u001f\u007f\ud800-\udfff]/u.test(query) || !Number.isSafeInteger(now) || now < 0) return []
+  const action = filter.action ?? 'all'
+  const conflict = filter.conflict ?? 'all'
+  const period = filter.period ?? 'all'
+  if (!['all', 'skip', 'copy', 'replace'].includes(action)
+    || !['all', 'none', 'id', 'name', 'both', 'multiple'].includes(conflict)
+    || !['all', '7d', '30d'].includes(period)) return []
+  const actionLabels = { skip: '跳过', copy: '另存', replace: '替换' }
+  const conflictLabels = { none: '无冲突', id: 'ID', name: '名称', both: 'ID 名称均相同', multiple: '多重冲突' }
+  const threshold = period === 'all' ? now - resolutionRecordTTL : now - (period === '7d' ? 7 : 30) * 86_400_000
+  return records.slice(0, resolutionRecordLimit).filter(record => record.at > now - resolutionRecordTTL
+    && record.at >= threshold && (action === 'all' || record.action === action)
+    && (conflict === 'all' || record.conflict === conflict)
+    && (!query || `${record.at} ${new Date(record.at).toISOString()} ${record.name} ${record.result} ${actionLabels[record.action]} ${conflictLabels[record.conflict]}`
+      .normalize('NFKC').toLowerCase().replaceAll('ς', 'σ').includes(query)))
 }
 
 type ViewResolutionStorage = {
@@ -297,6 +325,40 @@ function activityViewMatches(current: readonly SavedActivityView[], incoming: Sa
 
 export function activityViewConflicts(current: readonly SavedActivityView[], incoming: SavedActivityView): SavedActivityView[] {
   return activityViewMatches(current, incoming).map(match => match.target)
+}
+
+/** Batch choices are only draft edits. A replacement must have one original target,
+ * and no other incoming replacement may claim that target in the resulting plan. */
+export function batchActivityViewActions(
+  current: readonly SavedActivityView[], incoming: readonly SavedActivityView[],
+  actions: Readonly<Record<string, ActivityViewImportAction>>, selected: ReadonlySet<string>,
+  action: ActivityViewImportAction,
+) {
+  const next: Record<string, ActivityViewImportAction> = { ...actions }
+  let changed = 0
+  let blocked = 0
+  if (!['skip', 'copy', 'replace'].includes(action)) return { actions: next, changed, blocked: selected.size }
+  const matches = new Map(incoming.map(view => [view.id, activityViewMatches(current, view)]))
+  const claimants = new Map<string, number>()
+  if (action === 'replace') {
+    for (const view of incoming) {
+      const targets = matches.get(view.id)!
+      const claimsTarget = selected.has(view.id) ? action === 'replace' : actions[view.id] === 'replace'
+      if (targets.length !== 1 || !claimsTarget) continue
+      const target = targets[0]!.target
+      claimants.set(target.id, (claimants.get(target.id) ?? 0) + 1)
+    }
+  }
+  for (const view of incoming) {
+    if (!selected.has(view.id)) continue
+    const targets = matches.get(view.id)!
+    if (action === 'replace' && (targets.length !== 1 || claimants.get(targets[0]!.target.id) !== 1)) {
+      blocked++
+      continue
+    }
+    if (next[view.id] !== action) { next[view.id] = action; changed++ }
+  }
+  return { actions: next, changed, blocked }
 }
 
 interface ActivityViewImportRow {

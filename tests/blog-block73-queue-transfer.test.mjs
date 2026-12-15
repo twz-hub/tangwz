@@ -7,6 +7,7 @@ import ts from 'typescript'
 import * as vue from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import * as queue from '../src/lib/blog-reading-queue.ts'
+import * as tagTrends from '../src/lib/blog-queue-tag-trends.ts'
 
 const source = readFileSync(new URL('../src/components/BlogReadingQueue.vue', import.meta.url), 'utf8')
 const { descriptor, errors } = parse(source)
@@ -54,6 +55,7 @@ function mount(t, initial = [], { results = [], denied = '' } = {}) {
   const window = { localStorage: storage, addEventListener: (key, fn) => listeners.set(key, fn), removeEventListener: key => listeners.delete(key) }
   const imports = {
     vue, '@/lib/blog-reading-queue': { ...queue, queueStore },
+    '@/lib/blog-queue-tag-trends': tagTrends,
     '@/lib/blog-reading-memory': { READING_MEMORY_KEY: 'progress', readReadingMemory: () => ({ record: { ratio: .4 }, sessionOnly: false }) },
   }
   const module = { exports: {} }

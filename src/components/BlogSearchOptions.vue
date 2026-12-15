@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import {
-  blogSearchPresetShareUrl, decodePresetFile, describeFilters, encodePresetFile, matchLabels, orderLabels,
+  blogSearchPresetShareUrl, comparePresetFilters, decodePresetFile, describeFilters, encodePresetFile, matchLabels, orderLabels,
   planPresetImport, popularTitleWords, presetFileLimit, presetKey, presetLimit, presetShareLimit, readPresets,
   readSharedSearchPreset, scopeLabels, searchKey, titleSampleLimit,
   type BlogFilters, type PresetImportDraft, type SearchClause, type SearchPreset, type SearchScope,
@@ -70,6 +70,12 @@ const importing = ref(false)
 const importNotice = ref('')
 const drafts = ref<PresetImportDraft[]>([])
 const merge = computed(() => planPresetImport(presets.value, drafts.value))
+const mergeCounts = computed(() => ({
+  skip: merge.value.rows.filter(row => row.action === 'skip').length,
+  copy: merge.value.addedValid,
+  replace: merge.value.replaced,
+  warnings: merge.value.rows.filter(row => !!row.warning).length,
+}))
 let readGeneration = 0
 
 function cancelImport(): void {
@@ -127,6 +133,14 @@ async function readPresetFile(event: Event): Promise<void> {
 function renameDraft(draft: PresetImportDraft, event: Event): void {
   draft.name = (event.target as HTMLInputElement).value
   draft.replace = false
+  draft.action = 'copy'
+}
+function chooseImportAction(draft: PresetImportDraft, event: Event): void {
+  const action = (event.target as HTMLSelectElement).value
+  if (action !== 'skip' && action !== 'copy' && action !== 'replace') return
+  draft.action = action
+  draft.include = action !== 'skip'
+  draft.replace = action === 'replace'
 }
 const confirmImport = computed(() => {
   const plan = merge.value
@@ -462,18 +476,41 @@ function applyPreset(preset: SearchPreset): void {
       <p role="status">{{ importing ? '正在读取文件，尚未保存…' : importNotice }}</p>
       <ol v-if="drafts.length" aria-label="待导入的搜索方案">
         <li v-for="(row, index) in merge.rows" :key="index" class="share-preset">
-          <label class="pick"><input v-model="row.draft.include" type="checkbox" :aria-label="`导入第 ${index + 1} 个方案`" />导入第 {{ index + 1 }} 项</label>
+          <label class="pick"><input v-model="row.draft.include" type="checkbox" :aria-label="`导入第 ${index + 1} 个方案`" @change="row.draft.action = row.draft.include ? 'copy' : 'skip'; row.draft.replace = false" />导入第 {{ index + 1 }} 项</label>
           <p>{{ describeFilters(row.draft.filters) }}</p>
           <label>本机名称（不从链接导入）<input :value="row.draft.name" maxlength="32" :aria-label="`导入方案名称 ${index + 1}`" @input="renameDraft(row.draft, $event)" /></label>
-          <template v-if="row.target">
-            <p>同名目标「{{ row.target.name }}」{{ row.target.default ? '（本机默认）' : '' }} · {{ describeFilters(row.target) }}</p>
-            <label class="pick"><input v-model="row.draft.replace" type="checkbox" />明确替换同名方案的条件，保留其位置、名称和默认标记</label>
-          </template>
+          <p v-if="row.conflict !== 'none'" class="conflict-state">{{ row.conflict === 'name' ? '名称冲突' : row.conflict === 'duplicate-name' ? '导入项重名' : row.conflict === 'same-filters' ? '筛选条件重复' : row.conflict === 'capacity' ? '本机名额不足' : '数据无效' }}</p>
+          <label>解决方式
+            <select :value="row.action" :disabled="!row.draft.include" :aria-label="`导入冲突处理：第 ${index + 1} 项`" @change="chooseImportAction(row.draft, $event)">
+              <option value="skip">跳过此项</option>
+              <option value="copy">改名另存到本机</option>
+              <option v-if="row.target" value="replace">明确替换本机同名方案</option>
+            </select>
+          </label>
+          <p v-if="row.target">同名目标「{{ row.target.name }}」{{ row.target.default ? '（本机默认）' : '' }} · {{ describeFilters(row.target) }}</p>
+          <p v-if="row.action === 'replace' && row.result">确认后只替换筛选条件，保留本机原名、列表位置和默认标记。</p>
+          <p v-if="row.action === 'copy' && row.result">将以「{{ row.result.name }}」另存；本机方案不会被替换。</p>
+          <details class="preset-difference">
+            <summary>逐项条件对照 · {{ row.target ? '本机目标与导入条件' : '新方案条件' }}</summary>
+            <p>只读对照不应用筛选；即使选择跳过仍可核对。替换保留本机原名、位置与默认，另存不继承默认。</p>
+            <dl>
+              <template v-for="difference in comparePresetFilters(row.target, row.draft.filters)" :key="difference.field">
+                <dt>{{ difference.field }} · {{ difference.changed ? '变化' : '保持' }}</dt>
+                <dd>本机：{{ difference.before }} → 导入：{{ difference.after }}</dd>
+              </template>
+            </dl>
+          </details>
+          <p v-if="row.warning" role="note">{{ row.warning }}</p>
           <p v-if="row.error" role="status">{{ row.error }}</p>
         </li>
       </ol>
       <template v-if="drafts.length">
-        <p role="status" aria-atomic="true">预计新增 {{ merge.added }} 个、替换 {{ merge.replaced }} 个；本机最多 {{ presetLimit }} 个。{{ merge.overBy ? `超出 ${merge.overBy} 个，请取消部分项目或替换同名项。` : '改名可另存，取消勾选可跳过。' }}</p>
+        <p role="status" aria-atomic="true">预计新增 {{ mergeCounts.copy }} 个、替换 {{ mergeCounts.replace }} 个、跳过 {{ mergeCounts.skip }} 个；{{ mergeCounts.warnings ? `另有 ${mergeCounts.warnings} 项筛选重复警示。` : '' }}本机最多 {{ presetLimit }} 个。{{ merge.overBy ? `超出 ${merge.overBy} 个，请取消部分项目或替换同名项。` : '每项可单独跳过、另存或替换；确认前会再次检查本机存储版本。' }}</p>
+        <details>
+          <summary>拟议保存顺序与默认（{{ merge.proposedCount }} / {{ presetLimit }}）</summary>
+          <p>仅为草案，{{ merge.canApply ? `保存后剩余 ${merge.remaining} 个名额。` : `按当前另存选择将超出 ${Math.max(0, -merge.remaining)} 个名额或仍有阻塞项；本机内容不会被部分写入。` }}</p>
+          <ol aria-label="预设导入后的拟议顺序"><li v-for="(preset, index) in merge.proposed" :key="index">{{ index + 1 }} · {{ preset.name }}{{ preset.default ? '（保留本机默认）' : '（非默认）' }}</li></ol>
+        </details>
         <button type="button" :disabled="readFailed || !merge.canApply" v-bind="{ onClick: confirmImport }">确认导入方案</button>
       </template>
       <button v-if="drafts.length || importing || importLink" type="button" @click="cancelImport">取消方案导入</button>
@@ -494,6 +531,11 @@ function applyPreset(preset: SearchPreset): void {
 .preset { display: grid; gap: 6px; min-width: 0; padding-block: 10px; border-top: 1px solid var(--blog-line); }
 .preset p { font-size: 13px; }
 .share-preset { display: grid; min-width: 0; gap: 8px; padding: 10px; border: 1px solid var(--blog-line); border-radius: 10px; }
+.conflict-state { display: inline-flex; width: fit-content; padding: 2px 8px; border: 1px solid var(--blog-line); border-radius: 999px; font-size: 12px; }
+.preset-difference summary { cursor: pointer; min-height: 44px; padding-block: 10px; }
+.preset-difference dl { display: grid; gap: 6px; margin-block: 8px; }
+.preset-difference dt { font-weight: 600; }
+.preset-difference dd { margin-inline-start: 12px; line-height: 1.65; }
 .share-preset label { display: grid; min-width: 0; gap: 6px; overflow-wrap: anywhere; }
 .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .row + .row { margin-top: 6px; }

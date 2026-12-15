@@ -22,6 +22,7 @@ import {
   readReadingMemoryExport, READING_MEMORY_EXPORT_FORMAT, READING_MEMORY_KEY, writeReadingMemory,
 } from '../src/lib/blog-reading-memory.ts'
 import * as searchFilters from '../src/lib/blog-search-filters.ts'
+import * as queueTrends from '../src/lib/blog-queue-tag-trends.ts'
 
 const origin = 'https://www.tangwz.cn'
 const now = Date.now()
@@ -289,12 +290,14 @@ test('reading queue adds and reorders articles, then refreshes imported local pr
       return () => vue.h('button', { onClick: () => emit('updated') }, 'mock progress imported')
     } }
     const queueVue = { ...vue, defineAsyncComponent: () => toolStub }
+    let trendClock = now + 1_000
+    const TrendDate = class extends Date { static now() { return trendClock++ } }
     const Component = compileComponent('src/components/BlogReadingQueue.vue', 'block72-queue', {
       vue: queueVue, '@/lib/api': {}, '@/lib/blog-reading-memory': { readReadingMemory: readProgress,
         refreshReadingMemoryExport() {}, READING_MEMORY_KEY },
-
       '@/lib/blog-reading-queue': { ...queue, queueStore },
-    }, { window: globalThis.window, Set, clearTimeout() {}, setTimeout() { return 1 } })
+      '@/lib/blog-queue-tag-trends': queueTrends,
+    }, { window: globalThis.window, Set, Date: TrendDate, clearTimeout() {}, setTimeout() { return 1 } })
     const { renderer, make } = testRenderer()
     const root = make('root')
     const props = vue.reactive({ posts: [articleA, articleB], results: [articleA, articleB], saved: new Set() })
@@ -310,11 +313,44 @@ test('reading queue adds and reorders articles, then refreshes imported local pr
       const addB = nodes().find(node => node.type === 'button' && textOf(node).includes('加入 · Second'))
       addA.props.onClick(); await vue.nextTick()
       addB.props.onClick(); await vue.nextTick()
+      const tagEditor = nodes().find(node => node.type === 'button' && node.props['aria-label'] === '编辑标签：First')
+      tagEditor.props.onClick(); await vue.nextTick()
+      const tagInput = nodes().find(node => node.type === 'input' && (node.props.maxlength === 240 || node.props.maxlength === '240'))
+      tagInput.props.onInput({ target: { value: 'reading、feature' } })
+      nodes().find(node => node.type === 'button' && textOf(node) === '保存标签').props.onClick()
+      await vue.nextTick()
       assert.deepEqual(articleLinks(), ['First', 'Second'])
       nodes().find(node => node.type === 'button' && node.props['aria-label'] === '上移：Second').props.onClick()
       await vue.nextTick()
       assert.deepEqual(articleLinks(), ['Second', 'First'])
       assert.deepEqual(JSON.parse(queueStorage.getItem(queue.queueKey)).items.map(row => row.slug), ['second', 'first'])
+      const statistics = nodes().find(node => node.type === 'details' && textOf(node).includes('阅读清单标签统计'))
+      assert.ok(statistics)
+      await vue.nextTick()
+      const format = nodes().find(node => node.type === 'select' && node.props['aria-label'] === '个人标签统计导出格式')
+      const download = () => nodes().find(node => node.type === 'a' && String(node.props.download ?? '').startsWith('tangwz-reading-queue-tags-'))
+      assert.equal(download().props.download, 'tangwz-reading-queue-tags-queue.json')
+      const allStats = JSON.parse(decodeURIComponent(download().props.href.split(',')[1]))
+      assert.equal(allStats.total, 2)
+      assert.deepEqual(allStats.rows.map(row => row.tag), ['reading', 'feature'])
+      assert.equal(JSON.stringify(allStats).includes('private-slug'), false)
+      assert.equal(JSON.stringify(allStats).includes('Private title'), false)
+      const trends = nodes().find(node => node.type === 'details' && textOf(node).includes('标签统计趋势'))
+      assert.ok(trends)
+      nodes().find(node => node.type === 'button' && textOf(node).includes('记录当前全清单快照')).props.onClick()
+      await vue.nextTick()
+      assert.match(textOf(trends), /手动快照 1 \/ 6/u)
+      assert.match(textOf(trends), /至少手动记录两次/u)
+      nodes().find(node => node.type === 'button' && textOf(node).includes('记录当前全清单快照')).props.onClick()
+      await vue.nextTick()
+      assert.match(textOf(trends), /手动快照 2 \/ 6/u)
+      assert.match(textOf(trends), /起点 → 终点/u)
+      format.props.onChange({ target: { value: 'csv' } }); await vue.nextTick()
+      assert.equal(download().props.download, 'tangwz-reading-queue-tags-queue.csv')
+      assert.match(decodeURIComponent(download().props.href.split(',')[1]), /reading/u)
+      nodes().find(node => node.type === 'button' && textOf(node) === '仅列筛选命中标签').props.onClick()
+      await vue.nextTick()
+      assert.equal(download().props.download, 'tangwz-reading-queue-tags-filtered.csv')
       const disclosure = nodes().find(node => node.type === 'details' && textOf(node).includes('导出 / 导入本机阅读位置'))
       disclosure.props.onToggle({ currentTarget: { open: true } })
       await vue.nextTick()
@@ -620,6 +656,50 @@ test('lazy search options add bounded clauses and persist a saved compound prese
         assert.ok(button('Newer tab'))
         assert.equal(button('确认更新方案'), undefined)
         assert.match(textOf(root), /其他页面已更新方案，请核对后重试/)
+      })
+      await t.test('Block77 explicit preset conflict choices remain preview-only until confirmed', async () => {
+        const disclosure = nodes().find(node => node.type === 'details' && textOf(node).includes('分享与导入搜索方案'))
+        assert.ok(disclosure)
+        disclosure.props.onToggle({ currentTarget: { open: true } })
+        await vue.nextTick()
+        const link = (q) => searchFilters.blogSearchPresetShareUrl({ q, tag: '', collection: '', saved: false,
+          match: 'phrase', in: 'all', sort: 'loaded', where: [] }, 'https://example.test')
+        const paste = value => {
+          const input = nodes().find(node => node.type === 'input' && node.props.type === 'url')
+          input.props.onInput({ target: { value } })
+        }
+        const toggle = () => disclosure.props.onToggle({ currentTarget: { open: true } })
+        paste(link('replacement filters'))
+        await click(button('预览链接方案'))
+        const nameInput = () => labelled('导入方案名称 1')
+        nameInput().props.onInput({ target: { value: 'Newer tab' } }); await vue.nextTick()
+        const comparison = nodes().find(node => node.type === 'details' && textOf(node).includes('逐项条件对照'))
+        assert.ok(comparison)
+        assert.match(textOf(comparison), /本机：关键词「a newer search」 → 导入：关键词「replacement filters」/u)
+        assert.match(textOf(comparison), /搜索字段|排序|文章范围/u, 'preview enumerates unchanged as well as changed fields')
+        const resolution = () => labelled('导入冲突处理：第 1 项')
+        assert.equal(resolution().props.value, 'copy')
+        resolution().props.onChange({ target: { value: 'skip' } }); await vue.nextTick()
+        assert.equal(button('确认导入方案').props.disabled, true)
+        resolution().props.onChange({ target: { value: 'replace' } }); await vue.nextTick()
+        assert.equal(button('确认导入方案').props.disabled, false)
+        assert.match(textOf(root), /拟议保存顺序与默认（1 \/ 5）/u)
+        assert.equal(JSON.parse(values.get(searchFilters.presetKey))[0].q, 'a newer search', 'preview does not persist')
+        const beforeApply = applied.length
+        await click(button('确认导入方案'))
+        assert.equal(applied.length, beforeApply, 'import never applies search filters')
+        assert.deepEqual(JSON.parse(values.get(searchFilters.presetKey)).map(row => [row.name, row.q, row.default]),
+          [['Newer tab', 'replacement filters', true]])
+
+        paste(link('copied filters'))
+        await click(button('预览链接方案'))
+        nameInput().props.onInput({ target: { value: 'Copied search' } }); await vue.nextTick()
+        assert.equal(resolution().props.value, 'copy')
+        assert.match(textOf(root), /本机：无本机目标 → 导入：关键词「copied filters」/u)
+        assert.equal(button('确认导入方案').props.disabled, false)
+        await click(button('确认导入方案'))
+        assert.deepEqual(JSON.parse(values.get(searchFilters.presetKey)).map(row => row.name), ['Newer tab', 'Copied search'])
+        assert.equal(applied.length, beforeApply)
       })
     } finally { app.unmount() }
   } finally {
