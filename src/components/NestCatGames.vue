@@ -83,19 +83,28 @@ const wallScopeChoices = [
   { value: 'all', label: '全部范围' }, { value: 'local', label: '本机保存' },
   { value: 'temporary', label: '临时保留' }, { value: 'none', label: '无纪录' },
 ] as const
+const wallGameChoices = Object.freeze([
+  Object.freeze({ value: 'all' as const, label: '全部游戏' }),
+  ...Object.entries(catalog).map(([value, { label }]) => Object.freeze({ value: value as PanelGameId, label })),
+])
 type WallFilter = typeof wallFilters[number]['key']
 type WallScopeFilter = typeof wallScopeChoices[number]['value']
-const wallFilter = ref<Record<WallFilter, boolean | null> & { scope: WallScopeFilter }>({ badge: null, best: null, scope: 'all' })
+type WallGameFilter = typeof wallGameChoices[number]['value']
+const wallFilter = ref<Record<WallFilter, boolean | null> & { scope: WallScopeFilter; game: WallGameFilter }>({ badge: null, best: null, scope: 'all', game: 'all' })
 type WallRow = (typeof wall.value.rows)[number]
 function recordScope(row: WallRow): Exclude<WallScopeFilter, 'all'> {
   return row.best === null ? 'none' : row.scope === '本机' ? 'local' : 'temporary'
 }
-const visibleAchievements = computed(() => {
+const matchingAchievements = computed(() => {
   const { badge, best, scope } = wallFilter.value
   return wall.value.rows.filter(row => (badge === null || row.earned === badge)
     && (best === null || (row.best !== null) === best)
     && (scope === 'all' || recordScope(row) === scope))
 })
+const visibleAchievements = computed(() => matchingAchievements.value.filter(row => wallFilter.value.game === 'all' || row.id === wallFilter.value.game))
+function wallGameCount(game: WallGameFilter): number {
+  return game === 'all' ? matchingAchievements.value.length : Number(matchingAchievements.value.some(row => row.id === game))
+}
 function wallStats(rows: readonly WallRow[]): string {
   const counts = { local: 0, temporary: 0, none: 0 }
   let earned = 0
@@ -108,17 +117,33 @@ function wallStats(rows: readonly WallRow[]): string {
 const allStats = computed(() => wallStats(wall.value.rows))
 const filteredStats = computed(() => wallStats(visibleAchievements.value))
 function filterWall(key: WallFilter, value: boolean | null): void {
-  if (usable() && props.isCurrentGame()) wallFilter.value[key] = value
+  if (!usable() || !props.isCurrentGame() || !wallFilters.find(filter => filter.key === key)?.choices.some(choice => choice.value === value)) return
+  wallFilter.value = { ...wallFilter.value, [key]: value }
 }
 function filterWallScope(value: WallScopeFilter): void {
-  if (usable() && props.isCurrentGame()) wallFilter.value.scope = value
+  if (!usable() || !props.isCurrentGame() || !wallScopeChoices.some(choice => choice.value === value)) return
+  wallFilter.value = { ...wallFilter.value, scope: value }
+}
+function filterWallGame(choice: typeof wallGameChoices[number]): void {
+  if (!usable() || !props.isCurrentGame() || !wallGameChoices.includes(choice)) return
+  wallFilter.value = { ...wallFilter.value, game: choice.value }
+}
+let wallFilterRevision = 0
+function wallFilterClick(action: () => void) {
+  const filter = wallFilter.value, generation = roundGeneration.value, revision = wallFilterRevision
+  return (event: MouseEvent & { isComposing?: boolean; keyCode?: number }): void => {
+    if (!usable() || !props.isCurrentGame() || filter !== wallFilter.value || generation !== roundGeneration.value
+      || revision !== wallFilterRevision || event?.type !== 'click' || event.isTrusted !== true || event.isComposing || event.keyCode === 229) return
+    action()
+  }
 }
 const activeWallFilterLabels = computed(() => {
-  const { badge, best, scope } = wallFilter.value
+  const { badge, best, scope, game } = wallFilter.value
   const labels: string[] = []
   if (badge !== null) labels.push(`徽章：${badge ? '已获得' : '待获得'}`)
   if (best !== null) labels.push(`纪录：${best ? '有纪录' : '无纪录'}`)
   if (scope !== 'all') labels.push(`范围：${wallScopeChoices.find(choice => choice.value === scope)!.label}`)
+  if (game !== 'all') labels.push(`游戏：${catalog[game].label}`)
   return labels
 })
 const hasWallFilters = computed(() => activeWallFilterLabels.value.length > 0)
@@ -127,7 +152,7 @@ const wallFilterFeedback = computed(() => visibleAchievements.value.length
   : `没有符合条件的游戏${hasWallFilters.value ? `（${activeWallFilterLabels.value.join(' · ')}）` : ''}，试试重置筛选。`)
 function resetWallFilters(): void {
   if (!usable() || !props.isCurrentGame()) return
-  wallFilter.value = { badge: null, best: null, scope: 'all' }
+  wallFilter.value = { badge: null, best: null, scope: 'all', game: 'all' }
 }
 const bestMoves = computed(() => wall.value.memory.best)
 function bestLabel(row: WallRow, showScope = false): string {
@@ -194,6 +219,8 @@ const keepsakeOpen = ref(false)
 const roundGeneration = ref(0)
 const ready = ref(false)
 const composing = ref(false)
+watch(() => [wallFilter.value, roundGeneration.value, ready.value, props.available, composing.value] as const,
+  () => { wallFilterRevision++ }, { flush: 'sync' })
 watch(() => [wall.value.earnedCount, wall.value.bestCount] as const, recordAchievementTrend, { flush: 'sync' })
 // Present the choices out of order; the authored answer never sets button order.
 const sequenceChoices = [SEQUENCE_STEPS[2]!, SEQUENCE_STEPS[0]!, SEQUENCE_STEPS[3]!, SEQUENCE_STEPS[1]!]
@@ -499,7 +526,7 @@ function release(): void {
 function clear(): void {
   ready.value = false
   priorLevels = []
-  wallFilter.value = { badge: null, best: null, scope: 'all' }
+  wallFilter.value = { badge: null, best: null, scope: 'all', game: 'all' }
   puzzleBests.value = {}
   unsaved.value.clear()
   slidingScores.value = []
@@ -578,21 +605,26 @@ onBeforeUnmount(() => {
         <details :key="ready ? 'active' : 'inactive'" class="game-wall" data-game-achievement-wall>
           <summary :id="`${id}-wall`">游戏成就墙 · 有纪录 {{ wall.bestCount }} / {{ wall.rows.length }} · 已获徽章 {{ wall.earnedCount }} / {{ wall.rows.length }}{{ unsaved.size ? '（含本弹窗成绩）' : '' }}</summary>
           <p data-game-badge-progress>{{ badgeProgress }}</p>
-          <p :id="`${id}-wall-note`">筛选不打断游戏。临时保留包括仅限本弹窗的成绩和本页尚未确认保存的成绩。记忆搭档沿用访客徽章，与四对最佳分别记录。其余徽章随最佳显示，不另存，也不计入访客成就。</p>
+          <p :id="`${id}-wall-note`">筛选不打断游戏。游戏按钮数量按其余筛选统计，只查看成就，不切换或开始游戏。临时保留包括仅限本弹窗的成绩和本页尚未确认保存的成绩。记忆搭档沿用访客徽章，与四对最佳分别记录。其余徽章随最佳显示，不另存，也不计入访客成就。</p>
           <p data-game-achievement-trend role="status" aria-live="polite" aria-atomic="true">本次打开游戏弹窗：已获徽章 {{ achievementTrendSummary.start.earnedCount }} → {{ achievementTrendSummary.current.earnedCount }}（净变化 {{ achievementTrendSummary.earnedDelta >= 0 ? '+' : '' }}{{ achievementTrendSummary.earnedDelta }}）；有最佳纪录 {{ achievementTrendSummary.start.bestCount }} → {{ achievementTrendSummary.current.bestCount }}（净变化 {{ achievementTrendSummary.bestDelta >= 0 ? '+' : '' }}{{ achievementTrendSummary.bestDelta }}）。仅当前弹窗聚合，不含时间戳或历史。</p>
           <div v-for="filter in wallFilters" :key="filter.key" class="wall-filter" role="group" :aria-label="filter.label">
             <button v-for="choice in filter.choices" :key="choice.label" type="button"
               :aria-pressed="wallFilter[filter.key] === choice.value" :disabled="!ready || !available || composing"
-              @click="filterWall(filter.key, choice.value)">{{ choice.label }}</button>
+              :onClick="wallFilterClick(() => filterWall(filter.key, choice.value))">{{ choice.label }}</button>
           </div>
           <div class="wall-filter" role="group" aria-label="按成绩保存范围筛选">
             <button v-for="choice in wallScopeChoices" :key="choice.value" type="button" :data-game-wall-scope="choice.value"
               :aria-pressed="wallFilter.scope === choice.value" :disabled="!ready || !available || composing"
-              @click="filterWallScope(choice.value)">{{ choice.label }}</button>
+              :onClick="wallFilterClick(() => filterWallScope(choice.value))">{{ choice.label }}</button>
+          </div>
+          <div class="wall-filter" role="group" aria-label="按游戏筛选成就">
+            <button v-for="choice in wallGameChoices" :key="choice.value" type="button" :data-game-wall-game="choice.value"
+              :aria-pressed="wallFilter.game === choice.value" :disabled="!ready || !available || composing"
+              :onClick="wallFilterClick(() => filterWallGame(choice))">{{ choice.label }} {{ wallGameCount(choice.value) }}</button>
           </div>
           <div class="wall-feedback">
             <p role="status" aria-atomic="true" data-game-wall-count>{{ wallFilterFeedback }}</p>
-            <button v-if="hasWallFilters" type="button" data-game-wall-reset :disabled="!ready || !available || composing" @click="resetWallFilters">重置筛选</button>
+            <button v-if="hasWallFilters" type="button" data-game-wall-reset :disabled="!ready || !available || composing" :onClick="wallFilterClick(resetWallFilters)">重置筛选</button>
           </div>
           <p data-game-wall-stats="all">成就统计 · 全部 {{ allStats }}</p>
           <p v-if="hasWallFilters" data-game-wall-stats="filtered">当前筛选 {{ filteredStats }}</p>

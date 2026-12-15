@@ -53,12 +53,13 @@ function component(snapshot, reminder, history) {
   })
   const module = { exports: {} }
   const downloads = [], revoked = []
+  const controls = { failCreate: false, failClick: false, compositionstart() { documentListeners.get('compositionstart')?.() }, compositionend() { documentListeners.get('compositionend')?.() } }
   const documentListeners = new Map()
-  const document = { hidden: false, addEventListener(name, callback) { documentListeners.set(name, callback) }, removeEventListener(name, callback) { if (documentListeners.get(name) === callback) documentListeners.delete(name) }, createElement(type) {
+  const document = { hidden: false, activeElement: null, addEventListener(name, callback) { documentListeners.set(name, callback) }, removeEventListener(name, callback) { if (documentListeners.get(name) === callback) documentListeners.delete(name) }, createElement(type) {
     assert.equal(type, 'a')
-    return { href: '', download: '', click() { downloads.push({ href: this.href, download: this.download }) } }
+    return { href: '', download: '', click() { if (controls.failClick) throw new Error('download failed'); downloads.push({ href: this.href, download: this.download }) } }
   } }
-  const URL = { createObjectURL(blob) { downloads.push(blob); return `blob:weekly-${downloads.length}` }, revokeObjectURL(value) { revoked.push(value) } }
+  const URL = { createObjectURL(blob) { if (controls.failCreate) throw new Error('URL failed'); downloads.push(blob); return `blob:weekly-${downloads.length}` }, revokeObjectURL(value) { revoked.push(value) } }
   vm.runInNewContext(compiled, {
     module, document, URL, Blob, MouseEvent: Click,
     exports: module.exports,
@@ -80,7 +81,7 @@ function component(snapshot, reminder, history) {
   }) })
   app.mount(root)
   const all = (value = root) => [value, ...value.children.flatMap(child => all(child))]
-  return { app, all, document, documentListeners, events, downloads, revoked, text: () => all().map(value => value.text).join(' '),
+  return { app, all, document, documentListeners, events, downloads, revoked, controls, text: () => all().map(value => value.text).join(' '),
     update(next, model = preference.value, history = recent.value) { current.value = next; preference.value = model; recent.value = history; return vue.nextTick() } }
 }
 
@@ -108,7 +109,7 @@ test('recent reminder history is a collapsed read-only list and follows the visi
   const onTime = '2026-12-15 · 10:00–16:00 · 午间小睡 准点'
   assert.deepEqual(rows(), [early, onTime])
   const advanceFilters = () => mounted.all(list()).filter(value => value.props['data-history-activity'] === undefined
-    && value.props['aria-pressed'] !== undefined)
+    && !('data-history-preset-apply' in value.props) && value.props['aria-pressed'] !== undefined)
   const activityFilters = () => mounted.all(list()).filter(value => value.props['data-history-activity'] !== undefined)
   assert.deepEqual(advanceFilters().map(value => value.text), ['全部', '准点', '提前 5 分钟', '提前 10 分钟'])
   assert.deepEqual(activityFilters().map(value => value.text), ['全部活动', '玩耍', '休息', '进食姿态', '清醒'])
@@ -243,6 +244,181 @@ test('activity and advance filters intersect only canonical history and export t
   assert.doesNotMatch(rows().join(' '), /private-noncanonical/)
   assert.equal(JSON.stringify(history), before)
   assert.deepEqual(mounted.events, [])
+})
+
+test('fixed filter presets are bounded, tuple-deduplicated and presentation-only', async t => {
+  const date = new Date(2026, 11, 15, 14, 5)
+  const snapshot = sampleCatStatus({ available: true, routineDate: date })
+  const history = retainedReminders([new Date(2026, 11, 15, 7, 20)], [new Date(2026, 11, 15, 18, 20), 5])
+  const reminder = sampleRoutineReminder(createRoutineReminderState(), date, true)
+  const before = JSON.stringify({ reminder, history })
+  const mounted = component(snapshot, reminder, history)
+  t.after(() => mounted.app.unmount())
+  const controls = () => mounted.all(mounted.all().find(node => 'data-routine-reminder-history' in node.props))
+  const button = key => controls().find(node => key in node.props)
+  const presets = () => controls().filter(node => 'data-history-preset-apply' in node.props)
+  const labels = () => presets().map(node => node.text)
+  const rows = () => controls().filter(node => node.type === 'li').map(node => mounted.all(node).map(child => child.text).join(' '))
+  const click = async node => { node.props.onClick(new Click()); await vue.nextTick() }
+  const rowsBefore = rows(), reportBefore = reportPanel(mounted)
+  assert.match(button('data-history-preset-save').text, /保存当前组合 · 0\/3/)
+  await click(button('data-history-preset-save'))
+  assert.deepEqual(labels(), ['全部 · 全部活动'])
+  assert.equal(presets()[0].props['aria-pressed'], true)
+  const saved = button('data-history-preset-save').props.onClick
+  saved(new Click()); await vue.nextTick()
+  assert.equal(presets().length, 1, 'duplicate combinations are not added')
+  await click(controls().find(node => node.props['data-history-activity'] === 'play'))
+  assert.equal(presets()[0].props['aria-pressed'], false)
+  await click(button('data-history-preset-save'))
+  await click(controls().find(node => node.type === 'button' && node.text === '提前 10 分钟'))
+  await click(button('data-history-preset-save'))
+  assert.deepEqual(labels(), ['全部 · 全部活动', '全部 · 玩耍', '提前 10 分钟 · 玩耍'])
+  await click(controls().find(node => node.props['data-history-activity'] === 'feed'))
+  assert.equal(button('data-history-preset-save').props.disabled, true)
+  await click(button('data-history-preset-save'))
+  assert.equal(presets().length, 3, 'the handler also enforces the three-preset cap')
+  await click(presets()[0])
+  assert.deepEqual(controls().filter(node => node.type === 'button' && node.props['aria-pressed'] === true && !('data-history-preset-apply' in node.props)).map(node => node.text), ['全部', '全部活动'])
+  assert.deepEqual(rows(), rowsBefore, 'applying a tuple filters the original canonical records')
+  const staleApply = presets()[1].props.onClick
+  await click(controls().find(node => node.props['data-history-preset-remove'] !== undefined && node.text === '移除 全部 · 玩耍'))
+  staleApply(new Click()); await vue.nextTick()
+  assert.deepEqual(labels(), ['全部 · 全部活动', '提前 10 分钟 · 玩耍'])
+  assert.equal(presets()[0].props['aria-pressed'], true, 'removed tuple callbacks cannot reapply')
+  await click(button('data-history-preset-clear'))
+  assert.deepEqual(labels(), [])
+  assert.match(mounted.text(), /暂无筛选预设/)
+  assert.equal(reportPanel(mounted), reportBefore)
+  assert.equal(JSON.stringify({ reminder, history }), before)
+  assert.deepEqual(mounted.events, [])
+  assert.deepEqual(mounted.downloads, [])
+})
+
+test('preset actions reject untrusted, IME and stale controls and clear on date, scene, visibility and unmount boundaries', async t => {
+  const date = new Date(2026, 11, 15, 14, 5)
+  const snapshot = () => sampleCatStatus({ available: true, routineDate: date })
+  const history = retainedReminders([new Date(2026, 11, 15, 7, 20)])
+  const mounted = component(snapshot(), undefined, history)
+  t.after(() => mounted.app.unmount())
+  const save = () => mounted.all().find(node => 'data-history-preset-save' in node.props)
+  const presets = () => mounted.all().filter(node => 'data-history-preset-apply' in node.props)
+  const captured = save().props.onClick
+  for (const event of [new Click(false), new Click(true, 'keydown'), { type: 'click', isTrusted: true },
+    Object.assign(new Click(), { isComposing: true }), Object.assign(new Click(), { keyCode: 229 }), Object.assign(new Click(), { defaultPrevented: true })]) captured(event)
+  mounted.document.hidden = true; captured(new Click()); mounted.document.hidden = false
+  mounted.controls.compositionstart(); captured(new Click()); mounted.controls.compositionend(); captured(new Click())
+  await vue.nextTick()
+  assert.equal(presets().length, 0, 'ending IME never revives a captured action')
+  save().props.onClick(new Click()); await vue.nextTick()
+  assert.equal(presets().length, 1)
+  const old = save().props.onClick
+  await mounted.update(snapshot())
+  old(new Click()); await vue.nextTick()
+  assert.equal(presets().length, 1, 'new same-day samples retain the visit presets but retire controls')
+  for (const next of [sampleCatStatus({ available: true, routineDate: new Date(2026, 11, 16, 14, 5) }),
+    sampleCatStatus({ available: false, routineDate: date }), sampleCatStatus({ available: true })]) {
+    const stale = save().props.onClick
+    await mounted.update(next)
+    stale(new Click()); await vue.nextTick()
+    assert.equal(presets().length, 0)
+    await mounted.update(snapshot())
+    save().props.onClick(new Click()); await vue.nextTick()
+    assert.equal(presets().length, 1)
+  }
+  const beforeHide = save().props.onClick
+  mounted.document.hidden = true; mounted.documentListeners.get('visibilitychange')(); mounted.document.hidden = false
+  beforeHide(new Click()); await vue.nextTick()
+  assert.equal(presets().length, 0)
+  save().props.onClick(new Click()); await vue.nextTick()
+  assert.equal(presets().length, 1)
+  const beforeUnmount = save().props.onClick
+  mounted.app.unmount(); beforeUnmount(new Click())
+  assert.equal(mounted.documentListeners.size, 0)
+  assert.deepEqual(mounted.events, [])
+  assert.deepEqual(mounted.downloads, [])
+})
+
+test('bounded export activity records trusted dispatch metadata, never failed downloads or file contents', async t => {
+  const date = new Date(2026, 11, 15, 14, 5)
+  const snapshot = sampleCatStatus({ available: true, routineDate: date })
+  const history = retainedReminders([new Date(2026, 11, 14, 10)], [new Date(2026, 11, 15, 7, 20)])
+  const mounted = component(snapshot, undefined, history)
+  t.after(() => mounted.app.unmount())
+  const control = key => mounted.all().find(node => key in node.props)
+  const entries = () => mounted.all().filter(node => 'data-export-kind' in node.props)
+  const entryText = node => mounted.all(node).map(child => child.text).join(' ')
+  const click = async key => { control(key).props.onClick(new Click()); await vue.nextTick() }
+  assert.match(mounted.text(), /暂无已发起下载/)
+  const retired = control('data-routine-history-export').props.onClick
+  mounted.controls.compositionstart(); retired(new Click()); mounted.controls.compositionend(); retired(new Click())
+  await vue.nextTick()
+  for (const event of [new Click(false), new Click(true, 'keydown'), { type: 'click', isTrusted: true },
+    Object.assign(new Click(), { isComposing: true }), Object.assign(new Click(), { keyCode: 229 })]) control('data-routine-history-export').props.onClick(event)
+  assert.equal(mounted.downloads.length, 0)
+  mounted.controls.failCreate = true
+  await click('data-routine-history-export')
+  mounted.controls.failCreate = false
+  mounted.controls.failClick = true
+  await click('data-routine-history-export')
+  mounted.controls.failClick = false
+  assert.equal(entries().length, 0, 'neither URL failure nor thrown anchor clicks record success')
+  assert.equal(mounted.downloads.length, 1, 'the anchor failed after the Blob was created')
+  assert.deepEqual(mounted.revoked, ['blob:weekly-1'])
+  for (let i = 0; i < 7; i++) await click('data-routine-history-export')
+  assert.equal(entries().length, 5)
+  assert.ok(entries().every(node => node.props['data-export-kind'] === 'history'))
+  assert.ok(entries().every(node => /已发起下载 · 提醒历史 CSV · 2 条提醒/.test(entryText(node)) && entryText(node).includes('全部 · 全部活动')))
+  await click('data-routine-report-export')
+  assert.equal(entries().length, 5)
+  assert.deepEqual(entries().map(node => node.props['data-export-kind']), ['weekly', 'history', 'history', 'history', 'history'])
+  assert.match(entryText(entries()[0]), /已发起下载 · 作息周报 CSV · 2 条提醒.*2026-12-14 至 2026-12-20/)
+  assert.match(mounted.text(), /仅记录已发起下载，不代表文件已保存/)
+  assert.doesNotMatch(entries().map(entryText).join(' '), /blob:|data:|text\/csv|时段|午间小睡|晨间玩耍|maimai-/)
+  await mounted.update(sampleCatStatus({ available: true, routineDate: date }))
+  assert.equal(entries().length, 5, 'same-day scene samples do not wipe activity history')
+  const staleClear = control('data-routine-export-activity-clear').props.onClick
+  mounted.controls.compositionstart(); staleClear(new Click()); mounted.controls.compositionend(); staleClear(new Click())
+  await vue.nextTick()
+  assert.equal(entries().length, 5, 'IME retires clear controls rather than clearing valid metadata')
+  await click('data-routine-export-activity-clear')
+  assert.equal(entries().length, 0)
+  assert.equal(control('data-routine-export-activity-clear'), undefined)
+  assert.match(mounted.text(), /暂无已发起下载/)
+  assert.deepEqual(mounted.events, [])
+})
+
+test('export activity and Blob URLs retire on date, scene, hidden and unmount boundaries without replay', async t => {
+  for (const reason of ['date', 'unavailable', 'calendar', 'hide', 'unmount']) await t.test(reason, async () => {
+    const date = new Date(2026, 11, 15, 14, 5)
+    const snapshot = sampleCatStatus({ available: true, routineDate: date })
+    const history = retainedReminders([new Date(2026, 11, 15, 7, 20)])
+    const mounted = component(snapshot, undefined, history)
+    const entries = () => mounted.all().filter(node => 'data-export-kind' in node.props)
+    const button = () => mounted.all().find(node => 'data-routine-history-export' in node.props)
+    button().props.onClick(new Click()); await vue.nextTick()
+    assert.equal(entries().length, 1)
+    const captured = button().props.onClick
+    if (reason === 'date') await mounted.update(sampleCatStatus({ available: true, routineDate: new Date(2026, 11, 16, 14, 5) }))
+    else if (reason === 'unavailable') await mounted.update(sampleCatStatus({ available: false, routineDate: date }))
+    else if (reason === 'calendar') await mounted.update(sampleCatStatus({ available: true }))
+    else if (reason === 'hide') {
+      mounted.document.hidden = true; mounted.documentListeners.get('visibilitychange')(); mounted.document.hidden = false
+      await vue.nextTick()
+    } else { mounted.app.unmount(); await vue.nextTick() }
+    captured(new Click()); await vue.nextTick()
+    assert.equal(entries().length, 0)
+    assert.equal(mounted.downloads.length, 2, 'stale callbacks cannot dispatch after a lifecycle boundary')
+    assert.deepEqual(mounted.revoked, ['blob:weekly-1'])
+    if (reason !== 'unmount') {
+      await mounted.update(snapshot)
+      captured(new Click()); await vue.nextTick()
+      assert.equal(entries().length, 0, 'restoring the source does not replay old dispatches')
+      mounted.app.unmount()
+    }
+    assert.deepEqual(mounted.events, [])
+    assert.equal(mounted.documentListeners.size, 0)
+  })
 })
 
 test('weekly report follows local Monday to Sunday across New Year, independently of the history filter', async t => {

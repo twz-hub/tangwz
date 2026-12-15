@@ -92,6 +92,18 @@ function favoriteTrendDelta(delta: number): string {
   return delta > 0 ? `+${delta}` : `${delta}`
 }
 
+const favoriteGroupComparison = computed(() => {
+  const { groups, total } = favoriteGroupTrend.value
+  return favoriteGroups.value.map(group => {
+    const comparison = groups.find(row => row.group === group)
+    const from = comparison?.from ?? 0, to = comparison?.to ?? 0
+    const openingShare = total.from ? from / total.from * 100 : 0
+    const currentShare = total.to ? to / total.to * 100 : 0
+    const delta = Math.round((currentShare - openingShare) * 10) / 10
+    return { group, from, to, share: currentShare.toFixed(1), points: `${delta > 0 ? '+' : ''}${delta.toFixed(1)}` }
+  })
+})
+
 const favoriteGroupNames = shallowRef<VisitorWallFavoriteGroupNames>(createVisitorWallFavoriteGroupNames())
 const favoriteExportStatus = ref('')
 let favoriteExportUrl = ''
@@ -563,6 +575,18 @@ onBeforeUnmount(() => {
             </li>
             <li>总计：{{ favoriteGroupTrend.total.from }} → {{ favoriteGroupTrend.total.to }} 张（净变化 {{ favoriteTrendDelta(favoriteGroupTrend.total.delta) }}）</li>
           </ul>
+          <div class="favorite-comparison-scroll" role="region" :aria-labelledby="`${id}-favorite-comparison-title`" tabindex="0">
+            <table class="favorite-comparison" :aria-describedby="`${id}-favorite-share-note`" data-favorite-group-comparison>
+              <caption :id="`${id}-favorite-comparison-title`">全部收藏的分组占比净比较</caption>
+              <thead><tr><th scope="col">分组</th><th scope="col">打开时（张）</th><th scope="col">当前（张）</th><th scope="col">当前占比（%）</th><th scope="col">占比变化（百分点）</th></tr></thead>
+              <tbody>
+                <tr v-for="row in favoriteGroupComparison" :key="row.group.id" :data-favorite-comparison-group="row.group.id">
+                  <th scope="row">{{ groupLabel(row.group) }}</th><td>{{ row.from }}</td><td>{{ row.to }}</td><td>{{ row.share }}%</td><td>{{ row.points }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <small :id="`${id}-favorite-share-note`">分母为打开时全部 {{ favoriteGroupTrend.total.from }} 张、当前全部 {{ favoriteGroupTrend.total.to }} 张收藏，不随筛选变化。总数为 0 时该侧占比按 0% 计；占比变化是当前减打开时的百分点差，按未舍入占比计算后保留一位小数。仅为两端净比较，不是实时活动或时间线。</small>
           <small>固定分组身份统计，筛选、改名或调整顺序不计变化。关闭、切到后台或离开即清空。</small>
         </section>
         <button type="button" data-favorite-groups-export :onClick="exportFavoriteGroups()">导出收藏分组 JSON</button>
@@ -625,6 +649,12 @@ fieldset { padding: 0; margin: 0 0 16px; border: 0; min-width: 0; } legend { mar
 .favorite-trend h3 { margin: 0 0 6px; font-size: 14px; font-weight: 650; }
 .favorite-trend p { margin: 0 0 6px; }
 .favorite-trend ul { margin: 0 0 6px; padding-inline-start: 1.5em; font-variant-numeric: tabular-nums; }
+.favorite-comparison-scroll { max-width: 100%; margin-block: 10px 6px; overflow-x: auto; overscroll-behavior-inline: contain; }
+.favorite-comparison-scroll:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.favorite-comparison { width: 100%; min-width: 440px; margin: 0; border-collapse: collapse; color: #fff; font-size: 12px; font-variant-numeric: tabular-nums; }
+.favorite-comparison caption { text-align: start; padding-bottom: 6px; }
+.favorite-comparison th, .favorite-comparison td { padding: 6px 4px; border-bottom: 1px solid #ffffff40; text-align: end; vertical-align: top; overflow-wrap: anywhere; }
+.favorite-comparison th:first-child { text-align: start; }
 .favorites { margin: 0; padding-inline-start: 1.5em; }
 .favorites .form-row > .templates, .favorites .form-row > button { flex: 1 1 12em; min-width: 0; }
 .group-options { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }

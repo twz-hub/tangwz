@@ -309,7 +309,7 @@ function component(settings = {}) {
   const yarnBaskets = () => all().filter(value => value.props['data-yarn-basket'] !== undefined)
   async function click(value) {
     assert.ok(value)
-    value.props.onClick?.({})
+    value.props.onClick?.({ type: 'click', isTrusted: true })
     // Model native summary defaults, including mutually exclusive named disclosures.
     if (value.type === 'summary' && value.parent.type === 'details') {
       const details = value.parent
@@ -493,8 +493,8 @@ test('empty wall places seven named goals in one labelled read-only list and rej
     assert.ok(!Object.keys(node.props).some(prop => /^on[A-Z]/.test(prop)))
     node.children.forEach(checkReadOnly)
   }
-  // Only the three filter groups and conditional reset control are actionable.
-  assert.equal(details.children.filter(node => node.props.class === 'wall-filter').length, 3)
+  // Only the four filter groups and conditional reset control are actionable.
+  assert.equal(details.children.filter(node => node.props.class === 'wall-filter').length, 4)
   assert.equal(details.children.some(node => node.props['data-game-wall-empty'] !== undefined), false)
   for (const child of details.children) {
     if (child.props.class !== 'wall-filter' && child.props['data-game-wall-reset'] === undefined) checkReadOnly(child)
@@ -520,7 +520,7 @@ test('wall intersects badge and best filters without changing the active board, 
   const reads = [...c.reads], hint = badgeHint(c)
   await c.click(wallSummary(c))
   const groups = wall(c).children.filter(node => node.props.role === 'group')
-  assert.deepEqual(groups.map(node => node.props['aria-label']), ['按徽章筛选', '按最佳纪录筛选', '按成绩保存范围筛选'])
+  assert.deepEqual(groups.map(node => node.props['aria-label']), ['按徽章筛选', '按最佳纪录筛选', '按成绩保存范围筛选', '按游戏筛选成就'])
   const labels = [['全部徽章', '已获得', '待获得'], ['全部纪录', '有纪录', '无纪录']]
   for (const [i, group] of groups.slice(0, 2).entries()) {
     const buttons = group.children.filter(node => node.type === 'button')
@@ -544,7 +544,7 @@ test('wall intersects badge and best filters without changing the active board, 
         && (!best || ['memory', 'sequence'].includes(id) === (best === 1)))
       assert.deepEqual(visibleGames(c), expected)
       const selected = groups.flatMap(group => group.children.filter(node => node.props['aria-pressed']).map(node => node.text))
-      assert.deepEqual(selected, [badgeLabel, bestLabel, '全部范围'])
+      assert.deepEqual(selected, [badgeLabel, bestLabel, '全部范围', `全部游戏 ${expected.length}`])
       assert.ok(nodeText(count()).includes(expected.length ? `${expected.length} / 7 款游戏` : '没有符合条件'))
       assert.equal(!!reset(), badge !== 0 || best !== 0, 'reset appears only while a filter is active')
       assert.equal(badgeHint(c), hint)
@@ -623,6 +623,148 @@ test('wall scope filtering composes with badge and record state and resets witho
   c.document.hidden = true; c.listeners.get('visibilitychange')(); c.document.hidden = false
   staleReset({}); await vue.nextTick()
   assert.deepEqual(c.events, [...events, ['close']])
+})
+
+const wallGameButton = (c, game) => c.find(node => node.props['data-game-wall-game'] === game)
+const filterClick = { type: 'click', isTrusted: true }
+
+test('game-ID achievement filters compose with every badge, best and scope choice without selecting or starting a game', async t => {
+  const props = { record: records.recordGameWin(records.createGameRecord(), 'memory', 7), memoryWon: false, recordStorageAvailable: false }
+  const c = component({ props, storageFails: true, localValues: new Map([
+    [games.puzzleBestKey('memory-challenge'), '8'], [games.puzzleBestKey('sequence'), '6'],
+  ]) })
+  t.after(() => c.unmount())
+  await c.selectGame('memory-challenge'); await c.start(); await winChallenge(c, 1)
+  await c.selectGame('memory'); await c.start()
+  const [first, second] = pairs(games.createMemoryRound(1))[0]
+  await c.flip(first); await c.click(gameControl(c, 'reset')); await c.click(wallSummary(c))
+  const card = c.cards()[first], match = c.cards()[second].props.onClick, confirmation = gameControl(c, 'confirm')
+  const baseline = [wallStats(c), nodeText(shareCard(c)), badgeHint(c), achievementTrend(c).text]
+  const reads = [...c.reads], writes = [...c.writes], events = [...c.events]
+  const choices = [['all', '全部游戏'], ...wallGames.map(([id, name]) => [id, name])]
+  const group = c.find(node => node.props['aria-label'] === '按游戏筛选成就')
+  assert.equal(group.props.role, 'group')
+  assert.deepEqual(group.children.filter(node => node.type === 'button').map(node => node.props['data-game-wall-game']), choices.map(([id]) => id))
+  const rowState = {
+    memory: [false, true, 'temporary'], 'memory-challenge': [true, true, 'temporary'], sequence: [true, true, 'local'],
+    'daily-lights': [false, false, 'none'], sliding: [false, false, 'none'], maze: [false, false, 'none'], 'yarn-sort': [false, false, 'none'],
+  }
+  for (const [badge, badgeLabel] of [[null, '全部徽章'], [true, '已获得'], [false, '待获得']]) {
+    await c.click(filterButton(c, badgeLabel))
+    for (const [best, bestLabel] of [[null, '全部纪录'], [true, '有纪录'], [false, '无纪录']]) {
+      await c.click(filterButton(c, bestLabel))
+      for (const [scope, scopeLabel] of [['all', '全部范围'], ['local', '本机保存'], ['temporary', '临时保留'], ['none', '无纪录']]) {
+        await c.click(c.find(node => node.props['data-game-wall-scope'] === scope))
+        const matching = wallGames.map(([id]) => id).filter(id => {
+          const [earned, recorded, saved] = rowState[id]
+          return (badge === null || badge === earned) && (best === null || best === recorded) && (scope === 'all' || scope === saved)
+        })
+        for (const [game, label] of choices) {
+          const button = wallGameButton(c, game), count = game === 'all' ? matching.length : Number(matching.includes(game))
+          assert.equal(nodeText(button), `${label} ${count}`)
+          assert.equal(button.props.type, 'button'); assert.equal(button.props.disabled, false)
+          await c.click(button)
+          const expected = game === 'all' ? matching : matching.filter(id => id === game)
+          assert.deepEqual(visibleGames(c), expected, `${badgeLabel}/${bestLabel}/${scopeLabel}/${label}`)
+          assert.equal(button.props['aria-pressed'], true)
+          const feedback = nodeText(c.find(node => node.props['data-game-wall-count'] !== undefined))
+          assert.ok(feedback.includes(expected.length ? `${expected.length} / 7 款游戏` : '没有符合条件的游戏'))
+          if (game !== 'all') assert.ok(feedback.includes(`游戏：${label}`))
+          assert.equal(!!c.find(node => node.props['data-game-wall-reset'] !== undefined), badge !== null || best !== null || scope !== 'all' || game !== 'all')
+          assert.deepEqual([wallStats(c), nodeText(shareCard(c)), badgeHint(c), achievementTrend(c).text], baseline)
+          assert.equal(c.cards()[first], card); assert.equal(card.props['aria-pressed'], true)
+          assert.equal(gameControl(c, 'confirm'), confirmation)
+          assert.equal(c.find(node => node.props['data-game-select'] === 'memory').props['aria-pressed'], true)
+          assert.ok(wallGames.every(([id]) => c.best(id)))
+        }
+      }
+    }
+  }
+  await c.click(c.find(node => node.props['data-game-wall-reset'] !== undefined))
+  assert.deepEqual(visibleGames(c), wallGames.map(([id]) => id))
+  assert.equal(wallGameButton(c, 'all').props['aria-pressed'], true)
+  assert.equal(wallStats(c, 'filtered'), undefined)
+  assert.equal(c.find(node => node.props['data-game-wall-reset'] !== undefined), undefined)
+  assert.deepEqual([c.reads, c.writes, c.events], [reads, writes, events], 'all combined filters and reset are read-only')
+  match({}); await vue.nextTick()
+  assert.match(c.text(), /两张不同.*尝试 1 次/, 'the captured live-game move remains valid after filtering')
+})
+
+test('achievement game filter and reset retire callbacks on changes, IME and round replacement and require a usable current dialog', async t => {
+  const c = component()
+  t.after(() => c.unmount())
+  await vue.nextTick()
+  await c.click(wallGameButton(c, 'maze'))
+  assert.deepEqual(visibleGames(c), ['maze'])
+  assert.equal(c.cards().length, 0, 'inspection never starts the default game or the inspected game')
+  const button = () => wallGameButton(c, 'sequence')
+  const feedback = () => nodeText(c.find(node => node.props['data-game-wall-count'] !== undefined))
+  const before = feedback()
+  let handler = button().props.onClick
+  for (const event of [null, {}, { ...filterClick, type: 'keydown' }, { ...filterClick, isTrusted: false },
+    { ...filterClick, isTrusted: 1 }, { ...filterClick, isComposing: true }, { ...filterClick, keyCode: 229 }]) handler(event)
+  c.document.hidden = true; handler(filterClick); c.document.hidden = false
+  c.dialog().open = false; handler(filterClick); c.dialog().open = true
+  c.setCurrentGame(false); handler(filterClick); c.setCurrentGame(true)
+  await vue.nextTick()
+  assert.equal(feedback(), before)
+  const staleReset = c.find(node => node.props['data-game-wall-reset'] !== undefined).props.onClick
+  c.dialog().props.onCompositionstart(key('Process')); handler(filterClick); staleReset(filterClick)
+  await vue.nextTick()
+  assert.equal(button().props.disabled, true)
+  c.dialog().props.onCompositionend(key('Process')); handler(filterClick); staleReset(filterClick)
+  await vue.nextTick()
+  assert.equal(feedback(), before, 'ending IME does not revive captured actions')
+  await c.click(button())
+  assert.deepEqual(visibleGames(c), ['sequence'])
+  handler = wallGameButton(c, 'sliding').props.onClick
+  const oldReset = c.find(node => node.props['data-game-wall-reset'] !== undefined).props.onClick
+  await c.click(filterButton(c, '待获得'))
+  handler(filterClick); oldReset(filterClick); await vue.nextTick()
+  assert.deepEqual(visibleGames(c), ['sequence'], 'a newer filter snapshot retires old game/reset callbacks')
+  handler = wallGameButton(c, 'sliding').props.onClick
+  await c.start()
+  handler(filterClick); await vue.nextTick()
+  assert.deepEqual(visibleGames(c), ['sequence'], 'restarting the current game retires captured filter callbacks')
+  handler = wallGameButton(c, 'sliding').props.onClick
+  await c.selectGame('maze')
+  handler(filterClick); await vue.nextTick()
+  assert.deepEqual(visibleGames(c), ['sequence'], 'selecting a different game does not change the inspected game')
+  await c.click(wallGameButton(c, 'sliding'))
+  assert.deepEqual(visibleGames(c), ['sliding'])
+  assert.equal(c.find(node => node.props['data-game-select'] === 'maze').props['aria-pressed'], true)
+  await c.click(c.find(node => node.props['data-game-wall-reset'] !== undefined))
+  assert.deepEqual(visibleGames(c), wallGames.map(([id]) => id))
+  assert.deepEqual([c.events, c.writes], [[], []])
+})
+
+test('achievement game filters clear on hide, native close, invalidation and unmount and detached callbacks cannot affect a new dialog', async t => {
+  for (const reason of ['hide', 'close', 'unavailable', 'unmount']) await t.test(reason, async () => {
+    const c = component()
+    await vue.nextTick()
+    await c.click(wallGameButton(c, 'yarn-sort'))
+    const change = wallGameButton(c, 'sequence').props.onClick
+    const reset = c.find(node => node.props['data-game-wall-reset'] !== undefined).props.onClick
+    if (reason === 'hide') { c.document.hidden = true; c.listeners.get('visibilitychange')(); c.document.hidden = false }
+    else if (reason === 'unavailable') c.render(false)
+    else if (reason === 'unmount') c.unmount()
+    else c.dialog().close()
+    await vue.nextTick()
+    change(filterClick); reset(filterClick); await vue.nextTick()
+    if (reason !== 'unmount') {
+      assert.equal(wallGameButton(c, 'all').props['aria-pressed'], true)
+      assert.deepEqual(visibleGames(c), wallGames.map(([id]) => id))
+      assert.equal(c.find(node => node.props['data-game-wall-reset'] !== undefined), undefined)
+    }
+    const fresh = component()
+    await vue.nextTick()
+    await fresh.click(wallGameButton(fresh, 'maze'))
+    change(filterClick); reset(filterClick); await vue.nextTick()
+    assert.deepEqual(visibleGames(fresh), ['maze'])
+    assert.deepEqual(c.events, reason === 'unmount' ? [] : [['close']])
+    assert.deepEqual(c.writes, []); assert.deepEqual(fresh.writes, [])
+    fresh.unmount(); c.unmount()
+  })
 })
 
 test('wall statistics keep all games separate from combined filters as scores and badges change', async t => {
@@ -747,7 +889,18 @@ test('achievement trend snapshots are immutable, bounded, deduplicated and never
   try {
     const initial = state.achievementTrend.value
     assert.deepEqual(JSON.parse(JSON.stringify(initial)), [{ earnedCount: 1, bestCount: 1 }], 'baseline follows initial storage load')
-    state.filterWall('badge', true); state.filterWall('best', false); state.filterWallScope('temporary'); state.resetWallFilters()
+    state.filterWall('badge', true); state.filterWall('best', false); state.filterWallScope('temporary')
+    const choice = state.wallGameChoices.find(choice => choice.value === 'maze')
+    const unchanged = state.wallFilter.value
+    for (const invalid of [null, undefined, 'maze', 'constructor', '__proto__', { value: 'maze', label: '毛线球迷宫' }, { ...choice }, ['maze']]) {
+      state.filterWallGame(invalid)
+      assert.equal(state.wallFilter.value, unchanged, 'only canonical game choice identity is accepted')
+    }
+    state.filterWallGame(choice)
+    assert.equal(state.wallFilter.value.game, 'maze')
+    assert.equal(state.achievementTrend.value, initial)
+    state.resetWallFilters()
+    assert.equal(state.wallFilter.value.game, 'all')
     props.recordStorageAvailable = false
     state.puzzleBests.value = { sequence: 5 }
     assert.equal(state.achievementTrend.value, initial, 'view filters, scope and numeric score improvements do not add points')

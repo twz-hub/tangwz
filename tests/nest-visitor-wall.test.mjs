@@ -50,20 +50,21 @@ function component({ available = true, result = 'accepted', silentFailure = fals
   const cache = []
   function render() {
     const root = module.exports.render({}, cache, props, vue.proxyRefs(state))
-    const buttons = new Map(), named = new Map(), inputs = [], listItems = []
+    const buttons = new Map(), named = new Map(), inputs = [], listItems = [], tables = []
     function collect(node) {
       if (typeof node === 'string') return node
       if (!node || node.type === vue.Comment) return ''
       const text = Array.isArray(node.children) ? node.children.map(collect).join('') : node.children ?? ''
       if (node.type === 'input') inputs.push(node.props)
       if (node.type === 'li') listItems.push(text.trim())
+      if (node.type === 'table') tables.push({ node, props: node.props, text: text.trim() })
       if (node.type === 'button') {
         buttons.set(text.trim(), node.props)
         if (node.props['aria-label']) named.set(node.props['aria-label'], node.props)
       }
       return text
     }
-    return { text: collect(root), buttons, named, inputs, listItems }
+    return { text: collect(root), buttons, named, inputs, listItems, tables }
   }
   doc.createElement = type => {
     assert.equal(type, 'a')
@@ -1287,6 +1288,96 @@ test('distribution, group order and names return to an empty canonical state on 
     assert.deepEqual([current.grouped, current.ungrouped, current.populatedGroups, current.emptyGroups], [0, 0, 0, 3])
     assert.equal(state.favorites.value.length, 0)
   }
+})
+
+test('group comparison renders every canonical group in display order with deterministic global shares and percentage-point deltas', () => {
+  const fixture = component()
+  const { state, render, doc, listeners } = fixture
+  const press = label => render().buttons.get(label).onClick(click)
+  const table = () => render().tables.find(({ props }) => props['data-favorite-group-comparison'] !== undefined)
+  const textOf = node => typeof node === 'string' ? node : !node ? '' : Array.isArray(node.children)
+    ? node.children.map(textOf).join('') : node.children ?? node.text ?? ''
+  const rows = () => {
+    const found = []
+    const visit = node => { if (!node || typeof node === 'string') return; if (node.type === 'tr') found.push(node); else node.children?.forEach(visit) }
+    visit(table().node.children.find(node => node?.type === 'tbody'))
+    return found
+  }
+  const expectedRows = expected => assert.deepEqual(rows().map(row => [row.props['data-favorite-comparison-group'], ...row.children.slice(0, 5).map(textOf)]), expected)
+  const canonical = wall.VISITOR_WALL_FAVORITE_GROUPS
+  assert.ok(table())
+  assert.match(table().text, /全部收藏的分组占比净比较/, 'the native table includes its accessible caption')
+  assert.equal(table().node.props['aria-describedby'], 'wall-test-favorite-share-note')
+  expectedRows([['none', '未分组', '0', '0', '0.0%', '0.0'], ['company', '陪伴', '0', '0', '0.0%', '0.0'],
+    ['play', '玩耍', '0', '0', '0.0%', '0.0'], ['wishes', '祝福', '0', '0', '0.0%', '0.0']])
+  assert.match(render().text, /打开时全部 0 张、当前全部 0 张.*总数为 0 时该侧占比按 0% 计.*百分点差/)
+  assert.equal(render().text.includes('实时时间线'), false)
+
+  const save = () => {
+    const card = state.feature.value.card
+    press(`预览「${card.label}」`); press(`收藏「${card.label}」`)
+    return card
+  }
+  const first = save()
+  expectedRows([['none', '未分组', '0', '1', '100.0%', '+100.0'], ['company', '陪伴', '0', '0', '0.0%', '0.0'],
+    ['play', '玩耍', '0', '0', '0.0%', '0.0'], ['wishes', '祝福', '0', '0', '0.0%', '0.0']])
+  assert.match(render().text, /打开时全部 0 张、当前全部 1 张/)
+  press('换一张')
+  const second = save()
+  render().named.get(`将「${second.label}」移到「陪伴」`).onClick(click)
+  press('换一张')
+  const third = save()
+  render().named.get(`将「${third.label}」移到「玩耍」`).onClick(click)
+  state.beginFavoriteTrend()
+  // Opening counts: one ungrouped, one company, one play.
+  const assign = (card, group) => render().named.get(`将「${card.label}」移到「${group}」`).onClick(click)
+  assign(first, '陪伴')
+  expectedRows([['none', '未分组', '1', '0', '0.0%', '-33.3'], ['company', '陪伴', '1', '2', '66.7%', '+33.3'],
+    ['play', '玩耍', '1', '1', '33.3%', '0.0'], ['wishes', '祝福', '0', '0', '0.0%', '0.0']])
+  assert.match(render().text, /打开时全部 3 张、当前全部 3 张/)
+  assign(second, '玩耍')
+  expectedRows([['none', '未分组', '1', '0', '0.0%', '-33.3'], ['company', '陪伴', '1', '1', '33.3%', '0.0'],
+    ['play', '玩耍', '1', '2', '66.7%', '+33.3'], ['wishes', '祝福', '0', '0', '0.0%', '0.0']])
+  assign(third, '未分组')
+  expectedRows([['none', '未分组', '1', '1', '33.3%', '0.0'], ['company', '陪伴', '1', '1', '33.3%', '0.0'],
+    ['play', '玩耍', '1', '1', '33.3%', '0.0'], ['wishes', '祝福', '0', '0', '0.0%', '0.0']])
+
+  press('陪伴 1')
+  const rename = editGroup({ ...fixture, press }, '陪伴'); rename.type('  一起  玩耍  '); rename.save(click)
+  press('上移分组')
+  expectedRows([['company', '一起 玩耍', '1', '1', '33.3%', '0.0'], ['none', '未分组', '1', '1', '33.3%', '0.0'],
+    ['play', '玩耍', '1', '1', '33.3%', '0.0'], ['wishes', '祝福', '0', '0', '0.0%', '0.0']])
+  assert.equal(table().node.props['aria-describedby'], 'wall-test-favorite-share-note')
+  assert.equal(state.favoriteTrendSnapshots.value.length, 4, 'filter, rename and reorder do not append count snapshots')
+  const remove = render().named.get(`移除收藏「${first.label}」`)
+  remove.onClick(click)
+  expectedRows([['company', '一起 玩耍', '1', '0', '0.0%', '-33.3'], ['none', '未分组', '1', '1', '50.0%', '+16.7'],
+    ['play', '玩耍', '1', '1', '50.0%', '+16.7'], ['wishes', '祝福', '0', '0', '0.0%', '0.0']])
+  press('换一张')
+  const readded = state.feature.value.card
+  press(`预览「${readded.label}」`); press(`收藏「${readded.label}」`)
+  expectedRows([['company', '一起 玩耍', '1', '0', '0.0%', '-33.3'], ['none', '未分组', '1', '2', '66.7%', '+33.3'],
+    ['play', '玩耍', '1', '1', '33.3%', '0.0'], ['wishes', '祝福', '0', '0', '0.0%', '0.0']])
+  assert.equal(state.favoriteRows.value.find(row => row.card === readded).group, canonical[0], 're-add uses canonical ungrouped assignment')
+  assert.equal(state.favoriteTrendSnapshots.value.at(-1).total, 3)
+  assert.ok(Object.isFrozen(state.favoriteTrendSnapshots.value.at(-1)))
+  assert.equal(state.notes.value.length, 0)
+
+  for (const reason of ['hide', 'close', 'unmount']) {
+    const current = reason === 'hide' ? component() : fixture
+    if (reason === 'hide') {
+      const card = current.state.feature.value.card
+      current.render().buttons.get(`预览「${card.label}」`).onClick(click)
+      current.render().buttons.get(`收藏「${card.label}」`).onClick(click)
+    }
+    if (reason === 'hide') { current.doc.hidden = true; current.listeners.get('visibilitychange')(); current.doc.hidden = false }
+    else if (reason === 'close') current.state.close()
+    else current.unmount()
+    assert.deepEqual(JSON.parse(JSON.stringify(current.state.favoriteGroupTrend.value.total)), { from: 0, to: 0, delta: 0 }, `${reason} retires aggregate comparison`)
+    assert.deepEqual(Array.from(current.state.favoriteTrendSnapshots.value), [])
+    if (reason !== 'unmount') assert.equal(current.state.favoriteRows.value.length, 0)
+  }
+  fixture.unmount()
 })
 
 test('favorite trend compares actual canonical count changes, ignores presentation edits, and clears with its dialog', () => {

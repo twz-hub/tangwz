@@ -19,7 +19,17 @@ const emit = defineEmits<{
 const id = useId()
 const reportStatus = ref('')
 const historyStatus = ref('')
-let exportSession = 0
+const historyFilter = ref<ReminderHistoryFilter>('all')
+const activityLabels = { all: '全部活动', play: '玩耍', sleep: '休息', feed: '进食姿态', wake: '清醒' } as const
+const historyActivity = ref<keyof typeof activityLabels>('all')
+type HistoryPreset = Readonly<{ advance: ReminderHistoryFilter; activity: keyof typeof activityLabels }>
+type ExportActivity = Readonly<{ kind: 'history' | 'weekly'; count: number; scope: string }>
+const historyPresets = ref<readonly HistoryPreset[]>(Object.freeze([]))
+const exportActivities = ref<readonly ExportActivity[]>(Object.freeze([]))
+const currentPresetSaved = computed(() => historyPresets.value.some(preset =>
+  preset.advance === historyFilter.value && preset.activity === historyActivity.value))
+const composing = ref(false)
+const exportSession = ref(0)
 let reportUrl = ''
 let disposed = false
 function clearReportDownload(): void {
@@ -28,28 +38,78 @@ function clearReportDownload(): void {
   reportStatus.value = ''
   historyStatus.value = ''
 }
-function invalidateReportDownload(): void {
-  exportSession++
+function visitScope(): string {
+  return `${props.snapshot.available ? 'available' : 'unavailable'}:${props.snapshot.routineCalendar?.dateLabel ?? ''}`
+}
+function invalidateReportDownload(clearVisit = false): void {
+  exportSession.value++
   clearReportDownload()
+  if (clearVisit) {
+    historyPresets.value = Object.freeze([])
+    exportActivities.value = Object.freeze([])
+    composing.value = false
+  }
 }
+function compositionStart(): void { composing.value = true; exportSession.value++ }
+function compositionEnd(): void { composing.value = false; exportSession.value++ }
 function visibilityChanged(): void {
-  if (document.hidden) invalidateReportDownload()
+  if (document.hidden) invalidateReportDownload(true)
 }
-onMounted(() => document.addEventListener('visibilitychange', visibilityChanged))
+onMounted(() => {
+  document.addEventListener('visibilitychange', visibilityChanged)
+  document.addEventListener('compositionstart', compositionStart)
+  document.addEventListener('compositionend', compositionEnd)
+})
 onBeforeUnmount(() => {
   disposed = true
-  invalidateReportDownload()
+  invalidateReportDownload(true)
   document.removeEventListener('visibilitychange', visibilityChanged)
+  document.removeEventListener('compositionstart', compositionStart)
+  document.removeEventListener('compositionend', compositionEnd)
 })
-const historyFilter = ref<ReminderHistoryFilter>('all')
-const activityLabels = { all: '全部活动', play: '玩耍', sleep: '休息', feed: '进食姿态', wake: '清醒' } as const
-const historyActivity = ref<keyof typeof activityLabels>('all')
-watch(() => [props.snapshot.available, props.snapshot.routineCalendar?.dateLabel, props.history] as const, () => {
-  invalidateReportDownload()
-})
-watch([historyFilter, historyActivity], invalidateReportDownload, { flush: 'sync' })
+watch(() => [props.snapshot.available, props.snapshot.routineCalendar?.dateLabel] as const, (next, previous) => {
+  if (next[0] !== previous[0] || next[1] !== previous[1]) invalidateReportDownload(true)
+}, { flush: 'sync' })
+// Fresh scene samples retire handlers/URLs, not same-visit presets or dispatch metadata.
+watch(() => [props.snapshot, props.history] as const, () => invalidateReportDownload(), { flush: 'sync' })
+watch([historyFilter, historyActivity], () => invalidateReportDownload(), { flush: 'sync' })
 function reminderAdvanceLabel(filter: ReminderHistoryFilter): string {
   return filter === 'all' ? '全部' : filter === 0 ? '准点' : `提前 ${filter} 分钟`
+}
+function presetLabel(preset: HistoryPreset): string {
+  return `${reminderAdvanceLabel(preset.advance)} · ${activityLabels[preset.activity]}`
+}
+const localControlsAvailable = computed(() => props.snapshot.available && !!props.snapshot.routineCalendar && !composing.value)
+function localHandler(action: (current: () => boolean) => void) {
+  const session = exportSession.value, snapshot = props.snapshot, history = props.history, scope = visitScope()
+  const current = () => !disposed && session === exportSession.value && snapshot === props.snapshot
+    && scope === visitScope() && history === props.history && localControlsAvailable.value && !document.hidden
+  return (event: MouseEvent & { isComposing?: boolean; keyCode?: number }): void => {
+    if (current() && event instanceof MouseEvent && event.type === 'click' && event.isTrusted && !event.defaultPrevented
+      && !event.isComposing && event.keyCode !== 229) action(current)
+  }
+}
+function presetHandler(action: 'save' | 'apply' | 'remove' | 'clear', preset?: HistoryPreset) {
+  const presets = historyPresets.value
+  const advance = historyFilter.value, activity = historyActivity.value
+  return localHandler(() => {
+    if (presets !== historyPresets.value) return
+    if (action === 'save') {
+      if (presets.length < 3 && !presets.some(item => item.advance === advance && item.activity === activity)) {
+        historyPresets.value = Object.freeze([...presets, Object.freeze({ advance, activity })])
+      }
+    } else if (action === 'clear') historyPresets.value = Object.freeze([])
+    else if (preset && presets.includes(preset)) {
+      if (action === 'remove') historyPresets.value = Object.freeze(presets.filter(item => item !== preset))
+      else { historyFilter.value = preset.advance; historyActivity.value = preset.activity }
+    }
+  })
+}
+function clearExportActivity() {
+  const entries = exportActivities.value
+  return localHandler(() => {
+    if (entries === exportActivities.value) exportActivities.value = Object.freeze([])
+  })
 }
 const validHistory = computed(() => {
   const keys = new Set<number>()
@@ -107,40 +167,45 @@ const weeklyReport = computed(() => {
   return { monday, sunday, days: dates.size, count: keys.size, onTime, entries }
 })
 
+function dispatchDownload(rows: string[][], filename: string, metadata: ExportActivity, current: () => boolean): boolean {
+  clearReportDownload()
+  try {
+    reportUrl = URL.createObjectURL(new Blob([`﻿${rows.map(row => row.map(csvField).join(',')).join('\r\n')}`], { type: 'text/csv;charset=utf-8' }))
+    const anchor = document.createElement('a')
+    anchor.href = reportUrl
+    anchor.download = filename
+    if (!current()) { clearReportDownload(); return false }
+    anchor.click()
+    if (!current()) { clearReportDownload(); return false }
+    exportActivities.value = Object.freeze([Object.freeze(metadata), ...exportActivities.value].slice(0, 5))
+    return true
+  } catch {
+    clearReportDownload()
+    return false
+  }
+}
 function exportReminderHistory(history: RoutineReminderHistory) {
-  const session = exportSession
   const source = validHistory.value
   const entries = Object.freeze(history.slice(0, ROUTINE_REMINDER_HISTORY_LIMIT))
-  return (event: MouseEvent): void => {
-    if (disposed || session !== exportSession || document.hidden || !(event instanceof MouseEvent) || event.type !== 'click' || !event.isTrusted
-      || !entries.length || history !== filteredHistory.value || source !== validHistory.value
+  const scope = presetLabel({ advance: historyFilter.value, activity: historyActivity.value })
+  return localHandler(current => {
+    if (!entries.length || history !== filteredHistory.value || source !== validHistory.value
       || entries.length !== history.length || entries.some((entry, index) => history[index] !== entry)) return
-    clearReportDownload()
-    try {
-      const rows = [
-        ['本次访问作息提醒历史'],
-        ['范围说明', `仅导出本次访问最多 ${ROUTINE_REMINDER_HISTORY_LIMIT} 条提醒；不代表实际活动或整周历史`],
-        ['日期', '时段', '名称', '方式'],
-        ...entries.map(entry => [entry.dateLabel, entry.timeLabel, entry.label, reminderAdvanceLabel(entry.advanceMinutes)]),
-      ]
-      reportUrl = URL.createObjectURL(new Blob([`﻿${rows.map(row => row.map(csvField).join(',')).join('\r\n')}`], { type: 'text/csv;charset=utf-8' }))
-      const anchor = document.createElement('a')
-      anchor.href = reportUrl
-      anchor.download = 'maimai-reminder-history.csv'
-      anchor.click()
-      historyStatus.value = `已发起 ${entries.length} 条提醒历史 CSV 下载；文件仅含固定提醒记录。`
-    } catch {
-      clearReportDownload()
-      historyStatus.value = '未能导出提醒历史，请重试。'
-    }
-  }
+    const rows = [
+      ['本次访问作息提醒历史'],
+      ['范围说明', `仅导出本次访问最多 ${ROUTINE_REMINDER_HISTORY_LIMIT} 条提醒；不代表实际活动或整周历史`],
+      ['日期', '时段', '名称', '方式'],
+      ...entries.map(entry => [entry.dateLabel, entry.timeLabel, entry.label, reminderAdvanceLabel(entry.advanceMinutes)]),
+    ]
+    const dispatched = dispatchDownload(rows, 'maimai-reminder-history.csv', { kind: 'history', count: entries.length, scope }, current)
+    if (current()) historyStatus.value = dispatched
+      ? `已发起 ${entries.length} 条提醒历史 CSV 下载；文件仅含固定提醒记录。` : '未能导出提醒历史，请重试。'
+  })
 }
 
 function exportWeeklyReport(report: NonNullable<typeof weeklyReport.value>) {
-  const session = exportSession
-  return (event: MouseEvent): void => {
-    if (disposed || session !== exportSession || document.hidden || !(event instanceof MouseEvent) || event.type !== 'click' || !event.isTrusted
-      || report !== weeklyReport.value) return
+  return localHandler(current => {
+    if (report !== weeklyReport.value) return
     const rows = [
       ['麦麦作息周报', report.monday, report.sunday],
       ['范围说明', '访客本地时间；提醒仅为本次访问留存，最多五条，不代表整周实际活动'],
@@ -152,20 +217,11 @@ function exportWeeklyReport(report: NonNullable<typeof weeklyReport.value>) {
     ]
     if (report.entries.length) rows.push(['本周留存提醒', '时段', '名称', '方式'],
       ...report.entries.map(entry => [entry.dateLabel, entry.timeLabel, entry.label, reminderAdvanceLabel(entry.advanceMinutes)]))
-    clearReportDownload()
-    try {
-      const csv = `﻿${rows.map(row => row.map(csvField).join(',')).join('\r\n')}`
-      reportUrl = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }))
-      const anchor = document.createElement('a')
-      anchor.href = reportUrl
-      anchor.download = `maimai-routine-${report.monday}.csv`
-      anchor.click()
-      reportStatus.value = '已发起 CSV 周报下载；仅含固定日程和本次访问留存提醒。'
-    } catch {
-      clearReportDownload()
-      reportStatus.value = '未能导出周报，请重试。'
-    }
-  }
+    const dispatched = dispatchDownload(rows, `maimai-routine-${report.monday}.csv`,
+      { kind: 'weekly', count: report.count, scope: `${report.monday} 至 ${report.sunday}` }, current)
+    if (current()) reportStatus.value = dispatched
+      ? '已发起 CSV 周报下载；仅含固定日程和本次访问留存提醒。' : '未能导出周报，请重试。'
+  })
 }
 
 // A detached button must not snooze a different slot or undo a newer preference.
@@ -234,11 +290,20 @@ function reminderHandler(action: RoutineReminderAction) {
         <button v-for="(label, activity) in activityLabels" :key="activity" type="button"
           :data-history-activity="activity" :aria-pressed="historyActivity === activity" @click="historyActivity = activity">{{ label }}</button>
       </div>
+      <div class="reminder-history-filters" role="group" aria-label="本次筛选组合预设" data-history-presets>
+        <button type="button" data-history-preset-save :disabled="!localControlsAvailable || currentPresetSaved || historyPresets.length >= 3" :onClick="presetHandler('save')">保存当前组合 · {{ historyPresets.length }}/3</button>
+        <button v-if="historyPresets.length" type="button" data-history-preset-clear :disabled="!localControlsAvailable" :onClick="presetHandler('clear')">清空筛选预设</button>
+        <div v-for="preset in historyPresets" :key="`${preset.advance}-${preset.activity}`" class="reminder-history-filters">
+          <button type="button" data-history-preset-apply :aria-pressed="historyFilter === preset.advance && historyActivity === preset.activity" :disabled="!localControlsAvailable" :onClick="presetHandler('apply', preset)">{{ presetLabel(preset) }}</button>
+          <button type="button" data-history-preset-remove :disabled="!localControlsAvailable" :onClick="presetHandler('remove', preset)">移除 {{ presetLabel(preset) }}</button>
+        </div>
+        <p v-if="!historyPresets.length" class="reminder-history-empty">暂无筛选预设；最多保留三组，仅本次面板可用。</p>
+      </div>
       <p v-if="!filteredHistory.length" class="reminder-history-empty">当前筛选没有提醒。</p>
       <ul v-else>
         <li v-for="entry in filteredHistory" :key="entry.key">{{ entry.dateLabel }} · {{ entry.timeLabel }} · {{ entry.label }}<small>{{ reminderAdvanceLabel(entry.advanceMinutes) }}</small></li>
       </ul>
-      <button type="button" data-routine-history-export :disabled="!filteredHistory.length" :onClick="exportReminderHistory(filteredHistory)">导出当前筛选历史 CSV</button>
+      <button type="button" data-routine-history-export :disabled="!localControlsAvailable || !filteredHistory.length" :onClick="exportReminderHistory(filteredHistory)">导出当前筛选历史 CSV</button>
       <p v-if="historyStatus" role="status" aria-live="polite">{{ historyStatus }}</p>
     </details>
     <details class="routine" data-cat-routine-schedule>
@@ -275,10 +340,19 @@ function reminderHandler(action: RoutineReminderAction) {
         <p v-if="weeklyReport.count"><strong>本周留存提醒</strong> · {{ weeklyReport.days }} 天共 {{ weeklyReport.count }} 条，准点 {{ weeklyReport.onTime }} 条，提前 {{ weeklyReport.count - weeklyReport.onTime }} 条。</p>
         <p v-else>近期记录中暂无本周提醒。</p>
         <p>本次访问只保留最近 {{ ROUTINE_REMINDER_HISTORY_LIMIT }} 条提醒，无法反映整周的实际活动。</p>
-        <button type="button" data-routine-report-export :disabled="!props.snapshot.available || !props.snapshot.routineCalendar" :onClick="exportWeeklyReport(weeklyReport)">导出本周 CSV 周报</button>
+        <button type="button" data-routine-report-export :disabled="!localControlsAvailable" :onClick="exportWeeklyReport(weeklyReport)">导出本周 CSV 周报</button>
         <p v-if="reportStatus" role="status" aria-live="polite">{{ reportStatus }}</p>
       </template>
       <p v-else>本周日期未知，等待有效场景帧。</p>
+    </details>
+    <details class="reminder-history" data-routine-export-activity>
+      <summary>本次下载发起记录 · {{ exportActivities.length }}/5</summary>
+      <p class="reminder-history-empty">仅记录已发起下载，不代表文件已保存。</p>
+      <p v-if="!exportActivities.length" class="reminder-history-empty">暂无已发起下载。</p>
+      <ul v-else>
+        <li v-for="(entry, index) in exportActivities" :key="index" :data-export-kind="entry.kind">已发起下载 · {{ entry.kind === 'history' ? '提醒历史 CSV' : '作息周报 CSV' }} · {{ entry.count }} 条提醒<small>{{ entry.scope }}</small></li>
+      </ul>
+      <button v-if="exportActivities.length" type="button" data-routine-export-activity-clear :disabled="!localControlsAvailable" :onClick="clearExportActivity()">清空下载发起记录</button>
     </details>
     <div class="care">
       <h4>本次访问的陪伴</h4>
