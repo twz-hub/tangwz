@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
   applyLocalBatchRollback, emptyLocalBatchFilter, emptyLocalBatchHistory, filterLocalBatchHistory, invalidateLocalBatches,
-  localBatchHistoryLimit, planLocalBatchRollback, recordLocalBatch,
+  localBatchHistoryLimit, planLocalBatchRollback, recordLocalBatch, saveLocalBatchFilterPreset,
 } from '../src/lib/local-batch-history.ts'
 
 const entry = (from, to, changed = 1, blocked = 0) => ({
@@ -23,6 +23,18 @@ test('local bulk history bounds immutable redacted decisions and ignores no-op a
   assert.equal(JSON.stringify(history).includes('secret'), false)
   assert.throws(() => recordLocalBatch(history, 'x'.repeat(4097), 'safe', entry('skip', 'copy')), /invalid batch/u)
   assert.throws(() => recordLocalBatch(history, 'a', 'b', { ...entry('skip', 'copy'), changed: 2, selected: 1 }), /invalid batch/u)
+})
+
+test('batch-history filter presets are copied, bounded and presentation-only', () => {
+  const filter = { query: '阻止', action: 'copy', state: 'active', blocked: 'blocked' }
+  const saved = saveLocalBatchFilterPreset([], '阻止批次', filter)
+  assert.ok(saved)
+  filter.query = 'private payload'
+  assert.equal(saved[0].filter.query, '阻止')
+  assert.equal(saveLocalBatchFilterPreset(saved, '阻止批次', filter), null)
+  assert.equal(saveLocalBatchFilterPreset(saved, 'x'.repeat(25), filter), null)
+  assert.equal(saveLocalBatchFilterPreset(saved, '第二个', { ...filter, query: '' }).length, 2)
+  assert.equal(saveLocalBatchFilterPreset(saved, '坏\u0000名', filter), null)
 })
 
 test('batch-history filters search only bounded fixed decision metadata and never change rollback scope', () => {

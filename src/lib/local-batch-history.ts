@@ -24,14 +24,30 @@ export interface LocalBatchHistoryFilter {
 export function emptyLocalBatchFilter(): LocalBatchHistoryFilter {
   return { query: '', action: 'all', state: 'all', blocked: 'all' }
 }
+function copyLocalBatchFilter(filter: LocalBatchHistoryFilter): LocalBatchHistoryFilter | null {
+  if (!filter || typeof filter.query !== 'string' || filter.query.length > 80 ||
+    !['all', ...localBatchActions].includes(filter.action) || !['all', 'active', 'undone', 'invalid'].includes(filter.state) ||
+    !['all', 'blocked', 'unblocked'].includes(filter.blocked) || /[\u0000-\u001f\u007f\ud800-\udfff]/u.test(filter.query)) return null
+  return { query: filter.query, action: filter.action, state: filter.state, blocked: filter.blocked }
+}
+export const localBatchFilterPresetLimit = 3
+export interface LocalBatchFilterPreset { name: string; filter: LocalBatchHistoryFilter }
+/** Explicit panel-memory copies only; never overwrite a duplicate or evict another preset.
+ * These are history presentation filters, not portable search/view schemes. */
+export function saveLocalBatchFilterPreset(presets: readonly LocalBatchFilterPreset[], name: string,
+  filter: LocalBatchHistoryFilter): LocalBatchFilterPreset[] | null {
+  if (typeof name !== 'string') return null
+  const label = name.trim().normalize('NFKC')
+  const copy = copyLocalBatchFilter(filter)
+  if (!label || [...label].length > 24 || /[\u0000-\u001f\u007f\ud800-\udfff]/u.test(label) || !copy ||
+    presets.length >= localBatchFilterPresetLimit || presets.some(row => typeof row?.name === 'string' && row.name.toLowerCase() === label.toLowerCase())) return null
+  return [...presets, { name: label, filter: copy }].map(row => ({ name: row.name, filter: { ...row.filter } }))
+}
 /** Presentation only: never searches reversible snapshots, names or filter payloads.
  * Filtering does not redefine the full active suffix used by rollback. */
 export function filterLocalBatchHistory(history: LocalBatchHistory, filter: LocalBatchHistoryFilter): readonly LocalBatchEntry[] {
-  if (typeof filter.query !== 'string' || filter.query.length > 80 ||
-    !['all', ...localBatchActions].includes(filter.action) || !['all', 'active', 'undone', 'invalid'].includes(filter.state) ||
-    !['all', 'blocked', 'unblocked'].includes(filter.blocked)) return []
+  if (!copyLocalBatchFilter(filter)) return []
   const query = filter.query.trim().normalize('NFKC').toLowerCase()
-  if (/[\u0000-\u001f\u007f\ud800-\udfff]/u.test(query)) return []
   return history.entries.slice(-localBatchHistoryLimit).filter(entry =>
     (filter.action === 'all' || entry.action === filter.action) &&
     (filter.state === 'all' || entry.state === filter.state) &&

@@ -244,7 +244,25 @@ Ego 在当前 Linux 环境不可用；未启动系统 Edge 或重型 Playwright 
   - 本地范围脚本漏列简报允许的 `src/composables/blogBrowseCache.ts`。补入该精确路径后复查通过，10 个文件在授权范围内，62 个受保护文件未变，Pages 规则 100/100。9 个实现及测试文件指纹与 `git diff --check` 通过。验证日志位于 `output/home-redesign-20261213/{check,postbuild,budget,scope}-block32-final.log`。
   - Ego 不可用，未进行浏览器、真机和 Axe 验收。未合并 main、未部署、未操作生产数据或 Cloudflare。
 
-## Block81：批量历史过滤、标签序列导出、快照管理与清理报告统计（2026-12-16）
+## Block82：历史筛选预设、快照筛选、导出发起记录与趋势统计（2026-12-16，本地全量验收通过，待双推后停等评审）
+
+### 设计与边界
+
+- 主页活动墙与博客预设导入各自维护当前组件会话的最多三个历史筛选预设。预设只深拷贝固定动作／状态／阻止条件，显式保存、应用和移除，不进入搜索方案、localStorage 或导出文件；草案和完整活动后缀回退保持独立。
+- 阅读队列快照管理可按个人标签、是否含标记和最低总篇数筛选最多六个真实手动聚合观察。筛选是展示投影，空结果不回退；隐藏选择即时清除并让旧删除预览失效，canonical 数组仍供比较、删除和序列导出使用。
+- 趋势统计仅从实际保留快照计算标签新增／消失／增加／减少／未变化，以及一个标签的首末、观测最小／最大和净变化；不生成速率、连续曲线或文章身份推断。
+- 明确点击统计、比较或序列下载时，仅在面板内保留最多六条发起元数据；不记录浏览器保存成功，不保留文件名、URL、标签名或内容，阻止／无效／卸载回调不写入。
+
+### 最终验收
+
+- 起点是评审通过的 Block81 `210d3f3b4dd680c2e9bd70c7ec0d53e89e032ab4`；显式使用 origin 专属 SSH key fetch `origin/main` 并检查合并，结果 Already up to date（main `78ea8f53a1210889f09ebc3da4455b3241a16a76` 仍是祖先）。累计子代理数不超过用户上限，本次续作未新增代理。
+- 四个改动回归套件 **73/73**，0 失败／取消／跳过／todo。源码冻结后的 fresh 全量串行流水线使用 CPU 0、Node 堆上限 1,536 MiB、`--test-concurrency=1`，完整退出 0：Node **2,856 项／2,849 通过／7 项明确构建门控 skip／0 失败、取消或 todo**；Worker／Functions／Vue 类型、生产构建、资源完整性（**205 项引用／115 文件／缺失与孤儿 0**）及既有普通性能预算通过。日志 `output/block82-final/check-fresh-postmerge.log`。保留本机 `%VITE_API_BASE%` 未设置及既有 `INEFFECTIVE_DYNAMIC_IMPORT`／`PLUGIN_TIMINGS` 构建提示。
+- 同一 fresh `site-dist` 的 Stage4／5／6、BlogList Stage10、Post Stage10、Home Stage10 门控各自通过，实际合计 **83/83**（7+24+42+3+4+3），0 失败／取消／跳过／todo。源码文件和 **217 个构建文件**在门控前后字节指纹完全一致。冷静态闭包 gzip JS／CSS：入口 **54,236／3,793 B**，Home **74,772／10,645 B**，BlogList **73,573／6,989 B**，文章 **69,160／6,396 B**。BlogList JS 比不变的 **74,500 B** 上限低 **927 B**，未调任何预算。证据 `output/block82-final/{gates-postmerge-all.log,stage6-final.json,source-before-postmerge-gates.sha256,source-after-postmerge-gates.sha256,artifacts-before-postmerge-gates.sha256,artifacts-after-postmerge-gates.sha256}`。
+- `git diff --check`、新增行凭证模式扫描通过。保护边界审计确认 **136 个保护文件未改**、Block81 及更早 TODO 正文逐字不变、错误迁移 `worker/migrations/0005_auth_rate_limit.sql` 仍不存在。当前块仅改 B lane 前端／测试／仓库文档 **11 路径、9 个实现／测试文件 +342／−17 行（净增 325），连同文档共 +371／−18 行**；没有 Ego／浏览器／真机／Axe／真实下载验收。不合 main、不部署、不操作 Worker／Functions／D1／生产数据／Cloudflare。
+- 提交与双远端推送待全绿后执行；用户指定每端单次推送、各用专属 SSH key 和 `/home/hatch/workspace/agent-runs/github-known-hosts`，随后核对 B refs SHA 及 main refs不变，更新外部 STATUS 并停等评审。
+
+
+## Block81：历史筛选、趋势序列导出、快照管理与报告统计（2026-12-16，已双推，停等评审）
 
 ### 功能与数据边界
 

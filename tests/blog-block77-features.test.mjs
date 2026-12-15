@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import * as batchHistory from '../src/lib/local-batch-history.ts'
 import { comparePresetFilters, planPresetImport } from '../src/lib/blog-search-filters.ts'
 import { encodeQueueTagStatistics, encodeQueueTagStatisticsCsv, queueTagStatistics } from '../src/lib/blog-reading-queue.ts'
 import {
@@ -7,6 +8,7 @@ import {
   encodeQueueTagSnapshotSeries, encodeQueueTagTrend, encodeQueueTagTrendCsv,
   planQueueTagSnapshotRemoval, queueTagSnapshotLimit, queueTagTrendExportLimit,
 } from '../src/lib/blog-queue-tag-trends.ts'
+import * as queueTrends from '../src/lib/blog-queue-tag-trends.ts'
 import { encodeBlogOfflineCleanupReportsCsv, summarizeBlogOfflineCleanupReports } from '../src/lib/blog-offline-storage.ts'
 import { batchActivityViewActions } from '../src/lib/home-activity-wall.ts'
 import { filterViewResolutionRecords, readViewResolutions, resolutionRecordTTL } from '../src/lib/home-activity-wall.ts'
@@ -190,6 +192,54 @@ test('Block81 queue history exports every bounded manual snapshot or an exact se
   assert.equal(planQueueTagSnapshotRemoval(history, [first.at, first.at]), null)
   const injected = [{ ...first, title: 'not allowed' }]
   assert.throws(() => encodeQueueTagSnapshotSeries(injected, 'json'), /snapshots/u)
+})
+
+test('Block82 snapshot filters and trend summaries remain presentation-only and truthful', () => {
+  const first = captureQueueTagSnapshot([
+    { slug: 'a', title: 'private', tags: ['alpha'] }, { slug: 'b', title: 'private' },
+  ], 10_000)
+  const second = captureQueueTagSnapshot([
+    { slug: 'a', title: 'private', tags: ['alpha', 'beta'] }, { slug: 'c', title: 'private', tags: ['beta'] },
+  ], 20_000)
+  const history = [first, second]
+  assert.deepEqual(queueTrends.filterQueueTagSnapshots(history, { tag: 'alpha', population: 'tagged', minTotal: 2 }).map(row => row.at), [10_000, 20_000])
+  assert.deepEqual(queueTrends.filterQueueTagSnapshots(history, { tag: 'missing', population: 'all', minTotal: 0 }), [])
+  assert.deepEqual(queueTrends.filterQueueTagSnapshots(history, { tag: '', population: 'untagged', minTotal: 3 }), [])
+  assert.deepEqual(history.map(row => row.at), [10_000, 20_000], 'filtering cannot replace canonical history')
+  assert.deepEqual(queueTrends.summarizeQueueTagComparison(first, second), { appeared: 1, disappeared: 0, increased: 0, decreased: 0, unchanged: 1, labels: 2 })
+  assert.deepEqual(queueTrends.queueTagObservationStatistics(history, 'alpha'), { observations: 2, first: 1, last: 1, minimum: 1, maximum: 1, delta: 0 })
+  assert.equal(queueTrends.queueTagObservationStatistics(history, 'missing'), null)
+})
+
+test('Block82 filter presets copy bounded fields and export history stores only safe initiation metadata', () => {
+  let presets = []
+  const filter = { query: '阻止', action: 'copy', state: 'active', blocked: 'blocked' }
+  const saved = batchHistory.saveLocalBatchFilterPreset(presets, '有阻止', filter)
+  assert.ok(saved)
+  filter.query = 'secret'
+  assert.equal(saved[0].filter.query, '阻止')
+  assert.equal(batchHistory.saveLocalBatchFilterPreset(saved, '有阻止', filter), null)
+  assert.equal(batchHistory.saveLocalBatchFilterPreset(saved, 'x'.repeat(25), filter), null)
+  assert.equal(batchHistory.saveLocalBatchFilterPreset(saved, '第二个', { ...filter, query: '' })?.length, 2)
+  const stored = Array.from({ length: 7 }, (_, index) => queueTrends.appendQueueTagExportRequest(
+    index ? [] : [], { at: index + 1, kind: 'series', scope: 'all', format: 'json', observations: 1, rows: 1, characters: 10 }))
+  assert.equal(stored.at(-1).length, 1)
+  let history = []
+  for (let index = 0; index < 7; index++) history = queueTrends.appendQueueTagExportRequest(history,
+    { at: index + 1, kind: index % 2 ? 'comparison' : 'series', scope: index % 2 ? 'changed' : 'tag', format: 'csv', observations: index % 2 ? 2 : 1, rows: 0, characters: 10 })
+  assert.equal(history.length, queueTrends.queueTagExportHistoryLimit)
+  assert.equal(Object.hasOwn(history[0], 'filename'), false)
+  assert.throws(() => queueTrends.appendQueueTagExportRequest(history, { at: 8, kind: 'series', scope: 'all', format: 'json', observations: 1, rows: 0, characters: 24_001 }), /request/u)
+})
+
+test('Block82 valid six-snapshot five-tag aggregate series stays within the existing character cap', () => {
+  const history = Array.from({ length: 6 }, (_, snapshotIndex) => captureQueueTagSnapshot(
+    Array.from({ length: 30 }, (_, articleIndex) => ({ slug: `private-${snapshotIndex}-${articleIndex}`, title: 'private',
+      tags: Array.from({ length: 5 }, (_, tagIndex) => `标签${tagIndex}🌱`), })), 100_000 + snapshotIndex))
+  for (const format of ['json', 'csv']) {
+    const output = encodeQueueTagSnapshotSeries(history, format)
+    assert.ok(output.length <= queueTagTrendExportLimit, `${format} valid bounded output should fit`)
+  }
 })
 
 test('Block79 trend exports are formula-safe and explicitly refuse oversized aggregate labels', () => {

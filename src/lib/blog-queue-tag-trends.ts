@@ -132,6 +132,72 @@ function validateSnapshotSeries(history: readonly QueueTagSnapshot[]): void {
   }
 }
 
+export interface QueueTagSnapshotFilter {
+  tag: string
+  population: 'all' | 'tagged' | 'untagged'
+  minTotal: number
+}
+export function emptyQueueTagSnapshotFilter(): QueueTagSnapshotFilter { return { tag: '', population: 'all', minTotal: 0 } }
+/** Presentation only. Never substitutes the canonical history used by exports/removal. */
+export function filterQueueTagSnapshots(history: readonly QueueTagSnapshot[], filter: QueueTagSnapshotFilter): readonly QueueTagSnapshot[] {
+  if (!filter || typeof filter.tag !== 'string' || (filter.tag && queueTags([filter.tag])[0] !== filter.tag) ||
+    !['all', 'tagged', 'untagged'].includes(filter.population) || !Number.isSafeInteger(filter.minTotal) ||
+    filter.minTotal < 0 || filter.minTotal > queueLimit) return []
+  return history.filter(row => row.total >= filter.minTotal &&
+    (!filter.tag || row.rows.some(tag => tag.tag === filter.tag)) &&
+    (filter.population === 'all' || (filter.population === 'tagged' ? row.tagged > 0 : row.untagged > 0)))
+}
+
+/** Counts label outcomes, not articles gained/lost or a continuous activity history. */
+export function summarizeQueueTagComparison(before: QueueTagSnapshot, after: QueueTagSnapshot) {
+  const comparison = compareQueueTagSnapshots(before, after)
+  if (!comparison) return null
+  const counts = { appeared: 0, disappeared: 0, increased: 0, decreased: 0, unchanged: 0 }
+  for (const row of comparison.rows) {
+    if (!row.previous) counts.appeared++
+    else if (!row.current) counts.disappeared++
+    else if (row.delta > 0) counts.increased++
+    else if (row.delta < 0) counts.decreased++
+    else counts.unchanged++
+  }
+  return { ...counts, labels: comparison.rows.length }
+}
+/** Min/max are observed values only, including zero when absent in an actual snapshot. */
+export function queueTagObservationStatistics(history: readonly QueueTagSnapshot[], tag: string) {
+  validateSnapshotSeries(history)
+  if (!tag || !history.some(snapshot => snapshot.rows.some(row => row.tag === tag))) return null
+  const counts = history.map(snapshot => snapshot.rows.find(row => row.tag === tag)?.count ?? 0)
+  const first = counts[0]!, last = counts.at(-1)!
+  return { observations: counts.length, first, last, minimum: Math.min(...counts), maximum: Math.max(...counts), delta: last - first }
+}
+
+export const queueTagExportHistoryLimit = 6
+export interface QueueTagExportRequest {
+  at: number
+  kind: 'statistics' | 'comparison' | 'series'
+  scope: 'queue' | 'filtered' | 'all' | 'changed' | 'tag'
+  format: 'json' | 'csv'
+  observations: number
+  rows: number
+  characters: number
+}
+export interface QueueTagExportRecord extends QueueTagExportRequest { id: number }
+/** Safe request metadata only. Activation is not proof of browser save completion.
+ * Do not pass names, payloads, filenames, URLs or article data into panel history. */
+export function appendQueueTagExportRequest(history: readonly QueueTagExportRecord[], request: QueueTagExportRequest): QueueTagExportRecord[] {
+  if (!Array.isArray(history) || history.length > queueTagExportHistoryLimit || history.some(row => !row || !Number.isSafeInteger(row.id) || row.id < 1)) throw new Error('history')
+  const scopes = { statistics: ['queue', 'filtered'], comparison: ['all', 'changed'], series: ['all', 'tag'] }
+  if (!Object.hasOwn(scopes, request.kind) || !scopes[request.kind].includes(request.scope) ||
+    !['json', 'csv'].includes(request.format) || !Number.isSafeInteger(request.at) || request.at < 0 ||
+    !Number.isFinite(new Date(request.at).getTime()) || !Number.isSafeInteger(request.observations) ||
+    request.observations < 1 || request.observations > queueTagSnapshotLimit ||
+    (request.kind === 'comparison' && request.observations !== 2) || (request.kind === 'statistics' && request.observations !== 1) ||
+    !Number.isSafeInteger(request.rows) || request.rows < 0 || request.rows > queueLimit * queueTagLimit * queueTagSnapshotLimit ||
+    !Number.isSafeInteger(request.characters) || request.characters < 1 || request.characters > queueTagTrendExportLimit) throw new Error('request')
+  const { at, kind, scope, format, observations, rows, characters } = request
+  return [...history, { id: (history.at(-1)?.id ?? 0) + 1, at, kind, scope, format, observations, rows, characters }].slice(-queueTagExportHistoryLimit)
+}
+
 export interface QueueTagSnapshotRemoval {
   history: readonly QueueTagSnapshot[]
   removed: readonly number[]

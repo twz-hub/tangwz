@@ -4,6 +4,18 @@ Status checked: 2026-12-16 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
+## B lane Block82 — 历史筛选预设、快照筛选、导出发起记录与趋势统计（2026-12-16，本地全量验收通过，待双推后停等评审）
+
+- [x] 主页活动墙与博客预设导入的批量历史增加组件会话内存的最多三个命名筛选预设。预设只深拷贝固定摘要条件，显式保存／应用／移除，不写 localStorage、不自动应用，不改变草案、搜索、已保存方案或完整活动后缀回退；换文件、关闭导入、确认写入和清空历史会释放。
+- [x] 阅读队列手动聚合快照增加标签、是否含已标记／未标记和最低总篇数筛选。筛选只改变管理列表，空结果不会回退到全部；隐藏的选择同步清除，旧移除预览同步失效，原始最多六条快照、比较端点和序列导出不被替换。
+- [x] 趋势面板增加真实观测的标签结果汇总（新增／消失／增加／减少／未变化）与单标签首末、观测最小／最大和净变化；只描述实际保留手动快照，不推断每日速率、连续活动或文章流失。
+- [x] 标签统计、两点趋势比较和快照序列的明确下载点击记录最多六条安全元数据（类型、范围、格式、观测数、聚合行数、字符数、发起时间）；默认阻止、无效／过期链接、渲染或格式切换不记录，不保存文件名、链接、标签名、载荷或“已成功保存”结论，卸载清空。
+- [x] 四个改动回归套件 **73/73**，0 失败／取消／跳过／todo；覆盖预设深拷贝与容量、快照空结果与规范历史身份、趋势统计、六点五标签合法序列、公式安全、显式有效下载及同刻失效／旧回调守卫。
+- [x] fetch `origin/main` 并检查合并，结果 Already up to date。源码冻结后 CPU 0、Node 堆 1,536 MiB、`--test-concurrency=1` 的 fresh 全量检查退出 0：Node **2,856 项／2,849 通过／7 项构建门控 skip／0 失败、取消或 todo**；Worker／Functions／Vue 类型、生产构建、**205 项资源引用／115 文件／缺失与孤儿 0**及既有性能预算通过。日志 `output/block82-final/check-fresh-postmerge.log`；保留本机 `%VITE_API_BASE%` 未设置和既有 `INEFFECTIVE_DYNAMIC_IMPORT`／`PLUGIN_TIMINGS` 警告。
+- [x] 同一 fresh 构建的六套 Stage4／5／6、BlogList Stage10、Post Stage10、Home Stage10 门控全部通过；实际运行 **83/83 测试**，各批次 7、24、42、3、4、3 项，0 失败／取消／跳过／todo。门控前后源码与 217 个构建文件指纹完全一致。初始／Home／BlogList／文章冷静态闭包 gzip JS／CSS 分别 **54,236／3,793、74,772／10,645、73,573／6,989、69,160／6,396 B**；BlogList JS 比 **74,500 B** 上限低 **927 B**，未改预算。证据 `output/block82-final/{gates-postmerge-all.log,stage6-final.json,source-before-postmerge-gates.sha256,source-after-postmerge-gates.sha256,artifacts-before-postmerge-gates.sha256,artifacts-after-postmerge-gates.sha256}`。
+- [x] `git diff --check`、新增内容凭证模式扫描通过；范围审计确认 **136 个保护文件无改动**、Block81 及历史 TODO 正文逐字不变，错误迁移 `worker/migrations/0005_auth_rate_limit.sql` 未出现。仅 B lane 前端／测试／文档 **11 个路径（9 个实现／测试 +342／−17 行，净增 325；含两份文档共 +371／−18 行）**；没有 Ego／浏览器／真机／Axe／真实下载验收。不合 main、不部署、不操作 Worker／D1／生产数据／Cloudflare。
+- [ ] 仅在本地全绿后做一个署名提交，origin／alt 各显式使用专属 SSH key 推一次并以指定 known-hosts 做 `ls-remote` SHA 核对；更新外部 STATUS、确认干净工作树后停等评审。
+
 ## B lane Block81 — 历史筛选、趋势序列导出、快照管理与报告统计（2026-12-16，本地验收通过，待双推后停等评审）
 
 - [x] 主页视图与博客预设导入的有限批量历史新增摘要查询、动作、状态和阻止情况筛选。只检查固定摘要，不搜索名称或筛选载荷；过滤只改变显示，完整活动后缀仍是回退范围。

@@ -5,8 +5,8 @@ import type { PostSummary } from '@/lib/api'
 import {
   applyLocalBatchRollback, emptyLocalBatchHistory, invalidateLocalBatches, localBatchActionLabel,
   localBatchHistoryLimit, localBatchStateLabel, localBatchSummary, planLocalBatchRollback, recordLocalBatch,
-  emptyLocalBatchFilter, filterLocalBatchHistory, localBatchActions,
-  type LocalBatchAction, type LocalBatchRollback,
+  emptyLocalBatchFilter, filterLocalBatchHistory, localBatchActions, localBatchFilterPresetLimit, saveLocalBatchFilterPreset,
+  type LocalBatchAction, type LocalBatchRollback, type LocalBatchFilterPreset,
 } from '@/lib/local-batch-history'
 import { resolveProfile } from '@/composables/useSiteConfig'
 import {
@@ -69,6 +69,26 @@ const batchHistoryOpen = ref(false)
 const batchHistoryFilter = ref(emptyLocalBatchFilter())
 const visibleBatchHistory = computed(() => filterLocalBatchHistory(batchHistory.value, batchHistoryFilter.value))
 function resetBatchHistoryFilter(): void { batchHistoryFilter.value = emptyLocalBatchFilter() }
+const batchFilterName = ref('')
+const batchFilterPresets = shallowRef<LocalBatchFilterPreset[]>([])
+const batchFilterNotice = ref('')
+function saveBatchFilter(): void {
+  const next = saveLocalBatchFilterPreset(batchFilterPresets.value, batchFilterName.value, batchHistoryFilter.value)
+  if (!next) { batchFilterNotice.value = '名称须为 1–24 字且不重复，筛选须有效；最多保留三个，不自动覆盖。'; return }
+  batchFilterPresets.value = next
+  batchFilterName.value = ''
+  batchFilterNotice.value = '已暂存历史筛选；未改变导入草案或本机视图。'
+}
+function applyBatchFilter(preset: LocalBatchFilterPreset): void {
+  if (!batchFilterPresets.value.includes(preset)) return
+  batchHistoryFilter.value = { ...preset.filter }
+  batchFilterNotice.value = '已应用历史显示筛选；回退仍按完整活动后缀处理。'
+}
+function removeBatchFilter(preset: LocalBatchFilterPreset): void {
+  if (!batchFilterPresets.value.includes(preset)) return
+  batchFilterPresets.value = batchFilterPresets.value.filter(row => row !== preset)
+  batchFilterNotice.value = '已移除筛选预设，当前筛选和草案未变。'
+}
 const homeBatchSnapshot = (actions: Readonly<Record<string, ActivityViewImportAction>>, selection: readonly string[] = importSelection.value) =>
   JSON.stringify({ actions: incomingViews.value.map(view => actions[view.id] ?? null),
     selected: incomingViews.value.map(view => selection.includes(view.id)) })
@@ -86,6 +106,9 @@ function clearBatchHistory(): void {
   rollbackPreview.value = undefined
   batchHistoryOpen.value = false
   resetBatchHistoryFilter()
+  batchFilterPresets.value = []
+  batchFilterName.value = ''
+  batchFilterNotice.value = ''
 }
 function invalidateBatchHistory(): void {
   batchHistory.value = invalidateLocalBatches(batchHistory.value)
@@ -613,6 +636,14 @@ function dateLabel(timestamp: number): string {
                   <label>阻止情况<select :value="batchHistoryFilter.blocked" aria-label="历史阻止情况" @change="batchHistoryFilter.blocked = ($event.target as HTMLSelectElement).value as typeof batchHistoryFilter.blocked"><option value="all">不限阻止数</option><option value="blocked">有被阻止项目</option><option value="unblocked">没有被阻止项目</option></select></label>
                   <button type="button" @click="resetBatchHistoryFilter">重置历史筛选</button>
                 </div>
+                <fieldset class="batch-filter-presets">
+                  <legend>历史筛选预设 · {{ batchFilterPresets.length }} / {{ localBatchFilterPresetLimit }}</legend>
+                  <p>仅暂存当前文件会话的显示条件，不保存草案、名称或内容；关闭导入、换文件、切换主页或清空历史后释放。</p>
+                  <label>筛选预设名称<input type="text" maxlength="48" aria-label="历史筛选预设名称" :value="batchFilterName" @input="batchFilterName = ($event.target as HTMLInputElement).value" /></label>
+                  <button type="button" :disabled="batchFilterPresets.length >= localBatchFilterPresetLimit" @click="saveBatchFilter">保存当前历史筛选</button>
+                  <ul aria-label="本次历史筛选预设"><li v-for="preset in batchFilterPresets" :key="preset.name"><span>{{ preset.name }}</span><button type="button" @click="applyBatchFilter(preset)">应用筛选「{{ preset.name }}」</button><button type="button" @click="removeBatchFilter(preset)">移除筛选「{{ preset.name }}」</button></li></ul>
+                  <p v-if="batchFilterNotice" role="status">{{ batchFilterNotice }}</p>
+                </fieldset>
                 <p role="status">匹配 {{ visibleBatchHistory.length }} / {{ batchHistory.entries.length }} 次；只查固定摘要，不查名称或筛选内容。回退仍包含被筛选隐藏的后续活动批次。</p>
                 <p v-if="!visibleBatchHistory.length">没有匹配的批量决定；重置筛选可查看全部保留记录。</p>
                 <ol v-if="visibleBatchHistory.length" aria-label="当前导入会话的批量决定历史">
