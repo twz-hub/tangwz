@@ -52,15 +52,44 @@ const wallFilters = [
     { value: null, label: '全部纪录' }, { value: true, label: '有纪录' }, { value: false, label: '无纪录' },
   ] },
 ] as const
+const wallScopeChoices = [
+  { value: 'all', label: '全部范围' }, { value: 'local', label: '本机保存' },
+  { value: 'temporary', label: '临时保留' }, { value: 'none', label: '无纪录' },
+] as const
 type WallFilter = typeof wallFilters[number]['key']
-const wallFilter = ref<Record<WallFilter, boolean | null>>({ badge: null, best: null })
+type WallScopeFilter = typeof wallScopeChoices[number]['value']
+const wallFilter = ref<Record<WallFilter, boolean | null> & { scope: WallScopeFilter }>({ badge: null, best: null, scope: 'all' })
 const visibleAchievements = computed(() => {
-  const { badge, best } = wallFilter.value
+  const { badge, best, scope } = wallFilter.value
   return wall.value.rows.filter(row => (badge === null || row.earned === badge)
-    && (best === null || (row.best !== null) === best))
+    && (best === null || (row.best !== null) === best)
+    && (scope === 'all'
+      || (scope === 'none' ? row.best === null
+        : row.best !== null && (scope === 'local'
+          ? row.scope === '本机'
+          : row.scope === '本弹窗' || row.scope === '本页（保存未确认）'))))
 })
 function filterWall(key: WallFilter, value: boolean | null): void {
   if (usable() && props.isCurrentGame()) wallFilter.value[key] = value
+}
+function filterWallScope(value: WallScopeFilter): void {
+  if (usable() && props.isCurrentGame()) wallFilter.value.scope = value
+}
+const activeWallFilterLabels = computed(() => {
+  const { badge, best, scope } = wallFilter.value
+  const labels: string[] = []
+  if (badge !== null) labels.push(`徽章：${badge ? '已获得' : '待获得'}`)
+  if (best !== null) labels.push(`纪录：${best ? '有纪录' : '无纪录'}`)
+  if (scope !== 'all') labels.push(`范围：${wallScopeChoices.find(choice => choice.value === scope)!.label}`)
+  return labels
+})
+const hasWallFilters = computed(() => activeWallFilterLabels.value.length > 0)
+const wallFilterFeedback = computed(() => visibleAchievements.value.length
+  ? `筛选结果 · ${visibleAchievements.value.length} / ${wall.value.rows.length} 款游戏${hasWallFilters.value ? ` · ${activeWallFilterLabels.value.join(' · ')}` : ''}`
+  : `没有符合条件的游戏${hasWallFilters.value ? `（${activeWallFilterLabels.value.join(' · ')}）` : ''}，试试重置筛选。`)
+function resetWallFilters(): void {
+  if (!usable() || !props.isCurrentGame()) return
+  wallFilter.value = { badge: null, best: null, scope: 'all' }
 }
 const bestMoves = computed(() => wall.value.memory.best)
 function bestLabel(row: (typeof wall.value.rows)[number], showScope = false): string {
@@ -430,7 +459,7 @@ function release(): void {
 }
 function clear(): void {
   priorLevels = []
-  wallFilter.value = { badge: null, best: null }
+  wallFilter.value = { badge: null, best: null, scope: 'all' }
   puzzleBests.value = {}
   unsaved.value.clear()
   slidingScores.value = []
@@ -508,15 +537,22 @@ onBeforeUnmount(() => {
         <details :key="ready ? 'active' : 'inactive'" class="game-wall" data-game-achievement-wall>
           <summary :id="`${id}-wall`">游戏成就墙 · 有纪录 {{ wall.bestCount }} / {{ wall.rows.length }} · 已获徽章 {{ wall.earnedCount }} / {{ wall.rows.length }}{{ unsaved.size ? '（含本弹窗成绩）' : '' }}</summary>
           <p data-game-badge-progress>{{ badgeProgress }}</p>
-          <p :id="`${id}-wall-note`">这里列出各项最佳成绩，查看不打断游戏。记忆搭档沿用访客徽章，与四对最佳分别记录。其余徽章随最佳显示，不另存，也不计入访客成就。</p>
+          <p :id="`${id}-wall-note`">这里只读筛选各项最佳成绩，不打断游戏。范围来自已有状态：本机保存、临时保留（本弹窗或保存未确认）和无有效纪录。记忆搭档沿用访客徽章，与四对最佳分别记录；其余徽章随最佳显示，不另存，也不计入访客成就。</p>
           <div v-for="filter in wallFilters" :key="filter.key" class="wall-filter" role="group" :aria-label="filter.label">
             <button v-for="choice in filter.choices" :key="choice.label" type="button"
               :aria-pressed="wallFilter[filter.key] === choice.value" :disabled="!ready || !available || composing"
               @click="filterWall(filter.key, choice.value)">{{ choice.label }}</button>
           </div>
-          <p role="status" aria-atomic="true" data-game-wall-count>
-            {{ visibleAchievements.length ? `筛选结果 · ${visibleAchievements.length} / ${wall.rows.length} 款游戏` : '没有符合条件的游戏，试试其他筛选。' }}
-          </p>
+          <div class="wall-filter" role="group" aria-label="按成绩保存范围筛选">
+            <button v-for="choice in wallScopeChoices" :key="choice.value" type="button" :data-game-wall-scope="choice.value"
+              :aria-pressed="wallFilter.scope === choice.value" :disabled="!ready || !available || composing"
+              @click="filterWallScope(choice.value)">{{ choice.label }}</button>
+          </div>
+          <div class="wall-feedback">
+            <p role="status" aria-atomic="true" data-game-wall-count>{{ wallFilterFeedback }}</p>
+            <button v-if="hasWallFilters" type="button" data-game-wall-reset :disabled="!ready || !available || composing" @click="resetWallFilters">重置筛选</button>
+          </div>
+          <p v-if="!visibleAchievements.length" data-game-wall-empty>没有符合条件的游戏；可以调整筛选，或重置全部条件。</p>
           <ul v-if="visibleAchievements.length" :aria-labelledby="`${id}-wall`" :aria-describedby="`${id}-wall-note`">
             <li v-for="row in visibleAchievements" :key="row.id" :data-game-achievement="row.id" :class="{ earned: row.earned }">
               <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true">
@@ -727,6 +763,11 @@ p { margin: 0 0 14px; overflow-wrap: anywhere; }
 .game-picker button[aria-pressed="true"], .wall-filter button[aria-pressed="true"] { background: #385445; border-style: dashed; }
 .wall-filter { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
 .wall-filter button { flex: 1 1 5em; font-size: 13px; padding-inline: 4px; }
+.wall-filter[aria-label="按成绩保存范围筛选"] button { flex-basis: 8em; }
+.wall-feedback { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-bottom: 8px; }
+.wall-feedback p { flex: 1 1 12em; margin: 0; }
+.wall-feedback button { flex: 0 1 auto; min-height: 40px; font-size: 13px; }
+.game-wall [data-game-wall-empty] { margin: 0 0 10px; padding: 10px; border: 1px dashed #ffffff55; border-radius: 6px; color: #e2e9e3; }
 .game-wall, .game-share { margin: 0 0 8px; border: 1px solid #ffffff40; border-radius: 6px; padding: 0 10px; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .game-wall summary, .game-share summary { padding: 11px 0; font-weight: 600; cursor: pointer; }
 .game-wall summary:focus-visible, .game-share summary:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }

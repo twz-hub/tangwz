@@ -46,19 +46,20 @@ function component({ available = true, result = 'accepted', silentFailure = fals
   const cache = []
   function render() {
     const root = module.exports.render({}, cache, props, vue.proxyRefs(state))
-    const buttons = new Map(), named = new Map(), inputs = []
+    const buttons = new Map(), named = new Map(), inputs = [], listItems = []
     function collect(node) {
       if (typeof node === 'string') return node
       if (!node || node.type === vue.Comment) return ''
       const text = Array.isArray(node.children) ? node.children.map(collect).join('') : node.children ?? ''
       if (node.type === 'input') inputs.push(node.props)
+      if (node.type === 'li') listItems.push(text.trim())
       if (node.type === 'button') {
         buttons.set(text.trim(), node.props)
         if (node.props['aria-label']) named.set(node.props['aria-label'], node.props)
       }
       return text
     }
-    return { text: collect(root), buttons, named, inputs }
+    return { text: collect(root), buttons, named, inputs, listItems }
   }
   state.panel.value = { open: false, showModal() { this.open = !silentFailure }, close() { this.open = false } }
   mount()
@@ -1201,6 +1202,82 @@ test('close, hide and unmount discard assignments, filters, delayed focus and ca
     assert.equal(opener.focused, true)
     assert.deepEqual(calls, [])
     assert.ok(savedWall().render().buttons.has('未分组 3'))
+  }
+})
+
+test('favorite distribution is global, follows group labels and order, and updates for every list edit', () => {
+  const fixture = savedWall()
+  const { state, first, middle, last, press, assign, control, render } = fixture
+  const [none, company, play, wishes] = wall.VISITOR_WALL_FAVORITE_GROUPS
+  const distribution = () => state.favoriteGroupDistribution.value
+  function expectCounts(expectedOrder, expectedCounts, summary) {
+    const current = distribution()
+    assert.deepEqual(Array.from(current.groups, ({ group }) => groupLabel(group)), expectedOrder)
+    assert.deepEqual(Array.from(current.groups, ({ count }) => count), expectedCounts)
+    assert.deepEqual([current.grouped, current.ungrouped, current.populatedGroups, current.emptyGroups], summary)
+    assert.equal(current.namedGroupCount, 3)
+    assert.match(render().text, new RegExp(`已分组 ${current.grouped} 张 · 未分组 ${current.ungrouped} 张`))
+    for (const { group, count } of current.groups) {
+      const share = state.favorites.value.length ? Math.round(count / state.favorites.value.length * 100) : 0
+      assert.ok(render().listItems.some(item => item.includes(`${groupLabel(group)}${count} 张 · ${share}%`)))
+    }
+  }
+  function groupLabel(group) {
+    return state.favoriteGroupNames.value[group.id]
+  }
+
+  expectCounts(['未分组', '陪伴', '玩耍', '祝福'], [3, 0, 0, 0], [0, 3, 0, 3])
+  assign(first, '陪伴').onClick(click)
+  assign(last, '祝福').onClick(click)
+  expectCounts(['未分组', '陪伴', '玩耍', '祝福'], [1, 1, 0, 1], [2, 1, 2, 1])
+  const beforeSort = distribution()
+  control('上移', last).onClick(click)
+  assert.deepEqual(state.favorites.value, [first, last, middle])
+  assert.deepEqual(distribution().groups.map(({ count }) => count), beforeSort.groups.map(({ count }) => count))
+
+  press('祝福 1')
+  assert.equal(state.visibleFavorites.value.length, 1)
+  expectCounts(['未分组', '陪伴', '玩耍', '祝福'], [1, 1, 0, 1], [2, 1, 2, 1])
+  const rename = editGroup(fixture, '祝福')
+  rename.type('心愿')
+  rename.save(click)
+  press('上移分组')
+  expectCounts(['未分组', '陪伴', '心愿', '玩耍'], [1, 1, 1, 0], [2, 1, 2, 1])
+  assert.equal(state.favoriteFilter.value, wishes)
+
+  control('移除', last).onClick(click)
+  expectCounts(['未分组', '陪伴', '心愿', '玩耍'], [1, 1, 0, 0], [1, 1, 1, 2])
+  press(`预览「${last.label}」`)
+  press(`收藏「${last.label}」`)
+  expectCounts(['未分组', '陪伴', '心愿', '玩耍'], [2, 1, 0, 0], [1, 2, 1, 2])
+  press(`取消收藏「${last.label}」`)
+  expectCounts(['未分组', '陪伴', '心愿', '玩耍'], [1, 1, 0, 0], [1, 1, 1, 2])
+  press(`收藏「${last.label}」`)
+  expectCounts(['未分组', '陪伴', '心愿', '玩耍'], [2, 1, 0, 0], [1, 2, 1, 2])
+  assert.equal(state.favoriteFilter.value, wishes, 'new saves remain ungrouped and the current filter stays selected')
+  assert.equal(state.visibleFavorites.value.length, 0)
+  assert.match(render().text, /不随当前筛选变化/)
+  assert.equal(state.notes.value.length, 0)
+})
+
+test('distribution, group order and names return to an empty canonical state on close, hide and unmount', () => {
+  for (const reason of ['close', 'hide', 'unmount']) {
+    const fixture = savedWall()
+    const { state, first, assign, press, doc, listeners, unmount } = fixture
+    assign(first, '陪伴').onClick(click)
+    press('陪伴 1')
+    const rename = editGroup(fixture, '陪伴')
+    rename.type('照看')
+    rename.save(click)
+    press('上移分组')
+    if (reason === 'hide') { doc.hidden = true; listeners.get('visibilitychange')(); doc.hidden = false }
+    else if (reason === 'unmount') unmount()
+    else state.close()
+    const current = state.favoriteGroupDistribution.value
+    assert.deepEqual(current.groups.map(({ group }) => state.favoriteGroupNames.value[group.id]), ['未分组', '陪伴', '玩耍', '祝福'])
+    assert.deepEqual(current.groups.map(({ count }) => count), [0, 0, 0, 0])
+    assert.deepEqual([current.grouped, current.ungrouped, current.populatedGroups, current.emptyGroups], [0, 0, 0, 3])
+    assert.equal(state.favorites.value.length, 0)
   }
 })
 

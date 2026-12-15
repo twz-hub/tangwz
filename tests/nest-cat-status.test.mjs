@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import vm from 'node:vm'
 import { compileScript, parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
+import { Blob } from 'node:buffer'
 import * as vue from 'vue'
 import { CAT_ROUTINE_WEEKDAYS, CAT_STATUS_UNKNOWN, sampleCatStatus } from '../src/nest/cat-status.ts'
 import * as routine from '../src/nest/cat-routine.ts'
@@ -51,9 +52,14 @@ function component(snapshot, reminder, history) {
     },
   })
   const module = { exports: {} }
-  const document = { hidden: false }
+  const downloads = [], revoked = []
+  const document = { hidden: false, createElement(type) {
+    assert.equal(type, 'a')
+    return { href: '', download: '', click() { downloads.push({ href: this.href, download: this.download }) } }
+  } }
+  const URL = { createObjectURL(blob) { downloads.push(blob); return `blob:weekly-${downloads.length}` }, revokeObjectURL(value) { revoked.push(value) } }
   vm.runInNewContext(compiled, {
-    module, document, MouseEvent: Click,
+    module, document, URL, Blob, MouseEvent: Click,
     exports: module.exports,
     require(id) {
       if (id === 'vue') return vue
@@ -68,11 +74,12 @@ function component(snapshot, reminder, history) {
   const recent = vue.shallowRef(history)
   const events = []
   const app = renderer.createApp({ render: () => vue.h(module.exports.default, {
-    snapshot: current.value, reminder: preference.value, history: recent.value, onReminder: (...args) => events.push(args),
+    snapshot: current.value, reminder: preference.value, history: recent.value,
+    onReminder: (...args) => events.push(args),
   }) })
   app.mount(root)
   const all = (value = root) => [value, ...value.children.flatMap(child => all(child))]
-  return { app, all, document, events, text: () => all().map(value => value.text).join(' '),
+  return { app, all, document, events, downloads, revoked, text: () => all().map(value => value.text).join(' '),
     update(next, model = preference.value, history = recent.value) { current.value = next; preference.value = model; recent.value = history; return vue.nextTick() } }
 }
 
@@ -131,8 +138,13 @@ function reportPanel(mounted) {
   assert.equal(Object.hasOwn(panel.props, 'open'), false)
   const nodes = mounted.all(panel)
   assert.equal(nodes.find(value => value.type === 'summary').text, '麦麦的作息周报')
-  assert.ok(nodes.every(node => !['button', 'input', 'a', 'progress', 'svg'].includes(node.type)
-    && !Object.keys(node.props).some(name => name.startsWith('on'))))
+  assert.ok(nodes.every(node => !['input', 'a', 'progress', 'svg'].includes(node.type)
+    && !Object.keys(node.props).some(name => name.startsWith('on') && name !== 'onClick')))
+  const button = nodes.find(node => 'data-routine-report-export' in node.props)
+  if (button) {
+    assert.equal(button.text, '导出本周 CSV 周报')
+    assert.equal(typeof button.props.onClick, 'function')
+  }
   return nodes.map(node => node.text).join(' ').replace(/\s+/g, ' ')
 }
 
@@ -193,6 +205,54 @@ test('weekly report distinguishes a bounded visit from the plan and drops stale 
   assert.equal(history.length, 5)
   assert.deepEqual(mounted.events, [])
   assert.doesNotMatch(componentSource, /Date\.now\(|new Date\(\s*\)|recordRoutineReminder\(|sampleRoutineReminder\(/)
+})
+
+test('weekly report exports a trusted local CSV with a bounded reminder scope and revokes stale URLs', async t => {
+  const date = new Date(2026, 11, 15, 14, 5)
+  const status = sampleCatStatus({ available: true, routineDate: date })
+  const history = retainedReminders([new Date(2026, 11, 14, 10)], [new Date(2026, 11, 15, 10)])
+  const mounted = component(status, undefined, history)
+  t.after(() => mounted.app.unmount())
+  const report = () => mounted.all().find(value => 'data-routine-weekly-report' in value.props)
+  const button = () => mounted.all(report()).find(value => value.props['data-routine-report-export'] !== undefined)
+  const exportClick = button().props.onClick
+  mounted.document.hidden = true
+  exportClick(new Click())
+  assert.equal(mounted.downloads.length, 0, 'background exports are rejected')
+  mounted.document.hidden = false
+  for (const event of [new Click(false), new Click(true, 'keydown'), { isTrusted: true, type: 'click' }]) exportClick(event)
+  assert.equal(mounted.downloads.length, 0, 'only a trusted mouse click can start a download')
+  exportClick(new Click())
+  await vue.nextTick()
+  assert.match(report().children.map(value => value.text).join(' '), /已发起 CSV 周报下载；仅含固定日程和本次访问留存提醒。/)
+  assert.equal(mounted.downloads.length, 2)
+  const blob = mounted.downloads[0]
+  assert.equal(blob.type, 'text/csv;charset=utf-8')
+  assert.equal(mounted.downloads[1].download, 'maimai-routine-2026-12-14.csv')
+  const bytes = new Uint8Array(await blob.arrayBuffer())
+  assert.deepEqual([...bytes.slice(0, 3)], [0xef, 0xbb, 0xbf], 'UTF-8 BOM supports local spreadsheet readers')
+  const csv = await blob.text()
+  assert.match(csv, /"麦麦作息周报","2026-12-14","2026-12-20"/)
+  assert.match(csv, /本次访问留存，最多五条，不代表整周实际活动/)
+  assert.match(csv, /"每天 10 段，全周 70 段"/)
+  assert.match(csv, /"每天玩耍时段","07:20–10:00、18:20–21:00"/)
+  assert.match(csv, /"00:00–06:00","夜间休息","休息"/)
+  assert.match(csv, /"10:00–16:00","午间小睡","休息"/)
+  assert.match(csv, /"本周留存提醒","时段","名称","方式"/)
+  assert.match(csv, /"2026-12-15","10:00–16:00","午间小睡","准点"/)
+  assert.doesNotMatch(csv, /2026-12-16|private/)
+  await mounted.update(sampleCatStatus({ available: true, routineDate: new Date(2026, 11, 16, 14, 5) }), undefined, history)
+  assert.deepEqual(mounted.revoked, ['blob:weekly-1'], 'new scene date revokes the previous object URL')
+  exportClick(new Click())
+  assert.equal(mounted.downloads.length, 2, 'retired report handlers cannot export a new date')
+  assert.doesNotMatch(mounted.text(), /已发起 CSV/)
+  button().props.onClick(new Click())
+  assert.equal(mounted.downloads.length, 4)
+  const retired = button().props.onClick
+  mounted.app.unmount()
+  assert.deepEqual(mounted.revoked, ['blob:weekly-1', 'blob:weekly-3'])
+  retired(new Click())
+  assert.equal(mounted.downloads.length, 4, 'unmounted handlers cannot start a download')
 })
 
 test('samples only fixed labels, preserves state honesty and does not infer a missing routine', () => {
@@ -319,7 +379,7 @@ test('reminder controls only request changes to the matching sampled slot and pr
   const reminder = sampleRoutineReminder(createRoutineReminderState(), date, true)
   const mounted = component(status, reminder)
   t.after(() => mounted.app.unmount())
-  const buttons = () => mounted.all().filter(value => value.type === 'button')
+  const buttons = () => mounted.all().filter(value => value.type === 'button' && !('data-routine-report-export' in value.props))
   const region = mounted.all().find(value => value.props.role === 'status')
   const group = mounted.all().find(value => value.props.role === 'group')
   assert.equal(group.props['aria-describedby'], region.props.id)
@@ -410,7 +470,7 @@ test('an unavailable, late or mismatched reminder cannot show an old label or su
     await mounted.update(snapshot, model)
     assert.match(regionText(), /等待有效场景帧/)
     assert.doesNotMatch(regionText(), /晨间玩耍|private-value/)
-    for (const button of mounted.all().filter(value => value.type === 'button')) {
+    for (const button of mounted.all().filter(value => value.type === 'button' && !('data-routine-report-export' in value.props))) {
       assert.ok(button.props.disabled)
       button.props.onClick(new Click())
     }

@@ -226,6 +226,7 @@ function fixture(t, { storageFails = false, enhancedModule = {}, stored = {} } =
   return {
     state, writes, calls, events, frames, document, listeners, components, parentNodes, childVNode, sync, panel, click, unmount,
     all, find: predicate => all().find(predicate), text: () => all().map(value => value.text).join(' '),
+    async flush() { await vue.nextTick(); return vue.nextTick() },
   }
 }
 
@@ -429,7 +430,7 @@ test('rendered favorite controls identify the preset and switch only when the cu
   f.state.scene.setRoomAmbience = id => { switches.push(id); return accept }
   const toggles = () => f.parentNodes().filter(node => node.props?.class === 'favorite-toggle')
   const saved = () => f.parentNodes().find(node => node.props?.['aria-label'] === '切换已收藏光影')
-  const quickSwitch = () => f.parentNodes().find(node => node.type === 'button' && node.key === 'reading')
+  const quickSwitch = () => f.parentNodes().find(node => node.props?.['data-room-ambience-favorite-apply'] !== undefined && node.children === '暖灯阅读')
   assert.deepEqual(toggles().map(node => node.props['aria-label']), ['收藏日常小屋', '收藏暖灯阅读', '收藏静夜观影'])
   assert.equal(saved(), undefined)
   await f.click(toggles()[1], false)
@@ -453,11 +454,62 @@ test('rendered favorite controls identify the preset and switch only when the cu
   assert.equal(saved(), undefined)
   assert.equal(f.state.roomAmbience.value, 'reading', 'unpinning leaves the light on')
   await f.click(captured)
-  assert.deepEqual(switches, ['reading', 'reading'], 'removed shortcuts cannot switch the scene')
+  assert.deepEqual(switches, ['reading', 'reading'], 'removed favorites cannot switch through the captured quick control')
   const oldToggle = toggles()[1]
   f.unmount()
   await f.click(oldToggle)
   assert.equal(f.writes.length, 2, 'unmounted controls cannot write to storage')
+})
+
+test('favorite rotation order controls reorder only saved IDs, revoke active rotation, and reject stale or inactive clicks', async t => {
+  const f = fixture(t, { stored: {
+    [ambienceFavorites.ROOM_AMBIENCE_FAVORITES_KEY]: '{"version":1,"ids":["home","reading","cinema"]}',
+  } })
+  const switches = []
+  f.state.scene.setRoomAmbience = id => { switches.push(id); return true }
+  const original = f.state.roomAmbienceFavorites.value
+  f.state.ambienceRotation.value = ambienceRotation.resumeRoomAmbienceRotation({
+    date: new Date(2026, 11, 15, 8), favorites: original, order: original, current: 'home', available: true,
+  })
+  const controls = () => f.parentNodes().filter(node => /^将.*轮换顺序(?:上移|下移)$/.test(node.props?.['aria-label'] ?? ''))
+  const move = label => controls().find(node => node.props['aria-label'] === label)
+  assert.deepEqual(controls().map(node => node.props['aria-label']), [
+    '将日常小屋轮换顺序上移', '将日常小屋轮换顺序下移',
+    '将暖灯阅读轮换顺序上移', '将暖灯阅读轮换顺序下移',
+    '将静夜观影轮换顺序上移', '将静夜观影轮换顺序下移',
+  ])
+  assert.ok(move('将日常小屋轮换顺序上移').props.disabled)
+  assert.ok(move('将静夜观影轮换顺序下移').props.disabled)
+  const oldReading = move('将暖灯阅读轮换顺序下移').props.onClick
+  const oldOrder = [...original]
+  await f.click(move('将暖灯阅读轮换顺序下移'), false)
+  assert.deepEqual([...f.state.roomAmbienceFavorites.value], oldOrder)
+  const composing = new TrustedMouseEvent()
+  composing.isComposing = true
+  oldReading(composing)
+  await f.flush()
+  assert.deepEqual([...f.state.roomAmbienceFavorites.value], oldOrder, 'IME composition is ignored')
+  f.document.hidden = true
+  oldReading(new TrustedMouseEvent())
+  f.document.hidden = false
+  await f.flush()
+  assert.deepEqual([...f.state.roomAmbienceFavorites.value], oldOrder, 'hidden page clicks are ignored')
+  await f.click(move('将暖灯阅读轮换顺序下移'))
+  assert.deepEqual([...f.state.roomAmbienceFavorites.value], ['home', 'cinema', 'reading'])
+  assert.deepEqual(f.writes, [[ambienceFavorites.ROOM_AMBIENCE_FAVORITES_KEY,
+    '{"version":1,"ids":["home","cinema","reading"]}']])
+  assert.ok(f.state.ambienceRotation.value.paused)
+  assert.deepEqual(f.state.ambienceRotation.value.order, [])
+  assert.equal(f.state.roomAmbience.value, 'home')
+  assert.deepEqual(switches, [], 'ordering favorites never applies a lighting preset')
+  oldReading(new TrustedMouseEvent())
+  await f.flush()
+  assert.deepEqual([...f.state.roomAmbienceFavorites.value], ['home', 'cinema', 'reading'], 'stale order handlers cannot reorder again')
+  const inactiveControl = move('将静夜观影轮换顺序上移')
+  f.state.settledInside.value = false
+  inactiveControl.props.onClick(new TrustedMouseEvent())
+  await f.flush()
+  assert.deepEqual([...f.state.roomAmbienceFavorites.value], ['home', 'cinema', 'reading'], 'inactive scene controls cannot reorder')
 })
 
 async function roomFrameFixture(t, options = {}) {

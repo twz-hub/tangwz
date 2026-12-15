@@ -230,7 +230,10 @@ const roomAmbienceSuggestionOption = computed(() => ROOM_AMBIENCES.find(option =
 const roomAmbienceOptions = computed(() => ROOM_AMBIENCES.map(({ id, label }) => ({
   id, label, favorite: isRoomAmbienceFavorite(roomAmbienceFavorites.value, id),
 })))
-const roomAmbienceFavoriteOptions = computed(() => roomAmbienceFavorites.value.map(id => roomAmbienceOptions.value.find(option => option.id === id)!))
+const roomAmbienceFavoriteOptions = computed(() => roomAmbienceFavorites.value.map((id, index, favorites) => ({
+  ...roomAmbienceOptions.value.find(option => option.id === id)!,
+  canMoveEarlier: index > 0, canMoveLater: index < favorites.length - 1,
+})))
 const weatherLinked = ref(false)
 const weatherPreview = createOfflineWeatherPreviewController()
 const weatherPreviewMode = ref<OfflineWeatherPreviewMode>('auto')
@@ -1150,6 +1153,22 @@ function applyFavoriteAmbience(id: RoomAmbienceId, event: MouseEvent): void {
   if (roomAmbienceFavorites.value.includes(id)) changeRoomAmbience(id, event)
 }
 
+function favoriteOrderHandler(id: RoomAmbienceId, offset: -1 | 1) {
+  const favorites = roomAmbienceFavorites.value, session = actionsSession, owner = scene, generation = sceneGeneration
+  return (event: MouseEvent & { isComposing?: boolean; keyCode?: number }) => {
+    if (!owner || favorites !== roomAmbienceFavorites.value || session !== actionsSession || owner !== scene || generation !== sceneGeneration
+      || !visitorReactionAvailable.value || !acceptsActionClick(event) || event.type !== 'click' || event.isComposing || event.keyCode === 229) return
+    const index = favorites.indexOf(id), target = index + offset
+    if (index < 0 || target < 0 || target >= favorites.length) return
+    const next = [...favorites]
+    ;[next[index], next[target]] = [next[target]!, next[index]!]
+    roomAmbienceFavorites.value = Object.freeze(next)
+    resetRotationAfterEdit()
+    roomAmbienceFavoriteNotice.value = safeStorage.set(ROOM_AMBIENCE_FAVORITES_KEY, serializeRoomAmbienceFavorites(next))
+      ? '' : '浏览器未能保存；收藏仍暂存在本次页面。'
+  }
+}
+
 function ambienceComboHandler(slot?: number) {
   const session = actionsSession, owner = scene, generation = sceneGeneration
   const combos = roomAmbienceCombos.value, favorites = roomAmbienceFavorites.value
@@ -1719,10 +1738,13 @@ onBeforeUnmount(() => {
                 </button>
               </div>
               <div v-if="roomAmbienceFavoriteOptions.length" class="favorite-apply-list" role="group" aria-label="切换已收藏光影">
-                <span>{{ roomAmbienceFavoriteNotice ? '本页收藏' : '本机收藏' }} · 点击切换</span>
-                <button v-for="option in roomAmbienceFavoriteOptions" :key="option.id" type="button"
-                  :aria-pressed="roomAmbience === option.id" :disabled="!visitorReactionAvailable"
-                  @click="event => applyFavoriteAmbience(option.id, event)">{{ option.label }}</button>
+                <span>{{ roomAmbienceFavoriteNotice ? '本页收藏' : '本机收藏' }} · 点击预设切换灯光，方向键按钮调整轮换顺序</span>
+                <div v-for="option in roomAmbienceFavoriteOptions" :key="option.id" class="favorite-apply-option">
+                  <button type="button" data-room-ambience-favorite-apply :aria-pressed="roomAmbience === option.id" :disabled="!visitorReactionAvailable"
+                    @click="event => applyFavoriteAmbience(option.id, event)">{{ option.label }}</button>
+                  <button type="button" :aria-label="`将${option.label}轮换顺序上移`" :disabled="!visitorReactionAvailable || !option.canMoveEarlier" :onClick="favoriteOrderHandler(option.id, -1)">上移</button>
+                  <button type="button" :aria-label="`将${option.label}轮换顺序下移`" :disabled="!visitorReactionAvailable || !option.canMoveLater" :onClick="favoriteOrderHandler(option.id, 1)">下移</button>
+                </div>
               </div>
               <div v-if="roomAmbienceFavoriteOptions.length > 1 || roomAmbienceCombos.length" class="ambience-combos" role="group" aria-label="保存的光影组合">
                 <span>组合收藏 · 只保存顺序，不应用或启动轮换</span>
@@ -2315,6 +2337,12 @@ onBeforeUnmount(() => {
 .favorite-apply-list { display: flex; flex-wrap: wrap; gap: 4px; }
 .favorite-apply-list span { flex-basis: 100%; }
 .favorite-apply-list button { flex: 1 1 60px; width: auto; }
+.favorite-apply-option { display: grid; grid-template-columns: minmax(0, 1fr) 48px 48px; gap: 4px; }
+.favorite-apply-option > button { justify-content: center; width: auto; min-width: 0; padding-inline: 2px; font-size: 12px; }
+.favorite-apply-option > button:disabled { opacity: .52; }
+.favorite-apply-option > button:focus-visible { outline: 2px solid #fff1cf; outline-offset: 2px; }
+.favorite-apply-option > button[aria-pressed='true'] { background: #ffffff24; outline: 1px solid #ffffff80; outline-offset: -2px; }
+@media (max-width: 380px) { .favorite-apply-option { grid-template-columns: minmax(0, 1fr) 44px 44px; gap: 2px; } .favorite-apply-option > button { font-size: 11px; } }
 .ambience-combos { display: grid; gap: 4px; padding-top: 5px; border-top: 1px solid #ffffff1c; }
 .ambience-combos span, .ambience-combos small { color: #d1ded7; font-size: 12px; }
 .favorite-combo-actions { display: flex; flex-wrap: wrap; gap: 4px; }

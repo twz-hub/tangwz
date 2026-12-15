@@ -25,6 +25,22 @@ const favoriteFilter = shallowRef<VisitorWallFavoriteGroup | null>(null)
 // Only display order moves. New bookmarks always use the canonical ungrouped object.
 const favoriteGroups = shallowRef<readonly VisitorWallFavoriteGroup[]>(VISITOR_WALL_FAVORITE_GROUPS)
 const favoriteFilters = computed(() => Object.freeze([null, ...favoriteGroups.value]))
+const favoriteGroupDistribution = computed(() => {
+  const counts = new Map<VisitorWallFavoriteGroup, number>(favoriteGroups.value.map(group => [group, 0] as const))
+  for (const row of favoriteRows.value) counts.set(row.group, (counts.get(row.group) ?? 0) + 1)
+  const groups = Object.freeze(favoriteGroups.value.map(group => Object.freeze({ group, count: counts.get(group) ?? 0 })))
+  const ungrouped = counts.get(VISITOR_WALL_FAVORITE_GROUPS[0]) ?? 0
+  const namedGroups = groups.filter(({ group }) => group !== VISITOR_WALL_FAVORITE_GROUPS[0])
+  const populatedGroups = namedGroups.filter(({ count }) => count > 0).length
+  return Object.freeze({
+    groups,
+    grouped: favoriteRows.value.length - ungrouped,
+    ungrouped,
+    populatedGroups,
+    emptyGroups: namedGroups.length - populatedGroups,
+    namedGroupCount: namedGroups.length,
+  })
+})
 const favoriteGroupNames = shallowRef<VisitorWallFavoriteGroupNames>(createVisitorWallFavoriteGroupNames())
 type RenameEdit = { draft: string; composing: boolean; error: string }
 const renameEdit = ref<RenameEdit | null>(null)
@@ -40,6 +56,10 @@ function favoritesIn(group: VisitorWallFavoriteGroup | null) {
   return group ? Object.freeze(favoriteRows.value.filter(row => row.group === group)) : favoriteRows.value
 }
 const visibleFavorites = computed(() => favoritesIn(favoriteFilter.value))
+function favoriteShare(count: number): number {
+  const total = favorites.value.length
+  return total ? Math.round(count / total * 100) : 0
+}
 
 function clearRename(): void {
   groupRevision++
@@ -377,6 +397,16 @@ onBeforeUnmount(() => {
         </fieldset>
         <fieldset v-if="favorites.length">
           <legend>本次收藏 · {{ favorites.length }} 张</legend>
+          <section class="favorite-distribution" :aria-label="`全部 ${favorites.length} 张收藏的分布`">
+            <p>已分组 {{ favoriteGroupDistribution.grouped }} 张 · 未分组 {{ favoriteGroupDistribution.ungrouped }} 张；有收藏的命名分组 {{ favoriteGroupDistribution.populatedGroups }}/{{ favoriteGroupDistribution.namedGroupCount }} 个（空 {{ favoriteGroupDistribution.emptyGroups }} 个）。</p>
+            <ol aria-label="按当前分组顺序统计收藏">
+              <li v-for="({ group, count }) in favoriteGroupDistribution.groups" :key="group.id">
+                <span>{{ groupLabel(group) }}</span>
+                <span>{{ count }} 张 · {{ favoriteShare(count) }}%</span>
+              </li>
+            </ol>
+            <small>按全部 {{ favorites.length }} 张收藏统计，不随当前筛选变化。</small>
+          </section>
           <div class="group-options" role="group" aria-label="按分组查看收藏">
             <button v-for="group in favoriteFilters" :key="group?.id ?? 'all'" type="button"
               :data-filter="group?.id ?? 'all'" :aria-pressed="favoriteFilter === group"
@@ -477,6 +507,11 @@ button:hover { background: #ffffff12; } button:disabled { opacity: .55; cursor: 
 .message { margin: 6px 0; overflow-wrap: anywhere; font: 500 16px/1.6 'Songti SC', SimSun, serif; }
 fieldset { padding: 0; margin: 0 0 16px; border: 0; min-width: 0; } legend { margin-bottom: 8px; }
 .templates { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.favorite-distribution { margin: 8px 0 12px; padding: 10px 12px; border-inline-start: 2px solid #dec48b; background: #ffffff08; }
+.favorite-distribution p { margin: 0 0 6px; }
+.favorite-distribution ol { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr)); gap: 4px 12px; margin: 0; padding: 0; list-style: none; }
+.favorite-distribution li { display: flex; justify-content: space-between; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
+.favorite-distribution li span:last-child { flex: 0 0 auto; color: #e0e8df; font-variant-numeric: tabular-nums; }
 .favorites { margin: 0; padding-inline-start: 1.5em; }
 .favorites .form-row > .templates, .favorites .form-row > button { flex: 1 1 12em; min-width: 0; }
 .group-options { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }

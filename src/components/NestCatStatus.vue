@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { computed, ref, useId } from 'vue'
+import { computed, onBeforeUnmount, ref, useId, watch } from 'vue'
 import { CAT_ROUTINE_WEEKDAYS, type CatStatusSnapshot } from '@/nest/cat-status'
 import { CAT_ROUTINE_SCHEDULE } from '@/nest/cat-routine'
 import {
   ROUTINE_REMINDER_ADVANCE_OPTIONS, ROUTINE_REMINDER_HISTORY_LIMIT, routineReminderWindowStart,
-  type RoutineReminderAction, type RoutineReminderHistory, type RoutineReminderState,
+  type RoutineReminderAction, type RoutineReminderHistory, type RoutineReminderHistoryEntry, type RoutineReminderState,
 } from '@/nest/routine-reminder'
 
 export type { CatStatusSnapshot } from '@/nest/cat-status'
@@ -17,7 +17,17 @@ const emit = defineEmits<{
   reminder: [event: MouseEvent, action: RoutineReminderAction, sample: RoutineReminderState]
 }>()
 const id = useId()
+const reportStatus = ref('')
+let reportUrl = ''
+let disposed = false
+function clearReportDownload(): void {
+  if (reportUrl) URL.revokeObjectURL(reportUrl)
+  reportUrl = ''
+  reportStatus.value = ''
+}
+onBeforeUnmount(() => { disposed = true; clearReportDownload() })
 const historyFilter = ref<ReminderHistoryFilter>('all')
+watch(() => [props.snapshot.available, props.snapshot.routineCalendar?.dateLabel, props.history] as const, clearReportDownload)
 function reminderAdvanceLabel(filter: ReminderHistoryFilter): string {
   return filter === 'all' ? '全部' : filter === 0 ? '准点' : `提前 ${filter} 分钟`
 }
@@ -35,6 +45,9 @@ const reminderSlot = computed(() => {
 })
 
 const playTimes = CAT_ROUTINE_SCHEDULE.filter(slot => slot.activity === 'play').map(slot => slot.timeLabel).join('、')
+function csvField(value: string): string {
+  return `"${value.replaceAll('"', '""')}"`
+}
 const weeklyReport = computed(() => {
   const calendar = props.snapshot.routineCalendar
   if (!props.snapshot.available || !calendar) return null
@@ -50,6 +63,7 @@ const weeklyReport = computed(() => {
 
   const dates = new Set<string>()
   const keys = new Set<number>()
+  const entries: RoutineReminderHistoryEntry[] = []
   let onTime = 0
   for (const entry of props.history?.slice(0, ROUTINE_REMINDER_HISTORY_LIMIT) ?? []) {
     const start = routineReminderWindowStart(entry)
@@ -57,10 +71,42 @@ const weeklyReport = computed(() => {
       || (entry.dateLabel === calendar.dateLabel && start > calendar.minuteOfDay)) continue
     keys.add(entry.key)
     dates.add(entry.dateLabel)
+    entries.push(entry)
     if (!entry.advanceMinutes) onTime++
   }
-  return { monday, sunday, days: dates.size, count: keys.size, onTime }
+  return { monday, sunday, days: dates.size, count: keys.size, onTime, entries }
 })
+
+function exportWeeklyReport(report: NonNullable<typeof weeklyReport.value>) {
+  return (event: MouseEvent): void => {
+    if (disposed || document.hidden || !(event instanceof MouseEvent) || event.type !== 'click' || !event.isTrusted
+      || report !== weeklyReport.value) return
+    const rows = [
+      ['麦麦作息周报', report.monday, report.sunday],
+      ['范围说明', '访客本地时间；提醒仅为本次访问留存，最多五条，不代表整周实际活动'],
+      ['固定计划', `每天 ${CAT_ROUTINE_SCHEDULE.length} 段，全周 ${CAT_ROUTINE_SCHEDULE.length * CAT_ROUTINE_WEEKDAYS.length} 段`],
+      ['每天玩耍时段', playTimes],
+      ['提醒汇总', `本周 ${report.days} 天共 ${report.count} 条；准点 ${report.onTime} 条；提前 ${report.count - report.onTime} 条`],
+      ['固定日程时段', '名称', '活动'],
+      ...CAT_ROUTINE_SCHEDULE.map(slot => [slot.timeLabel, slot.label, slot.activity === 'play' ? '玩耍' : slot.activity === 'sleep' ? '休息' : slot.activity === 'feed' ? '进食姿态' : '清醒']),
+    ]
+    if (report.entries.length) rows.push(['本周留存提醒', '时段', '名称', '方式'],
+      ...report.entries.map(entry => [entry.dateLabel, entry.timeLabel, entry.label, reminderAdvanceLabel(entry.advanceMinutes)]))
+    clearReportDownload()
+    try {
+      const csv = `﻿${rows.map(row => row.map(csvField).join(',')).join('\r\n')}`
+      reportUrl = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }))
+      const anchor = document.createElement('a')
+      anchor.href = reportUrl
+      anchor.download = `maimai-routine-${report.monday}.csv`
+      anchor.click()
+      reportStatus.value = '已发起 CSV 周报下载；仅含固定日程和本次访问留存提醒。'
+    } catch {
+      clearReportDownload()
+      reportStatus.value = '未能导出周报，请重试。'
+    }
+  }
+}
 
 // A detached button must not snooze a different slot or undo a newer preference.
 function reminderHandler(action: RoutineReminderAction) {
@@ -163,6 +209,8 @@ function reminderHandler(action: RoutineReminderAction) {
         <p v-if="weeklyReport.count"><strong>本周留存提醒</strong> · {{ weeklyReport.days }} 天共 {{ weeklyReport.count }} 条，准点 {{ weeklyReport.onTime }} 条，提前 {{ weeklyReport.count - weeklyReport.onTime }} 条。</p>
         <p v-else>近期记录中暂无本周提醒。</p>
         <p>本次访问只保留最近 {{ ROUTINE_REMINDER_HISTORY_LIMIT }} 条提醒，无法反映整周的实际活动。</p>
+        <button type="button" data-routine-report-export :disabled="!props.snapshot.available || !props.snapshot.routineCalendar" :onClick="exportWeeklyReport(weeklyReport)">导出本周 CSV 周报</button>
+        <p v-if="reportStatus" role="status" aria-live="polite">{{ reportStatus }}</p>
       </template>
       <p v-else>本周日期未知，等待有效场景帧。</p>
     </details>
@@ -188,6 +236,7 @@ dd { margin: 0; text-align: end; }
 .reminder { display: flex; flex-wrap: wrap; gap: 6px; }
 .reminder p { width: 100%; color: #fff1cf; font-size: 13px; }
 button { flex: 1 1 auto; min-height: 36px; border: 1px solid #ffffff38; border-radius: 8px; background: transparent; color: inherit; font-size: 12px; cursor: pointer; }
+[data-routine-weekly-report] > button { width: 100%; margin-top: 8px; }
 button:disabled { opacity: .6; cursor: default; }
 button:focus-visible { outline: 2px solid #fff1cf; outline-offset: 2px; }
 .reminder-advance, .reminder-history-filters { display: flex; flex: 1 1 100%; flex-wrap: wrap; align-items: center; gap: 4px; }
