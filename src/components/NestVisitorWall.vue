@@ -41,6 +41,57 @@ const favoriteGroupDistribution = computed(() => {
     namedGroupCount: namedGroups.length,
   })
 })
+
+type FavoriteCountSnapshot = Readonly<{ counts: readonly number[]; total: number }>
+const FAVORITE_TREND_SNAPSHOT_LIMIT = 24
+const favoriteTrendSnapshots = shallowRef<readonly FavoriteCountSnapshot[]>(Object.freeze([]))
+
+function favoriteCountSnapshot(): FavoriteCountSnapshot {
+  const counts = VISITOR_WALL_FAVORITE_GROUPS.map(() => 0)
+  for (const row of favoriteRows.value) {
+    const index = VISITOR_WALL_FAVORITE_GROUPS.indexOf(row.group)
+    if (index >= 0) counts[index]++
+  }
+  return Object.freeze({ counts: Object.freeze(counts), total: favoriteRows.value.length })
+}
+
+function beginFavoriteTrend(): void {
+  favoriteTrendSnapshots.value = Object.freeze([favoriteCountSnapshot()])
+}
+
+function clearFavoriteTrend(): void {
+  favoriteTrendSnapshots.value = Object.freeze([])
+}
+
+// Counts only, in canonical order: no card identity, text, names or invented time samples.
+function recordFavoriteTrend(): void {
+  const snapshot = favoriteCountSnapshot()
+  const counts = snapshot.counts
+  const total = snapshot.total
+  const previous = favoriteTrendSnapshots.value.at(-1)
+  if (previous?.total === total && counts.every((count, index) => count === previous.counts[index])) return
+  const next = [...favoriteTrendSnapshots.value, snapshot]
+  if (next.length > FAVORITE_TREND_SNAPSHOT_LIMIT) next.splice(1, next.length - FAVORITE_TREND_SNAPSHOT_LIMIT)
+  favoriteTrendSnapshots.value = Object.freeze(next)
+}
+
+const favoriteGroupTrend = computed(() => {
+  const start = favoriteTrendSnapshots.value[0]
+  const current = favoriteTrendSnapshots.value.at(-1)
+  const groups = Object.freeze(VISITOR_WALL_FAVORITE_GROUPS.map((group, index) => {
+    const from = start?.counts[index] ?? 0
+    const to = current?.counts[index] ?? 0
+    return Object.freeze({ group, from, to, delta: to - from })
+  }))
+  const from = start?.total ?? 0, to = current?.total ?? 0
+  const total = Object.freeze({ from, to, delta: to - from })
+  return Object.freeze({ groups, total, changed: groups.some(({ delta }) => delta !== 0) })
+})
+
+function favoriteTrendDelta(delta: number): string {
+  return delta > 0 ? `+${delta}` : `${delta}`
+}
+
 const favoriteGroupNames = shallowRef<VisitorWallFavoriteGroupNames>(createVisitorWallFavoriteGroupNames())
 type RenameEdit = { draft: string; composing: boolean; error: string }
 const renameEdit = ref<RenameEdit | null>(null)
@@ -156,6 +207,7 @@ function reset(): void {
 function release(): void {
   // Clearing posted notes is independent of the dialog's private bookmarks.
   replaceFavorites([])
+  clearFavoriteTrend()
   favoriteGroups.value = VISITOR_WALL_FAVORITE_GROUPS
   favoriteGroupNames.value = createVisitorWallFavoriteGroupNames()
   feature.value = undefined
@@ -196,6 +248,7 @@ function favoriteClick(preview: Preview) {
     const next = toggleVisitorWallFavorite(favorites.value, preview.card)
     if (!next) return
     replaceFavorites(next)
+    recordFavoriteTrend()
     // Keep showing the same card while retiring every action from the old preview.
     showPreview(preview.card)
     status.value = favorited.value
@@ -255,6 +308,7 @@ function groupFavoriteClick(card: VisitorWallFeaturedCard, group: VisitorWallFav
     const current = visibleFavorites.value[index]!
     if (!isVisitorWallFavoriteGroup(group) || current.group === group) return
     favoriteRows.value = Object.freeze(favoriteRows.value.map(row => row === current ? Object.freeze({ card, group }) : row))
+    recordFavoriteTrend()
     refreshFavoritePreview()
     status.value = `已将「${card.label}」移到「${groupLabel(group)}」。`
     restoreFavoriteFocus(event, index)
@@ -289,6 +343,7 @@ function manageFavoriteClick(card: VisitorWallFeaturedCard, action: VisitorWallF
     if (!next) return
     const position = removing ? index : next.indexOf(card)
     replaceFavorites(next)
+    recordFavoriteTrend()
     showPreview(removing && selected.value?.card === card ? undefined : selected.value?.card)
     status.value = removing ? `已从收藏中移除「${card.label}」。` : `「${card.label}」已移至第 ${position + 1} 位。`
     restoreFavoriteFocus(event, position)
@@ -357,6 +412,7 @@ onMounted(() => {
   if (background) { previousInert = background.inert; background.inert = true }
   document.body.style.overflow = 'hidden'
   locked = true
+  beginFavoriteTrend()
   document.addEventListener('visibilitychange', visibilityChanged)
   if (document.hidden) close()
 })
@@ -458,6 +514,18 @@ onBeforeUnmount(() => {
           <p v-else class="empty">「{{ favoriteFilter ? groupLabel(favoriteFilter) : '全部' }}」还没有收藏。回到「全部」，点「更改分组」即可移入。</p>
         </fieldset>
         <small v-else>还没有收藏。预览精选纸条后，点「收藏」就能留在这里。</small>
+        <section class="favorite-trend" :aria-labelledby="`${id}-favorite-trend`">
+          <h3 :id="`${id}-favorite-trend`">收藏分组趋势</h3>
+          <p>从本次打开留言墙到现在，按全部收藏统计；仅比较开始与当前数量，不代表时间走势。</p>
+          <p v-if="!favoriteGroupTrend.changed" class="empty">各组与总计均无净变化{{ favorites.length ? '。' : '，当前没有收藏。' }}</p>
+          <ul aria-label="从本次打开到现在的收藏数量净变化">
+            <li v-for="({ group, from, to, delta }) in favoriteGroupTrend.groups" :key="group.id">
+              {{ groupLabel(group) }}：{{ from }} → {{ to }} 张（净变化 {{ favoriteTrendDelta(delta) }}）
+            </li>
+            <li>总计：{{ favoriteGroupTrend.total.from }} → {{ favoriteGroupTrend.total.to }} 张（净变化 {{ favoriteTrendDelta(favoriteGroupTrend.total.delta) }}）</li>
+          </ul>
+          <small>固定分组身份统计，筛选、改名或调整顺序不计变化。关闭、切到后台或离开即清空。</small>
+        </section>
         <div v-if="selected" class="preview">
           <p class="message">{{ selected.card.text }}</p>
           <button v-if="isVisitorWallFeaturedCard(selected.card)" type="button" :aria-pressed="favorited" :onClick="favoriteClick(selected)">{{ favorited ? '取消收藏' : '收藏' }}「{{ selected.card.label }}」</button>
@@ -512,6 +580,10 @@ fieldset { padding: 0; margin: 0 0 16px; border: 0; min-width: 0; } legend { mar
 .favorite-distribution ol { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr)); gap: 4px 12px; margin: 0; padding: 0; list-style: none; }
 .favorite-distribution li { display: flex; justify-content: space-between; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
 .favorite-distribution li span:last-child { flex: 0 0 auto; color: #e0e8df; font-variant-numeric: tabular-nums; }
+.favorite-trend { margin: 12px 0 16px; }
+.favorite-trend h3 { margin: 0 0 6px; font-size: 14px; font-weight: 650; }
+.favorite-trend p { margin: 0 0 6px; }
+.favorite-trend ul { margin: 0 0 6px; padding-inline-start: 1.5em; font-variant-numeric: tabular-nums; }
 .favorites { margin: 0; padding-inline-start: 1.5em; }
 .favorites .form-row > .templates, .favorites .form-row > button { flex: 1 1 12em; min-width: 0; }
 .group-options { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }

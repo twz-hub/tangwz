@@ -1281,6 +1281,89 @@ test('distribution, group order and names return to an empty canonical state on 
   }
 })
 
+test('favorite trend compares actual canonical count changes, ignores presentation edits, and clears with its dialog', () => {
+  const fixture = component()
+  const { state, render } = fixture
+  const press = label => render().buttons.get(label).onClick(click)
+  const snapshotTrend = () => Array.from(state.favoriteGroupTrend.value.groups, ({ group, from, to, delta }) => [group.id, from, to, delta])
+  const totalTrend = () => [state.favoriteGroupTrend.value.total.from, state.favoriteGroupTrend.value.total.to, state.favoriteGroupTrend.value.total.delta]
+  assert.equal(state.favoriteGroupTrend.value.changed, false)
+  assert.match(render().text, /各组与总计均无净变化，当前没有收藏/)
+  assert.deepEqual(snapshotTrend(), [['none', 0, 0, 0], ['company', 0, 0, 0], ['play', 0, 0, 0], ['wishes', 0, 0, 0]])
+  assert.deepEqual(totalTrend(), [0, 0, 0])
+
+  const card = state.feature.value.card
+  press(`预览「${card.label}」`)
+  press(`收藏「${card.label}」`)
+  assert.deepEqual(snapshotTrend(), [['none', 0, 1, 1], ['company', 0, 0, 0], ['play', 0, 0, 0], ['wishes', 0, 0, 0]])
+  assert.deepEqual(totalTrend(), [0, 1, 1])
+  render().named.get(`将「${card.label}」移到「陪伴」`).onClick(click)
+  assert.deepEqual(snapshotTrend(), [['none', 0, 0, 0], ['company', 0, 1, 1], ['play', 0, 0, 0], ['wishes', 0, 0, 0]])
+  assert.deepEqual(totalTrend(), [0, 1, 1])
+
+  const beforePresentationEdits = snapshotTrend()
+  press('陪伴 1')
+  const rename = editGroup({ ...fixture, press }, '陪伴')
+  rename.type('照看')
+  rename.save(click)
+  press('下移分组')
+  assert.deepEqual(snapshotTrend(), beforePresentationEdits)
+  assert.match(render().text, /固定分组身份统计，筛选、改名或调整顺序不计变化/)
+
+  render().named.get(`移除收藏「${card.label}」`).onClick(click)
+  assert.deepEqual(snapshotTrend(), [['none', 0, 0, 0], ['company', 0, 0, 0], ['play', 0, 0, 0], ['wishes', 0, 0, 0]])
+  assert.deepEqual(totalTrend(), [0, 0, 0])
+  assert.equal(state.favoriteGroupTrend.value.changed, false, 'a full add/move/remove cycle nets to zero')
+  assert.deepEqual(Array.from(state.favoriteTrendSnapshots.value.at(-1).counts), [0, 0, 0, 0])
+  assert.equal(state.favoriteTrendSnapshots.value.at(-1).total, 0)
+
+  press('换一张')
+  const second = state.feature.value.card
+  press(`预览「${second.label}」`)
+  press(`收藏「${second.label}」`)
+  press('换一张')
+  const third = state.feature.value.card
+  press(`预览「${third.label}」`)
+  press(`收藏「${third.label}」`)
+  press('全部 2')
+  const beforeCardSort = snapshotTrend()
+  render().named.get(`上移收藏「${second.label}」`).onClick(click)
+  assert.deepEqual(snapshotTrend(), beforeCardSort, 'reordering favorite cards is not a count change')
+  render().named.get(`移除收藏「${second.label}」`).onClick(click)
+  assert.deepEqual(snapshotTrend(), [['none', 0, 1, 1], ['company', 0, 0, 0], ['play', 0, 0, 0], ['wishes', 0, 0, 0]])
+  assert.deepEqual(totalTrend(), [0, 1, 1], 'removal records the actual current count')
+  render().named.get(`移除收藏「${third.label}」`).onClick(click)
+  assert.deepEqual(totalTrend(), [0, 0, 0])
+
+  for (let i = 0; i < 8; i++) {
+    const pick = state.feature.value.card
+    press(`预览「${pick.label}」`)
+    press(`收藏「${pick.label}」`)
+    press(`取消收藏「${pick.label}」`)
+  }
+  assert.equal(state.favoriteTrendSnapshots.value.length, 24, 'count-only snapshots stay bounded')
+  assert.equal(state.favoriteTrendSnapshots.value[0].total, 0, 'the initial empty state is retained as the range start')
+  assert.deepEqual(Array.from(state.favoriteTrendSnapshots.value[0].counts), [0, 0, 0, 0])
+  assert.ok(state.favoriteTrendSnapshots.value.every(snapshot => Object.keys(snapshot).sort().join(',') === 'counts,total'
+    && snapshot.counts.every(count => Number.isInteger(count)) && snapshot.counts.length === 4))
+
+  for (const reason of ['close', 'hide', 'unmount']) {
+    const current = reason === 'close' ? fixture : component()
+    if (reason !== 'close') {
+      const pick = current.state.feature.value.card
+      current.render().buttons.get(`预览「${pick.label}」`).onClick(click)
+      current.render().buttons.get(`收藏「${pick.label}」`).onClick(click)
+      assert.equal(current.state.favoriteTrendSnapshots.value.length, 2)
+    }
+    if (reason === 'hide') { current.doc.hidden = true; current.listeners.get('visibilitychange')(); current.doc.hidden = false }
+    else if (reason === 'unmount') current.unmount()
+    else current.state.close()
+    assert.deepEqual(Array.from(current.state.favoriteTrendSnapshots.value), [], `${reason} retires snapshots`)
+    assert.deepEqual([current.state.favoriteGroupTrend.value.total.from, current.state.favoriteGroupTrend.value.total.to,
+      current.state.favoriteGroupTrend.value.total.delta], [0, 0, 0])
+  }
+})
+
 test('holiday greeting stays explicit, forwards one mood on cooldown and shares the six spaces', () => {
   const { state, calls, render, choose } = component({ date: new Date(2026, 11, 25), result: 'cooldown' })
   const preview = render().buttons.get('预览「圣诞节」').onClick

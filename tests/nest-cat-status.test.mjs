@@ -53,7 +53,8 @@ function component(snapshot, reminder, history) {
   })
   const module = { exports: {} }
   const downloads = [], revoked = []
-  const document = { hidden: false, createElement(type) {
+  const documentListeners = new Map()
+  const document = { hidden: false, addEventListener(name, callback) { documentListeners.set(name, callback) }, removeEventListener(name, callback) { if (documentListeners.get(name) === callback) documentListeners.delete(name) }, createElement(type) {
     assert.equal(type, 'a')
     return { href: '', download: '', click() { downloads.push({ href: this.href, download: this.download }) } }
   } }
@@ -79,7 +80,7 @@ function component(snapshot, reminder, history) {
   }) })
   app.mount(root)
   const all = (value = root) => [value, ...value.children.flatMap(child => all(child))]
-  return { app, all, document, events, downloads, revoked, text: () => all().map(value => value.text).join(' '),
+  return { app, all, document, documentListeners, events, downloads, revoked, text: () => all().map(value => value.text).join(' '),
     update(next, model = preference.value, history = recent.value) { current.value = next; preference.value = model; recent.value = history; return vue.nextTick() } }
 }
 
@@ -106,14 +107,34 @@ test('recent reminder history is a collapsed read-only list and follows the visi
   const early = '2026-12-15 · 16:00–18:00 · 醒来整理 提前 10 分钟'
   const onTime = '2026-12-15 · 10:00–16:00 · 午间小睡 准点'
   assert.deepEqual(rows(), [early, onTime])
-  const filters = () => mounted.all(list()).filter(value => value.type === 'button')
+  const filters = () => mounted.all(list()).filter(value => value.type === 'button' && value.props['aria-pressed'] !== undefined)
   assert.deepEqual(filters().map(value => value.text), ['全部', '准点', '提前 5 分钟', '提前 10 分钟'])
+  const exportButton = () => mounted.all(list()).find(value => value.props['data-routine-history-export'] !== undefined)
+  assert.equal(exportButton().text, '导出当前筛选历史 CSV')
   for (const [label, expected] of [['提前 10 分钟', [early]], ['提前 5 分钟', []], ['准点', [onTime]], ['全部', [early, onTime]]]) {
     filters().find(value => value.text === label).props.onClick()
     await vue.nextTick()
-    assert.deepEqual(filters().filter(value => value.props['aria-pressed']).map(value => value.text), [label])
+    assert.deepEqual(filters().map(value => [value.text, value.props['aria-pressed']]), [['全部', label === '全部'], ['准点', label === '准点'], ['提前 5 分钟', label === '提前 5 分钟'], ['提前 10 分钟', label === '提前 10 分钟']])
     assert.deepEqual(rows(), expected)
     assert.equal(mounted.all(list()).some(value => value.text === '当前筛选没有提醒。'), !expected.length)
+    const exportButton = mounted.all(list()).find(value => value.props['data-routine-history-export'] !== undefined)
+    assert.equal(exportButton.props.disabled, !expected.length)
+    const downloadsBefore = mounted.downloads.length
+    const staleExport = exportButton.props.onClick
+    staleExport(new Click(false))
+    assert.equal(mounted.downloads.length, downloadsBefore, 'untrusted clicks cannot export history')
+    staleExport(new Click())
+    if (expected.length) {
+      assert.equal(mounted.downloads.length, downloadsBefore + 2)
+      const blob = mounted.downloads.at(-2)
+      assert.ok(blob instanceof Blob)
+      assert.equal(mounted.downloads.at(-1).download, 'maimai-reminder-history.csv')
+      const csv = await blob.text()
+      assert.match(csv, /"本次访问作息提醒历史"/)
+      assert.match(csv, /不代表实际活动或整周历史/)
+      assert.equal((csv.match(/"2026-12-15"/g) ?? []).length, expected.length)
+      assert.match(mounted.text(), new RegExp(`已发起 ${expected.length} 条提醒历史 CSV 下载`))
+    } else assert.equal(mounted.downloads.length, downloadsBefore, 'native disabled state prevents exporting an empty filter')
   }
   assert.deepEqual(mounted.events, [])
   await mounted.update(sampleCatStatus({ available: false }), reminder, history)
@@ -229,6 +250,10 @@ test('weekly report exports a trusted local CSV with a bounded reminder scope an
   const blob = mounted.downloads[0]
   assert.equal(blob.type, 'text/csv;charset=utf-8')
   assert.equal(mounted.downloads[1].download, 'maimai-routine-2026-12-14.csv')
+  const historyExport = mounted.all().find(value => value.props['data-routine-history-export'] !== undefined)
+  assert.ok(historyExport)
+  assert.equal(historyExport.text, '导出当前筛选历史 CSV')
+  assert.equal(historyExport.props.disabled, false)
   const bytes = new Uint8Array(await blob.arrayBuffer())
   assert.deepEqual([...bytes.slice(0, 3)], [0xef, 0xbb, 0xbf], 'UTF-8 BOM supports local spreadsheet readers')
   const csv = await blob.text()
@@ -253,6 +278,7 @@ test('weekly report exports a trusted local CSV with a bounded reminder scope an
   assert.deepEqual(mounted.revoked, ['blob:weekly-1', 'blob:weekly-3'])
   retired(new Click())
   assert.equal(mounted.downloads.length, 4, 'unmounted handlers cannot start a download')
+  assert.equal(mounted.documentListeners.has('visibilitychange'), false)
 })
 
 test('samples only fixed labels, preserves state honesty and does not infer a missing routine', () => {

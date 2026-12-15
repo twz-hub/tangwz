@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId, watch } from 'vue'
 
 import NestStation from '@/components/NestStation.vue'
 import NestVisitorNote from '@/components/NestVisitorNote.vue'
@@ -226,6 +226,15 @@ function resetRotationAfterEdit(): void {
   if (!rotationPlan.value) rotationPlanId.value = rotationPlans.value[0]?.id ?? 'favorites'
 }
 const roomAmbienceSuggestion = shallowRef<ReturnType<typeof sampleRoomAmbienceSuggestion>>(null)
+const roomAmbienceShareInput = ref('')
+const roomAmbienceShareComposing = ref(false)
+const roomAmbienceSharePreview = shallowRef<RoomAmbienceSharePreview | null>(null)
+const roomAmbienceShareNotice = ref('')
+const roomAmbienceShareInputId = `${useId()}-room-ambience-share`
+const roomAmbienceShareStatusId = `${roomAmbienceShareInputId}-status`
+const roomAmbienceShareHintId = `${roomAmbienceShareInputId}-hint`
+const roomAmbienceShareExportId = `${roomAmbienceShareInputId}-export`
+let roomAmbienceShareSession = 0
 const roomAmbienceSuggestionOption = computed(() => ROOM_AMBIENCES.find(option => option.id === roomAmbienceSuggestion.value?.ambience))
 const roomAmbienceOptions = computed(() => ROOM_AMBIENCES.map(({ id, label }) => ({
   id, label, favorite: isRoomAmbienceFavorite(roomAmbienceFavorites.value, id),
@@ -268,8 +277,9 @@ watch(actionsOpen, open => {
   actionsSession++
   routineNotice.value = ''
   if (open) updateRoomAmbienceSuggestion()
-  else { clearLocalPanel(); roomAmbienceSuggestion.value = null }
+  else { clearRoomAmbienceShare(); clearLocalPanel(); roomAmbienceSuggestion.value = null }
 }, { flush: 'sync' })
+watch(roomAmbience, clearRoomAmbienceShare, { flush: 'sync' })
 // The receipt belongs to this scene visit, not to the requesting panel session.
 const catInteractionReceiptEligible = computed(() => visitorReactionAvailable.value
   && state.value.phase === 'inside' && !inputOverlayBlocked.value)
@@ -504,7 +514,16 @@ function clearLocalPanel(clearActivity = true): void {
   reminderHandler = () => {}
 }
 
+function clearRoomAmbienceShare(): void {
+  roomAmbienceShareSession++
+  roomAmbienceShareInput.value = ''
+  roomAmbienceShareComposing.value = false
+  roomAmbienceSharePreview.value = null
+  roomAmbienceShareNotice.value = ''
+}
+
 function clearRoomFrame(): void {
+  clearRoomAmbienceShare()
   actionsSession++
   catPresentation.value = null
   roomAmbienceSuggestion.value = null
@@ -515,6 +534,7 @@ function clearRoomFrame(): void {
 }
 
 function pageHidden(): void {
+  clearRoomAmbienceShare()
   touchFrames.value = null
   clearRoomFrame()
   scene?.clearCatPresentation?.()
@@ -1153,6 +1173,84 @@ function applyFavoriteAmbience(id: RoomAmbienceId, event: MouseEvent): void {
   if (roomAmbienceFavorites.value.includes(id)) changeRoomAmbience(id, event)
 }
 
+const ROOM_AMBIENCE_SHARE_MAX_LENGTH = 48
+type RoomAmbienceSharePreview = Readonly<
+  | { status: 'malformed' | 'version-mismatch' | 'unknown-ambience' }
+  | { status: 'current'; ambienceId: RoomAmbienceId; currentId: RoomAmbienceId }
+  | { status: 'conflict'; ambienceId: RoomAmbienceId; currentId: RoomAmbienceId }
+>
+function createRoomAmbienceShareCode(value: unknown): string | null {
+  const id = ROOM_AMBIENCES.find(option => option.id === value)?.id
+  return id ? `nest-ambience:1:${id}` : null
+}
+function previewRoomAmbienceShare(value: unknown, current: RoomAmbienceId): RoomAmbienceSharePreview {
+  if (typeof value !== 'string' || value.length > ROOM_AMBIENCE_SHARE_MAX_LENGTH) return Object.freeze({ status: 'malformed' })
+  const match = /^nest-ambience:([0-9]{1,8}):([a-z][a-z0-9-]{0,31})$/.exec(value.trim())
+  if (!match) return Object.freeze({ status: 'malformed' })
+  if (match[1] !== '1') return Object.freeze({ status: 'version-mismatch' })
+  const ambienceId = match[2]
+  if (!ROOM_AMBIENCES.some(option => option.id === ambienceId)) return Object.freeze({ status: 'unknown-ambience' })
+  return Object.freeze({ status: ambienceId === current ? 'current' : 'conflict', ambienceId: ambienceId as RoomAmbienceId, currentId: current })
+}
+function roomAmbienceShareCommitId(preview: RoomAmbienceSharePreview | null, current: RoomAmbienceId): RoomAmbienceId | null {
+  return preview?.status === 'conflict' && preview.currentId === current && preview.ambienceId !== current
+    && ROOM_AMBIENCES.some(option => option.id === preview.ambienceId) ? preview.ambienceId : null
+}
+const currentRoomAmbienceShareCode = computed(() => createRoomAmbienceShareCode(roomAmbience.value))
+
+function editRoomAmbienceShare(event: Event): void {
+  const target = event.target as HTMLInputElement | null
+  if (!target || typeof target.value !== 'string' || !actionsOpen.value || !featureAvailable()) return
+  roomAmbienceShareSession++
+  roomAmbienceShareInput.value = target.value.slice(0, ROOM_AMBIENCE_SHARE_MAX_LENGTH + 1)
+  roomAmbienceSharePreview.value = null
+  roomAmbienceShareNotice.value = ''
+}
+
+function composeRoomAmbienceShare(active: boolean): void {
+  roomAmbienceShareSession++
+  roomAmbienceShareComposing.value = active
+  roomAmbienceSharePreview.value = null
+  roomAmbienceShareNotice.value = ''
+}
+
+function roomAmbienceShareHandler(apply = false) {
+  const session = actionsSession, shareSession = roomAmbienceShareSession, owner = scene, generation = sceneGeneration
+  const input = roomAmbienceShareInput.value, preview = roomAmbienceSharePreview.value
+  return (event: MouseEvent & { isComposing?: boolean; keyCode?: number }): void => {
+    if (!owner || owner !== scene || generation !== sceneGeneration || session !== actionsSession || shareSession !== roomAmbienceShareSession
+      || input !== roomAmbienceShareInput.value || preview !== roomAmbienceSharePreview.value || roomAmbienceShareComposing.value
+      || !acceptsActionClick(event) || event.type !== 'click' || event.isComposing || event.keyCode === 229
+      || owner.getCatPresentation?.()?.available !== true) return
+    if (!apply) {
+      if (!input) return
+      roomAmbienceSharePreview.value = previewRoomAmbienceShare(input, roomAmbience.value)
+      roomAmbienceShareNotice.value = ''
+      return
+    }
+    const candidate = roomAmbienceShareCommitId(preview, roomAmbience.value)
+    if (!candidate) return
+    clearRoomAmbienceShare()
+    changeRoomAmbience(candidate, event)
+    if (scene === owner && generation === sceneGeneration && session === actionsSession && featureAvailable()) {
+      roomAmbienceShareNotice.value = roomAmbience.value === candidate ? '已应用分享的固定光影预设。' : '场景暂未接受该预设，当前灯光未变。'
+    }
+  }
+}
+
+const roomAmbienceShareMessage = computed(() => {
+  const preview = roomAmbienceSharePreview.value
+  if (!preview) return ''
+  const label = (id: RoomAmbienceId) => ROOM_AMBIENCES.find(option => option.id === id)!.label
+  switch (preview.status) {
+    case 'malformed': return '分享码格式无效；只接受固定预设 ID，不接受额外字段或场景数据。'
+    case 'version-mismatch': return '分享码版本不兼容，未更改当前灯光。'
+    case 'unknown-ambience': return '分享码中的预设不在固定目录内，未更改当前灯光。'
+    case 'current': return `分享的「${label(preview.ambienceId)}」与当前相同，无需应用。`
+    case 'conflict': return `预演：当前「${label(preview.currentId)}」→「${label(preview.ambienceId)}」。尚未应用；确认后仅尝试改变现有室内灯光。`
+  }
+})
+
 function favoriteOrderHandler(id: RoomAmbienceId, offset: -1 | 1) {
   const favorites = roomAmbienceFavorites.value, session = actionsSession, owner = scene, generation = sceneGeneration
   return (event: MouseEvent & { isComposing?: boolean; keyCode?: number }) => {
@@ -1746,6 +1844,25 @@ onBeforeUnmount(() => {
                   <button type="button" :aria-label="`将${option.label}轮换顺序下移`" :disabled="!visitorReactionAvailable || !option.canMoveLater" :onClick="favoriteOrderHandler(option.id, 1)">下移</button>
                 </div>
               </div>
+              <details class="room-ambience-share" data-room-ambience-share @toggle="event => { if (!(event.target as HTMLDetailsElement).open) clearRoomAmbienceShare() }">
+                <summary>分享室内固定光影预设</summary>
+                <p>分享码仅含版本和固定预设名，不含光线数值、场景状态或访问数据。复制后请自行交给对方；导入先预演，再单独确认，不会自动应用。</p>
+                <label :for="roomAmbienceShareExportId">当前预设分享码</label>
+                <input :id="roomAmbienceShareExportId" class="field" data-room-ambience-share-export :value="currentRoomAmbienceShareCode" readonly aria-label="当前室内光影预设分享码（手动复制）" />
+                <label :for="roomAmbienceShareInputId">粘贴收到的分享码</label>
+                <input :id="roomAmbienceShareInputId" class="field" data-room-ambience-share-input :value="roomAmbienceShareInput"
+                  :maxlength="ROOM_AMBIENCE_SHARE_MAX_LENGTH + 1" :disabled="!visitorReactionAvailable" :aria-describedby="`${roomAmbienceShareHintId} ${roomAmbienceShareStatusId}`"
+                  @input="editRoomAmbienceShare" @compositionstart="composeRoomAmbienceShare(true)" @compositionend="composeRoomAmbienceShare(false)" />
+                <small :id="roomAmbienceShareHintId">粘贴不会访问链接或场景；只识别固定目录中的一个预设 ID。</small>
+                <button type="button" data-room-ambience-share-preview :disabled="!visitorReactionAvailable || roomAmbienceShareComposing || !roomAmbienceShareInput"
+                  :onClick="roomAmbienceShareHandler()">预演导入</button>
+                <p :id="roomAmbienceShareStatusId" role="status" aria-live="polite" aria-atomic="true">{{ roomAmbienceShareMessage || roomAmbienceShareNotice }}</p>
+                <button v-if="roomAmbienceSharePreview?.status === 'conflict'" type="button" data-room-ambience-share-apply
+                  :disabled="!visitorReactionAvailable || roomAmbienceShareComposing" :aria-describedby="roomAmbienceShareStatusId" :onClick="roomAmbienceShareHandler(true)">
+                  确认应用「{{ ROOM_AMBIENCES.find(option => option.id === (roomAmbienceSharePreview as Extract<RoomAmbienceSharePreview, { status: 'conflict' }>).ambienceId)?.label }}」
+                </button>
+                <button v-if="roomAmbienceShareInput || roomAmbienceSharePreview" type="button" data-room-ambience-share-cancel @click="clearRoomAmbienceShare">取消导入</button>
+              </details>
               <div v-if="roomAmbienceFavoriteOptions.length > 1 || roomAmbienceCombos.length" class="ambience-combos" role="group" aria-label="保存的光影组合">
                 <span>组合收藏 · 只保存顺序，不应用或启动轮换</span>
                 <button type="button" :disabled="!visitorReactionAvailable || roomAmbienceFavorites.length < 2" :onClick="ambienceComboHandler()">保存当前组合</button>
@@ -2337,6 +2454,12 @@ onBeforeUnmount(() => {
 .favorite-apply-list { display: flex; flex-wrap: wrap; gap: 4px; }
 .favorite-apply-list span { flex-basis: 100%; }
 .favorite-apply-list button { flex: 1 1 60px; width: auto; }
+.room-ambience-share { margin-top: 6px; border-top: 1px solid #ffffff26; padding-top: 6px; font-size: 11px; }
+.room-ambience-share summary { min-height: 36px; align-content: center; cursor: pointer; }
+.room-ambience-share label { display: block; margin-top: 6px; color: #d1ded7; }
+.room-ambience-share input { box-sizing: border-box; width: 100%; min-width: 0; min-height: 36px; margin-top: 3px; padding: 4px 6px; font-size: 11px; }
+.room-ambience-share > p { margin: 6px 0; color: #d1ded7; font-size: 11px; overflow-wrap: anywhere; }
+.room-ambience-share button { min-height: 36px; font-size: 11px; }
 .favorite-apply-option { display: grid; grid-template-columns: minmax(0, 1fr) 48px 48px; gap: 4px; }
 .favorite-apply-option > button { justify-content: center; width: auto; min-width: 0; padding-inline: 2px; font-size: 12px; }
 .favorite-apply-option > button:disabled { opacity: .52; }

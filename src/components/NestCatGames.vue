@@ -59,16 +59,27 @@ const wallScopeChoices = [
 type WallFilter = typeof wallFilters[number]['key']
 type WallScopeFilter = typeof wallScopeChoices[number]['value']
 const wallFilter = ref<Record<WallFilter, boolean | null> & { scope: WallScopeFilter }>({ badge: null, best: null, scope: 'all' })
+type WallRow = (typeof wall.value.rows)[number]
+function recordScope(row: WallRow): Exclude<WallScopeFilter, 'all'> {
+  return row.best === null ? 'none' : row.scope === '本机' ? 'local' : 'temporary'
+}
 const visibleAchievements = computed(() => {
   const { badge, best, scope } = wallFilter.value
   return wall.value.rows.filter(row => (badge === null || row.earned === badge)
     && (best === null || (row.best !== null) === best)
-    && (scope === 'all'
-      || (scope === 'none' ? row.best === null
-        : row.best !== null && (scope === 'local'
-          ? row.scope === '本机'
-          : row.scope === '本弹窗' || row.scope === '本页（保存未确认）'))))
+    && (scope === 'all' || recordScope(row) === scope))
 })
+function wallStats(rows: readonly WallRow[]): string {
+  const counts = { local: 0, temporary: 0, none: 0 }
+  let earned = 0
+  for (const row of rows) {
+    counts[recordScope(row)]++
+    if (row.earned) earned++
+  }
+  return `${rows.length} 款 · 已获徽章 ${earned}，待获 ${rows.length - earned} · 有纪录 ${rows.length - counts.none}（本机保存 ${counts.local}，临时保留 ${counts.temporary}），无纪录 ${counts.none}`
+}
+const allStats = computed(() => wallStats(wall.value.rows))
+const filteredStats = computed(() => wallStats(visibleAchievements.value))
 function filterWall(key: WallFilter, value: boolean | null): void {
   if (usable() && props.isCurrentGame()) wallFilter.value[key] = value
 }
@@ -92,7 +103,7 @@ function resetWallFilters(): void {
   wallFilter.value = { badge: null, best: null, scope: 'all' }
 }
 const bestMoves = computed(() => wall.value.memory.best)
-function bestLabel(row: (typeof wall.value.rows)[number], showScope = false): string {
+function bestLabel(row: WallRow, showScope = false): string {
   if (row.best === null) return '暂无纪录'
   const prefix = showScope || row.scope === '本弹窗' ? row.scope : '最佳'
   return `${prefix} ${row.best} ${catalog[row.id].unit}`
@@ -537,7 +548,7 @@ onBeforeUnmount(() => {
         <details :key="ready ? 'active' : 'inactive'" class="game-wall" data-game-achievement-wall>
           <summary :id="`${id}-wall`">游戏成就墙 · 有纪录 {{ wall.bestCount }} / {{ wall.rows.length }} · 已获徽章 {{ wall.earnedCount }} / {{ wall.rows.length }}{{ unsaved.size ? '（含本弹窗成绩）' : '' }}</summary>
           <p data-game-badge-progress>{{ badgeProgress }}</p>
-          <p :id="`${id}-wall-note`">这里只读筛选各项最佳成绩，不打断游戏。范围来自已有状态：本机保存、临时保留（本弹窗或保存未确认）和无有效纪录。记忆搭档沿用访客徽章，与四对最佳分别记录；其余徽章随最佳显示，不另存，也不计入访客成就。</p>
+          <p :id="`${id}-wall-note`">筛选不打断游戏。临时保留包括仅限本弹窗的成绩和本页尚未确认保存的成绩。记忆搭档沿用访客徽章，与四对最佳分别记录。其余徽章随最佳显示，不另存，也不计入访客成就。</p>
           <div v-for="filter in wallFilters" :key="filter.key" class="wall-filter" role="group" :aria-label="filter.label">
             <button v-for="choice in filter.choices" :key="choice.label" type="button"
               :aria-pressed="wallFilter[filter.key] === choice.value" :disabled="!ready || !available || composing"
@@ -552,6 +563,8 @@ onBeforeUnmount(() => {
             <p role="status" aria-atomic="true" data-game-wall-count>{{ wallFilterFeedback }}</p>
             <button v-if="hasWallFilters" type="button" data-game-wall-reset :disabled="!ready || !available || composing" @click="resetWallFilters">重置筛选</button>
           </div>
+          <p data-game-wall-stats="all">成就统计 · 全部 {{ allStats }}</p>
+          <p v-if="hasWallFilters" data-game-wall-stats="filtered">当前筛选 {{ filteredStats }}</p>
           <p v-if="!visibleAchievements.length" data-game-wall-empty>没有符合条件的游戏；可以调整筛选，或重置全部条件。</p>
           <ul v-if="visibleAchievements.length" :aria-labelledby="`${id}-wall`" :aria-describedby="`${id}-wall-note`">
             <li v-for="row in visibleAchievements" :key="row.id" :data-game-achievement="row.id" :class="{ earned: row.earned }">

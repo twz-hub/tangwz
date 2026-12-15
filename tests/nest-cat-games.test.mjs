@@ -362,6 +362,7 @@ test('per-game score keys and parsers reject malformed, unsafe and out-of-range 
 
 const wall = c => c.find(node => node.props['data-game-achievement-wall'] !== undefined)
 const wallSummary = c => wall(c).children.find(node => node.type === 'summary')
+const wallStats = (c, scope = 'all') => wall(c).children.find(node => node.props['data-game-wall-stats'] === scope)?.text
 const badgeHint = c => { const node = c.find(value => value.props['data-game-badge-progress'] !== undefined); return node ? nodeText(node) : undefined }
 const wallRow = (c, game) => c.find(node => node.props['data-game-achievement'] === game)
 const rowText = (c, game) => nodeText(wallRow(c, game))
@@ -470,6 +471,8 @@ test('empty wall places seven named goals in one labelled read-only list and rej
   assert.equal(details.type, 'details')
   assert.equal(details.props.open, undefined)
   assert.match(summary.text, /游戏成就墙 · 有纪录 0 \/ 7 · 已获徽章 0 \/ 7/)
+  assert.equal(wallStats(c), '成就统计 · 全部 7 款 · 已获徽章 0，待获 7 · 有纪录 0（本机保存 0，临时保留 0），无纪录 7')
+  assert.equal(wallStats(c, 'filtered'), undefined)
   const list = details.children.find(node => node.type === 'ul')
   assert.equal(list.props['aria-labelledby'], summary.props.id)
   const description = details.children.find(node => node.props.id === list.props['aria-describedby'])
@@ -619,6 +622,42 @@ test('wall scope filtering composes with badge and record state and resets witho
   c.document.hidden = true; c.listeners.get('visibilitychange')(); c.document.hidden = false
   staleReset({}); await vue.nextTick()
   assert.deepEqual(c.events, [...events, ['close']])
+})
+
+test('wall statistics keep all games separate from combined filters as scores and badges change', async t => {
+  const props = { record: records.recordGameWin(records.createGameRecord(), 'memory', 7), memoryWon: false }
+  const c = component({ props, storageFails: true, localValues: new Map([[games.puzzleBestKey('sequence'), '6']]) })
+  t.after(() => c.unmount())
+  await c.selectGame('memory-challenge'); await c.start(); await winChallenge(c, 1)
+  await c.click(wallSummary(c))
+  const reads = [...c.reads], writes = [...c.writes], events = [...c.events]
+  const filtered = () => wallStats(c, 'filtered')
+  const all = '成就统计 · 全部 7 款 · 已获徽章 2，待获 5 · 有纪录 3（本机保存 1，临时保留 2），无纪录 4'
+  assert.equal(wallStats(c), all)
+  await c.click(filterButton(c, '临时保留'))
+  assert.equal(filtered(), '当前筛选 2 款 · 已获徽章 1，待获 1 · 有纪录 2（本机保存 0，临时保留 2），无纪录 0')
+  await c.click(filterButton(c, '有纪录'))
+  await c.click(filterButton(c, '待获得'))
+  assert.deepEqual(visibleGames(c), ['memory'])
+  assert.equal(filtered(), '当前筛选 1 款 · 已获徽章 0，待获 1 · 有纪录 1（本机保存 0，临时保留 1），无纪录 0')
+  assert.equal(wallStats(c), all)
+  checkShare(c, 3, ['六对巧手', '日常编排师'])
+  props.memoryWon = true
+  c.render(); await vue.nextTick()
+  assert.deepEqual(visibleGames(c), [])
+  assert.equal(filtered(), '当前筛选 0 款 · 已获徽章 0，待获 0 · 有纪录 0（本机保存 0，临时保留 0），无纪录 0')
+  assert.match(wallStats(c), /全部 7 款 · 已获徽章 3，待获 4 · 有纪录 3/)
+  props.record = records.clearGameRecord(props.record)
+  c.render(); await vue.nextTick()
+  await c.click(filterButton(c, '已获得'))
+  await c.click(filterButton(c, '无纪录'))
+  await c.click(c.find(node => node.props['data-game-wall-scope'] === 'none'))
+  assert.deepEqual(visibleGames(c), ['memory'])
+  assert.equal(filtered(), '当前筛选 1 款 · 已获徽章 1，待获 0 · 有纪录 0（本机保存 0，临时保留 0），无纪录 1')
+  await c.click(c.find(node => node.props['data-game-wall-reset'] !== undefined))
+  assert.equal(filtered(), undefined)
+  assert.equal(wallStats(c), '成就统计 · 全部 7 款 · 已获徽章 3，待获 4 · 有纪录 2（本机保存 1，临时保留 1），无纪录 5')
+  assert.deepEqual([c.reads, c.writes, c.events], [reads, writes, events])
 })
 
 test('wall selection tracks independent four-pair updates, rejects inactive controls and resets on hide', async t => {
@@ -859,6 +898,7 @@ test('memory best and canonical badge refresh separately in the mixed wall, incl
   assert.match(rowText(c, 'sequence'), /本机 5 次尝试.*已获得/)
   await c.start(); await win(c)
   assert.match(rowText(c, 'memory'), /8 次尝试.*尚未获得/, 'a won child board waits for both owner props')
+  assert.match(wallStats(c), /已获徽章 1，待获 6 · 有纪录 2（本机保存 1，临时保留 1）/, 'a completed round and the next badge hint do not count as owner confirmation')
   props.record = records.recordGameWin(props.record, 'memory', 4)
   props.recordStorageAvailable = true
   props.memoryWon = true
@@ -999,9 +1039,14 @@ test('a later confirmed save updates the same badge scope even when the temporar
   await c.selectGame('memory-challenge'); await c.start(); await winChallenge(c, 1)
   assert.match(rowText(c, 'memory-challenge'), /本弹窗 6 次尝试.*已获得/)
   assert.equal(settings.localValues.get(key), '9')
+  await c.click(wallSummary(c)); await c.click(filterButton(c, '本机保存'))
+  assert.match(wallStats(c), /有纪录 1（本机保存 0，临时保留 1）/)
+  assert.match(wallStats(c, 'filtered'), /当前筛选 0 款/)
   settings.storageFails = false
   await c.start(); await winChallenge(c, 2)
   assert.equal(settings.localValues.get(key), '6')
+  assert.match(wallStats(c), /有纪录 1（本机保存 1，临时保留 0）/)
+  assert.equal(wallStats(c, 'filtered'), '当前筛选 1 款 · 已获徽章 1，待获 0 · 有纪录 1（本机保存 1，临时保留 0），无纪录 0')
   assert.match(rowText(c, 'memory-challenge'), /本机 6 次尝试.*已获得/)
   assert.doesNotMatch(wallSummary(c).text, /含本弹窗/)
   assert.match(wallSummary(c).text, /有纪录 1 \/ 7 · 已获徽章 1 \/ 7/)

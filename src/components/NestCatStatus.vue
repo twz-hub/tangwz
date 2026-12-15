@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, useId, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import { CAT_ROUTINE_WEEKDAYS, type CatStatusSnapshot } from '@/nest/cat-status'
 import { CAT_ROUTINE_SCHEDULE } from '@/nest/cat-routine'
 import {
@@ -18,25 +18,52 @@ const emit = defineEmits<{
 }>()
 const id = useId()
 const reportStatus = ref('')
+const historyStatus = ref('')
+let exportSession = 0
 let reportUrl = ''
 let disposed = false
 function clearReportDownload(): void {
   if (reportUrl) URL.revokeObjectURL(reportUrl)
   reportUrl = ''
   reportStatus.value = ''
+  historyStatus.value = ''
 }
-onBeforeUnmount(() => { disposed = true; clearReportDownload() })
+function invalidateReportDownload(): void {
+  exportSession++
+  clearReportDownload()
+}
+function visibilityChanged(): void {
+  if (document.hidden) invalidateReportDownload()
+}
+onMounted(() => document.addEventListener('visibilitychange', visibilityChanged))
+onBeforeUnmount(() => {
+  disposed = true
+  invalidateReportDownload()
+  document.removeEventListener('visibilitychange', visibilityChanged)
+})
 const historyFilter = ref<ReminderHistoryFilter>('all')
-watch(() => [props.snapshot.available, props.snapshot.routineCalendar?.dateLabel, props.history] as const, clearReportDownload)
+watch(() => [props.snapshot.available, props.snapshot.routineCalendar?.dateLabel, props.history] as const, () => {
+  invalidateReportDownload()
+})
+watch(historyFilter, invalidateReportDownload)
 function reminderAdvanceLabel(filter: ReminderHistoryFilter): string {
   return filter === 'all' ? '全部' : filter === 0 ? '准点' : `提前 ${filter} 分钟`
 }
-const filteredHistory = computed(() => {
-  const history = props.history ?? []
-  return historyFilter.value === 'all'
-    ? history
-    : history.filter(entry => entry.advanceMinutes === historyFilter.value)
+const validHistory = computed(() => {
+  const keys = new Set<number>()
+  const entries: RoutineReminderHistoryEntry[] = []
+  for (const entry of props.history?.slice(0, ROUTINE_REMINDER_HISTORY_LIMIT) ?? []) {
+    if (routineReminderWindowStart(entry) === null || keys.has(entry.key)) continue
+    const slot = CAT_ROUTINE_SCHEDULE.find(item => item.timeLabel === entry.timeLabel && item.label === entry.label)
+    if (!slot) continue
+    keys.add(entry.key)
+    entries.push(Object.freeze({ key: entry.key, dateLabel: entry.dateLabel, timeLabel: slot.timeLabel, label: slot.label, advanceMinutes: entry.advanceMinutes }))
+  }
+  return Object.freeze(entries)
 })
+const filteredHistory = computed(() => historyFilter.value === 'all'
+  ? validHistory.value
+  : validHistory.value.filter(entry => entry.advanceMinutes === historyFilter.value))
 const reminderSlot = computed(() => {
   const calendar = props.snapshot.routineCalendar
   const reminder = props.reminder
@@ -77,9 +104,39 @@ const weeklyReport = computed(() => {
   return { monday, sunday, days: dates.size, count: keys.size, onTime, entries }
 })
 
-function exportWeeklyReport(report: NonNullable<typeof weeklyReport.value>) {
+function exportReminderHistory(history: RoutineReminderHistory) {
+  const session = exportSession
+  const source = validHistory.value
+  const entries = Object.freeze(history.slice(0, ROUTINE_REMINDER_HISTORY_LIMIT))
   return (event: MouseEvent): void => {
-    if (disposed || document.hidden || !(event instanceof MouseEvent) || event.type !== 'click' || !event.isTrusted
+    if (disposed || session !== exportSession || document.hidden || !(event instanceof MouseEvent) || event.type !== 'click' || !event.isTrusted
+      || !entries.length || history !== filteredHistory.value || source !== validHistory.value
+      || entries.length !== history.length || entries.some((entry, index) => history[index] !== entry)) return
+    clearReportDownload()
+    try {
+      const rows = [
+        ['本次访问作息提醒历史'],
+        ['范围说明', `仅导出本次访问最多 ${ROUTINE_REMINDER_HISTORY_LIMIT} 条提醒；不代表实际活动或整周历史`],
+        ['日期', '时段', '名称', '方式'],
+        ...entries.map(entry => [entry.dateLabel, entry.timeLabel, entry.label, reminderAdvanceLabel(entry.advanceMinutes)]),
+      ]
+      reportUrl = URL.createObjectURL(new Blob([`﻿${rows.map(row => row.map(csvField).join(',')).join('\r\n')}`], { type: 'text/csv;charset=utf-8' }))
+      const anchor = document.createElement('a')
+      anchor.href = reportUrl
+      anchor.download = 'maimai-reminder-history.csv'
+      anchor.click()
+      historyStatus.value = `已发起 ${entries.length} 条提醒历史 CSV 下载；文件仅含固定提醒记录。`
+    } catch {
+      clearReportDownload()
+      historyStatus.value = '未能导出提醒历史，请重试。'
+    }
+  }
+}
+
+function exportWeeklyReport(report: NonNullable<typeof weeklyReport.value>) {
+  const session = exportSession
+  return (event: MouseEvent): void => {
+    if (disposed || session !== exportSession || document.hidden || !(event instanceof MouseEvent) || event.type !== 'click' || !event.isTrusted
       || report !== weeklyReport.value) return
     const rows = [
       ['麦麦作息周报', report.monday, report.sunday],
@@ -164,8 +221,8 @@ function reminderHandler(action: RoutineReminderAction) {
         </button>
       </div>
     </div>
-    <details v-if="props.history?.length" class="reminder-history" data-routine-reminder-history>
-      <summary>本次访问近期提醒 · {{ props.history.length }} 条</summary>
+    <details v-if="validHistory.length" class="reminder-history" data-routine-reminder-history>
+      <summary>本次访问近期提醒 · {{ validHistory.length }} 条</summary>
       <div class="reminder-history-filters" role="group" aria-label="筛选提醒历史">
         <button v-for="filter in REMINDER_HISTORY_FILTERS" :key="filter" type="button"
           :aria-pressed="historyFilter === filter" @click="historyFilter = filter">{{ reminderAdvanceLabel(filter) }}</button>
@@ -174,6 +231,8 @@ function reminderHandler(action: RoutineReminderAction) {
       <ul v-else>
         <li v-for="entry in filteredHistory" :key="entry.key">{{ entry.dateLabel }} · {{ entry.timeLabel }} · {{ entry.label }}<small>{{ reminderAdvanceLabel(entry.advanceMinutes) }}</small></li>
       </ul>
+      <button type="button" data-routine-history-export :disabled="!filteredHistory.length" :onClick="exportReminderHistory(filteredHistory)">导出当前筛选历史 CSV</button>
+      <p v-if="historyStatus" role="status" aria-live="polite">{{ historyStatus }}</p>
     </details>
     <details class="routine" data-cat-routine-schedule>
       <summary>查看麦麦的一周作息</summary>
@@ -236,7 +295,7 @@ dd { margin: 0; text-align: end; }
 .reminder { display: flex; flex-wrap: wrap; gap: 6px; }
 .reminder p { width: 100%; color: #fff1cf; font-size: 13px; }
 button { flex: 1 1 auto; min-height: 36px; border: 1px solid #ffffff38; border-radius: 8px; background: transparent; color: inherit; font-size: 12px; cursor: pointer; }
-[data-routine-weekly-report] > button { width: 100%; margin-top: 8px; }
+[data-routine-weekly-report] > button, [data-routine-reminder-history] > button { width: 100%; margin-top: 8px; }
 button:disabled { opacity: .6; cursor: default; }
 button:focus-visible { outline: 2px solid #fff1cf; outline-offset: 2px; }
 .reminder-advance, .reminder-history-filters { display: flex; flex: 1 1 100%; flex-wrap: wrap; align-items: center; gap: 4px; }

@@ -56,6 +56,7 @@ const viewCode = compile('NestView', true)
 class TrustedMouseEvent {
   constructor(trusted = true) { this.type = 'click'; this.isTrusted = trusted }
 }
+class ShareInputElement { constructor(value = '') { this.value = value } }
 
 // A small native-host stand-in runs real Vue renders, watchers, emits and child lifecycles.
 // The parent uses its actual compiled template, not a reconstructed event/prop recipe.
@@ -120,7 +121,7 @@ function fixture(t, { storageFails = false, enhancedModule = {}, stored = {} } =
     const module = { exports: {} }
     vm.runInNewContext(source, {
       module, exports: module.exports, console, document, window, HTMLElement, Node: HTMLElement,
-      MouseEvent: TrustedMouseEvent, performance: { now: () => 10000 },
+      MouseEvent: TrustedMouseEvent, HTMLInputElement: ShareInputElement, performance: { now: () => 10000 },
       fetch: forbidden('network request'), XMLHttpRequest: forbidden('XHR'),
       localStorage: new Proxy({}, { get: forbidden('direct storage access') }),
       sessionStorage: new Proxy({}, { get: forbidden('session storage access') }),
@@ -421,6 +422,143 @@ test('game close, hide and unmount clear rounds, native modality and old child h
       assert.deepEqual(f.events, [], 'old child cannot complete against the replacement modal')
     }
   }
+})
+
+test('preset sharing exports only fixed IDs, previews without applying, and requires a fresh accepted confirmation', async t => {
+  const f = await roomFrameFixture(t)
+  f.state.actionsOpen.value = true
+  await f.flush()
+  const switches = []
+  f.state.scene.setRoomAmbience = id => { switches.push(id); return true }
+  const marked = attribute => f.parentNodes().find(node => node?.props?.[attribute] !== undefined)
+  const details = () => marked('data-room-ambience-share')
+  assert.ok(details())
+  const exported = () => marked('data-room-ambience-share-export')
+  assert.equal(exported().props.value, 'nest-ambience:1:home')
+  assert.ok(Object.hasOwn(exported().props, 'readonly'))
+  assert.doesNotMatch(exported().props.value, /light|state|position|date/i)
+  const input = () => marked('data-room-ambience-share-input')
+  const previewButton = () => marked('data-room-ambience-share-preview')
+  const applyButton = () => marked('data-room-ambience-share-apply')
+  const treeText = value => typeof value === 'string' ? value : Array.isArray(value) ? value.map(treeText).join(' ')
+    : value && typeof value === 'object' ? `${value.children ? treeText(value.children) : ''} ${treeText(value.props?.['aria-label'] ?? '')}` : ''
+  const status = () => {
+    const node = f.parentNodes().find(value => value?.props?.id?.endsWith('-room-ambience-share-status') && value.props.role === 'status')
+    return treeText(node)
+  }
+  const setInput = async value => {
+    input().props.onInput({ target: new ShareInputElement(value) })
+    await f.flush()
+  }
+  await setInput('nest-ambience:1:reading')
+  const stalePreview = previewButton().props.onClick
+  await f.click(previewButton(), false)
+  assert.equal(f.state.roomAmbience.value, 'home')
+  assert.deepEqual(switches, [])
+  await f.click(previewButton())
+  assert.match(status(), /预演：当前「日常小屋」→「暖灯阅读」/)
+  assert.match(treeText(applyButton()), /确认应用「暖灯阅读」/)
+  assert.equal(f.state.roomAmbience.value, 'home', 'preview has no scene effect')
+  assert.deepEqual(switches, [])
+  const staleApply = applyButton().props.onClick
+  staleApply(Object.assign(new TrustedMouseEvent(), { isComposing: true }))
+  staleApply(Object.assign(new TrustedMouseEvent(), { keyCode: 229 }))
+  await f.flush()
+  assert.deepEqual(switches, [], 'IME confirmation cannot apply')
+  await setInput('nest-ambience:1:cinema')
+  staleApply(new TrustedMouseEvent())
+  stalePreview(new TrustedMouseEvent())
+  await f.flush()
+  assert.deepEqual(switches, [], 'editing retires captured preview and apply handlers')
+  assert.equal(f.state.roomAmbienceSharePreview.value, null)
+  const eventHandler = (node, name) => {
+    const key = Object.keys(node.props).find(key => key.toLowerCase() === `on${name}`.toLowerCase())
+    return node.props[key]
+  }
+  await setInput('nest-ambience:1:reading')
+  const composingInput = input()
+  const compositionStart = eventHandler(composingInput, 'compositionstart')
+  const compositionEnd = eventHandler(composingInput, 'compositionend')
+  assert.equal(typeof compositionStart, 'function')
+  assert.equal(typeof compositionEnd, 'function')
+  compositionStart({})
+  composingInput.props.onInput({ target: new ShareInputElement('nest-ambience:1:reading') })
+  const composingPreview = previewButton().props.onClick
+  composingPreview(new TrustedMouseEvent())
+  await f.flush()
+  assert.equal(f.state.roomAmbienceShareComposing.value, true)
+  assert.equal(f.state.roomAmbienceSharePreview.value, null, 'IME composition cannot create a preview')
+  compositionEnd({})
+  await f.flush()
+  await f.click(previewButton())
+  assert.equal(f.state.roomAmbienceSharePreview.value?.status, 'conflict', 'preview is allowed after composition ends')
+  for (const [code, expected] of [
+    ['nest-ambience:2:reading', /版本不兼容/],
+    ['nest-ambience:1:private', /不在固定目录/],
+    ['nest-ambience:1:reading:extra', /格式无效/],
+    ['nest-ambience:1:reading'.padEnd(49, 'x'), /格式无效/],
+    ['nest-ambience:1:home', /与当前相同/],
+  ]) {
+    await setInput(code)
+    await f.click(previewButton())
+    assert.match(status(), expected)
+    assert.equal(applyButton(), undefined)
+    assert.deepEqual(switches, [])
+  }
+  await setInput('nest-ambience:1:reading')
+  await f.click(previewButton())
+  const apply = applyButton().props.onClick
+  f.state.scene.setRoomAmbience = () => false
+  await f.click(applyButton())
+  assert.deepEqual(switches, [])
+  assert.match(status(), /场景暂未接受该预设，当前灯光未变/)
+  assert.equal(f.state.roomAmbience.value, 'home')
+  assert.equal(f.state.roomAmbienceSharePreview.value, null, 'a trusted but rejected application is not retried implicitly')
+  apply(new TrustedMouseEvent())
+  assert.deepEqual(switches, [], 'rejected apply retires captured callbacks')
+
+  f.state.scene.setRoomAmbience = id => { switches.push(id); return true }
+  await setInput('nest-ambience:1:reading')
+  await f.click(previewButton())
+  const currentApply = applyButton().props.onClick
+  f.state.actionsOpen.value = false
+  currentApply(new TrustedMouseEvent())
+  await f.flush()
+  assert.deepEqual(switches, [], 'closing the actions panel invalidates imports')
+  f.state.actionsOpen.value = true
+  await f.flush()
+  await setInput('nest-ambience:1:reading')
+  await f.click(previewButton())
+  const staleForDifferentPreset = applyButton().props.onClick
+  f.state.roomAmbience.value = 'cinema'
+  staleForDifferentPreset(new TrustedMouseEvent())
+  await f.flush()
+  assert.deepEqual(switches, [], 'a scene preset change clears a stale import')
+  assert.equal(f.state.roomAmbienceSharePreview.value, null)
+  f.state.roomAmbience.value = 'home'
+  await f.flush()
+  await setInput('nest-ambience:1:reading')
+  await f.click(previewButton())
+  const acceptedApply = applyButton().props.onClick
+  await f.click(applyButton())
+  assert.deepEqual(switches, ['reading'])
+  assert.equal(f.state.roomAmbience.value, 'reading')
+  assert.equal(f.state.roomAmbienceSharePreview.value, null)
+  assert.match(status(), /已应用分享的固定光影预设/)
+  acceptedApply(new TrustedMouseEvent())
+  assert.deepEqual(switches, ['reading'], 'successful apply retires its callback')
+  assert.deepEqual(f.writes, [], 'preset sharing is transient and adds no storage')
+
+  await setInput('nest-ambience:1:cinema')
+  await f.click(previewButton())
+  const hiddenApply = applyButton().props.onClick
+  f.document.hidden = true
+  f.state.visibilityChanged()
+  hiddenApply(new TrustedMouseEvent())
+  await f.flush()
+  assert.deepEqual(switches, ['reading'], 'hidden page clears and invalidates the pending import')
+  assert.equal(f.state.roomAmbienceShareInput.value, '')
+  assert.equal(f.state.roomAmbienceSharePreview.value, null)
 })
 
 test('rendered favorite controls identify the preset and switch only when the current scene accepts it', async t => {
