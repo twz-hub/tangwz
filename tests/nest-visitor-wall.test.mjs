@@ -18,7 +18,7 @@ function FakeHTMLElement() {}
 const click = { type: 'click', isTrusted: true }
 const cards = wall.VISITOR_WALL_TEMPLATES
 
-function component({ available = true, result = 'accepted', silentFailure = false, date = new Date(2026, 3, 15), storageAccess = [] } = {}) {
+function component({ available = true, result = 'accepted', silentFailure = false, date = new Date(2026, 3, 15), storageAccess = [], uid = 'wall-test' } = {}) {
   const module = { exports: {} }
   const calls = [], events = [], listeners = new Map()
   const blobs = [], downloads = [], revoked = []
@@ -33,7 +33,7 @@ function component({ available = true, result = 'accepted', silentFailure = fals
     removeEventListener(name, fn) { if (listeners.get(name) === fn) listeners.delete(name) },
   }
   const imports = {
-    vue: { ...vue, useId: () => 'wall-test', onMounted: callback => { mount = callback }, onBeforeUnmount: callback => { unmount = callback } },
+    vue: { ...vue, useId: () => uid, onMounted: callback => { mount = callback }, onBeforeUnmount: callback => { unmount = callback } },
     '@/nest/visitor-reaction': visitor,
     '@/nest/visitor-wall': wall,
   }
@@ -1461,6 +1461,175 @@ test('favorite trend compares actual canonical count changes, ignores presentati
     assert.deepEqual([current.state.favoriteGroupTrend.value.total.from, current.state.favoriteGroupTrend.value.total.to,
       current.state.favoriteGroupTrend.value.total.delta], [0, 0, 0])
   }
+})
+
+function retainedRows(fixture) {
+  const value = fixture.state.favoriteRetainedTrend.value
+  return Array.from(value.groups, row => [row.group.id, row.min, row.max, row.from, row.to, row.delta])
+}
+function retainedTotal(fixture) {
+  const row = fixture.state.favoriteRetainedTrend.value.total
+  return [row.min, row.max, row.from, row.to, row.delta]
+}
+function saveFeatured(fixture) {
+  const card = fixture.state.feature.value.card
+  fixture.render().buttons.get(`预览「${card.label}」`).onClick(click)
+  fixture.render().buttons.get(`收藏「${card.label}」`).onClick(click)
+  return card
+}
+
+test('retained group comparison reads real bounded samples, separates local group changes from global net change, and is read-only', () => {
+  const storageAccess = []
+  const fixture = component({ storageAccess })
+  const { state, render, calls, events } = fixture
+  assert.equal(state.favoriteRetainedTrend.value.count, 1)
+  assert.deepEqual(retainedTotal(fixture), [0, 0, 0, 0, 0])
+  assert.deepEqual(retainedRows(fixture), [['none', 0, 0, 0, 0, 0], ['company', 0, 0, 0, 0, 0],
+    ['play', 0, 0, 0, 0, 0], ['wishes', 0, 0, 0, 0, 0]])
+  const first = saveFeatured(fixture)
+  assert.deepEqual(retainedTotal(fixture), [0, 1, 0, 1, 1])
+  assert.deepEqual(retainedRows(fixture)[0], ['none', 0, 1, 0, 1, 1])
+  render().named.get(`将「${first.label}」移到「陪伴」`).onClick(click)
+  assert.deepEqual(retainedTotal(fixture), [0, 1, 1, 1, 0], 'a group move is not a global add/remove')
+  assert.deepEqual(retainedRows(fixture).slice(0, 2), [['none', 0, 1, 1, 0, -1], ['company', 0, 1, 0, 1, 1]])
+  render().buttons.get('换一张').onClick(click)
+  const second = saveFeatured(fixture)
+  assert.deepEqual(retainedTotal(fixture), [0, 2, 1, 2, 1])
+  render().named.get(`将「${second.label}」移到「玩耍」`).onClick(click)
+  assert.deepEqual(retainedTotal(fixture), [0, 2, 2, 2, 0])
+  assert.deepEqual(retainedRows(fixture)[2], ['play', 0, 1, 0, 1, 1])
+  render().named.get(`移除收藏「${first.label}」`).onClick(click)
+  assert.deepEqual(retainedTotal(fixture), [0, 2, 2, 1, -1])
+  assert.deepEqual(retainedRows(fixture)[1], ['company', 0, 1, 1, 0, -1])
+  const before = { rows: state.favoriteRows.value, samples: state.favoriteTrendSnapshots.value,
+    selected: state.selected.value, feature: state.feature.value }
+  for (let i = 0; i < 5; i++) { retainedRows(fixture); retainedTotal(fixture); render() }
+  assert.equal(state.favoriteRows.value, before.rows)
+  assert.equal(state.favoriteTrendSnapshots.value, before.samples)
+  assert.equal(state.selected.value, before.selected)
+  assert.equal(state.feature.value, before.feature)
+  assert.deepEqual(storageAccess, [])
+  assert.deepEqual(calls, [])
+  assert.deepEqual(events, [])
+  assert.equal(state.notes.value.length, 0)
+  assert.equal(fixture.blobs.length, 0)
+  fixture.unmount()
+})
+
+test('retained ranges keep canonical identity and ignore filters, labels, ordering, failed and stale actions', () => {
+  const fixture = savedWall()
+  const { state, first, middle, last, assign, control, render, press } = fixture
+  assign(first, '陪伴').onClick(click)
+  const before = retainedRows(fixture)
+  const total = retainedTotal(fixture)
+  const samples = state.favoriteTrendSnapshots.value
+  const stale = assign(first, '玩耍').onClick
+  control('上移', last).onClick(click)
+  assert.equal(state.favoriteTrendSnapshots.value, samples)
+  press('陪伴 1')
+  const edit = editGroup(fixture, '陪伴')
+  edit.start()
+  assign(first, '玩耍').onClick({ ...click, isComposing: true })
+  edit.end()
+  edit.type('新陪伴')
+  edit.save(click)
+  stale(click)
+  press('上移分组')
+  assert.deepEqual(retainedRows(fixture).map(row => row[0]), ['company', 'none', 'play', 'wishes'])
+  assert.deepEqual(retainedRows(fixture).toSorted((a, b) => a[0].localeCompare(b[0])), before.toSorted((a, b) => a[0].localeCompare(b[0])))
+  assert.deepEqual(retainedTotal(fixture), total)
+  assert.equal(state.favoriteTrendSnapshots.value, samples)
+  assert.equal(state.favoriteRows.value.find(row => row.card === first).group.id, 'company')
+  press('全部 3')
+  assign(middle, '玩耍').onClick({ ...click, isTrusted: false })
+  const old = assign(last, '祝福').onClick
+  control('移除', last).onClick(click)
+  const afterRemoval = state.favoriteTrendSnapshots.value
+  old(click)
+  assert.equal(state.favoriteTrendSnapshots.value, afterRemoval)
+  assert.match(render().text, /新陪伴/)
+  fixture.unmount()
+})
+
+test('retained extrema explicitly cover only the kept start plus recent samples when older extrema roll out', () => {
+  const fixture = component()
+  const { state, render } = fixture
+  const first = saveFeatured(fixture)
+  render().buttons.get('换一张').onClick(click)
+  const second = saveFeatured(fixture)
+  assert.equal(retainedTotal(fixture)[1], 2)
+  render().named.get(`移除收藏「${first.label}」`).onClick(click)
+  render().named.get(`移除收藏「${second.label}」`).onClick(click)
+  for (let i = 0; i < 15; i++) {
+    saveFeatured(fixture)
+    render().buttons.get(`取消收藏「${second.label}」`).onClick(click)
+  }
+  assert.equal(state.favoriteTrendSnapshots.value.length, 24)
+  assert.equal(state.favoriteTrendSnapshots.value[0].total, 0)
+  assert.equal(state.favoriteRetainedTrend.value.count, 24)
+  assert.deepEqual(retainedTotal(fixture), [0, 1, 1, 0, -1], 'rolled-out peak of two is not falsely called a whole-session maximum')
+  assert.deepEqual(retainedRows(fixture)[0], ['none', 0, 1, 1, 0, -1])
+  for (const sample of state.favoriteTrendSnapshots.value) {
+    assert.deepEqual(Object.keys(sample).sort(), ['counts', 'total'])
+    assert.equal(sample.counts.length, 4)
+    assert.ok(Object.isFrozen(sample) && Object.isFrozen(sample.counts))
+  }
+  assert.match(render().text, /保留打开时与最近 23 份/)
+  assert.match(render().text, /旧样本移出后可能变化，不是全程极值/)
+  assert.match(render().text, /最近两份不是时间区间，不推断频率、次数或累计增减/)
+  fixture.unmount()
+})
+
+test('retained table uses scoped headers, per-instance labels, keyboard scroll and no chart or invented time axis', () => {
+  for (const uid of ['wall-retained-a', 'wall-retained-b']) {
+    const fixture = component({ uid })
+    const { render } = fixture
+    const table = render().tables.find(item => item.props['data-favorite-retained-comparison'] !== undefined)
+    assert.ok(table)
+    assert.equal(table.props['aria-describedby'], `${uid}-favorite-retained-note`)
+    assert.match(table.text, /全部收藏的留存数量范围与最近两份比较（张）/)
+    assert.match(table.text, /留存最低.*留存最高.*前一份.*最新一份.*最近净变化/)
+    const text = node => typeof node === 'string' ? node : !node ? '' : Array.isArray(node.children) ? node.children.map(text).join('') : node.children ?? ''
+    const body = table.node.children.find(node => node?.type === 'tbody')
+    const rows = []
+    const collect = node => { if (!node || typeof node === 'string') return; if (node.type === 'tr') rows.push(node); else if (Array.isArray(node.children)) node.children.forEach(collect) }
+    collect(body)
+    assert.equal(rows.length, 4)
+    for (const row of rows) {
+      assert.equal(row.children[0].props.scope, 'row')
+      assert.deepEqual(Array.from(row.children.slice(1), text), ['0', '0', '0', '0', '0'])
+    }
+    assert.match(source, /class="favorite-comparison-scroll" role="region" :aria-labelledby="`\$\{id\}-favorite-retained-title`" tabindex="0"/)
+    assert.match(source, /overflow-x: auto/)
+    assert.match(source, /favorite-comparison-scroll:focus-visible/)
+    assert.doesNotMatch(table.text, /\d{4}-\d{2}-\d{2}|NaN|Infinity/)
+    fixture.unmount()
+  }
+})
+
+test('retained sample comparisons clear to zero on close, hide, unmount and failed modal mount; old actions cannot refill', () => {
+  for (const reason of ['close', 'hide', 'unmount', 'failed']) {
+    const fixture = component({ silentFailure: reason === 'failed' })
+    const { state, render, doc, listeners } = fixture
+    let old
+    if (reason !== 'failed') {
+      saveFeatured(fixture)
+      old = render().buttons.get('取消收藏「' + state.feature.value.card.label + '」').onClick
+      if (reason === 'close') state.close()
+      else if (reason === 'hide') { doc.hidden = true; listeners.get('visibilitychange')(); doc.hidden = false }
+      else fixture.unmount()
+      old(click)
+    }
+    assert.equal(state.favoriteRetainedTrend.value.count, 0, reason)
+    assert.deepEqual(retainedTotal(fixture), [0, 0, 0, 0, 0], reason)
+    assert.ok(retainedRows(fixture).every(row => row.slice(1).every(value => value === 0)), reason)
+    assert.deepEqual(Array.from(state.favoriteTrendSnapshots.value), [], reason)
+    if (reason !== 'unmount') fixture.unmount()
+  }
+  const reopened = component()
+  assert.equal(reopened.state.favoriteRetainedTrend.value.count, 1)
+  assert.deepEqual(retainedTotal(reopened), [0, 0, 0, 0, 0])
+  reopened.unmount()
 })
 
 test('holiday greeting stays explicit, forwards one mood on cooldown and shares the six spaces', () => {

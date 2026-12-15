@@ -104,6 +104,23 @@ const favoriteGroupComparison = computed(() => {
   })
 })
 
+// Retained count samples are not a complete event history after the cap is reached.
+function retainedCountComparison(values: readonly number[]) {
+  const to = values.at(-1) ?? 0, from = values.at(-2) ?? to
+  return Object.freeze({ from, to, delta: to - from,
+    min: values.length ? Math.min(...values) : 0, max: values.length ? Math.max(...values) : 0 })
+}
+const favoriteRetainedTrend = computed(() => {
+  const samples = favoriteTrendSnapshots.value
+  return Object.freeze({
+    count: samples.length,
+    groups: Object.freeze(favoriteGroups.value.map(group => Object.freeze({ group,
+      ...retainedCountComparison(samples.map(sample => sample.counts[VISITOR_WALL_FAVORITE_GROUPS.indexOf(group)] ?? 0)),
+    }))),
+    total: retainedCountComparison(samples.map(sample => sample.total)),
+  })
+})
+
 const favoriteGroupNames = shallowRef<VisitorWallFavoriteGroupNames>(createVisitorWallFavoriteGroupNames())
 const favoriteExportStatus = ref('')
 let favoriteExportUrl = ''
@@ -588,6 +605,22 @@ onBeforeUnmount(() => {
           </div>
           <small :id="`${id}-favorite-share-note`">分母为打开时全部 {{ favoriteGroupTrend.total.from }} 张、当前全部 {{ favoriteGroupTrend.total.to }} 张收藏，不随筛选变化。总数为 0 时该侧占比按 0% 计；占比变化是当前减打开时的百分点差，按未舍入占比计算后保留一位小数。仅为两端净比较，不是实时活动或时间线。</small>
           <small>固定分组身份统计，筛选、改名或调整顺序不计变化。关闭、切到后台或离开即清空。</small>
+          <details data-favorite-retained-trend>
+            <summary>留存数量样本比较 · {{ favoriteRetainedTrend.count }}/{{ FAVORITE_TREND_SNAPSHOT_LIMIT }}</summary>
+            <p :id="`${id}-favorite-retained-note`">仅使用已有留存样本：最多 {{ FAVORITE_TREND_SNAPSHOT_LIMIT }} 份，保留打开时与最近 {{ FAVORITE_TREND_SNAPSHOT_LIMIT - 1 }} 份数量变化。最低/最高仅指留存范围，旧样本移出后可能变化，不是全程极值；最近两份不是时间区间，不推断频率、次数或累计增减。不足两份时前后相同，净变化按 0 计。</p>
+            <div class="favorite-comparison-scroll" role="region" :aria-labelledby="`${id}-favorite-retained-title`" tabindex="0">
+              <table class="favorite-comparison" :aria-describedby="`${id}-favorite-retained-note`" data-favorite-retained-comparison>
+                <caption :id="`${id}-favorite-retained-title`">全部收藏的留存数量范围与最近两份比较（张）</caption>
+                <thead><tr><th scope="col">分组</th><th scope="col">留存最低</th><th scope="col">留存最高</th><th scope="col">前一份</th><th scope="col">最新一份</th><th scope="col">最近净变化</th></tr></thead>
+                <tbody>
+                  <tr v-for="row in favoriteRetainedTrend.groups" :key="row.group.id" :data-favorite-retained-group="row.group.id">
+                    <th scope="row">{{ groupLabel(row.group) }}</th><td>{{ row.min }}</td><td>{{ row.max }}</td><td>{{ row.from }}</td><td>{{ row.to }}</td><td>{{ favoriteTrendDelta(row.delta) }}</td>
+                  </tr>
+                </tbody>
+                <tfoot><tr data-favorite-retained-total><th scope="row">全部收藏</th><td>{{ favoriteRetainedTrend.total.min }}</td><td>{{ favoriteRetainedTrend.total.max }}</td><td>{{ favoriteRetainedTrend.total.from }}</td><td>{{ favoriteRetainedTrend.total.to }}</td><td>{{ favoriteTrendDelta(favoriteRetainedTrend.total.delta) }}</td></tr></tfoot>
+              </table>
+            </div>
+          </details>
         </section>
         <button type="button" data-favorite-groups-export :onClick="exportFavoriteGroups()">导出收藏分组 JSON</button>
         <p v-if="favoriteExportStatus" data-favorite-groups-export-status role="status" aria-live="polite">{{ favoriteExportStatus }}</p>

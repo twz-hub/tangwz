@@ -212,7 +212,10 @@ test('mismatch remains visible without timers until explicitly concealed; final 
 
 const filename = new URL('../src/components/NestCatGames.vue', import.meta.url)
 const source = readFileSync(filename, 'utf8')
-const { descriptor } = parse(source)
+const { descriptor, errors: parseErrors } = parse(source)
+assert.deepEqual(parseErrors, [])
+const templateResult = compileTemplate({ source: descriptor.template.content, filename: 'NestCatGames.vue', id: 'wall-stats-template' })
+assert.deepEqual(templateResult.errors, [])
 const script = compileScript(descriptor, { id: 'cat-games-test', inlineTemplate: true })
 const compiled = ts.transpileModule(script.content, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
 
@@ -279,7 +282,7 @@ function component(settings = {}) {
   vm.runInNewContext(compiled, {
     module, exports: module.exports, document, HTMLElement, Date: TestDate,
     require(id) {
-      if (id === 'vue') return vue
+      if (id === 'vue') return { ...vue, useId: () => settings.uid ?? 'cat-games-test' }
       if (id === '@/utils') return { safeStorage }
       if (id === '@/nest/cat-games') return games
       if (id === '@/nest/game-record') return records
@@ -362,7 +365,9 @@ test('per-game score keys and parsers reject malformed, unsafe and out-of-range 
 
 const wall = c => c.find(node => node.props['data-game-achievement-wall'] !== undefined)
 const wallSummary = c => wall(c).children.find(node => node.type === 'summary')
-const wallStats = (c, scope = 'all') => wall(c).children.find(node => node.props['data-game-wall-stats'] === scope)?.text
+const wallStats = (c, scope = 'all') => c.find(node => node.props['data-game-wall-stats'] === scope)?.text
+const wallStatsTable = (c, scope = 'all') => c.find(node => node.props['data-game-wall-stats-table'] === scope)
+const descendants = node => [node, ...node.children.flatMap(descendants)]
 const badgeHint = c => { const node = c.find(value => value.props['data-game-badge-progress'] !== undefined); return node ? nodeText(node) : undefined }
 const wallRow = (c, game) => c.find(node => node.props['data-game-achievement'] === game)
 const rowText = (c, game) => nodeText(wallRow(c, game))
@@ -474,6 +479,26 @@ test('empty wall places seven named goals in one labelled read-only list and rej
   assert.match(summary.text, /游戏成就墙 · 有纪录 0 \/ 7 · 已获徽章 0 \/ 7/)
   assert.equal(wallStats(c), '成就统计 · 全部 7 款 · 已获徽章 0，待获 7 · 有纪录 0（本机保存 0，临时保留 0），无纪录 7')
   assert.equal(wallStats(c, 'filtered'), undefined)
+  const table = wallStatsTable(c)
+  assert.ok(table)
+  assert.equal(table.children.find(node => node.type === 'caption').text, '全部七款游戏统计')
+  assert.equal(descendants(table).filter(node => node.type === 'tr').length, 5)
+  for (const scope of ['local', 'temporary', 'none', 'total']) {
+    const row = c.find(node => node.props['data-game-wall-stats-row'] === scope)
+    assert.ok(row)
+    const expected = scope === 'none' ? ['7', '0', '7', '0', '7', '0%']
+      : scope === 'total' ? ['7', '0', '7', '0', '7', '0%'] : ['0', '0', '0', '0', '0', '0%']
+    assert.deepEqual(Array.from(row.children.slice(1), node => node.children[0]?.text ?? node.text), expected)
+  }
+  const region = c.find(node => node.props['data-game-wall-stats-scroll'] === 'all')
+  assert.equal(region.props.tabindex, '0')
+  assert.equal(region.props['aria-labelledby'], 'cat-games-test-wall-stats-all-caption')
+  assert.equal(region.props['aria-describedby'], 'cat-games-test-wall-stats-note')
+  assert.equal(table.props['aria-describedby'], 'cat-games-test-wall-stats-note')
+  assert.match(c.find(node => node.props['data-game-wall-stats-note'] !== undefined).text, /0 款按 0% 计.*不汇总不同游戏的成绩单位/)
+  const statsButtons = descendants(table).filter(node => node.type === 'button')
+  assert.deepEqual(statsButtons, [], 'tables are read-only and do not alter the game')
+  assert.match(source, /:aria-labelledby="`\$\{id\}-wall-stats-\$\{stats.key\}-caption`"/)
   const list = details.children.find(node => node.type === 'ul')
   assert.equal(list.props['aria-labelledby'], summary.props.id)
   const description = details.children.find(node => node.props.id === list.props['aria-describedby'])
@@ -767,6 +792,65 @@ test('achievement game filters clear on hide, native close, invalidation and unm
   })
 })
 
+test('all and filtered statistic tables use correct denominators, all scopes and unique accessible IDs without changing gameplay', async t => {
+  const props = { record: records.recordGameWin(records.createGameRecord(), 'memory', 4), memoryWon: false }
+  const localValues = new Map([[games.puzzleBestKey('sequence'), '6'], [games.puzzleBestKey('maze'), '12']])
+  const c = component({ props, localValues, uid: 'stats-a' })
+  t.after(() => c.unmount())
+  await c.click(wallSummary(c))
+  const baseline = [[...c.writes], [...c.events], [...c.reads], c.cards(), c.find(node => node.props['data-game-start'] !== undefined)]
+  const tableRows = scope => descendants(wallStatsTable(c, scope)).filter(node => node.props['data-game-wall-stats-row'] !== undefined)
+  const rowValues = row => Array.from(row.children.slice(1), node => node.children[0]?.text ?? node.text)
+  const allRows = tableRows('all')
+  assert.deepEqual(allRows.map(row => row.children[0].text), ['本机保存', '临时保留', '无纪录', '合计'])
+  assert.deepEqual(allRows.map(rowValues), [
+    ['2', '2', '0', '2', '0', '100%'],
+    ['1', '0', '1', '1', '0', '0%'],
+    ['4', '0', '4', '0', '4', '0%'],
+    ['7', '2', '5', '3', '4', '29%'],
+  ])
+  assert.match(c.find(node => node.props['data-game-wall-stats-note'] !== undefined).text, /记忆搭档可以在“无纪录”中已获/)
+  await c.click(filterButton(c, '待获得'))
+  const filteredRows = tableRows('filtered')
+  assert.deepEqual(filteredRows.map(rowValues), [
+    ['0', '0', '0', '0', '0', '0%'], ['1', '0', '1', '1', '0', '0%'],
+    ['4', '0', '4', '0', '4', '0%'], ['5', '0', '5', '1', '4', '0%'],
+  ])
+  await c.click(c.find(node => node.props['data-game-wall-scope'] === 'none'))
+  assert.deepEqual(tableRows('filtered').map(rowValues), [
+    ['0', '0', '0', '0', '0', '0%'], ['0', '0', '0', '0', '0', '0%'],
+    ['4', '0', '4', '0', '4', '0%'], ['4', '0', '4', '0', '4', '0%'],
+  ])
+  await c.click(c.find(node => node.props['data-game-wall-game'] === 'sliding'))
+  assert.deepEqual(tableRows('filtered').map(rowValues), [
+    ['0', '0', '0', '0', '0', '0%'], ['0', '0', '0', '0', '0', '0%'],
+    ['1', '0', '1', '0', '1', '0%'], ['1', '0', '1', '0', '1', '0%'],
+  ])
+  await c.click(c.find(node => node.props['data-game-wall-reset'] !== undefined))
+  assert.equal(wallStatsTable(c, 'filtered'), undefined)
+  assert.deepEqual([c.writes, c.events, c.reads, c.cards(), c.find(node => node.props['data-game-start'] !== undefined)], baseline)
+  assert.deepEqual(compileTemplate({ source: descriptor.template.content, filename: 'NestCatGames.vue', id: 'stats-template-check' }).errors, [])
+  c.unmount()
+})
+
+test('statistics regions and table captions have unique per-instance names and remain read-only', async () => {
+  const left = component({ uid: 'stats-left' }), right = component({ uid: 'stats-right' })
+  for (const [c, uid] of [[left, 'stats-left'], [right, 'stats-right']]) {
+    await c.click(wallSummary(c))
+    const table = wallStatsTable(c)
+    const caption = table.children.find(node => node.type === 'caption')
+    const region = c.find(node => node.props['data-game-wall-stats-scroll'] === 'all')
+    assert.equal(caption.props.id, `${uid}-wall-stats-all-caption`)
+    assert.equal(region.props['aria-labelledby'], caption.props.id)
+    assert.equal(table.props['aria-describedby'], `${uid}-wall-stats-note`)
+    assert.equal(region.props.tabindex, '0')
+    assert.ok(descendants(table).every(node => !['button', 'input', 'a'].includes(node.type)))
+    assert.match(source, /overflow-x: auto/)
+    assert.match(source, /wall-stats-scroll:focus-visible/)
+  }
+  left.unmount(); right.unmount()
+})
+
 test('wall statistics keep all games separate from combined filters as scores and badges change', async t => {
   const props = { record: records.recordGameWin(records.createGameRecord(), 'memory', 7), memoryWon: false }
   const c = component({ props, storageFails: true, localValues: new Map([[games.puzzleBestKey('sequence'), '6']]) })
@@ -783,6 +867,11 @@ test('wall statistics keep all games separate from combined filters as scores an
   await c.click(filterButton(c, '待获得'))
   assert.deepEqual(visibleGames(c), ['memory'])
   assert.equal(filtered(), '当前筛选 1 款 · 已获徽章 0，待获 1 · 有纪录 1（本机保存 0，临时保留 1），无纪录 0')
+  const filteredTable = wallStatsTable(c, 'filtered')
+  assert.ok(filteredTable)
+  assert.equal(filteredTable.children.find(node => node.type === 'caption').text, '当前筛选结果统计')
+  assert.equal(descendants(filteredTable).filter(node => node.type === 'tr').length, 5)
+  assert.equal(wallStatsTable(c), wallStatsTable(c, 'all'))
   assert.equal(wallStats(c), all)
   checkShare(c, 3, ['六对巧手', '日常编排师'])
   props.memoryWon = true

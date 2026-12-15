@@ -24,7 +24,7 @@ class Click {
   constructor(isTrusted = true, type = 'click') { this.isTrusted = isTrusted; this.type = type }
 }
 
-function component(snapshot, reminder, history) {
+function component(snapshot, reminder, history, uid = 'cat-status-test') {
   const node = (type, text = '') => ({ type, text, children: [], props: {}, parent: null })
   const root = node('root')
   const renderer = vue.createRenderer({
@@ -64,7 +64,7 @@ function component(snapshot, reminder, history) {
     module, document, URL, Blob, MouseEvent: Click,
     exports: module.exports,
     require(id) {
-      if (id === 'vue') return vue
+      if (id === 'vue') return { ...vue, useId: () => uid }
       if (id === '@/nest/cat-routine') return routine
       if (id === '@/nest/routine-reminder') return reminders
       if (id === '@/nest/cat-status') return { CAT_ROUTINE_WEEKDAYS }
@@ -246,6 +246,129 @@ test('activity and advance filters intersect only canonical history and export t
   assert.deepEqual(mounted.events, [])
 })
 
+test('shared reminder presets contain only the strict fixed tuple, preview before save, and never auto-apply', async t => {
+  const date = new Date(2026, 11, 15, 14, 5)
+  const snapshot = sampleCatStatus({ available: true, routineDate: date })
+  const history = retainedReminders([new Date(2026, 11, 15, 7, 20)])
+  const source = component(snapshot, undefined, history, 'preset-source')
+  const target = component(snapshot, undefined, history, 'preset-target')
+  t.after(() => { source.app.unmount(); target.app.unmount() })
+  const nodes = mounted => mounted.all()
+  const click = async (mounted, key) => { nodes(mounted).find(node => key in node.props).props.onClick(new Click()); await vue.nextTick() }
+  const enter = async (mounted, value) => {
+    const input = nodes(mounted).find(node => node.props['data-preset-import-code'] !== undefined)
+    input.props.onInput({ type: 'input', target: { value } })
+    await vue.nextTick()
+  }
+  const share = JSON.stringify({ version: 1, advance: 5, activity: 'play' })
+  await click(source, 'data-history-activity')
+  const playFilter = nodes(source).find(node => node.props['data-history-activity'] === 'play')
+  playFilter.props.onClick(new Click()); await vue.nextTick()
+  await click(source, 'data-history-preset-save')
+  const saved = nodes(source).find(node => node.props['data-history-preset-share'] !== undefined)
+  saved.props.onClick(new Click()); await vue.nextTick()
+  const code = nodes(source).find(node => node.props['data-preset-share-code'] !== undefined)
+  assert.ok(Object.hasOwn(code.props, 'readonly'), 'share code is not editable')
+  assert.deepEqual(JSON.parse(code.props.value), { version: 1, advance: 'all', activity: 'play' })
+  assert.deepEqual(Object.keys(JSON.parse(code.props.value)).sort(), ['activity', 'advance', 'version'])
+  assert.doesNotMatch(code.props.value, /2026|午间|晨间|\/|提醒|下载/)
+
+  const before = nodes(target).filter(node => node.props['aria-pressed'] === true).map(node => node.text)
+  const reads = [], writes = [...target.downloads]
+  const validCode = JSON.stringify({ version: 1, advance: 5, activity: 'play' })
+  await enter(target, validCode)
+  await click(target, 'data-preset-import-preview')
+  assert.match(target.text(), /拟保存：提前 5 分钟 · 玩耍/)
+  assert.equal(nodes(target).filter(node => node.props['data-history-preset-apply'] !== undefined).length, 0)
+  assert.deepEqual(nodes(target).filter(node => node.props['aria-pressed'] === true).map(node => node.text), before, 'preview does not change active filters')
+  const confirm = nodes(target).find(node => node.props['data-preset-import-confirm'] !== undefined)
+  assert.ok(confirm)
+  confirm.props.onClick(new Click()); await vue.nextTick()
+  assert.match(target.text(), /尚未应用筛选/)
+  assert.deepEqual(nodes(target).filter(node => node.props['aria-pressed'] === true).map(node => node.text), before, 'confirm saves without applying')
+  assert.equal(nodes(target).filter(node => node.props['data-history-preset-apply'] !== undefined).length, 1)
+  assert.deepEqual(target.events, [])
+  assert.deepEqual(target.downloads, writes)
+  assert.deepEqual(reads, [])
+})
+
+test('preset sharing rejects noncanonical, extended, oversized and conflicting imports without replacement', async t => {
+  const date = new Date(2026, 11, 15, 14, 5)
+  const snapshot = sampleCatStatus({ available: true, routineDate: date })
+  const history = retainedReminders([new Date(2026, 11, 15, 7, 20)])
+  const mounted = component(snapshot, undefined, history)
+  t.after(() => mounted.app.unmount())
+  const find = key => mounted.all().find(node => key in node.props)
+  const input = async value => { find('data-preset-import-code').props.onInput({ type: 'input', target: { value } }); await vue.nextTick() }
+  const preview = async () => { find('data-preset-import-preview').props.onClick(new Click()); await vue.nextTick() }
+  const click = async key => { find(key).props.onClick(new Click()); await vue.nextTick() }
+  const invalid = [
+    '{', JSON.stringify({ version: 2, advance: 5, activity: 'play' }),
+    JSON.stringify({ version: 1, advance: 7, activity: 'play' }),
+    JSON.stringify({ version: 1, advance: 5, activity: 'private' }),
+    JSON.stringify({ version: 1, advance: 5, activity: 'play', date: '2026-12-15' }),
+  ]
+  for (const code of invalid) {
+    await input(code); await preview()
+    assert.equal(find('data-preset-import-confirm'), undefined)
+    assert.match(mounted.text(), /分享码无效/)
+  }
+  await input('x'.repeat(257))
+  assert.equal(find('data-preset-import-code').props.value, '')
+  assert.match(mounted.text(), /超过 256 字符/)
+  const valid = JSON.stringify({ version: 1, advance: 5, activity: 'play' })
+  await input(valid); await preview()
+  await click('data-preset-import-confirm')
+  assert.equal(find('data-history-preset-apply').text, '提前 5 分钟 · 玩耍')
+  await input(valid); await preview()
+  assert.match(mounted.text(), /相同组合已存在/)
+  assert.equal(find('data-preset-import-confirm').props.disabled, true)
+  await click('data-preset-transfer-clear')
+  for (const [advance, activity] of [['all', 'all'], [0, 'play']]) {
+    await input(JSON.stringify({ version: 1, advance, activity })); await preview(); await click('data-preset-import-confirm')
+  }
+  await input(JSON.stringify({ version: 1, advance: 10, activity: 'sleep' })); await preview()
+  assert.match(mounted.text(), /预设已满三组/)
+  assert.equal(find('data-preset-import-confirm').props.disabled, true)
+  assert.equal(mounted.all().filter(node => node.props['data-history-preset-apply'] !== undefined).length, 3)
+})
+
+test('preset share previews, exports filters and confirmations are invalidated by edits and lifecycle boundaries', async t => {
+  const date = new Date(2026, 11, 15, 14, 5)
+  const snapshot = () => sampleCatStatus({ available: true, routineDate: date })
+  const history = retainedReminders([new Date(2026, 11, 15, 7, 20)])
+  const mounted = component(snapshot(), undefined, history)
+  t.after(() => mounted.app.unmount())
+  const find = key => mounted.all().find(node => key in node.props)
+  const input = async value => { find('data-preset-import-code').props.onInput({ type: 'input', target: { value } }); await vue.nextTick() }
+  const click = async key => { find(key).props.onClick(new Click()); await vue.nextTick() }
+  const valid = JSON.stringify({ version: 1, advance: 0, activity: 'sleep' })
+  await input(valid); await click('data-preset-import-preview')
+  const staleConfirm = find('data-preset-import-confirm').props.onClick
+  await input(JSON.stringify({ version: 1, advance: 10, activity: 'feed' }))
+  staleConfirm(new Click()); await vue.nextTick()
+  assert.equal(find('data-preset-import-confirm'), undefined)
+  await click('data-preset-import-preview')
+  const stalePreview = find('data-preset-import-preview').props.onClick
+  mounted.controls.compositionstart(); stalePreview(new Click()); mounted.controls.compositionend(); stalePreview(new Click())
+  await vue.nextTick()
+  assert.equal(find('data-preset-import-confirm'), undefined, 'IME invalidates captured preview actions')
+  await input(valid); await click('data-preset-import-preview')
+  const staleDate = find('data-preset-import-confirm').props.onClick
+  await mounted.update(sampleCatStatus({ available: true, routineDate: new Date(2026, 11, 16, 14, 5) }), undefined, history)
+  staleDate(new Click()); await vue.nextTick()
+  assert.equal(find('data-history-preset-apply'), undefined, 'visit boundary rejects old confirmation')
+  assert.equal(find('data-preset-import-code').props.value, '')
+  await mounted.update(snapshot(), undefined, history)
+  await input(valid); await click('data-preset-import-preview')
+  const staleHide = find('data-preset-import-confirm').props.onClick
+  mounted.document.hidden = true; mounted.documentListeners.get('visibilitychange')(); mounted.document.hidden = false
+  staleHide(new Click()); await vue.nextTick()
+  assert.equal(find('data-preset-import-confirm'), undefined)
+  assert.equal(find('data-preset-import-code').props.value, '')
+  assert.deepEqual(mounted.events, [])
+})
+
 test('fixed filter presets are bounded, tuple-deduplicated and presentation-only', async t => {
   const date = new Date(2026, 11, 15, 14, 5)
   const snapshot = sampleCatStatus({ available: true, routineDate: date })
@@ -372,6 +495,23 @@ test('bounded export activity records trusted dispatch metadata, never failed do
   await click('data-routine-report-export')
   assert.equal(entries().length, 5)
   assert.deepEqual(entries().map(node => node.props['data-export-kind']), ['weekly', 'history', 'history', 'history', 'history'])
+  const activityFilters = () => mounted.all().filter(node => node.props['data-export-activity-filter'] !== undefined)
+  const visibleKinds = () => entries().map(node => node.props['data-export-kind'])
+  assert.deepEqual(activityFilters().map(node => node.text), ['全部发起 5', '提醒历史 CSV 4', '作息周报 CSV 1'])
+  const oldHistoryFilter = activityFilters().find(node => node.props['data-export-activity-filter'] === 'history').props.onClick
+  await click('data-export-activity-filter')
+  activityFilters().find(node => node.props['data-export-activity-filter'] === 'history').props.onClick(new Click()); await vue.nextTick()
+  assert.deepEqual(visibleKinds(), ['history', 'history', 'history', 'history'])
+  assert.match(mounted.text(), /当前显示 4 \/ 5 条下载发起记录/)
+  const historyCsv = mounted.downloads.find(entry => entry?.download === 'maimai-reminder-history.csv')
+  assert.ok(historyCsv, 'filtering preserves the already-dispatched CSV')
+  activityFilters().find(node => node.props['data-export-activity-filter'] === 'weekly').props.onClick(new Click()); await vue.nextTick()
+  oldHistoryFilter(new Click()); await vue.nextTick()
+  assert.deepEqual(visibleKinds(), ['weekly'], 'old filter handlers cannot replace a newer filter')
+  assert.deepEqual(activityFilters().map(node => node.props['aria-pressed']), [false, false, true])
+  await click('data-export-activity-reset')
+  assert.deepEqual(visibleKinds(), ['weekly', 'history', 'history', 'history', 'history'])
+  assert.deepEqual(activityFilters().map(node => node.props['aria-pressed']), [true, false, false])
   assert.match(entryText(entries()[0]), /已发起下载 · 作息周报 CSV · 2 条提醒.*2026-12-14 至 2026-12-20/)
   assert.match(mounted.text(), /仅记录已发起下载，不代表文件已保存/)
   assert.doesNotMatch(entries().map(entryText).join(' '), /blob:|data:|text\/csv|时段|午间小睡|晨间玩耍|maimai-/)
@@ -657,7 +797,7 @@ test('reminder controls only request changes to the matching sampled slot and pr
   const reminder = sampleRoutineReminder(createRoutineReminderState(), date, true)
   const mounted = component(status, reminder)
   t.after(() => mounted.app.unmount())
-  const buttons = () => mounted.all().filter(value => value.type === 'button' && !('data-routine-report-export' in value.props))
+  const buttons = () => mounted.all(mounted.all().find(value => value.props['aria-label'] === '作息时段提醒')).filter(value => value.type === 'button')
   const region = mounted.all().find(value => value.props.role === 'status')
   const group = mounted.all().find(value => value.props.role === 'group')
   assert.equal(group.props['aria-describedby'], region.props.id)
@@ -702,7 +842,7 @@ test('advance choices are explicit, independent from mute, and detached controls
   let reminder = sampleRoutineReminder(createRoutineReminderState(), date, true)
   const mounted = component(status, reminder)
   t.after(() => mounted.app.unmount())
-  const choices = () => mounted.all().filter(value => value.type === 'button' && 'aria-pressed' in value.props)
+  const choices = () => mounted.all(mounted.all().find(value => value.props['aria-label'] === '作息时段提醒')).filter(value => value.type === 'button' && 'aria-pressed' in value.props)
   const buttons = choices()
   const stale = buttons[2].props.onClick
   assert.deepEqual(buttons.map(button => button.text), ['准点', '提前 5 分钟', '提前 10 分钟'])
@@ -748,7 +888,7 @@ test('an unavailable, late or mismatched reminder cannot show an old label or su
     await mounted.update(snapshot, model)
     assert.match(regionText(), /等待有效场景帧/)
     assert.doesNotMatch(regionText(), /晨间玩耍|private-value/)
-    for (const button of mounted.all().filter(value => value.type === 'button' && !('data-routine-report-export' in value.props))) {
+    for (const button of mounted.all(mounted.all().find(value => value.props['aria-label'] === '作息时段提醒')).filter(value => value.type === 'button')) {
       assert.ok(button.props.disabled)
       button.props.onClick(new Click())
     }
@@ -761,7 +901,7 @@ test('an unavailable, late or mismatched reminder cannot show an old label or su
 
 test('component renders a read-only text panel and never renders caller strings as markup', () => {
   const secret = 'private caller text'
-  const snapshot = sampleCatStatus({ available: true, behavior: 'idle', mood: 'calm', seasonalTitle: secret, care: [secret] })
+  const snapshot = sampleCatStatus({ available: true, routineDate: new Date(Number.NaN), behavior: 'idle', mood: 'calm', seasonalTitle: secret, care: [secret] })
   const mounted = component(snapshot)
   const text = mounted.text()
   assert.match(text, /麦麦现在的状态/)
@@ -780,7 +920,8 @@ test('component renders a read-only text panel and never renders caller strings 
   assert.equal(Object.hasOwn(mounted.all().find(value => value.type === 'details').props, 'open'), false)
   assert.match(text, /进食只是姿态/)
   assert.match(text, /不打断走动、跳跃或当前互动/)
-  assert.equal(mounted.all().filter(value => value.type === 'button').length, 0)
+  const buttons = mounted.all().filter(value => value.type === 'button')
+  assert.equal(buttons.length, 0, buttons.map(value => `${value.text} ${JSON.stringify(value.props)}`).join('\n'))
   assert.equal(mounted.all().filter(value => value.type === 'input' || value.type === 'textarea').length, 0)
   assert.doesNotMatch(componentSource, /v-html|fetch\s*\(|localStorage|sessionStorage|setTimeout|setInterval|requestAnimationFrame|<progress\b/)
   mounted.app.unmount()

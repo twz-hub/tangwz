@@ -116,6 +116,41 @@ function wallStats(rows: readonly WallRow[]): string {
 }
 const allStats = computed(() => wallStats(wall.value.rows))
 const filteredStats = computed(() => wallStats(visibleAchievements.value))
+type WallStatsScope = Exclude<WallScopeFilter, 'all'> | 'total'
+type WallStatsRow = Readonly<{
+  scope: WallStatsScope
+  label: string
+  games: number
+  earned: number
+  pending: number
+  recorded: number
+  noRecord: number
+  earnedPercent: number
+}>
+const wallStatsScopes = Object.freeze([
+  Object.freeze({ scope: 'local' as const, label: '本机保存' }),
+  Object.freeze({ scope: 'temporary' as const, label: '临时保留' }),
+  Object.freeze({ scope: 'none' as const, label: '无纪录' }),
+])
+function wallStatsBreakdown(rows: readonly WallRow[]): readonly WallStatsRow[] {
+  const build = (scope: WallStatsScope, label: string, scopedRows: readonly WallRow[]): WallStatsRow => {
+    const games = scopedRows.length
+    const earned = scopedRows.reduce((count, row) => count + Number(row.earned), 0)
+    const recorded = scopedRows.reduce((count, row) => count + Number(row.best !== null), 0)
+    return Object.freeze({
+      scope, label, games, earned, pending: games - earned, recorded, noRecord: games - recorded,
+      earnedPercent: games ? Math.round((earned / games) * 100) : 0,
+    })
+  }
+  return Object.freeze([
+    ...wallStatsScopes.map(({ scope, label }) => build(scope, label, rows.filter(row => recordScope(row) === scope))),
+    build('total', '合计', rows),
+  ])
+}
+const wallStatistics = computed(() => Object.freeze([
+  Object.freeze({ key: 'all', title: '全部七款游戏统计', rows: wallStatsBreakdown(wall.value.rows) }),
+  ...(hasWallFilters.value ? [Object.freeze({ key: 'filtered', title: '当前筛选结果统计', rows: wallStatsBreakdown(visibleAchievements.value) })] : []),
+]))
 function filterWall(key: WallFilter, value: boolean | null): void {
   if (!usable() || !props.isCurrentGame() || !wallFilters.find(filter => filter.key === key)?.choices.some(choice => choice.value === value)) return
   wallFilter.value = { ...wallFilter.value, [key]: value }
@@ -628,6 +663,18 @@ onBeforeUnmount(() => {
           </div>
           <p data-game-wall-stats="all">成就统计 · 全部 {{ allStats }}</p>
           <p v-if="hasWallFilters" data-game-wall-stats="filtered">当前筛选 {{ filteredStats }}</p>
+          <div v-for="stats in wallStatistics" :key="stats.key" class="wall-stats-scroll" role="region" tabindex="0" :aria-labelledby="`${id}-wall-stats-${stats.key}-caption`" :aria-describedby="`${id}-wall-stats-note`" :data-game-wall-stats-scroll="stats.key">
+            <table :data-game-wall-stats-table="stats.key" :aria-describedby="`${id}-wall-stats-note`">
+              <caption :id="`${id}-wall-stats-${stats.key}-caption`">{{ stats.title }}</caption>
+              <thead><tr><th scope="col">纪录范围</th><th scope="col">游戏数</th><th scope="col">已获徽章</th><th scope="col">待获徽章</th><th scope="col">有最佳纪录</th><th scope="col">无最佳纪录</th><th scope="col">已获比例（已获／本行游戏）</th></tr></thead>
+              <tbody>
+                <tr v-for="row in stats.rows" :key="row.scope" :data-game-wall-stats-row="row.scope">
+                  <th scope="row">{{ row.label }}</th><td>{{ row.games }}</td><td>{{ row.earned }}</td><td>{{ row.pending }}</td><td>{{ row.recorded }}</td><td>{{ row.noRecord }}</td><td>{{ row.earnedPercent }}%</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p :id="`${id}-wall-stats-note`" data-game-wall-stats-note>已获比例以本行游戏数为分母，四舍五入至整数；0 款按 0% 计。最佳纪录覆盖仅指有纪录数与无纪录数。临时保留包括本页尚未确认保存和仅本弹窗的成绩。徽章独立于最佳纪录，记忆搭档可以在“无纪录”中已获；不汇总不同游戏的成绩单位。</p>
           <p v-if="!visibleAchievements.length" data-game-wall-empty>没有符合条件的游戏；可以调整筛选，或重置全部条件。</p>
           <ul v-if="visibleAchievements.length" :aria-labelledby="`${id}-wall`" :aria-describedby="`${id}-wall-note`">
             <li v-for="row in visibleAchievements" :key="row.id" :data-game-achievement="row.id" :class="{ earned: row.earned }">
@@ -843,6 +890,12 @@ p { margin: 0 0 14px; overflow-wrap: anywhere; }
 .wall-feedback { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-bottom: 8px; }
 .wall-feedback p { flex: 1 1 12em; margin: 0; }
 .wall-feedback button { flex: 0 1 auto; min-height: 40px; font-size: 13px; }
+.wall-stats-scroll { max-width: 100%; overflow-x: auto; margin-bottom: 10px; }
+.wall-stats-scroll:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.wall-stats-scroll table { width: 100%; min-width: 450px; border-collapse: collapse; font-size: 12px; text-align: end; }
+.wall-stats-scroll caption { padding: 6px 0; text-align: start; font-weight: 600; }
+.wall-stats-scroll th, .wall-stats-scroll td { border-bottom: 1px solid #ffffff26; padding: 6px; }
+.wall-stats-scroll th:first-child { text-align: start; }
 .game-wall [data-game-wall-empty] { margin: 0 0 10px; padding: 10px; border: 1px dashed #ffffff55; border-radius: 6px; color: #e2e9e3; }
 .game-wall, .game-share { margin: 0 0 8px; border: 1px solid #ffffff40; border-radius: 6px; padding: 0 10px; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .game-wall summary, .game-share summary { padding: 11px 0; font-weight: 600; cursor: pointer; }
