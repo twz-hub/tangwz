@@ -14,6 +14,31 @@ export interface LocalBatchEntry {
   after: string
 }
 export interface LocalBatchHistory { next: number; entries: readonly LocalBatchEntry[] }
+export const localBatchActions: readonly LocalBatchAction[] = ['skip', 'copy', 'replace', 'select-all', 'select-conflicts', 'clear-selection']
+export interface LocalBatchHistoryFilter {
+  query: string
+  action: 'all' | LocalBatchAction
+  state: 'all' | LocalBatchEntry['state']
+  blocked: 'all' | 'blocked' | 'unblocked'
+}
+export function emptyLocalBatchFilter(): LocalBatchHistoryFilter {
+  return { query: '', action: 'all', state: 'all', blocked: 'all' }
+}
+/** Presentation only: never searches reversible snapshots, names or filter payloads.
+ * Filtering does not redefine the full active suffix used by rollback. */
+export function filterLocalBatchHistory(history: LocalBatchHistory, filter: LocalBatchHistoryFilter): readonly LocalBatchEntry[] {
+  if (typeof filter.query !== 'string' || filter.query.length > 80 ||
+    !['all', ...localBatchActions].includes(filter.action) || !['all', 'active', 'undone', 'invalid'].includes(filter.state) ||
+    !['all', 'blocked', 'unblocked'].includes(filter.blocked)) return []
+  const query = filter.query.trim().normalize('NFKC').toLowerCase()
+  if (/[\u0000-\u001f\u007f\ud800-\udfff]/u.test(query)) return []
+  return history.entries.slice(-localBatchHistoryLimit).filter(entry =>
+    (filter.action === 'all' || entry.action === filter.action) &&
+    (filter.state === 'all' || entry.state === filter.state) &&
+    (filter.blocked === 'all' || (filter.blocked === 'blocked' ? entry.blocked > 0 : entry.blocked === 0)) &&
+    (!query || `第 ${entry.id} 次 ${localBatchActionLabel(entry.action)} 覆盖 ${entry.selected} 项 改变 ${entry.changed} 项 阻止 ${entry.blocked} 项 ${localBatchStateLabel(entry.state)} ${localBatchSummary(entry)}`
+      .normalize('NFKC').toLowerCase().includes(query)))
+}
 export interface LocalBatchRollback {
   history: LocalBatchHistory
   id: number

@@ -373,22 +373,45 @@ export interface BlogOfflineCleanupReportSummary {
   ok: number
   failed: number
   unknown: number
+  successRatePermille: number | null
   confirmedRemoved: number
   confirmedRetained: number
+  zeroRemovalSuccesses: number
+  positiveRemovalSuccesses: number
+  maxConfirmedRemoved: number
+  maxConfirmedRetained: number
+  averageConfirmedRemoved: number | null
   thresholds: Array<{ minExpiredDays: CleanupRule['minExpiredDays']; count: number }>
+  outcomesByThreshold: Array<{ minExpiredDays: CleanupRule['minExpiredDays']; ok: number; failed: number; unknown: number }>
 }
 export function summarizeBlogOfflineCleanupReports(reports: readonly BlogOfflineCleanupReport[], now = Date.now()): BlogOfflineCleanupReportSummary {
   const rows = reportExportRows(reports, now)
-  const thresholds = new Map<CleanupRule['minExpiredDays'], number>()
+  const thresholds = new Map<CleanupRule['minExpiredDays'], { minExpiredDays: CleanupRule['minExpiredDays']; count: number; ok: number; failed: number; unknown: number }>()
   let ok = 0, failed = 0, unknown = 0, confirmedRemoved = 0, confirmedRetained = 0
+  let zeroRemovalSuccesses = 0, positiveRemovalSuccesses = 0, maxConfirmedRemoved = 0, maxConfirmedRetained = 0
   for (const row of rows) {
-    thresholds.set(row.minExpiredDays, (thresholds.get(row.minExpiredDays) ?? 0) + 1)
-    if (row.outcome === 'ok') { ok++; confirmedRemoved += row.removedCount; confirmedRetained += row.retainedCount }
-    else if (row.outcome === 'failed') failed++
-    else unknown++
+    const bucket = thresholds.get(row.minExpiredDays) ?? { minExpiredDays: row.minExpiredDays, count: 0, ok: 0, failed: 0, unknown: 0 }
+    bucket.count++
+    thresholds.set(row.minExpiredDays, bucket)
+    if (row.outcome === 'ok') {
+      ok++
+      confirmedRemoved += row.removedCount
+      confirmedRetained += row.retainedCount
+      maxConfirmedRemoved = Math.max(maxConfirmedRemoved, row.removedCount)
+      maxConfirmedRetained = Math.max(maxConfirmedRetained, row.retainedCount)
+      if (row.removedCount === 0) zeroRemovalSuccesses++
+      else positiveRemovalSuccesses++
+      bucket.ok++
+    } else if (row.outcome === 'failed') { failed++; bucket.failed++ }
+    else { unknown++; bucket.unknown++ }
   }
-  return { total: rows.length, ok, failed, unknown, confirmedRemoved, confirmedRetained,
-    thresholds: [...thresholds].map(([minExpiredDays, count]) => ({ minExpiredDays, count })) }
+  return {
+    total: rows.length, ok, failed, unknown, successRatePermille: rows.length ? Math.round(ok * 1000 / rows.length) : null,
+    confirmedRemoved, confirmedRetained, zeroRemovalSuccesses, positiveRemovalSuccesses,
+    maxConfirmedRemoved, maxConfirmedRetained, averageConfirmedRemoved: ok ? Math.round(confirmedRemoved * 10 / ok) / 10 : null,
+    thresholds: [...thresholds.values()].map(({ minExpiredDays, count }) => ({ minExpiredDays, count })),
+    outcomesByThreshold: [...thresholds.values()].map(({ minExpiredDays, ok, failed, unknown }) => ({ minExpiredDays, ok, failed, unknown })),
+  }
 }
 function reportExportRows(reports: readonly BlogOfflineCleanupReport[], now: number): BlogOfflineCleanupReport[] {
   const selected = boundedCleanupReports(reports.slice(0, BLOG_OFFLINE_CLEANUP_REPORT_LIMIT), now)

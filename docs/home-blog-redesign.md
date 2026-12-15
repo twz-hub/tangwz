@@ -244,6 +244,23 @@ Ego 在当前 Linux 环境不可用；未启动系统 Edge 或重型 Playwright 
   - 本地范围脚本漏列简报允许的 `src/composables/blogBrowseCache.ts`。补入该精确路径后复查通过，10 个文件在授权范围内，62 个受保护文件未变，Pages 规则 100/100。9 个实现及测试文件指纹与 `git diff --check` 通过。验证日志位于 `output/home-redesign-20261213/{check,postbuild,budget,scope}-block32-final.log`。
   - Ego 不可用，未进行浏览器、真机和 Axe 验收。未合并 main、未部署、未操作生产数据或 Cloudflare。
 
+## Block81：批量历史过滤、标签序列导出、快照管理与清理报告统计（2026-12-16）
+
+### 功能与数据边界
+
+- **主页／预设批量历史**：在既有最多六条、组件会话内存的历史上增加固定动作摘要查询及动作、状态、是否有阻止项目过滤。过滤检视固定决策计数与迁移摘要，不读取批量导入名称、文章／动态、筛选条件或可逆快照；只改变历史呈现，回退仍基于完整活动后缀。
+- **阅读标签快照序列**：可下载最多六个实际手动时点的聚合序列，范围选全部快照或一个所选个人标签，并支持 JSON／CSV。拒绝无标签的单标签导出、无效／过量聚合数据和超过 24,000 字符的结果；CSV 标签做公式前缀防护。内容不带文章标识、标题、正文、收藏或阅读状态，不插值日期，不开启自动采样；既有两点比较文件保持独立。
+- **快照管理**：在面板内勾选记录，先预览再明确确认移除；计划绑定原快照历史身份，筛选变化、取消、追加或历史替换使旧计划失效。移除仅改当前面板内存快照，不影响阅读清单、标签或本机存储；卸载／收起时清除快照和选择。
+- **清理报告统计**：在当前报告过滤结果上显示成功比例、零移除／实际移除成功次数、仅成功记录的确认移除／保留总数、平均与最大单次数，以及按清理门槛分布的成功／失败／未知计数。失败和未知不转成已确认的零删除；原 6 条／90 天与导出边界不变。
+
+### 验证边界
+
+- 起点是评审通过的 Block80 `30052b9`；Block81 只改四项既有本地前端功能及配套测试与文档。不合 main、不部署、不操作 Worker／D1／生产数据／Cloudflare，不改变冷包预算、依赖或路由；保护路径与两条生产 TODO保持不动。
+- 五套聚焦回归 **136/136**，0 失败／取消／跳过／todo；另复现并修复了未选择标签时错误生成全量序列文件的边界。`git diff --check` 通过。
+- 冻结源码后以 CPU 0、Node 堆上限 1,536 MiB、`--test-concurrency=1` 串行 fresh 全量检查完整退出 0：Node **2,852 项／2,845 通过／7 项构建门控 skip／0 失败、取消或 todo**；Worker／Functions／Vue 类型、生产构建、**205 项资源引用／115 文件／缺失与孤儿 0**及原性能预算全过。构建保留本机 `%VITE_API_BASE%` 未设置及既有 `INEFFECTIVE_DYNAMIC_IMPORT`／`PLUGIN_TIMINGS` 警告。
+- 同一 fresh `site-dist` 的 Stage4／5／6、BlogList Stage10、Post Stage10、Home Stage10 门控 **24/24**，0 失败／跳过／todo。入口／Home／BlogList／文章冷静态闭包 gzip JS／CSS：**54,235／3,793、74,773／10,645、73,571／6,989、69,159／6,396 B**；BlogList JS 比 **74,500 B** 上限低 **929 B**，未改预算。证据 `output/block81-final/{gates-stage4.log,gates-stage5.log,gates-stage6.log,gates-bloglist-stage10.log,gates-post-stage10.log,gates-home-stage10.log,stage6-final.json,cold-gzip-final.json}`。
+- 保护范围审计确认 14 个 B lane 路径、无依赖／路由／预算／Worker／Functions／Cloudflare 改动，origin/main 仍为祖先；错误 `worker/migrations/0005_auth_rate_limit.sql` 不存在、未创建／执行，新增内容凭证扫描为空，源码与构建指纹在门控前后保持一致。未做 Ego／浏览器／真机／Axe／真实下载验收；不合 main、不部署、不操作生产。
+
 ## Block79：撤销批量草案、标签趋势导出、清理报告过滤与预设批量确认（2026-12-15）
 
 ### 功能与状态边界

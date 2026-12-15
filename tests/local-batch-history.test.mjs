@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  applyLocalBatchRollback, emptyLocalBatchHistory, invalidateLocalBatches,
+  applyLocalBatchRollback, emptyLocalBatchFilter, emptyLocalBatchHistory, filterLocalBatchHistory, invalidateLocalBatches,
   localBatchHistoryLimit, planLocalBatchRollback, recordLocalBatch,
 } from '../src/lib/local-batch-history.ts'
 
@@ -23,6 +23,21 @@ test('local bulk history bounds immutable redacted decisions and ignores no-op a
   assert.equal(JSON.stringify(history).includes('secret'), false)
   assert.throws(() => recordLocalBatch(history, 'x'.repeat(4097), 'safe', entry('skip', 'copy')), /invalid batch/u)
   assert.throws(() => recordLocalBatch(history, 'a', 'b', { ...entry('skip', 'copy'), changed: 2, selected: 1 }), /invalid batch/u)
+})
+
+test('batch-history filters search only bounded fixed decision metadata and never change rollback scope', () => {
+  let history = emptyLocalBatchHistory()
+  history = recordLocalBatch(history, 'secret-name secret-filter', 'other-secret', {
+    ...entry('skip', 'copy', 1, 1), action: 'copy', transitions: [{ from: 'skip', to: 'copy', count: 1 }],
+  })
+  history = recordLocalBatch(history, 'other-secret', 'third-secret', entry('copy', 'replace'))
+  const filtered = filterLocalBatchHistory(history, { ...emptyLocalBatchFilter(), action: 'copy', query: '阻止 1 项' })
+  assert.deepEqual(filtered.map(row => row.id), [1])
+  assert.equal(filterLocalBatchHistory(history, { ...emptyLocalBatchFilter(), state: 'active', blocked: 'blocked' }).length, 1)
+  assert.equal(filterLocalBatchHistory(history, { ...emptyLocalBatchFilter(), query: 'secret-name' }).length, 0)
+  assert.equal(filterLocalBatchHistory(history, { ...emptyLocalBatchFilter(), query: 'x'.repeat(81) }).length, 0)
+  const plan = planLocalBatchRollback(history, 1, 'third-secret')
+  assert.equal(plan.steps, 2, 'rollback still covers hidden suffix entries regardless of presentation filters')
 })
 
 test('rollback only consumes an exact active suffix and stale callbacks cannot replay', () => {

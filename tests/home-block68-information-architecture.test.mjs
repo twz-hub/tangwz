@@ -369,6 +369,45 @@ test('Block79 batch view actions undo only the latest draft change without touch
   } finally { h.unmount(); storage.clear() }
 })
 
+test('Block81 Home batch-history filters only redacted decision summaries and leave full rollback available', async () => {
+  const key = viewsKey('tangwz')
+  const local = [savedView('winter', { name: 'Winter', isDefault: true })]
+  const incoming = [savedView('winter', { name: 'Winter' }), savedView('fresh', { name: 'Fresh' })]
+  const raw = helper.encodeActivityViews('tangwz', incoming)
+  storage.set(key, JSON.stringify(local))
+  const h = mount(Wall, { ...wallProps(), profileKey: 'tangwz' })
+  try {
+    await click(button(h, '导入与合并视图'))
+    await h.nodes().find(n => n.tag === 'input' && n.props.type === 'file').props.onChange({ target: { files: [{ size: raw.length, text: async () => raw }] } })
+    await flush()
+    await click(button(h, '选择全部导入项'))
+    await click(button(h, '所选全部另存'))
+    await click(button(h, '清空批量选择'))
+    await click(button(h, '选择全部导入项'))
+    await click(button(h, '所选全部跳过'))
+    await click(button(h, '清空批量选择'))
+    const details = h.nodes().find(n => n.tag === 'details' && text(n).includes('本次批量决定历史'))
+    details.props.onToggle({ currentTarget: { open: true } }); await vue.nextTick()
+    const query = h.nodes().find(n => n.tag === 'input' && n.props.type === 'search' && n.props['aria-label'] === '查找批量历史摘要')
+    assert.ok(query)
+    query.props.onInput({ target: { value: '跳过' } }); await vue.nextTick()
+    assert.match(text(h.root), /匹配 2 \/ 6 次/u)
+    assert.match(text(h.root), /回退仍包含被筛选隐藏的后续活动批次/u)
+    query.props.onInput({ target: { value: 'Winter' } }); await vue.nextTick()
+    assert.match(text(h.root), /匹配 0 \/ 6 次/u)
+    const action = h.nodes().find(n => n.tag === 'select' && n.props['aria-label'] === '历史批量动作')
+    action.props.onChange({ target: { value: 'select-all' } }); await vue.nextTick()
+    assert.match(text(h.root), /匹配 0 \/ 6 次/u)
+    h.nodes().find(n => n.tag === 'button' && text(n).includes('重置历史筛选')).props.onClick(); await vue.nextTick()
+    assert.match(text(h.root), /匹配 6 \/ 6 次/u)
+    const rollbacks = h.nodes().filter(n => n.tag === 'button' && text(n).startsWith('预览回退此批及后续批次'))
+    assert.equal(rollbacks.length, 6)
+    rollbacks[0].props.onClick(); await vue.nextTick()
+    assert.match(text(h.root), /回退会覆盖 6 次后续批量决定/u)
+    assert.equal(storage.get(key), JSON.stringify(local))
+  } finally { h.unmount(); storage.clear() }
+})
+
 test('Block80 an older Home bulk decision previews and rolls back its full suffix as a draft only', async () => {
   const key = viewsKey('tangwz')
   const local = [savedView('winter', { name: 'Winter', isDefault: true })]

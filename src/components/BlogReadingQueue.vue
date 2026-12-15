@@ -11,7 +11,8 @@ import {
 
 import {
   appendQueueTagSnapshot, captureQueueTagSnapshot, compareQueueTagSnapshots, encodeQueueTagTrend, encodeQueueTagTrendCsv,
-  queueTagSnapshotLimit, type QueueTagSnapshot,
+  applyQueueTagSnapshotRemoval, encodeQueueTagSnapshotSeries, planQueueTagSnapshotRemoval,
+  queueTagSnapshotLimit, type QueueTagSnapshot, type QueueTagSnapshotRemoval,
 } from '@/lib/blog-queue-tag-trends'
 
 const props = defineProps<{ posts: PostSummary[]; results: PostSummary[]; saved: ReadonlySet<string> }>()
@@ -89,6 +90,57 @@ const trend = computed(() => {
 })
 const trendRows = computed(() => trend.value?.rows.filter(row => !trendChangedOnly.value || row.delta !== 0) ?? [])
 const trendFormat = ref<'json' | 'csv'>('json')
+const snapshotSeriesScope = ref<'all' | 'tag'>('all')
+const snapshotSeriesExport = computed(() => {
+  if (!tagSnapshots.value.length || (snapshotSeriesScope.value === 'tag' && !trendTag.value)) return ''
+  try { return encodeQueueTagSnapshotSeries(tagSnapshots.value, trendFormat.value, snapshotSeriesScope.value === 'tag' ? trendTag.value : '') } catch { return '' }
+})
+const snapshotSeriesDownload = computed(() => trendFormat.value === 'json'
+  ? `data:application/json;charset=utf-8,${encodeURIComponent(snapshotSeriesExport.value)}`
+  : `data:text/csv;charset=utf-8,${encodeURIComponent(`﻿${snapshotSeriesExport.value}`)}`)
+const snapshotSeriesFilename = computed(() => `tangwz-reading-queue-tag-series-${snapshotSeriesScope.value}.${trendFormat.value}`)
+function setSnapshotSeriesScope(event: Event): void {
+  const value = (event.target as HTMLSelectElement).value
+  if (value === 'all' || value === 'tag') snapshotSeriesScope.value = value
+}
+const snapshotSelection = ref<number[]>([])
+const snapshotRemovalPreview = shallowRef<QueueTagSnapshotRemoval>()
+watch([trendFrom, trendTo, trendChangedOnly, trendTag], () => { snapshotRemovalPreview.value = undefined })
+watch(tagSnapshots, rows => {
+  snapshotSelection.value = snapshotSelection.value.filter(at => rows.some(row => row.at === at))
+}, { flush: 'sync' })
+const snapshotRemovalNotice = ref('')
+const confirmCurrentSnapshotRemoval = computed(() => {
+  const plan = snapshotRemovalPreview.value
+  return () => confirmSnapshotRemoval(plan)
+})
+function toggleSnapshotRemoval(at: number, checked: boolean): void {
+  snapshotSelection.value = checked ? [...new Set([...snapshotSelection.value, at])] : snapshotSelection.value.filter(value => value !== at)
+  snapshotRemovalPreview.value = undefined
+}
+function clearSnapshotSelection(): void { snapshotSelection.value = []; snapshotRemovalPreview.value = undefined }
+function previewSnapshotRemoval(): void {
+  snapshotRemovalPreview.value = planQueueTagSnapshotRemoval(tagSnapshots.value, snapshotSelection.value) ?? undefined
+  snapshotRemovalNotice.value = snapshotRemovalPreview.value ? '预览仅调整本面板手动快照，不触及阅读清单或标签。' : '所选快照已变化，请重新选择。'
+}
+function cancelSnapshotRemoval(): void { snapshotRemovalPreview.value = undefined; snapshotRemovalNotice.value = '已取消删除预览，快照未变。' }
+function confirmSnapshotRemoval(plan: QueueTagSnapshotRemoval | undefined): void {
+  if (!plan || plan !== snapshotRemovalPreview.value) return
+  const remaining = applyQueueTagSnapshotRemoval(tagSnapshots.value, plan)
+  if (!remaining) { snapshotRemovalPreview.value = undefined; snapshotRemovalNotice.value = '快照已变化，旧删除预览失效。'; return }
+  tagSnapshots.value = remaining
+  clearSnapshotSelection()
+  trendFrom.value = remaining.length > 1 ? remaining[remaining.length - 2]!.at : (remaining[0]?.at ?? 0)
+  trendTo.value = remaining.at(-1)?.at ?? 0
+  if (trendTag.value && !remaining.some(row => row.rows.some(rowTag => rowTag.tag === trendTag.value))) trendTag.value = ''
+  snapshotRemovalPreview.value = undefined
+  snapshotRemovalNotice.value = `已从本面板移除 ${plan.removed.length} 个手动快照；阅读清单、标签及本机存储未变。`
+  if (!remaining.length) {
+    trendFrom.value = 0
+    trendTo.value = 0
+    trendTag.value = ''
+  }
+}
 const trendExport = computed(() => {
   if (!trend.value) return ''
   const before = tagSnapshots.value.find(row => row.at === trendFrom.value)
@@ -109,22 +161,21 @@ function setTrendFormat(event: Event): void {
 }
 const signedCount = (value: number) => value > 0 ? `+${value}` : String(value)
 function captureTagTrend(): void {
+  snapshotRemovalPreview.value = undefined
   try {
     const next = captureQueueTagSnapshot(queue.value, Date.now())
     const history = appendQueueTagSnapshot(tagSnapshots.value, next)
     tagSnapshots.value = history
+    clearSnapshotSelection()
     trendFrom.value = history.length > 1 ? history[history.length - 2]!.at : next.at
     trendTo.value = next.at
     if (trendTag.value && !history.some(snapshot => snapshot.rows.some(row => row.tag === trendTag.value))) trendTag.value = ''
     trendNotice.value = `已记录全清单汇总 ${history.length} / ${queueTagSnapshotLimit} 次；不受当前筛选影响，未写入本机存储。${history.length > 1 ? '可查看最近相邻区间或选择单标签轨迹。' : '再次手动记录后可比较区间。'}`
   } catch { trendNotice.value = '无法记录快照，请检查清单；同一时刻或时钟回拨时请稍后再试。' }
 }
-function clearTagTrends(): void {
-  tagSnapshots.value = []
-  trendFrom.value = 0
-  trendTo.value = 0
-  trendTag.value = ''
-  trendNotice.value = '本面板趋势快照已清空；清单、标签和统计导出未变。'
+function previewClearTagTrends(): void {
+  snapshotSelection.value = tagSnapshots.value.map(row => row.at)
+  previewSnapshotRemoval()
 }
 const statisticsPayload = computed(() => {
   try {
@@ -419,6 +470,9 @@ onMounted(() => {
   window.addEventListener('focus', checkExpiry)
 })
 onBeforeUnmount(() => {
+  tagSnapshots.value = []
+  clearSnapshotSelection()
+  trendTag.value = ''
   tagDraft.value = undefined
   cancelImport()
   discardIndex()
@@ -492,15 +546,30 @@ onBeforeUnmount(() => {
         <p v-if="!statisticsRows.length">此统计范围没有个人标签，未标记篇数仍列在表中。</p>
         <details class="tag-trends">
           <summary>标签统计趋势 · 手动快照 {{ tagSnapshots.length }} / {{ queueTagSnapshotLimit }}</summary>
-          <p>这里只比较手动记录的全清单汇总，不代表历史访问、阅读完成或每日趋势。最多保留最近六次，收起阅读清单卸载面板后清空；没有自动采样、后台记录或持久化。</p>
+          <p>这里只比较手动记录的全清单汇总，不代表历史访问、阅读完成或每日趋势。最多保留最近六次，收起阅读清单卸载面板后清空；没有自动采样、后台记录或持久化。序列导出可选全部保留时点或单标签实际轨迹；不补造中间日期，文件不含文章身份、标题、正文或阅读状态。</p>
           <div class="actions">
+            <label>快照序列范围<select :value="snapshotSeriesScope" aria-label="快照序列导出范围" @change="setSnapshotSeriesScope"><option value="all">全部保留快照</option><option value="tag">所选标签轨迹</option></select></label>
+            <label>趋势导出格式<select :value="trendFormat" aria-label="个人标签趋势导出格式" @change="setTrendFormat"><option value="json">JSON（结构化数据）</option><option value="csv">CSV（表格软件）</option></select></label>
+            <label>选择个人标签<select :value="trendTag" aria-label="标签轨迹" @change="trendTag = ($event.target as HTMLSelectElement).value"><option value="">请选择标签</option><option v-for="tag in trendTagOptions" :key="tag" :value="tag">{{ tag }}</option></select></label>
             <button type="button" @click="captureTagTrend">记录当前全清单快照</button>
-            <button type="button" :disabled="!tagSnapshots.length" @click="clearTagTrends">清空趋势快照</button>
+            <button type="button" :disabled="!tagSnapshots.length" @click="previewClearTagTrends">预览移除全部快照</button>
+            <a v-if="snapshotSeriesExport" :href="snapshotSeriesDownload" :download="snapshotSeriesFilename">下载{{ snapshotSeriesScope === 'tag' ? `标签「${trendTag || '未选择'}」轨迹` : '全部快照序列' }} {{ trendFormat.toUpperCase() }}</a>
           </div>
-          <p role="status">{{ trendNotice }}</p>
-          <ol v-if="tagSnapshots.length" aria-label="本面板标签汇总快照">
-            <li v-for="(snapshot, index) in tagSnapshots" :key="snapshot.at">第 {{ index + 1 }} 次 · {{ new Date(snapshot.at).toLocaleString() }} · 全清单 {{ snapshot.total }} 篇、未标记 {{ snapshot.untagged }} 篇、{{ snapshot.rows.length }} 种标签</li>
-          </ol>
+          <p v-if="tagSnapshots.length && snapshotSeriesScope === 'tag' && !trendTag" role="status">请先选择个人标签，再下载单标签轨迹。</p>
+          <p v-if="tagSnapshots.length && snapshotSeriesScope === 'all' && !snapshotSeriesExport" role="status">快照序列无效或超过导出上限，未生成文件；可尝试单标签范围。</p>
+          <p>快照管理仅作用于本面板内存中的最多六条手动记录。可选择若干时点，预览后确认移除选集；收起阅读清单后全部释放。</p>
+          <p role="status">{{ trendNotice }} {{ snapshotRemovalNotice }}</p>
+          <fieldset v-if="tagSnapshots.length" class="snapshot-manager">
+            <legend>选择要管理的手动快照</legend>
+            <ol aria-label="本面板标签汇总快照">
+              <li v-for="(snapshot, index) in tagSnapshots" :key="snapshot.at"><label><input type="checkbox" :checked="snapshotSelection.includes(snapshot.at)" @change="toggleSnapshotRemoval(snapshot.at, ($event.target as HTMLInputElement).checked)" />第 {{ index + 1 }} 次 · {{ new Date(snapshot.at).toLocaleString() }} · 全清单 {{ snapshot.total }} 篇、未标记 {{ snapshot.untagged }} 篇、{{ snapshot.rows.length }} 种标签</label></li>
+            </ol>
+            <div class="actions"><button type="button" :disabled="!snapshotSelection.length" @click="previewSnapshotRemoval">预览移除所选快照（{{ snapshotSelection.length }}）</button><button type="button" :disabled="!snapshotSelection.length" @click="clearSnapshotSelection">清空选择</button></div>
+          </fieldset>
+          <section v-if="snapshotRemovalPreview" class="activity-state" role="group" aria-label="手动快照移除预览">
+            <p>将从当前面板的 {{ tagSnapshots.length }} 个快照中移除 {{ snapshotRemovalPreview.removed.length }} 个，保留 {{ snapshotRemovalPreview.remaining.length }} 个；不会改动阅读清单、标签或浏览器存储。</p>
+            <button type="button" v-bind="{ onClick: confirmCurrentSnapshotRemoval }">确认移除所选快照</button><button type="button" @click="cancelSnapshotRemoval">取消移除预览</button>
+          </section>
           <div v-if="tagSnapshots.length > 1" class="actions" role="group" aria-label="选择标签趋势比较时点">
             <label>起点<select :value="trendFrom" aria-label="趋势起点" @change="trendFrom = Number(($event.target as HTMLSelectElement).value)"><option v-for="(snapshot, index) in tagSnapshots" :key="snapshot.at" :value="snapshot.at">第 {{ index + 1 }} 次 · {{ new Date(snapshot.at).toLocaleTimeString() }}</option></select></label>
             <label>终点<select :value="trendTo" aria-label="趋势终点" @change="trendTo = Number(($event.target as HTMLSelectElement).value)"><option v-for="(snapshot, index) in tagSnapshots" :key="snapshot.at" :value="snapshot.at">第 {{ index + 1 }} 次 · {{ new Date(snapshot.at).toLocaleTimeString() }}</option></select></label>
@@ -510,12 +579,6 @@ onBeforeUnmount(() => {
             <p>所选起点 → 终点：清单篇数变化 {{ signedCount(trend.totalDelta) }}；未标记篇数变化 {{ signedCount(trend.untaggedDelta) }}；标签关联次数变化 {{ signedCount(trend.assignmentsDelta) }}。{{ trend.changed }} 种标签篇数改变。</p>
             <fieldset class="trend-tag-series">
               <legend>单个标签的手动时间序列</legend>
-              <label>选择个人标签
-                <select :value="trendTag" aria-label="标签轨迹" @change="trendTag = ($event.target as HTMLSelectElement).value">
-                  <option value="">请选择标签</option>
-                  <option v-for="tag in trendTagOptions" :key="tag" :value="tag">{{ tag }}</option>
-                </select>
-              </label>
               <p>按记录顺序列出最多六次实际快照，不补造中间日期或零值来源之外的记录；新出现标签在前次未记录按 0 篇显示。</p>
               <table v-if="trendTagSeries.length">
                 <caption>个人标签「{{ trendTag }}」篇数轨迹（最多 {{ queueTagSnapshotLimit }} 个手动时点）</caption>
@@ -534,7 +597,7 @@ onBeforeUnmount(() => {
               <a v-if="trendExport" :href="trendDownload" :download="trendFilename">下载{{ trendFormat.toUpperCase() }}趋势比较</a>
               <span v-else role="status">趋势数据无效或超过本机导出上限，未生成文件。</span>
             </div>
-            <p role="note">趋势文件只含两次手动快照的时间、汇总计数和个人标签篇数变化，不含文章标题、标识、正文、收藏或阅读位置；仅导出当前选择的起点、终点和变化过滤。</p>
+            <p role="note">比较文件只含所选两次手动快照的时间、汇总计数和个人标签篇数变化；上方“快照序列”文件可选导出所有保留时点或一个标签的完整记录轨迹。所有文件都不含文章标题、标识、正文、收藏或阅读位置；不会补造日期。</p>
             <p>改名视为旧标签消失与新标签出现；多标签篇数可重叠，净变化为零也不代表文章或标签从未改变。</p>
             <div class="statistics-table"><table>
               <caption>全清单标签篇数比较（按变化绝对值降序）</caption>

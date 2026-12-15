@@ -3,8 +3,9 @@ import test from 'node:test'
 import { comparePresetFilters, planPresetImport } from '../src/lib/blog-search-filters.ts'
 import { encodeQueueTagStatistics, encodeQueueTagStatisticsCsv, queueTagStatistics } from '../src/lib/blog-reading-queue.ts'
 import {
-  appendQueueTagSnapshot, captureQueueTagSnapshot, compareQueueTagSnapshots, encodeQueueTagTrend, encodeQueueTagTrendCsv,
-  queueTagSnapshotLimit, queueTagTrendExportLimit,
+  appendQueueTagSnapshot, applyQueueTagSnapshotRemoval, captureQueueTagSnapshot, compareQueueTagSnapshots,
+  encodeQueueTagSnapshotSeries, encodeQueueTagTrend, encodeQueueTagTrendCsv,
+  planQueueTagSnapshotRemoval, queueTagSnapshotLimit, queueTagTrendExportLimit,
 } from '../src/lib/blog-queue-tag-trends.ts'
 import { encodeBlogOfflineCleanupReportsCsv, summarizeBlogOfflineCleanupReports } from '../src/lib/blog-offline-storage.ts'
 import { batchActivityViewActions } from '../src/lib/home-activity-wall.ts'
@@ -166,6 +167,31 @@ test('Block78 personal tag trends compare manual bounded aggregate snapshots onl
   assert.throws(() => encodeQueueTagTrend(first, first), /time order/)
 })
 
+test('Block81 queue history exports every bounded manual snapshot or an exact selected tag without article fields', () => {
+  const first = captureQueueTagSnapshot([{ slug: 'secret-slug', title: 'private title', tags: ['=unsafe'] }], 1_000)
+  const second = captureQueueTagSnapshot([{ slug: 'other-secret', title: 'another private title', tags: ['=unsafe', 'new'] }], 2_000)
+  const history = [first, second]
+  const all = JSON.parse(encodeQueueTagSnapshotSeries(history, 'json'))
+  assert.equal(all.scope, 'all')
+  assert.equal(all.snapshots.length, 2)
+  assert.equal(JSON.stringify(all).includes('secret-slug'), false)
+  assert.equal(JSON.stringify(all).includes('private title'), false)
+  assert.throws(() => encodeQueueTagSnapshotSeries(history, 'json', 'missing'), /scope/u)
+  const oneTag = JSON.parse(encodeQueueTagSnapshotSeries(history, 'json', '=unsafe'))
+  assert.equal(oneTag.scope, 'tag')
+  assert.deepEqual(oneTag.snapshots.map(row => row.rows), [[['=unsafe', 1]], [['=unsafe', 1]]])
+  const csv = encodeQueueTagSnapshotSeries(history, 'csv', '=unsafe')
+  assert.match(csv, /'=unsafe/u, 'CSV personal labels are spreadsheet-safe')
+  const plan = planQueueTagSnapshotRemoval(history, [first.at])
+  assert.ok(plan)
+  assert.deepEqual(applyQueueTagSnapshotRemoval(history, plan), [second])
+  assert.equal(applyQueueTagSnapshotRemoval([first, { ...second, total: 9 }], plan), null,
+    'removal preview is tied to the exact history identity')
+  assert.equal(planQueueTagSnapshotRemoval(history, [first.at, first.at]), null)
+  const injected = [{ ...first, title: 'not allowed' }]
+  assert.throws(() => encodeQueueTagSnapshotSeries(injected, 'json'), /snapshots/u)
+})
+
 test('Block79 trend exports are formula-safe and explicitly refuse oversized aggregate labels', () => {
   const make = (at, suffix) => captureQueueTagSnapshot([
     { slug: `one-${suffix}`, title: 'private', tags: ['=formula', `tag-${suffix}`] },
@@ -218,10 +244,42 @@ test('Block77 cleanup report search and JSON export preserve bounded metadata on
   assert.equal(csv.endsWith('\n'), true)
   assert.equal(csv.includes('slug'), false)
   assert.deepEqual(summarizeBlogOfflineCleanupReports(reports, now), {
-    total: 3, ok: 1, failed: 1, unknown: 1, confirmedRemoved: 2, confirmedRetained: 1,
+    total: 3, ok: 1, failed: 1, unknown: 1, successRatePermille: 333, confirmedRemoved: 2, confirmedRetained: 1,
+    zeroRemovalSuccesses: 0, positiveRemovalSuccesses: 1, maxConfirmedRemoved: 2, maxConfirmedRetained: 1,
+    averageConfirmedRemoved: 2,
     thresholds: [{ minExpiredDays: 3, count: 1 }, { minExpiredDays: 7, count: 1 }, { minExpiredDays: 0, count: 1 }],
+    outcomesByThreshold: [
+      { minExpiredDays: 3, ok: 1, failed: 0, unknown: 0 },
+      { minExpiredDays: 7, ok: 0, failed: 1, unknown: 0 },
+      { minExpiredDays: 0, ok: 0, failed: 0, unknown: 1 },
+    ],
   })
   assert.throws(() => encodeBlogOfflineCleanupReportsCsv([report(now + 1)], now), /invalid reports/)
+})
+
+test('Block81 cleanup statistics distinguish zero-removal successes from failed and unknown outcomes', () => {
+  const now = Date.now()
+  const rows = [
+    report(now - 1_000, 'ok', 3, 0, 2),
+    report(now - 2_000, 'ok', 3, 4, 0),
+    report(now - 3_000, 'failed', 3, 0, 0),
+    report(now - 4_000, 'unknown', 7, 0, 0),
+  ]
+  const summary = summarizeBlogOfflineCleanupReports(rows, now)
+  assert.equal(summary.successRatePermille, 500)
+  assert.equal(summary.zeroRemovalSuccesses, 1)
+  assert.equal(summary.positiveRemovalSuccesses, 1)
+  assert.equal(summary.averageConfirmedRemoved, 2)
+  assert.equal(summary.maxConfirmedRemoved, 4)
+  assert.deepEqual(summary.outcomesByThreshold, [
+    { minExpiredDays: 3, ok: 2, failed: 1, unknown: 0 },
+    { minExpiredDays: 7, ok: 0, failed: 0, unknown: 1 },
+  ])
+  const failuresOnly = summarizeBlogOfflineCleanupReports(rows.slice(2), now)
+  assert.equal(failuresOnly.successRatePermille, 0)
+  assert.equal(failuresOnly.averageConfirmedRemoved, null)
+  assert.equal(failuresOnly.confirmedRemoved, 0, 'unknown and failed counts never masquerade as confirmed zero removals')
+  assert.equal(summarizeBlogOfflineCleanupReports([], now).successRatePermille, null)
 })
 
 test('Block77 only reports can extend legacy schedules, an unknown scope cannot authorize a cleanup', () => {

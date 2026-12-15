@@ -5,6 +5,7 @@ import type { PostSummary } from '@/lib/api'
 import {
   applyLocalBatchRollback, emptyLocalBatchHistory, invalidateLocalBatches, localBatchActionLabel,
   localBatchHistoryLimit, localBatchStateLabel, localBatchSummary, planLocalBatchRollback, recordLocalBatch,
+  emptyLocalBatchFilter, filterLocalBatchHistory, localBatchActions,
   type LocalBatchAction, type LocalBatchRollback,
 } from '@/lib/local-batch-history'
 import { resolveProfile } from '@/composables/useSiteConfig'
@@ -65,6 +66,9 @@ const batchImportNotice = ref('')
 const batchHistory = shallowRef(emptyLocalBatchHistory())
 const rollbackPreview = shallowRef<LocalBatchRollback>()
 const batchHistoryOpen = ref(false)
+const batchHistoryFilter = ref(emptyLocalBatchFilter())
+const visibleBatchHistory = computed(() => filterLocalBatchHistory(batchHistory.value, batchHistoryFilter.value))
+function resetBatchHistoryFilter(): void { batchHistoryFilter.value = emptyLocalBatchFilter() }
 const homeBatchSnapshot = (actions: Readonly<Record<string, ActivityViewImportAction>>, selection: readonly string[] = importSelection.value) =>
   JSON.stringify({ actions: incomingViews.value.map(view => actions[view.id] ?? null),
     selected: incomingViews.value.map(view => selection.includes(view.id)) })
@@ -81,6 +85,7 @@ function clearBatchHistory(): void {
   batchHistory.value = emptyLocalBatchHistory()
   rollbackPreview.value = undefined
   batchHistoryOpen.value = false
+  resetBatchHistoryFilter()
 }
 function invalidateBatchHistory(): void {
   batchHistory.value = invalidateLocalBatches(batchHistory.value)
@@ -601,8 +606,17 @@ function dateLabel(timestamp: number): string {
               <p class="activity-scope">逐项改动会使决定历史失效，选择仍独立保留。历史只涵盖当前文件的草案操作；不会保存搜索条件或恢复已合并的本机视图。</p>
               <details v-if="batchHistory.entries.length" class="batch-history" :open="batchHistoryOpen" @toggle="batchHistoryOpen = ($event.currentTarget as HTMLDetailsElement).open">
                 <summary>本次批量决定历史 · {{ batchHistory.entries.length }} / {{ localBatchHistoryLimit }}</summary>
-                <ol aria-label="当前导入会话的批量决定历史">
-                  <li v-for="entry in batchHistory.entries" :key="entry.id">
+                <div class="resolution-filters" role="group" aria-label="筛选批量决定历史">
+                  <label>查找动作摘要<input type="search" maxlength="80" aria-label="查找批量历史摘要" placeholder="动作、状态或阻止数" :value="batchHistoryFilter.query" @input="batchHistoryFilter.query = ($event.target as HTMLInputElement).value" /></label>
+                  <label>批量动作<select :value="batchHistoryFilter.action" aria-label="历史批量动作" @change="batchHistoryFilter.action = ($event.target as HTMLSelectElement).value as typeof batchHistoryFilter.action"><option value="all">全部动作</option><option v-for="action in localBatchActions" :key="action" :value="action">{{ localBatchActionLabel(action) }}</option></select></label>
+                  <label>决定状态<select :value="batchHistoryFilter.state" aria-label="历史决定状态" @change="batchHistoryFilter.state = ($event.target as HTMLSelectElement).value as typeof batchHistoryFilter.state"><option value="all">全部状态</option><option value="active">可撤销草案</option><option value="undone">已撤销</option><option value="invalid">逐项编辑后已失效</option></select></label>
+                  <label>阻止情况<select :value="batchHistoryFilter.blocked" aria-label="历史阻止情况" @change="batchHistoryFilter.blocked = ($event.target as HTMLSelectElement).value as typeof batchHistoryFilter.blocked"><option value="all">不限阻止数</option><option value="blocked">有被阻止项目</option><option value="unblocked">没有被阻止项目</option></select></label>
+                  <button type="button" @click="resetBatchHistoryFilter">重置历史筛选</button>
+                </div>
+                <p role="status">匹配 {{ visibleBatchHistory.length }} / {{ batchHistory.entries.length }} 次；只查固定摘要，不查名称或筛选内容。回退仍包含被筛选隐藏的后续活动批次。</p>
+                <p v-if="!visibleBatchHistory.length">没有匹配的批量决定；重置筛选可查看全部保留记录。</p>
+                <ol v-if="visibleBatchHistory.length" aria-label="当前导入会话的批量决定历史">
+                  <li v-for="entry in visibleBatchHistory" :key="entry.id">
                     <span>第 {{ entry.id }} 次 · {{ localBatchActionLabel(entry.action) }} · 覆盖 {{ entry.selected }} 项 · 改变 {{ entry.changed }} 项 · 阻止 {{ entry.blocked }} 项 · {{ localBatchSummary(entry) }} · {{ localBatchStateLabel(entry.state) }}</span>
                     <button v-if="entry.state === 'active'" type="button" @click="prepareBatchRollback(entry.id)">预览回退此批及后续批次</button>
                   </li>

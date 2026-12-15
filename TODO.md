@@ -4,6 +4,16 @@ Status checked: 2026-12-16 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
+## B lane Block81 — 历史筛选、趋势序列导出、快照管理与报告统计（2026-12-16，本地验收通过，待双推后停等评审）
+
+- [x] 主页视图与博客预设导入的有限批量历史新增摘要查询、动作、状态和阻止情况筛选。只检查固定摘要，不搜索名称或筛选载荷；过滤只改变显示，完整活动后缀仍是回退范围。
+- [x] 阅读队列支持把全部保留的手动聚合快照或一个个人标签的真实时点轨迹下载为 JSON／CSV；仍最多六条、24,000 字符，CSV 公式前缀安全化，不含文章标识、标题、正文或阅读状态，不插值或自动采样。快照可多选，先预览再明确确认移除；旧身份／计划失效、取消无删除，修改仅作用于当前面板内存，收起即释放。
+- [x] 离线清理筛选摘要深化为成功比例、成功零移除／正移除次数、确认删除／保留总数、单次最大值、成功平均值和逐清理门槛结果分布；失败和未知均不作为确认零值。
+- [x] 五套聚焦回归 **136/136**，0 失败／取消／跳过／todo；另复现并修复未选择标签时错误生成全量序列导出的边界，`git diff --check` 通过。
+- [x] 冻结源码后以 CPU 0、Node 堆上限 1,536 MiB、`--test-concurrency=1` 串行 fresh 全量检查完整退出 0：Node **2,852 项／2,845 通过／7 项构建门控 skip／0 失败、取消或 todo**；Worker／Functions／Vue 类型、生产构建、**205 项资源引用／115 文件／缺失与孤儿 0**及原性能预算全过。构建保留本机 `%VITE_API_BASE%` 未设置及既有 `INEFFECTIVE_DYNAMIC_IMPORT`／`PLUGIN_TIMINGS` 警告。
+- [x] 同一 fresh `site-dist` 的 Stage4／5／6、BlogList Stage10、Post Stage10、Home Stage10 门控 **24/24**，0 失败／跳过／todo。入口／Home／BlogList／文章冷静态闭包 gzip JS／CSS：**54,235／3,793、74,773／10,645、73,571／6,989、69,159／6,396 B**；BlogList JS 比 **74,500 B** 上限低 **929 B**，未改预算。Post 门控报告文章冷包 **69,159／6,396 B**。精确门控与冷包证据见 `output/block81-final/{gates-stage4.log,gates-stage5.log,gates-stage6.log,gates-bloglist-stage10.log,gates-post-stage10.log,gates-home-stage10.log,stage6-final.json,cold-gzip-final.json}`。
+- [x] 保护范围审计：14 个 B lane 路径、无依赖／路由／预算／Worker／Functions／Cloudflare 改动；origin/main 仍为祖先；错误 `worker/migrations/0005_auth_rate_limit.sql` 不存在、未创建／执行；新增内容凭证扫描为空；构建与源码指纹在六套门控前后保持一致。未做 Ego／浏览器／真机／Axe／真实下载验收；不合 main、不部署、不操作生产。
+
 ## B lane Block80 — 批量草案历史、完整后缀回退、手动标签轨迹与清理报告筛选（2026-12-16，本地全量验收通过，待双推后停等评审）
 
 - [x] 主页活动视图与博客预设导入的批量草案动作拥有最多六步、组件会话内存历史；记录仅投影动作／选择布尔值及固定计数，不含名称、筛选内容或文章标识。无变化／阻塞独有操作不挤掉历史；逐项更改、身份／文件／生命周期切换、存储基线冲突使历史失效并释放可逆快照。
