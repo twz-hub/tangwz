@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import * as batchHistory from '../src/lib/local-batch-history.ts'
 import { comparePresetFilters, planPresetImport } from '../src/lib/blog-search-filters.ts'
-import { encodeQueueTagStatistics, encodeQueueTagStatisticsCsv, filterQueueTagStatistics, queueTagStatistics } from '../src/lib/blog-reading-queue.ts'
+import { encodeQueueTagStatistics, encodeQueueTagStatisticsCsv, encodeQueueTagStatisticsCounts, filterQueueTagStatistics, queueTagStatistics } from '../src/lib/blog-reading-queue.ts'
 import {
   appendQueueTagSnapshot, applyQueueTagSnapshotRemoval, captureQueueTagSnapshot, compareQueueTagSnapshots, queueTagSnapshotSteps,
   encodeQueueTagSnapshotSeries, encodeQueueTagTrend, encodeQueueTagTrendCsv,
@@ -154,7 +154,8 @@ test('Block84 aggregate exports and retained-observation summaries use the same 
   assert.deepEqual(queueTrends.queueTagObservationStatistics([one], 'alpha'), { observations: 1, first: 1, last: 1,
     minimum: 1, maximum: 1, range: 0, delta: 0, increasing: 0, decreasing: 0, unchanged: 0, positiveDelta: 0, negativeDelta: 0 })
   const pair = compareQueueTagSnapshots(one, two)
-  const filter = { query: 'B', state: '新增标签', minDelta: 1 }
+  const filter = { query: 'B', state: '新增标签', minDelta: 1, maxDelta: 1,
+    minPrevious: 0, maxPrevious: 0, minCurrent: 1, maxCurrent: 1 }
   assert.deepEqual(queueTrends.filterQueueTagTrendRows(pair.rows, false, filter).map(row => row.tag), ['beta'])
   assert.deepEqual(queueTrends.filterQueueTagTrendRows(pair.rows, false, { ...filter, state: '已消失标签' }), [])
   const filteredJson = JSON.parse(encodeQueueTagTrend(one, two, false, filter))
@@ -162,6 +163,10 @@ test('Block84 aggregate exports and retained-observation summaries use the same 
   assert.match(encodeQueueTagTrendCsv(one, two, false, filter), /beta/u)
   assert.doesNotMatch(encodeQueueTagTrendCsv(one, two, false, filter), /alpha/u)
   assert.deepEqual(queueTrends.filterQueueTagTrendRows(pair.rows, false, { ...filter, minDelta: 30 }), [])
+  assert.deepEqual(queueTrends.filterQueueTagTrendRows(pair.rows, false, { ...filter, minCurrent: 2 }), [], 'endpoint bounds are closed and do not widen')
+  assert.deepEqual(queueTrends.filterQueueTagTrendRows(pair.rows, false, { ...filter, maxPrevious: -1 }), [], 'invalid range fails closed')
+  assert.deepEqual(queueTrends.filterQueueTagTrendRows(pair.rows, false, { ...filter, minCurrent: 2, maxCurrent: 1 }), [], 'reversed endpoint range fails closed')
+  assert.deepEqual(queueTrends.filterQueueTagTrendRows(pair.rows, false, { ...filter, secret: 1 }), [], 'unknown filter fields fail closed')
   const displayed = queueTrends.filterQueueTagTrendRows(pair.rows, false, filter)
   assert.deepEqual(summarizeQueueTagTrendRows(displayed), { appeared: 1, disappeared: 0, increased: 0, decreased: 0, unchanged: 0, labels: 1 })
   assert.deepEqual(summarizeQueueTagTrendRows([]), { appeared: 0, disappeared: 0, increased: 0, decreased: 0, unchanged: 0, labels: 0 })
@@ -205,6 +210,51 @@ test('Block88 interval projections preserve actual adjacent windows and export g
   assert.match(csv, /statistics,json,2,0,4,240,120,120/u, 'CSV includes the same filtered kind/format groups')
   assert.doesNotMatch(csv, /comparison,csv,1,1/u)
   assert.throws(() => queueTrends.groupQueueTagExportRequests([{ ...records[0], title: 'private' }]), /history/u)
+  const plan = queueTrends.planQueueTagSelectedExport(records, exportFilter, [2, 1], 'json')
+  assert.ok(plan)
+  assert.deepEqual(Array.from(plan.ids), [1, 2], 'selection output follows retained canonical history, not click order')
+  assert.equal(plan.retained, 3)
+  assert.equal(plan.matched, 2)
+  assert.equal(plan.selected, 2)
+  assert.equal(plan.characters, plan.payload.length)
+  const selected = JSON.parse(plan.payload)
+  assert.equal(selected.version, 3)
+  assert.deepEqual(selected.entries.map(row => row.id), [1, 2])
+  assert.deepEqual(selected.groups, [groups[0]])
+  assert.equal(queueTrends.currentQueueTagSelectedExport(records, exportFilter, [1, 2], 'json', plan), true)
+  assert.equal(queueTrends.currentQueueTagSelectedExport(records, exportFilter, [2], 'json', plan), false, 'partial edits invalidate confirmation')
+  assert.equal(queueTrends.currentQueueTagSelectedExport(records, exportFilter, [1, 2], 'csv', plan), false, 'format edits invalidate confirmation')
+  assert.equal(queueTrends.currentQueueTagSelectedExport([...records], exportFilter, [1, 2], 'json', plan), false, 'equal history replacement invalidates identity-bound plans')
+  assert.equal(queueTrends.planQueueTagSelectedExport(records, exportFilter, [], 'json'), null, 'empty selection never widens')
+  assert.equal(queueTrends.planQueueTagSelectedExport(records, exportFilter, [1, 99], 'json'), null, 'stale or filtered-away ids fail closed')
+  assert.equal(queueTrends.planQueueTagSelectedExport(records, exportFilter, [1, 1], 'json'), null, 'duplicate ids fail closed')
+  for (const format of ['json', 'csv']) {
+    const selectedPlan = queueTrends.planQueueTagSelectedExport(records, exportFilter, [2], format)
+    assert.ok(selectedPlan)
+    if (format === 'json') assert.equal(JSON.parse(selectedPlan.payload).summary.requests, 1)
+    else assert.match(selectedPlan.payload, /明确选中请求数,1/u)
+    assert.ok(selectedPlan.characters <= queueTagTrendExportLimit)
+  }
+})
+
+test('Block89 statistics count share is label-free, validates source aggregates, and preserves empty null extrema', () => {
+  const items = [{ slug: 'secret-slug', title: 'Secret title', tags: ['private-label', 'second'] }, { slug: 'another-secret' }]
+  const stats = queueTagStatistics(items, items.slice(0, 1))
+  const visible = filterQueueTagStatistics(stats, 'queue', { query: 'private', minCount: 1, maxCount: 2, presence: 'all' })
+  const payload = JSON.parse(encodeQueueTagStatisticsCounts(stats, 'queue', visible))
+  assert.equal(payload.format, 'tangwz-reading-queue-statistics-counts')
+  assert.equal(payload.queue.total, 2)
+  assert.equal(payload.displayed.labels, 1)
+  assert.equal(JSON.stringify(payload).includes('private-label'), false)
+  assert.equal(JSON.stringify(payload).includes('Secret title'), false)
+  assert.equal(JSON.stringify(payload).includes('secret-slug'), false)
+  const empty = JSON.parse(encodeQueueTagStatisticsCounts(stats, 'filtered', []))
+  assert.equal(empty.displayed.labels, 0)
+  assert.equal(empty.displayed.minimum, null)
+  assert.equal(empty.displayed.maximum, null)
+  assert.throws(() => encodeQueueTagStatisticsCounts({ ...stats, assignments: 99 }, 'queue', visible), /statistics/u)
+  assert.throws(() => encodeQueueTagStatisticsCounts(stats, 'queue', [structuredClone(stats.rows[0])]), /statistics/u)
+  assert.throws(() => encodeQueueTagStatisticsCounts({ ...stats, private: 'extra' }, 'queue', stats.rows), /statistics/u)
 })
 
 test('Block78 batch actions only update selected safe drafts and block ambiguous or multiply claimed replacements', () => {

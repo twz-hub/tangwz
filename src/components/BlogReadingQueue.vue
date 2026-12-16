@@ -3,7 +3,7 @@ import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, shallo
 import type { PostSummary } from '@/lib/api'
 import { readReadingMemory, refreshReadingMemoryExport, READING_MEMORY_KEY } from '@/lib/blog-reading-memory'
 import {
-  decodeQueue, encodeQueue, encodeQueueTagStatistics, encodeQueueTagStatisticsCsv,
+  decodeQueue, encodeQueue, encodeQueueTagStatistics, encodeQueueTagStatisticsCsv, encodeQueueTagStatisticsCounts,
   planQueueImport, queueItem, queueKey, queueLimit, queueStore, reminderKey,
   filterQueueItems, planQueueTagBatch, queueTagFilterKey, queueTagLength, queueTagLimit, queueTags, queueTagStatistics,
   emptyQueueTagStatisticsFilter, filterQueueTagStatistics, applyQueueBatchMove, planQueueBatchMove,
@@ -19,7 +19,8 @@ import {
   queueTagSnapshotLimit, emptyQueueTagSnapshotFilter, filterQueueTagSnapshots, summarizeQueueTagComparison,
   queueTagObservationStatistics, queueTagSnapshotSteps, appendQueueTagExportRequest, queueTagExportHistoryLimit,
   applyQueueTagComparison, planQueueTagComparison, emptyQueueTagExportFilter, filterQueueTagExportRequests,
-  summarizeQueueTagExportRequests, encodeQueueTagExportRequests,
+  summarizeQueueTagExportRequests, encodeQueueTagExportRequests, queueTagTrendExportLimit,
+  planQueueTagSelectedExport, currentQueueTagSelectedExport, type QueueTagSelectedExportPlan,
   emptyQueueTagTrendFilter, filterQueueTagTrendRows, summarizeQueueTagTrendRows, encodeQueueTagTrendCountSummary,
   emptyQueueTagIntervalFilter, filterQueueTagIntervals, groupQueueTagExportRequests, type QueueTagIntervalDirection,
   type QueueTagSnapshot, type QueueTagSnapshotRemoval, type QueueTagExportRecord, type QueueTagExportRequest,
@@ -195,6 +196,62 @@ const statisticsFilterNotice = computed(() => statisticsFilter.value.query || st
   ? '行级筛选只作用于统计标签，不改变清单、文章筛选或手动快照。' : '')
 const statisticsFormat = ref<'json' | 'csv'>('json')
 const statisticsNotice = ref('')
+const statisticsCountShare = ref('')
+const statisticsCountNotice = ref('')
+const statisticsCountCopying = ref(false)
+const statisticsCountRevision = ref(0)
+let statisticsCountPending = ''
+function clearStatisticsCountShare(): void {
+  statisticsCountRevision.value++
+  statisticsCountShare.value = ''
+  statisticsCountPending = ''
+  statisticsCountCopying.value = false
+  statisticsCountNotice.value = '已清除本页统计计数显示；无法撤回此前复制的数据。'
+}
+watch([queue, filtered, statisticsScope, statisticsFilter, statisticsFilterMax], () => {
+  const hadPreview = !!statisticsCountShare.value
+  clearStatisticsCountShare()
+  statisticsCountNotice.value = hadPreview ? '清单或统计条件已变化，旧计数预览与复制回执已失效。' : ''
+}, { deep: true, flush: 'sync' })
+function prepareStatisticsCountShare(): void {
+  clearStatisticsCountShare()
+  try {
+    statisticsCountShare.value = encodeQueueTagStatisticsCounts(tagStatistics.value, statisticsScope.value, statisticsRows.value)
+    statisticsCountPending = statisticsCountShare.value
+    statisticsCountNotice.value = '只含清单与当前显示行的数值，不含标签、查询、文章、时点或阅读记录；尚未访问剪贴板。'
+  } catch { statisticsCountNotice.value = '统计计数无效，未生成分享。' }
+}
+const copyStatisticsCountShare = computed(() => {
+  const payload = statisticsCountShare.value
+  const revision = statisticsCountRevision.value
+  return async (): Promise<void> => {
+    if (disposed || !payload || revision !== statisticsCountRevision.value || payload !== statisticsCountShare.value ||
+      payload !== statisticsCountPending || statisticsCountCopying.value) return
+    statisticsCountPending = ''
+    statisticsCountCopying.value = true
+    try {
+      await navigator.clipboard.writeText(payload)
+      if (!disposed && revision === statisticsCountRevision.value && payload === statisticsCountShare.value)
+        statisticsCountNotice.value = '浏览器已确认复制当前统计计数；不代表已分享给他人。'
+    } catch {
+      if (!disposed && revision === statisticsCountRevision.value) statisticsCountNotice.value = '剪贴板不可用；可从只读框手动复制计数 JSON。'
+    } finally {
+      if (!disposed && revision === statisticsCountRevision.value) statisticsCountCopying.value = false
+    }
+  }
+})
+function statisticsCountToggle(event: Event): void {
+  if (!(event.currentTarget as HTMLDetailsElement).open) clearStatisticsCountShare()
+}
+function statisticsPanelToggle(event: Event): void {
+  if (!(event.currentTarget as HTMLDetailsElement).open) clearStatisticsCountShare()
+}
+function trendPanelToggle(event: Event): void {
+  if (!(event.currentTarget as HTMLDetailsElement).open) {
+    clearTrendCountShare()
+    clearExportSelection()
+  }
+}
 const tagSnapshots = shallowRef<QueueTagSnapshot[]>([])
 const trendFrom = ref(0)
 const trendTo = ref(0)
@@ -240,6 +297,57 @@ function exportHistoryClick(event: Event): void {
 function setExportHistoryFormat(event: Event): void {
   const value = (event.target as HTMLSelectElement).value
   if (value === 'json' || value === 'csv') exportHistoryFormat.value = value
+}
+const exportSelection = ref<number[]>([])
+const selectedExportPreview = shallowRef<QueueTagSelectedExportPlan>()
+const selectedExportNotice = ref('')
+function clearSelectedExport(): void {
+  selectedExportPreview.value = undefined
+  selectedExportNotice.value = ''
+}
+watch([exportHistory, exportHistoryFilter], () => {
+  const hadPreview = !!selectedExportPreview.value
+  clearSelectedExport()
+  exportSelection.value = []
+  if (hadPreview) selectedExportNotice.value = '保留记录或筛选已变化，旧选集与下载预览已作废。'
+}, { deep: true, flush: 'sync' })
+watch([exportSelection, exportHistoryFormat], () => {
+  if (!selectedExportPreview.value) return
+  clearSelectedExport()
+  selectedExportNotice.value = '选集或格式已变化，旧下载预览已作废；请重新预检。'
+}, { deep: true, flush: 'sync' })
+function toggleExportSelection(id: number, checked: boolean): void {
+  if (!exportHistoryRows.value.some(row => row.id === id)) return
+  exportSelection.value = checked ? [...new Set([...exportSelection.value, id])] : exportSelection.value.filter(value => value !== id)
+}
+function selectVisibleExportRequests(): void { exportSelection.value = exportHistoryRows.value.map(row => row.id) }
+function clearExportSelection(): void { exportSelection.value = []; clearSelectedExport() }
+function previewSelectedExport(): void {
+  selectedExportPreview.value = planQueueTagSelectedExport(exportHistory.value, exportHistoryFilter.value,
+    exportSelection.value, exportHistoryFormat.value) ?? undefined
+  selectedExportNotice.value = selectedExportPreview.value ? '预检已生成；只有下方当前选集链接可发起下载，历史自身不会新增发起记录。'
+    : '请选择仍在当前筛选中保留的记录；空选集或无效记录不会扩大到全部。'
+}
+const selectedExportHref = computed(() => !selectedExportPreview.value ? '' : selectedExportPreview.value.format === 'json'
+  ? `data:application/json;charset=utf-8,${encodeURIComponent(selectedExportPreview.value.payload)}`
+  : `data:text/csv;charset=utf-8,${encodeURIComponent(`﻿${selectedExportPreview.value.payload}`)}`)
+const selectedExportFilename = computed(() => `tangwz-reading-queue-selected-requests.${selectedExportPreview.value?.format ?? 'json'}`)
+const selectedExportHandler = computed(() => {
+  const plan = selectedExportPreview.value
+  const href = selectedExportHref.value
+  const filename = selectedExportFilename.value
+  return (event: Event): void => {
+    const anchor = event.currentTarget as HTMLAnchorElement | null
+    if (event.defaultPrevented) return
+    if (disposed || !plan || plan !== selectedExportPreview.value || !anchor ||
+      anchor.getAttribute('href') !== href || anchor.getAttribute('download') !== filename ||
+      !currentQueueTagSelectedExport(exportHistory.value, exportHistoryFilter.value, exportSelection.value,
+        exportHistoryFormat.value, plan)) { event.preventDefault(); return }
+    selectedExportNotice.value = '已允许发起当前选集下载；不能据此确认文件已保存。未新增递归历史。'
+  }
+})
+function selectedExportToggle(event: Event): void {
+  if (!(event.currentTarget as HTMLDetailsElement).open) clearExportSelection()
 }
 let disposed = false
 function recordExport(request: QueueTagExportRequest): void {
@@ -317,7 +425,7 @@ const comparisonSelection = ref<number[]>([])
 const comparisonPreview = shallowRef<ReturnType<typeof planQueueTagComparison>>()
 const comparisonNotice = ref('')
 const snapshotRemovalPreview = shallowRef<QueueTagSnapshotRemoval>()
-watch([trendFrom, trendTo, trendChangedOnly, trendTag, snapshotFilter, () => trendFilter.value.query, () => trendFilter.value.state, () => trendFilter.value.minDelta], () => { snapshotRemovalPreview.value = undefined; comparisonPreview.value = undefined }, { deep: true, flush: 'sync' })
+watch([trendFrom, trendTo, trendChangedOnly, trendTag, snapshotFilter, trendFilter], () => { snapshotRemovalPreview.value = undefined; comparisonPreview.value = undefined }, { deep: true, flush: 'sync' })
 watch(comparisonSelection, () => { comparisonPreview.value = undefined }, { deep: true, flush: 'sync' })
 watch(snapshotFilter, () => {
   snapshotRemovalPreview.value = undefined
@@ -393,14 +501,14 @@ const trendCountNotice = ref('')
 const trendCountCopying = ref(false)
 const trendCountRevision = ref(0)
 let trendCountPendingPayload = ''
-watch([trendRows, trendFrom, trendTo, trendChangedOnly, () => trendFilter.value.query, () => trendFilter.value.state, () => trendFilter.value.minDelta], () => {
+watch([trendRows, trendFrom, trendTo, trendChangedOnly, trendFilter], () => {
   const hadShare = !!(trendCountShare.value || trendCountPendingPayload)
   trendCountRevision.value++
   trendCountCopying.value = false
   trendCountPendingPayload = ''
   trendCountShare.value = ''
   trendCountNotice.value = hadShare ? '趋势比较或筛选已变化，旧分享预览与复制回执均已清除。' : ''
-}, { flush: 'sync' })
+}, { deep: true, flush: 'sync' })
 function prepareTrendCountShare(): void {
   trendCountShare.value = ''
   trendCountPendingPayload = ''
@@ -500,8 +608,30 @@ watch(tagFilters, filters => {
 })
 const batchSelection = ref(new Set<string>())
 const batchMoveDestination = ref<QueueBatchDestination>('front')
+const batchMoveAnchor = ref('')
 const batchMovePreview = shallowRef<QueueBatchMovePlan>()
 const batchMoveNotice = ref('')
+const batchSelectedVisible = computed(() => new Set(filtered.value.map(item => item.slug)))
+const effectiveBatchSelection = computed(() => new Set([...batchSelection.value].filter(slug => batchSelectedVisible.value.has(slug))))
+const batchMoveAnchors = computed(() => queue.value.map((row, index) => ({ ...row, position: index + 1 }))
+  .filter(row => !effectiveBatchSelection.value.has(row.slug)))
+watch([batchMoveDestination, batchMoveAnchor, batchSelection], () => {
+  if (batchMovePreview.value) batchMoveNotice.value = '排序目标或参照文章已变化，旧预览已失效。'
+  batchMovePreview.value = undefined
+}, { flush: 'sync' })
+watch(batchMoveAnchors, anchors => {
+  if (batchMoveAnchor.value && !anchors.some(row => row.slug === batchMoveAnchor.value)) batchMoveAnchor.value = ''
+}, { flush: 'sync' })
+watch(effectiveBatchSelection, () => {
+  if (!batchMovePreview.value) return
+  batchMovePreview.value = undefined
+  batchMoveNotice.value = '当前筛选下的有效选择已变化，旧排序预览已失效。'
+}, { flush: 'sync' })
+function batchDestinationLabel(plan: QueueBatchMovePlan): string {
+  if (plan.destination === 'front') return '置于队首'
+  if (plan.destination === 'back') return '移至队尾'
+  return `移至「${plan.anchorTitle}」${plan.destination === 'before' ? '之前' : '之后'}（参照文章原第 ${plan.anchorPosition} 位）`
+}
 watch([group, selectedTags, tagMatch, queueTitleQuery, queueRefinement], () => {
   if (batchMovePreview.value) batchMoveNotice.value = '筛选已变化，旧批量排序预览失效。'
   batchMovePreview.value = undefined
@@ -521,8 +651,6 @@ watch(queue, () => {
 }, { flush: 'sync' })
 const batchText = ref('')
 const batchAction = ref<'add' | 'remove'>('add')
-const batchSelectedVisible = computed(() => new Set(filtered.value.map(item => item.slug)))
-const effectiveBatchSelection = computed(() => new Set([...batchSelection.value].filter(slug => batchSelectedVisible.value.has(slug))))
 const batchPlan = computed(() => planQueueTagBatch(queue.value, effectiveBatchSelection.value, batchText.value, batchAction.value))
 function toggleTag(key: string, checked: boolean): void {
   selectedTags.value = checked ? [...selectedTags.value, key] : selectedTags.value.filter(item => item !== key)
@@ -544,10 +672,12 @@ function selectFiltered(): void { batchSelection.value = new Set(filtered.value.
 function clearBatch(): void { batchSelection.value = new Set() }
 function previewBatchMove(): void {
   batchMovePreview.value = undefined
-  const plan = planQueueBatchMove(queue.value, [...effectiveBatchSelection.value], batchMoveDestination.value)
+  const anchored = batchMoveDestination.value === 'before' || batchMoveDestination.value === 'after'
+  const plan = planQueueBatchMove(queue.value, [...effectiveBatchSelection.value], batchMoveDestination.value,
+    anchored ? batchMoveAnchor.value : '')
   batchMovePreview.value = plan?.changed ? plan : undefined
-  batchMoveNotice.value = !plan ? '请从当前显示结果选择有效文章后重新预览。' : plan.changed
-    ? `预览将${plan.destination === 'front' ? '置于队首' : '移至队尾'} ${plan.selectedCount} 篇；${plan.shiftedOthers} 篇未选文章位置将变化，但它们彼此相对顺序不变。筛选隐藏的文章也保留原相对顺序。`
+  batchMoveNotice.value = !plan ? '请从当前显示结果选择有效文章；相对排序还需选择一篇未选的完整清单参照文章。' : plan.changed
+    ? `预览将${batchDestinationLabel(plan)} ${plan.selectedCount} 篇；${plan.shiftedOthers} 篇未选文章位置将变化，但它们彼此相对顺序不变。筛选隐藏的文章也保留原相对顺序。`
     : '所选文章已在目标顺序，无需保存。'
 }
 function cancelBatchMove(): void {
@@ -832,6 +962,8 @@ onBeforeUnmount(() => {
   batchMovePreview.value = undefined
   batchSelection.value = new Set()
   clearTrendCountShare()
+  clearStatisticsCountShare()
+  clearExportSelection()
   clearQueueFilterShare('阅读清单面板已关闭，分享预览已清除。')
   clearQueueFilterImport()
   tagSnapshots.value = []
@@ -921,7 +1053,7 @@ onBeforeUnmount(() => {
         </div>
         <p role="status">{{ selectedTags.length ? `已选 ${selectedTags.length} 个标签，${tagMatch === 'any' ? '命中任一项' : '必须全部符合'}` : '未启用多标签筛选' }} · 当前 {{ filtered.length }} / {{ visible.length }} 篇</p>
       </fieldset>
-      <details class="tag-statistics">
+      <details class="tag-statistics" @toggle="statisticsPanelToggle">
         <summary>阅读清单标签统计（{{ tagStatistics.rows.length }} 种个人标签）</summary>
         <p>只统计本机清单，含全部 {{ tagStatistics.total }} 篇、已标记 {{ tagStatistics.tagged }} 篇、未标记 {{ tagStatistics.untagged }} 篇、多标签 {{ tagStatistics.multiple }} 篇，合计 {{ tagStatistics.assignments }} 次标签关联。不读取公开文章标签，不代表已读或已收藏。</p>
         <p>每篇在同一标签内只计一次，多个标签可重叠，行数不能相加当作文章总数。当前筛选同时保留分组与任一／全部标签条件。统计行细分只作用于聚合结果，不代表额外文章筛选。</p>
@@ -946,6 +1078,19 @@ onBeforeUnmount(() => {
         </div>
         <p role="note">导出文件仅包含本机标签名称、汇总篇数与范围，不包含文章标题、标识、正文、公开标签、收藏或阅读位置。标签名称可能属于个人信息，请妥善保管。</p>
         <p v-if="statisticsNotice" role="status">{{ statisticsNotice }}</p>
+        <details class="statistics-count-share" @toggle="statisticsCountToggle">
+          <summary>分享统计计数（不含个人标签）</summary>
+          <p>与上方带标签下载分开：只分享全清单计数、当前命中篇数和当前显示标签行的数量／关联次数／最小最大篇数。行可重叠，不是独立文章或已读数量；空行范围的最值为 null，不伪造零观察。</p>
+          <button type="button" @click="prepareStatisticsCountShare">生成统计计数预览</button>
+          <label v-if="statisticsCountShare">只读统计计数 JSON
+            <textarea readonly aria-label="当前统计计数分享 JSON" :value="statisticsCountShare"></textarea>
+          </label>
+          <div v-if="statisticsCountShare" class="actions">
+            <button type="button" :disabled="statisticsCountCopying" v-bind="{ onClick: copyStatisticsCountShare }">{{ statisticsCountCopying ? '正在复制统计计数…' : '复制统计计数' }}</button>
+            <button type="button" @click="clearStatisticsCountShare">清除统计计数显示</button>
+          </div>
+          <p v-if="statisticsCountNotice" role="status">{{ statisticsCountNotice }}</p>
+        </details>
         <div class="statistics-table">
           <table>
             <caption>个人标签篇数（按全清单频次降序，同数保留首次出现顺序）</caption>
@@ -957,7 +1102,7 @@ onBeforeUnmount(() => {
           </table>
         </div>
         <p v-if="!statisticsRows.length">此统计范围没有个人标签，未标记篇数仍列在表中。</p>
-        <details class="tag-trends">
+        <details class="tag-trends" @toggle="trendPanelToggle">
           <summary>标签统计趋势 · 手动快照 {{ tagSnapshots.length }} / {{ queueTagSnapshotLimit }}</summary>
           <p>这里只比较手动记录的全清单汇总，不代表历史访问、阅读完成或每日趋势。最多保留最近六次，收起阅读清单卸载面板后清空；没有自动采样、后台记录或持久化。序列导出可选全部保留时点或单标签实际轨迹；不补造中间日期，文件不含文章身份、标题、正文或阅读状态。</p>
           <div class="actions">
@@ -1033,7 +1178,15 @@ onBeforeUnmount(() => {
               </table>
               <p v-else>选择一个至少在某次快照中出现的标签查看轨迹；标签改名会表现为旧标签归零、新标签出现。</p>
             </fieldset>
-            <div class="trend-row-filter" role="group" aria-label="趋势聚合行筛选"><label>查找标签<input type="search" maxlength="80" aria-label="查找趋势标签" :value="trendFilter.query" @input="trendFilter.query = ($event.target as HTMLInputElement).value" /></label><label>结果类别<select aria-label="趋势结果类别" :value="trendFilter.state" @change="trendFilter.state = ($event.target as HTMLSelectElement).value as typeof trendFilter.state"><option value="all">全部类别</option><option value="新增标签">新增标签</option><option value="已消失标签">已消失标签</option><option value="篇数增加">篇数增加</option><option value="篇数减少">篇数减少</option><option value="未变化">未变化</option></select></label><label>最小绝对变化<input type="number" min="0" :max="queueLimit" aria-label="趋势最小绝对变化" :value="trendFilter.minDelta" @input="trendFilter.minDelta = Number(($event.target as HTMLInputElement).value)" /></label><button type="button" @click="trendFilter = emptyQueueTagTrendFilter()">重置趋势行筛选</button></div>
+            <div class="trend-row-filter" role="group" aria-label="趋势聚合行筛选"><label>查找标签<input type="search" maxlength="80" aria-label="查找趋势标签" :value="trendFilter.query" @input="trendFilter.query = ($event.target as HTMLInputElement).value" /></label><label>结果类别<select aria-label="趋势结果类别" :value="trendFilter.state" @change="trendFilter.state = ($event.target as HTMLSelectElement).value as typeof trendFilter.state"><option value="all">全部类别</option><option value="新增标签">新增标签</option><option value="已消失标签">已消失标签</option><option value="篇数增加">篇数增加</option><option value="篇数减少">篇数减少</option><option value="未变化">未变化</option></select></label><label>最小绝对变化<input type="number" min="0" :max="queueLimit" aria-label="趋势最小绝对变化" :value="trendFilter.minDelta" @input="trendFilter.minDelta = Number(($event.target as HTMLInputElement).value)" /></label>
+              <label>最大绝对变化<input type="number" min="0" :max="queueLimit" aria-label="趋势最大绝对变化" :value="trendFilter.maxDelta" @input="trendFilter.maxDelta = Number(($event.target as HTMLInputElement).value)" /></label>
+              <label>起点最低篇数<input type="number" min="0" :max="queueLimit" aria-label="趋势起点最低篇数" :value="trendFilter.minPrevious" @input="trendFilter.minPrevious = Number(($event.target as HTMLInputElement).value)" /></label>
+              <label>起点最高篇数<input type="number" min="0" :max="queueLimit" aria-label="趋势起点最高篇数" :value="trendFilter.maxPrevious" @input="trendFilter.maxPrevious = Number(($event.target as HTMLInputElement).value)" /></label>
+              <label>终点最低篇数<input type="number" min="0" :max="queueLimit" aria-label="趋势终点最低篇数" :value="trendFilter.minCurrent" @input="trendFilter.minCurrent = Number(($event.target as HTMLInputElement).value)" /></label>
+              <label>终点最高篇数<input type="number" min="0" :max="queueLimit" aria-label="趋势终点最高篇数" :value="trendFilter.maxCurrent" @input="trendFilter.maxCurrent = Number(($event.target as HTMLInputElement).value)" /></label>
+              <button type="button" @click="trendFilter = emptyQueueTagTrendFilter()">重置趋势行筛选</button>
+            </div>
+            <p>起点／终点篇数和绝对变化使用闭区间，均为 0–{{ queueLimit }} 的整数；反向范围或非法数值显示空集，不扩大条件。范围只过滤所选真实端点的标签行，不修改快照或相邻区间。</p>
             <div class="statistics-export">
               <label>趋势导出格式
                 <select :value="trendFormat" aria-label="个人标签趋势导出格式" @change="setTrendFormat">
@@ -1055,15 +1208,27 @@ onBeforeUnmount(() => {
             <p v-if="!trendRows.length">所选范围没有符合显示条件的个人标签变化。</p>
           </template>
           <p v-else>{{ tagSnapshots.length > 1 ? '请选择先后不同的起点和终点，不倒推或补造时间。' : '至少手动记录两次，才可比较变化。' }}</p>
-          <details v-if="exportHistory.length" class="export-history">
+          <details v-if="exportHistory.length" class="export-history" @toggle="selectedExportToggle">
             <summary>导出发起记录 · {{ exportHistory.length }} / {{ queueTagExportHistoryLimit }}</summary>
             <p>这里只记录当前面板内明确点击下载链接的安全元数据，不代表浏览器已保存文件；不保留文件名、链接、标签名或导出内容。范围只按基础导出选项分类，不记录额外行级筛选；“基础全部”不保证包含全部标签行。累计行次和字符数是发起记录的简单相加，可能重复，不代表独立条目数。</p>
             <p role="status">保留 {{ exportHistory.length }} 次，当前显示 {{ exportHistoryRows.length }} 次；统计 {{ exportHistorySummary.statistics }}、比较 {{ exportHistorySummary.comparison }}、序列 {{ exportHistorySummary.series }}；基础全部 {{ exportHistorySummary.whole }}、基础子集 {{ exportHistorySummary.limited }}；JSON {{ exportHistorySummary.json }}、CSV {{ exportHistorySummary.csv }}；观测 {{ exportHistorySummary.observations }} 次、累计 {{ exportHistorySummary.rows }} 行次与 {{ exportHistorySummary.characters }} 字符。</p>
             <table v-if="exportHistoryGroups.length" class="export-history-groups"><caption>当前记录筛选的请求分组统计（重复发起逐次计数）</caption><thead><tr><th scope="col">类型 / 格式</th><th scope="col">请求次数</th><th scope="col">零行</th><th scope="col">累计行次</th><th scope="col">字符总和</th><th scope="col">最小 / 最大载荷字符</th></tr></thead><tbody><tr v-for="row in exportHistoryGroups" :key="`${row.kind}-${row.format}`"><th scope="row">{{ row.kind }} / {{ row.format.toUpperCase() }}</th><td>{{ row.requests }}</td><td>{{ row.empty }}</td><td>{{ row.rows }}</td><td>{{ row.characters }}</td><td>{{ row.smallest }} / {{ row.largest }}</td></tr></tbody></table>
             <p>分组只描述当前筛选下的安全元数据；累计字符不是字节数，不证明文件保存；重复请求不会去重。</p>
             <div class="actions" role="group" aria-label="导出历史筛选"><label>记录类型<select aria-label="导出记录类型" :value="exportHistoryFilter.kind" @change="exportHistoryFilter.kind = ($event.target as HTMLSelectElement).value as typeof exportHistoryFilter.kind"><option value="all">全部类型</option><option value="statistics">标签统计</option><option value="comparison">趋势比较</option><option value="series">快照序列</option></select></label><label>格式<select aria-label="导出记录格式" :value="exportHistoryFilter.format" @change="exportHistoryFilter.format = ($event.target as HTMLSelectElement).value as typeof exportHistoryFilter.format"><option value="all">全部格式</option><option value="json">JSON</option><option value="csv">CSV</option></select></label><label>范围<select aria-label="导出记录范围" :value="exportHistoryFilter.scope" @change="exportHistoryFilter.scope = ($event.target as HTMLSelectElement).value as typeof exportHistoryFilter.scope"><option value="all">全部范围</option><option value="whole">基础全部</option><option value="limited">基础子集</option></select></label><label>最少聚合行数<input type="number" min="0" :max="queueLimit * queueTagLimit * queueTagSnapshotLimit" :value="exportHistoryFilter.minRows" aria-label="导出记录最少行数" @input="exportHistoryFilter.minRows = Number(($event.target as HTMLInputElement).value)" /></label><button type="button" @click="exportHistoryFilter = emptyQueueTagExportFilter()">重置导出记录筛选</button><label>记录导出格式<select :value="exportHistoryFormat" aria-label="导出记录导出格式" @change="setExportHistoryFormat"><option value="json">JSON</option><option value="csv">CSV</option></select></label><a v-if="exportHistoryPayload" :href="exportHistoryDownload" :download="exportHistoryFilename" @click="exportHistoryClick">下载当前记录筛选 · {{ exportHistoryRows.length }} 条</a></div>
-            <p v-if="!exportHistoryRows.length">没有匹配的记录；不会回退显示全部记录。</p>
-            <ol v-else aria-label="阅读清单导出发起记录"><li v-for="record in exportHistoryRows" :key="record.id">第 {{ record.id }} 次 · {{ new Date(record.at).toLocaleString() }} · {{ record.kind === 'statistics' ? '标签统计' : record.kind === 'comparison' ? '趋势比较' : '快照序列' }} · 范围 {{ record.scope }} · {{ record.format.toUpperCase() }} · {{ record.observations }} 个观测 · {{ record.rows }} 行 · {{ record.characters }} 字符</li></ol>
+            <div class="actions">
+              <button type="button" :disabled="!exportHistoryRows.length" @click="selectVisibleExportRequests">选择当前筛选记录</button>
+              <button type="button" :disabled="!exportSelection.length" @click="clearExportSelection">清空导出选集</button>
+              <button type="button" :disabled="!exportSelection.length" @click="previewSelectedExport">预检所选历史导出（{{ exportSelection.length }}）</button>
+            </div>
+            <p>选集 {{ exportSelection.length }} 条；空选集、已淘汰 ID、重复 ID、过期筛选或改过的格式均拒绝预检，不自动导出全部。</p>
+            <ol v-if="exportHistoryRows.length" aria-label="阅读清单导出发起记录"><li v-for="record in exportHistoryRows" :key="record.id"><label><input type="checkbox" :aria-label="`选择导出发起记录：${record.id}`" :checked="exportSelection.includes(record.id)" @change="toggleExportSelection(record.id, ($event.target as HTMLInputElement).checked)" />第 {{ record.id }} 次</label> · {{ new Date(record.at).toLocaleString() }} · {{ record.kind === 'statistics' ? '标签统计' : record.kind === 'comparison' ? '趋势比较' : '快照序列' }} · 范围 {{ record.scope }} · {{ record.format.toUpperCase() }} · {{ record.observations }} 个观测 · {{ record.rows }} 行 · {{ record.characters }} 字符</li></ol>
+            <p v-else>没有匹配的记录；不会回退显示全部记录。</p>
+            <p role="status">{{ selectedExportNotice }}</p>
+            <section v-if="selectedExportPreview" class="activity-state" role="group" aria-label="选中导出历史预检">
+              <p>版本化安全元数据选集：保留 {{ selectedExportPreview.retained }} 条，当前筛选命中 {{ selectedExportPreview.matched }} 条，明确选中 {{ selectedExportPreview.selected }} 条；聚合 {{ selectedExportPreview.summary.rows }} 行次、{{ selectedExportPreview.summary.characters }} 字符；JSON/CSV 实际编码 {{ selectedExportPreview.characters }} 字符（上限 {{ queueTagTrendExportLimit }}），分组 {{ selectedExportPreview.groups.length }} 组。</p>
+              <a :href="selectedExportHref" :download="selectedExportFilename" @click="selectedExportHandler">下载所选安全历史（不递归记录）</a>
+              <button type="button" @click="clearSelectedExport">取消选集预检</button>
+            </section>
           </details>
         </details>
       </details>
@@ -1099,12 +1264,20 @@ onBeforeUnmount(() => {
         <div class="actions" role="group" aria-label="批量调整阅读顺序目标">
           <button type="button" :aria-pressed="batchMoveDestination === 'front'" :disabled="!effectiveBatchSelection.size" @click="setBatchDestination('front')">置于队首</button>
           <button type="button" :aria-pressed="batchMoveDestination === 'back'" :disabled="!effectiveBatchSelection.size" @click="setBatchDestination('back')">移至队尾</button>
+          <button type="button" :aria-pressed="batchMoveDestination === 'before'" :disabled="!effectiveBatchSelection.size" @click="setBatchDestination('before')">移至参照之前</button>
+          <button type="button" :aria-pressed="batchMoveDestination === 'after'" :disabled="!effectiveBatchSelection.size" @click="setBatchDestination('after')">移至参照之后</button>
+          <label v-if="batchMoveDestination === 'before' || batchMoveDestination === 'after'">完整清单参照文章
+            <select :value="batchMoveAnchor" aria-label="批量排序参照文章" @change="batchMoveAnchor = ($event.target as HTMLSelectElement).value">
+              <option value="">请选择未选文章</option>
+              <option v-for="row in batchMoveAnchors" :key="row.slug" :value="row.slug">原第 {{ row.position }} 位 · {{ row.title }}</option>
+            </select>
+          </label>
           <button type="button" :disabled="!effectiveBatchSelection.size" @click="previewBatchMove">预览批量排序</button>
           <button v-if="batchMovePreview" type="button" @click="cancelBatchMove">取消排序预览</button>
         </div>
         <p role="status">当前用于排序的选择 {{ effectiveBatchSelection.size }} / {{ queue.length }} 篇。{{ batchMoveNotice }}</p>
         <section v-if="batchMovePreview" role="group" aria-label="批量排序确认预览">
-          <p>即将{{ batchMovePreview.destination === 'front' ? '置于队首' : '移至队尾' }} {{ batchMovePreview.selectedCount }} 篇；{{ batchMovePreview.affectedPositions.length }} 篇文章的绝对序号会变化，其中 {{ batchMovePreview.shiftedOthers }} 篇未选文章。每篇移动列出标题、原／新序号；筛选隐藏的未选文章也会按完整清单移动，但彼此相对顺序不变。</p>
+          <p>即将{{ batchDestinationLabel(batchMovePreview) }} {{ batchMovePreview.selectedCount }} 篇；{{ batchMovePreview.affectedPositions.length }} 篇文章的绝对序号会变化，其中 {{ batchMovePreview.shiftedOthers }} 篇未选文章。每篇移动列出标题、原／新序号；筛选隐藏的未选文章也会按完整清单移动，但彼此相对顺序不变。</p>
           <ol aria-label="批量排序全部受影响文章位置变化"><li v-for="row in batchMovePreview.affectedPositions" :key="row.slug">{{ row.title }}{{ row.selected ? '（已选）' : '（未选，含筛选隐藏项）' }}：第 {{ row.from }} → 第 {{ row.to }} 位</li></ol>
           <button type="button" v-bind="{ onClick: confirmCurrentBatchMove }">确认批量排序</button>
         </section>

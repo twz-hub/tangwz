@@ -160,6 +160,20 @@ function mount(t, initial = [], { results = [], denied = '', clipboardWrite, now
     node.props.onInput({ target: { value: String(value) } })
     await vue.nextTick()
   }
+  async function selectValue(label, value) {
+    const node = all(root, 'select').find(select => select.props['aria-label'] === label)
+    assert.ok(node, `Expected select ${label}`)
+    node.props.onChange({ target: { value } })
+    await vue.nextTick()
+  }
+  async function activateDownload(filename) {
+    const node = all(root, 'a').find(anchor => anchor.props.download === filename)
+    assert.ok(node, `Expected download link ${filename}`)
+    const event = { currentTarget: { getAttribute: key => node.props[key] ?? null }, defaultPrevented: false, preventDefault() { this.defaultPrevented = true } }
+    node.props.onClick(event)
+    await vue.nextTick()
+    return { node, event }
+  }
   async function excludeTag(key, checked) {
     const node = all(root, 'input').find(input => input.props['aria-label'] === `排除清单标签：${key}`)
     assert.ok(node, `Expected exclusion checkbox ${key}`)
@@ -171,7 +185,7 @@ function mount(t, initial = [], { results = [], denied = '', clipboardWrite, now
     await vue.nextTick()
   }
   return { root, input, writes, listeners, values, links, exported, link, rows, list, check, button, select, click, toggle,
-    editor, group, browse, titleQuery, typeTags, filterTag, excludeTag, refineNumber, selectBatch, batchInput, typeBatch, choose, read, load, unmount,
+    editor, group, browse, titleQuery, typeTags, filterTag, excludeTag, refineNumber, selectValue, activateDownload, selectBatch, batchInput, typeBatch, choose, read, load, unmount,
     filterInput, startFilterRead, readFilter, cancelFilterRead, text: () => text(root), stored: () => queue.decodeQueue(values.get(queue.queueKey)), clipboard, storageWrites: writes }
 }
 
@@ -557,6 +571,17 @@ test('Block87 batch move uses exact full-queue order and rejects malformed, dupl
   assert.equal(queue.planQueueBatchMove(rows, ['a'], 'middle'), null)
   assert.equal(queue.planQueueBatchMove(rows, ['c'], 'back').changed, true)
   assert.equal(queue.planQueueBatchMove(rows, ['d'], 'back').changed, false, 'already-satisfied order is not writable')
+  const before = queue.planQueueBatchMove(rows, ['c', 'a'], 'before', 'd')
+  assert.ok(before)
+  assert.equal(before.anchorTitle, 'd')
+  assert.equal(before.anchorPosition, 4)
+  assert.deepEqual(queue.applyQueueBatchMove(rows, before).map(row => row.slug), ['b', 'a', 'c', 'd'])
+  const after = queue.planQueueBatchMove(rows, ['a'], 'after', 'c')
+  assert.deepEqual(queue.applyQueueBatchMove(rows, after).map(row => row.slug), ['b', 'c', 'a', 'd'])
+  assert.equal(queue.planQueueBatchMove(rows, ['a'], 'before', 'a'), null, 'selected anchor is invalid')
+  assert.equal(queue.planQueueBatchMove(rows, ['a'], 'after', 'missing'), null, 'missing anchor is invalid')
+  assert.equal(queue.planQueueBatchMove(rows, ['a'], 'front', 'b'), null, 'front/back reject unused anchor payloads')
+  assert.equal(queue.planQueueBatchMove(rows, ['a'], 'before', 'b').changed, false, 'an already adjacent insertion is a no-op')
 })
 
 test('Block87 filtered batch move preserves hidden and selected relative order, confirms once and rejects stale UI actions', async t => {
@@ -618,6 +643,49 @@ test('Block87 filtered batch move preserves hidden and selected relative order, 
   await vue.nextTick()
   assert.deepEqual(h.stored(), [article('external')], 'cross-tab queue writes win over stale reorder plans')
   assert.match(h.text(), /清单已变化/u)
+})
+
+test('Block89 anchor batch move uses a full canonical unselected anchor with hidden entries and stale guards', async t => {
+  const initial = [
+    { ...article('a', 'Alpha'), tags: ['甲'] }, { ...article('b', 'Beta'), tags: ['乙'] },
+    { ...article('c', 'Gamma'), tags: ['甲'] }, { ...article('d', 'Delta'), tags: ['乙'] },
+  ]
+  const h = mount(t, initial)
+  await h.filterTag('#甲', true)
+  await h.selectBatch('Gamma', true)
+  await h.click('移至参照之前')
+  const anchor = all(h.root, 'select').find(node => node.props['aria-label'] === '批量排序参照文章')
+  assert.ok(anchor)
+  assert.match(text(anchor), /Alpha.*Beta.*Delta/u, 'anchor options use the full canonical queue, including filter-hidden rows')
+  assert.doesNotMatch(text(anchor), /Gamma/u, 'selected rows are not valid anchors')
+  anchor.props.onChange({ target: { value: 'b' } }); await vue.nextTick()
+  await h.click('预览批量排序')
+  assert.match(h.text(), /移至「Beta」之前（参照文章原第 2 位）/u)
+  assert.deepEqual(h.stored(), initial, 'preview does not persist')
+  const stale = h.button('确认批量排序').props.onClick
+  anchor.props.onChange({ target: { value: 'd' } }); await vue.nextTick()
+  stale()
+  assert.deepEqual(h.stored(), initial, 'anchor changes revoke captured confirmation')
+  anchor.props.onChange({ target: { value: 'b' } }); await vue.nextTick()
+  await h.click('预览批量排序')
+  assert.match(h.text(), /移至「Beta」之前/u)
+  await h.click('确认批量排序')
+  assert.deepEqual(h.stored().map(row => row.slug), ['a', 'c', 'b', 'd'])
+  assert.deepEqual(h.writes, [queue.queueKey])
+})
+
+test('Block89 queue anchor move denies storage and preserves the existing session-only behavior', async t => {
+  const initial = [article('a', 'Alpha'), article('b', 'Beta'), article('c', 'Gamma')]
+  const h = mount(t, initial, { denied: 'write' })
+  await h.selectBatch('Gamma', true)
+  await h.click('移至参照之前')
+  const anchor = all(h.root, 'select').find(node => node.props['aria-label'] === '批量排序参照文章')
+  anchor.props.onChange({ target: { value: 'b' } }); await vue.nextTick()
+  await h.click('预览批量排序')
+  await h.click('确认批量排序')
+  assert.deepEqual(h.stored(), initial, 'denied write never changes persistent queue')
+  assert.deepEqual(h.exported().items.map(row => row.slug), ['a', 'c', 'b'], 'confirmed session move remains available in memory')
+  assert.match(h.text(), /排序仅在本次会话内更新/u)
 })
 
 test('Block87 queue reorder truthfully reports when storage falls back to this session', async t => {
@@ -695,6 +763,146 @@ test('Block87 trend count share uses displayed outcomes, revokes stale views and
     assert.equal(clipboard.at(-1), newPreview)
     assert.match(h.text(), /浏览器已确认复制当前趋势计数摘要/u)
   } finally { h.unmount() }
+})
+
+test('Block89 trend endpoint ranges drive table, summary and JSON/CSV exports from one fail-closed projection', async t => {
+  let now = 1_000
+  const initial = [{ ...article('private-1'), tags: ['alpha'] }, { ...article('private-2'), tags: ['beta'] }]
+  const h = mount(t, initial, { now: () => now })
+  await h.click('记录当前全清单快照')
+  now = 2_000
+  const next = [{ ...article('private-1'), tags: ['alpha', 'beta'] }, { ...article('private-2'), tags: ['beta'] }, article('private-3')]
+  h.values.set(queue.queueKey, queue.encodeQueue(next))
+  h.listeners.get('storage')({ key: queue.queueKey })
+  now = 3_000
+  await h.click('记录当前全清单快照')
+  assert.ok(h.text().includes('当前筛选显示'))
+  await h.refineNumber('趋势终点最高篇数', 1)
+  assert.match(h.text(), /当前筛选显示 1 行/u)
+  assert.equal(all(h.list('阅读顺序'), 'li').length, 3, 'trend filter does not rewrite queue selection')
+  const before = tagTrends.captureQueueTagSnapshot(initial, 1_000)
+  const after = tagTrends.captureQueueTagSnapshot(next, 3_000)
+  const filter = { ...tagTrends.emptyQueueTagTrendFilter(), maxCurrent: 1 }
+  const expectedRows = tagTrends.filterQueueTagTrendRows(tagTrends.compareQueueTagSnapshots(before, after).rows, false, filter)
+  assert.equal(expectedRows.length, 1)
+  await h.selectValue('个人标签趋势导出格式', 'json')
+  let link = all(h.root, 'a').find(row => row.props.download?.startsWith('tangwz-reading-queue-tag-trend-'))
+  const json = JSON.parse(decodeURIComponent(link.props.href.split(',')[1]))
+  assert.deepEqual(json.rows.map(row => row[0]), expectedRows.map(row => row.tag))
+  assert.doesNotMatch(JSON.stringify(json), /private-[123]/u)
+  assert.equal(h.rows('阅读顺序').length, 3)
+  await h.refineNumber('趋势起点最低篇数', 2)
+  assert.match(h.text(), /当前筛选显示 0 行/u, 'contradictory endpoint filters produce an empty projection')
+  link = all(h.root, 'a').find(row => row.props.download?.startsWith('tangwz-reading-queue-tag-trend-'))
+  assert.equal(JSON.parse(decodeURIComponent(link.props.href.split(',')[1])).rows.length, 0, 'JSON shares the same empty projection')
+  await h.selectValue('个人标签趋势导出格式', 'csv')
+  link = all(h.root, 'a').find(row => row.props.download?.startsWith('tangwz-reading-queue-tag-trend-'))
+  assert.doesNotMatch(decodeURIComponent(link.props.href.split(',')[1]), /alpha|beta/u, 'CSV uses the same filtered row projection')
+  assert.deepEqual(h.storageWrites, [], 'trend filters are display-only')
+})
+
+test('Block89 selected export history preview validates filter scope, exact links, copy-free activation and no recursive record', async t => {
+  let now = 1_000
+  const h = mount(t, [{ ...article('private'), tags: ['secret'] }], { now: () => now })
+  await h.toggle('阅读清单标签统计', true)
+  const statsLink = all(h.root, 'a').find(node => node.props.download === 'tangwz-reading-queue-tags-queue.json')
+  assert.ok(statsLink)
+  statsLink.props.onClick({ currentTarget: { getAttribute: key => statsLink.props[key] ?? null }, defaultPrevented: false })
+  await vue.nextTick()
+  now = 2_000
+  await h.toggle('标签统计趋势', true)
+  await h.click('记录当前全清单快照')
+  now = 3_000
+  await h.click('记录当前全清单快照')
+  const seriesLink = all(h.root, 'a').find(node => node.props.download === 'tangwz-reading-queue-tag-series-all.json')
+  assert.ok(seriesLink)
+  seriesLink.props.onClick({ currentTarget: { getAttribute: key => seriesLink.props[key] ?? null }, defaultPrevented: false })
+  await vue.nextTick()
+  await h.toggle('导出发起记录', true)
+  await h.click('选择当前筛选记录')
+  assert.match(h.text(), /选集 2 条/u)
+  await h.click('预检所选历史导出（2）')
+  const report = () => all(h.root, 'a').find(node => node.props.download?.startsWith('tangwz-reading-queue-selected-requests.'))
+  assert.ok(report())
+  const json = JSON.parse(decodeURIComponent(report().props.href.split(',')[1]))
+  assert.equal(json.version, 3)
+  assert.equal(json.matched, 2)
+  assert.equal(json.selected, 2)
+  assert.deepEqual(json.entries.map(row => row.id), [1, 2])
+  assert.doesNotMatch(JSON.stringify(json), /secret|private/u)
+  const validDownload = report()
+  let prevented = false
+  validDownload.props.onClick({ currentTarget: { getAttribute: key => validDownload.props[key] ?? null }, defaultPrevented: false,
+    preventDefault() { prevented = true } })
+  await vue.nextTick()
+  assert.equal(prevented, false, 'the exact current preview link may initiate a download')
+  assert.match(h.text(), /已允许发起当前选集下载/u)
+  assert.match(h.text(), /保留 2 次，当前显示 2 次/u, 'activating a selected-history export does not recursively append export history')
+  const stale = report().props.onClick
+  await h.selectValue('导出记录导出格式', 'csv')
+  assert.equal(report(), undefined, 'changing format invalidates the preview before download')
+  let stalePrevented = false
+  stale({ currentTarget: { getAttribute: () => 'stale' }, defaultPrevented: false, preventDefault() { stalePrevented = true } })
+  assert.equal(stalePrevented, true, 'a captured stale link is explicitly canceled')
+  await h.click('预检所选历史导出（2）')
+  const csv = report()
+  assert.ok(csv)
+  assert.match(decodeURIComponent(csv.props.href.split(',')[1]), /明确选中请求数,2/u)
+  await h.selectValue('导出记录类型', 'series')
+  assert.equal(report(), undefined, 'filter changes invalidate previous subset')
+  await h.selectValue('导出记录导出格式', 'json')
+  await h.click('选择当前筛选记录')
+  assert.match(h.text(), /选集 1 条/u)
+  await h.click('预检所选历史导出（1）')
+  assert.equal(JSON.parse(decodeURIComponent(report().props.href.split(',')[1])).entries[0].kind, 'series')
+  await h.click('清空导出选集')
+  assert.equal(report(), undefined)
+  assert.deepEqual(h.storageWrites, [], 'history exports are session-local and never write queue storage')
+})
+
+test('Block89 count-only statistics share previews numerical aggregates and invalidates stale clipboard replies', async t => {
+  const initial = [{ ...article('private-slug', 'Secret title'), tags: ['private-label', 'second'] }, article('other')]
+  let resolveFirst
+  let resolveSecond
+  let clipboardCalls = 0
+  const h = mount(t, initial, { clipboardWrite: async () => {
+    clipboardCalls++
+    if (clipboardCalls === 1) return new Promise(resolve => { resolveFirst = resolve })
+    if (clipboardCalls === 2) return new Promise(resolve => { resolveSecond = resolve })
+  } })
+  await h.toggle('阅读清单标签统计', true)
+  await h.toggle('分享统计计数', true)
+  await h.click('生成统计计数预览')
+  const readPayload = () => JSON.parse(all(h.root, 'textarea').find(node => node.props['aria-label'] === '当前统计计数分享 JSON').props.value)
+  const first = readPayload()
+  assert.equal(first.format, 'tangwz-reading-queue-statistics-counts')
+  assert.equal(first.displayed.minimum, 1)
+  assert.doesNotMatch(JSON.stringify(first), /private-label|Secret title|private-slug/u)
+  assert.deepEqual(h.clipboard, [], 'preview does not touch the clipboard')
+  const oldCopy = h.button('复制统计计数').props.onClick
+  const pending = oldCopy()
+  await vue.nextTick()
+  await h.refineNumber('统计标签最高篇数', 1)
+  assert.equal(all(h.root, 'textarea').find(node => node.props['aria-label'] === '当前统计计数分享 JSON'), undefined, 'filter changes remove the old display')
+  assert.match(h.text(), /旧计数预览与复制回执已失效/u)
+  await h.click('生成统计计数预览')
+  const replacement = readPayload()
+  const newCopy = h.button('复制统计计数').props.onClick
+  const pendingNew = newCopy()
+  await vue.nextTick()
+  assert.ok(h.button('正在复制统计计数…').props.disabled, 'the replacement copy action can start while the stale request remains pending')
+  resolveFirst()
+  await pending
+  await vue.nextTick()
+  assert.deepEqual(readPayload(), replacement, 'late clipboard completion cannot replace current preview')
+  assert.ok(h.button('正在复制统计计数…').props.disabled, 'the stale finally block cannot clear the replacement copy state')
+  assert.doesNotMatch(h.text(), /浏览器已确认复制/u, 'stale copy cannot claim the new state')
+  resolveSecond()
+  await pendingNew
+  await vue.nextTick()
+  assert.match(h.text(), /浏览器已确认复制当前统计计数/u)
+  await h.click('清除统计计数显示')
+  h.unmount()
 })
 
 test('queue title query composes with group and personal tags without reordering or storage effects', async t => {
