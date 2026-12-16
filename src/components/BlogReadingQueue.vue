@@ -6,7 +6,10 @@ import {
   decodeQueue, encodeQueue, encodeQueueTagStatistics, encodeQueueTagStatisticsCsv,
   planQueueImport, queueItem, queueKey, queueLimit, queueStore, reminderKey,
   filterQueueItems, planQueueTagBatch, queueTagFilterKey, queueTagLength, queueTagLimit, queueTags, queueTagStatistics,
-  emptyQueueTagStatisticsFilter, filterQueueTagStatistics,
+  emptyQueueTagStatisticsFilter, filterQueueTagStatistics, applyQueueBatchMove, planQueueBatchMove,
+  emptyQueueFilterRefinement, refineQueueItems, encodeQueueFilterProfile, decodeQueueFilterProfile,
+  missingQueueFilterKeys, filterQueueByProfile, queueFilterShareLimit, type QueueFilterProfile,
+  type QueueBatchDestination, type QueueBatchMovePlan,
   type QueueItem, type QueueMergePolicy, type QueueTagMatch,
 } from '@/lib/blog-reading-queue'
 
@@ -17,7 +20,8 @@ import {
   queueTagObservationStatistics, queueTagSnapshotSteps, appendQueueTagExportRequest, queueTagExportHistoryLimit,
   applyQueueTagComparison, planQueueTagComparison, emptyQueueTagExportFilter, filterQueueTagExportRequests,
   summarizeQueueTagExportRequests, encodeQueueTagExportRequests,
-  emptyQueueTagTrendFilter, filterQueueTagTrendRows,
+  emptyQueueTagTrendFilter, filterQueueTagTrendRows, summarizeQueueTagTrendRows, encodeQueueTagTrendCountSummary,
+  emptyQueueTagIntervalFilter, filterQueueTagIntervals, groupQueueTagExportRequests, type QueueTagIntervalDirection,
   type QueueTagSnapshot, type QueueTagSnapshotRemoval, type QueueTagExportRecord, type QueueTagExportRequest,
 } from '@/lib/blog-queue-tag-trends'
 
@@ -55,10 +59,12 @@ const groups = computed(() => {
   return result
 })
 const visible = computed(() => groups.value.get(group.value) ?? progress.value)
-watch(groups, () => { if (!groups.value.has(group.value)) group.value = '' })
+watch(groups, () => { if (group.value && !groups.value.has(group.value)) group.value = '' })
 
 const selectedTags = ref<string[]>([])
 const tagMatch = ref<QueueTagMatch>('any')
+const queueTitleQuery = ref('')
+const queueRefinement = ref(emptyQueueFilterRefinement())
 const tagFilters = computed(() => {
   const counts = new Map<string, number>()
   for (const item of progress.value) {
@@ -67,7 +73,117 @@ const tagFilters = computed(() => {
   }
   return [...counts].map(([key, count]) => ({ key, count }))
 })
-const filtered = computed(() => filterQueueItems(visible.value, selectedTags.value, tagMatch.value))
+const queueExcludedFilters = computed(() => tagFilters.value)
+const filtered = computed(() => refineQueueItems(
+  filterQueueItems(visible.value, selectedTags.value, tagMatch.value, queueTitleQuery.value), queue.value, queueRefinement.value))
+const queueFiltersActive = computed(() => !!group.value || selectedTags.value.length > 0 || !!queueTitleQuery.value.trim() ||
+  queueRefinement.value.excluded.length > 0 || queueRefinement.value.from !== 1 || queueRefinement.value.to !== queueLimit)
+const queueFilterShare = ref('')
+const queueFilterNotice = ref('')
+const queueFilterCopying = ref(false)
+const queueFilterRevision = ref(0)
+let queueFilterPendingPayload = ''
+const queueFilterProfile = computed<QueueFilterProfile>(() => ({ group: group.value, tags: [...selectedTags.value],
+  match: tagMatch.value, query: queueTitleQuery.value,
+  refinement: { excluded: [...queueRefinement.value.excluded], from: queueRefinement.value.from, to: queueRefinement.value.to } }))
+watch([group, selectedTags, tagMatch, queueTitleQuery, queueRefinement, queue], () => {
+  const hadShare = !!(queueFilterShare.value || queueFilterPendingPayload)
+  queueFilterRevision.value++
+  queueFilterCopying.value = false
+  queueFilterPendingPayload = ''
+  queueFilterShare.value = ''
+  queueFilterNotice.value = hadShare ? '清单或筛选条件变化，旧分享预览已清除。' : ''
+  if (queueFilterIncoming.value) clearQueueFilterImport('本机清单或筛选已变化，接收预览已作废；请重新检查。')
+}, { deep: true, flush: 'sync' })
+function prepareQueueFilterShare(): void {
+  queueFilterRevision.value++
+  queueFilterCopying.value = false
+  queueFilterPendingPayload = ''
+  queueFilterShare.value = ''
+  try {
+    queueFilterShare.value = encodeQueueFilterProfile(queueFilterProfile.value)
+    queueFilterPendingPayload = queueFilterShare.value
+    queueFilterNotice.value = '预览包含个人标签、分组和标题查询；确认复制前不会访问剪贴板。收件人须有对应标签才能完整应用。'
+  } catch { queueFilterNotice.value = '筛选条件无效，未生成分享。' }
+}
+const copyQueueFilterShare = computed(() => {
+  const payload = queueFilterShare.value
+  const revision = queueFilterRevision.value
+  return async (): Promise<void> => {
+    if (!payload || payload !== queueFilterShare.value || payload !== queueFilterPendingPayload ||
+      revision !== queueFilterRevision.value || disposed || queueFilterCopying.value) return
+    queueFilterPendingPayload = ''
+    queueFilterCopying.value = true
+    try {
+      await navigator.clipboard.writeText(payload)
+      if (!disposed && revision === queueFilterRevision.value && payload === queueFilterShare.value)
+        queueFilterNotice.value = '浏览器已确认复制当前清单筛选。'
+    } catch {
+      if (!disposed && revision === queueFilterRevision.value) queueFilterNotice.value = '无法使用剪贴板；可从只读文本框手动复制筛选 JSON。'
+    } finally { if (!disposed && revision === queueFilterRevision.value) queueFilterCopying.value = false }
+  }
+})
+function clearQueueFilterShare(message = '已清除本页分享显示；无法撤回此前复制的数据。'): void {
+  queueFilterRevision.value++
+  queueFilterCopying.value = false
+  queueFilterPendingPayload = ''
+  queueFilterShare.value = ''
+  queueFilterNotice.value = message
+}
+function dismissQueueFilterShare(): void { clearQueueFilterShare() }
+function cancelQueueFilterImport(): void { clearQueueFilterImport() }
+function cancelQueueFilterImportPreview(): void { clearQueueFilterImport('已取消接收预览。') }
+function queueFilterSharingToggle(event: Event): void {
+  if ((event.currentTarget as HTMLDetailsElement).open) return
+  clearQueueFilterShare('分享面板已收起；此前复制的数据无法撤回。')
+  clearQueueFilterImport('分享面板已收起，接收预览已清除。')
+}
+function queueFilterDownload(event: Event): void {
+  if (event.defaultPrevented || disposed || !queueFilterShare.value) event.preventDefault()
+}
+const queueFilterIncoming = ref<QueueFilterProfile>()
+const queueFilterImportNotice = ref('')
+const queueFilterReceiveBusy = ref(false)
+let queueFilterImportGeneration = 0
+function clearQueueFilterImport(message = ''): void {
+  queueFilterImportGeneration++
+  queueFilterIncoming.value = undefined
+  queueFilterImportNotice.value = message
+  queueFilterReceiveBusy.value = false
+}
+watch([group, selectedTags, tagMatch, queueTitleQuery, queueRefinement, queue], () => {
+  if (queueFilterIncoming.value) clearQueueFilterImport('本机清单或筛选已变化，接收预览已作废；请重新检查。')
+}, { deep: true, flush: 'sync' })
+async function readQueueFilterFile(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  clearQueueFilterImport()
+  if (!file) return
+  const generation = queueFilterImportGeneration
+  queueFilterReceiveBusy.value = true
+  try {
+    if (file.size > queueFilterShareLimit) throw new Error('size')
+    const profile = decodeQueueFilterProfile(await file.text())
+    if (generation !== queueFilterImportGeneration || disposed) return
+    queueFilterIncoming.value = profile
+    const missing = missingQueueFilterKeys(queue.value, profile)
+    queueFilterImportNotice.value = missing.length ? `此清单缺少标签：${missing.join('、')}。不会移除未知标签后扩大筛选。` : '筛选文件已解析；检查预览后再确认应用。'
+  } catch {
+    if (generation === queueFilterImportGeneration) queueFilterImportNotice.value = '无法读取筛选文件；仅接受本站导出的有界 JSON。'
+  } finally { if (generation === queueFilterImportGeneration) queueFilterReceiveBusy.value = false }
+}
+function applyQueueFilterImport(): void {
+  const profile = queueFilterIncoming.value
+  if (!profile || missingQueueFilterKeys(queue.value, profile).length || queueFilterReceiveBusy.value) return
+  group.value = profile.group
+  selectedTags.value = [...profile.tags]
+  tagMatch.value = profile.match
+  queueTitleQuery.value = profile.query
+  queueRefinement.value = { excluded: [...profile.refinement.excluded], from: profile.refinement.from, to: profile.refinement.to }
+  clearQueueFilterImport('已将筛选仅应用于当前页面；未保存、自动收藏或传输文章。')
+}
+const queueFilterImportedMatches = computed(() => queueFilterIncoming.value ? filterQueueByProfile(queue.value, queueFilterIncoming.value) : [])
 const tagStatistics = computed(() => queueTagStatistics(queue.value, filtered.value))
 const statisticsScope = ref<'queue' | 'filtered'>('queue')
 const statisticsFilter = ref(emptyQueueTagStatisticsFilter())
@@ -89,11 +205,20 @@ const snapshotFilter = ref(emptyQueueTagSnapshotFilter())
 const filteredSnapshots = computed(() => filterQueueTagSnapshots(tagSnapshots.value, snapshotFilter.value))
 const snapshotFilterTagOptions = computed(() => [...new Set(tagSnapshots.value.flatMap(snapshot => snapshot.rows.map(row => row.tag)))].sort((a, b) => a.localeCompare(b, 'zh-CN')))
 const snapshotFilterNotice = ref('')
+const intervalFilter = ref(emptyQueueTagIntervalFilter())
+const visibleIntervals = computed(() => filterQueueTagIntervals(tagSnapshots.value, intervalFilter.value))
+const intervalSummary = computed(() => visibleIntervals.value.reduce((summary, row) => {
+  summary[row.direction]++
+  summary.totalDelta += row.delta
+  summary.intervals++
+  return summary
+}, { increase: 0, decrease: 0, unchanged: 0, intervals: 0, totalDelta: 0 } as Record<QueueTagIntervalDirection, number> & { intervals: number; totalDelta: number }))
 const exportHistory = shallowRef<QueueTagExportRecord[]>([])
 const exportHistoryFilter = ref(emptyQueueTagExportFilter())
 const exportHistoryFormat = ref<'json' | 'csv'>('json')
 const exportHistoryRows = computed(() => filterQueueTagExportRequests(exportHistory.value, exportHistoryFilter.value))
 const exportHistorySummary = computed(() => summarizeQueueTagExportRequests(exportHistoryRows.value))
+const exportHistoryGroups = computed(() => groupQueueTagExportRequests(exportHistoryRows.value))
 const exportHistoryPayload = computed(() => {
   try { return encodeQueueTagExportRequests(exportHistory.value, exportHistoryFilter.value, exportHistoryFormat.value) }
   catch { return '' }
@@ -167,6 +292,7 @@ const trend = computed(() => {
   return before && after ? compareQueueTagSnapshots(before, after) : null
 })
 const trendRows = computed(() => trend.value ? filterQueueTagTrendRows(trend.value.rows, trendChangedOnly.value, trendFilter.value) : [])
+const displayedTrendSummary = computed(() => summarizeQueueTagTrendRows(trendRows.value))
 const trendSummary = computed(() => trend.value ? summarizeQueueTagComparison(
   tagSnapshots.value.find(row => row.at === trendFrom.value)!, tagSnapshots.value.find(row => row.at === trendTo.value)!) : null)
 const selectedTagObservation = computed(() => trendTag.value ? queueTagObservationStatistics(tagSnapshots.value, trendTag.value) : null)
@@ -262,6 +388,57 @@ function confirmSnapshotRemoval(plan: QueueTagSnapshotRemoval | undefined): void
     trendTag.value = ''
   }
 }
+const trendCountShare = ref('')
+const trendCountNotice = ref('')
+const trendCountCopying = ref(false)
+const trendCountRevision = ref(0)
+let trendCountPendingPayload = ''
+watch([trendRows, trendFrom, trendTo, trendChangedOnly, () => trendFilter.value.query, () => trendFilter.value.state, () => trendFilter.value.minDelta], () => {
+  const hadShare = !!(trendCountShare.value || trendCountPendingPayload)
+  trendCountRevision.value++
+  trendCountCopying.value = false
+  trendCountPendingPayload = ''
+  trendCountShare.value = ''
+  trendCountNotice.value = hadShare ? '趋势比较或筛选已变化，旧分享预览与复制回执均已清除。' : ''
+}, { flush: 'sync' })
+function prepareTrendCountShare(): void {
+  trendCountShare.value = ''
+  trendCountPendingPayload = ''
+  trendCountNotice.value = ''
+  trendCountRevision.value++
+  trendCountCopying.value = false
+  try {
+    trendCountShare.value = encodeQueueTagTrendCountSummary(trendRows.value)
+    trendCountPendingPayload = trendCountShare.value
+    trendCountNotice.value = '预览只含当前筛选行的新增／消失／增减／未变化数量，不含标签名、查询文字、时点或快照明细。'
+  } catch { trendCountNotice.value = '当前趋势行无效，未生成计数分享。' }
+}
+const copyTrendCountShare = computed(() => {
+  const payload = trendCountShare.value
+  const revision = trendCountRevision.value
+  return async (): Promise<void> => {
+    if (!payload || payload !== trendCountShare.value || payload !== trendCountPendingPayload ||
+      revision !== trendCountRevision.value || disposed || trendCountCopying.value) return
+    trendCountPendingPayload = ''
+    trendCountCopying.value = true
+    try {
+      await navigator.clipboard.writeText(payload)
+      if (disposed || revision !== trendCountRevision.value || payload !== trendCountShare.value) return
+      trendCountNotice.value = '浏览器已确认复制当前趋势计数摘要。'
+    } catch {
+      if (!disposed && revision === trendCountRevision.value) trendCountNotice.value = '无法使用剪贴板；可从只读文本框手动复制趋势计数。'
+    } finally {
+      if (!disposed && revision === trendCountRevision.value) trendCountCopying.value = false
+    }
+  }
+})
+function clearTrendCountShare(): void {
+  trendCountRevision.value++
+  trendCountCopying.value = false
+  trendCountPendingPayload = ''
+  trendCountShare.value = ''
+  trendCountNotice.value = '已清除本页趋势计数显示；无法撤回此前复制的数据。'
+}
 const trendExport = computed(() => {
   if (!trend.value) return ''
   const before = tagSnapshots.value.find(row => row.at === trendFrom.value)
@@ -322,11 +499,26 @@ watch(tagFilters, filters => {
   selectedTags.value = selectedTags.value.filter(key => present.has(key))
 })
 const batchSelection = ref(new Set<string>())
-watch([group, selectedTags, tagMatch], () => clearBatch())
+const batchMoveDestination = ref<QueueBatchDestination>('front')
+const batchMovePreview = shallowRef<QueueBatchMovePlan>()
+const batchMoveNotice = ref('')
+watch([group, selectedTags, tagMatch, queueTitleQuery, queueRefinement], () => {
+  if (batchMovePreview.value) batchMoveNotice.value = '筛选已变化，旧批量排序预览失效。'
+  batchMovePreview.value = undefined
+  clearBatch()
+}, { deep: true, flush: 'sync' })
+watch(batchSelection, () => {
+  if (batchMovePreview.value) batchMoveNotice.value = '选择已变化，旧批量排序预览失效。'
+  batchMovePreview.value = undefined
+}, { deep: true, flush: 'sync' })
 watch(queue, () => {
+  if (batchMovePreview.value) batchMoveNotice.value = '清单已变化，旧批量排序预览失效。'
+  batchMovePreview.value = undefined
+  clearQueueFilterImport('清单已变化，旧筛选接收预览已取消。')
+  clearQueueFilterShare()
   clearBatch()
   if (tagSnapshots.value.length > 1) trendNotice.value = '阅读清单已变化；历史快照仍是手动记录时的旧状态，可按需再记录一次。'
-})
+}, { flush: 'sync' })
 const batchText = ref('')
 const batchAction = ref<'add' | 'remove'>('add')
 const batchSelectedVisible = computed(() => new Set(filtered.value.map(item => item.slug)))
@@ -341,8 +533,48 @@ function toggleBatch(slug: string, checked: boolean): void {
   else next.delete(slug)
   batchSelection.value = next
 }
+function setBatchDestination(destination: QueueBatchDestination): void {
+  if (batchMoveDestination.value === destination) return
+  const hadPreview = !!batchMovePreview.value
+  batchMoveDestination.value = destination
+  if (hadPreview) batchMoveNotice.value = '排序目标已变化，旧批量排序预览失效。'
+  batchMovePreview.value = undefined
+}
 function selectFiltered(): void { batchSelection.value = new Set(filtered.value.map(item => item.slug)) }
 function clearBatch(): void { batchSelection.value = new Set() }
+function previewBatchMove(): void {
+  batchMovePreview.value = undefined
+  const plan = planQueueBatchMove(queue.value, [...effectiveBatchSelection.value], batchMoveDestination.value)
+  batchMovePreview.value = plan?.changed ? plan : undefined
+  batchMoveNotice.value = !plan ? '请从当前显示结果选择有效文章后重新预览。' : plan.changed
+    ? `预览将${plan.destination === 'front' ? '置于队首' : '移至队尾'} ${plan.selectedCount} 篇；${plan.shiftedOthers} 篇未选文章位置将变化，但它们彼此相对顺序不变。筛选隐藏的文章也保留原相对顺序。`
+    : '所选文章已在目标顺序，无需保存。'
+}
+function cancelBatchMove(): void {
+  batchMovePreview.value = undefined
+  batchMoveNotice.value = '已取消排序预览，清单未变。'
+}
+const confirmCurrentBatchMove = computed(() => {
+  const plan = batchMovePreview.value
+  return () => confirmBatchMove(plan)
+})
+function confirmBatchMove(plan: QueueBatchMovePlan | undefined): void {
+  if (disposed || !plan || plan !== batchMovePreview.value) return
+  const next = applyQueueBatchMove(queue.value, plan)
+  if (!next) {
+    batchMovePreview.value = undefined
+    batchMoveNotice.value = '清单或选择已变化，旧排序预览失效；请重新预览。'
+    return
+  }
+  if (!commit(next)) {
+    batchMovePreview.value = undefined
+    batchMoveNotice.value = '清单冲突或存储受限；未确认排序，请重新读取后再试。'
+    return
+  }
+  batchMovePreview.value = undefined
+  clearBatch()
+  batchMoveNotice.value = temporary.value ? '排序仅在本次会话内更新，未保存到本机存储。' : '已确认排序并更新本机清单。'
+}
 function applyBatch(): void {
   const plan = batchPlan.value
   if (!plan.canApply || !effectiveBatchSelection.value.size) return
@@ -433,6 +665,8 @@ function commit(next: QueueItem[], batchTagSave = false): boolean {
   cancelImport()
   try {
     const result = queueStore.write(next)
+    clearQueueFilterImport('清单已变化，旧筛选接收预览已取消。')
+    clearQueueFilterShare('清单已变化，旧筛选分享预览已清除。')
     tagDraft.value = undefined
     temporary.value = result.sessionOnly
     queue.value = result.items
@@ -595,6 +829,11 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   disposed = true
+  batchMovePreview.value = undefined
+  batchSelection.value = new Set()
+  clearTrendCountShare()
+  clearQueueFilterShare('阅读清单面板已关闭，分享预览已清除。')
+  clearQueueFilterImport()
   tagSnapshots.value = []
   clearSnapshotSelection()
   comparisonSelection.value = []
@@ -618,12 +857,37 @@ onBeforeUnmount(() => {
       <p>点标题打开文章，有记录时可在文章页选择「继续上次阅读」。移除只影响清单，保留收藏、阅读进度与离线副本。</p>
       <p v-if="temporary" role="status">存储受限或数据异常，清单修改仅在本次页面会话中保留。</p>
       <p v-if="progress.some(item => item.sessionOnly)">阅读位置仅保留在当前会话。</p>
+      <label v-if="queue.length">按清单标题查找
+        <input type="search" maxlength="80" aria-label="按清单标题筛选" placeholder="仅查找本机清单标题" :value="queueTitleQuery" @input="queueTitleQuery = ($event.target as HTMLInputElement).value" />
+      </label>
+      <button v-if="queueFiltersActive" type="button" @click="queueTitleQuery = ''; selectedTags = []; group = ''; tagMatch = 'any'; queueRefinement = emptyQueueFilterRefinement()">重置清单筛选</button>
       <label v-if="queue.length">按清单标签浏览
         <select :value="group" @change="group = ($event.target as HTMLSelectElement).value">
           <option value="">全部（{{ queue.length }} 篇）</option>
           <option v-for="[label, rows] in groups" :key="label" :value="label">{{ label }}（{{ rows.length }} 篇）</option>
         </select>
       </label>
+      <details v-if="queue.length" class="queue-filter-sharing" @toggle="queueFilterSharingToggle">
+        <summary>分享 / 接收当前清单筛选（仅当前页面）</summary>
+        <p>包只含个人标签、标题查询、分组和序号条件；查询文字及标签名会暴露给收件人。文件不含文章标题／标识或阅读记录，不上传、不保存为持久筛选方案，应用前检查本机标签兼容性。</p>
+        <div class="actions">
+          <button type="button" @click="prepareQueueFilterShare">生成筛选分享预览</button>
+          <label>导入筛选 JSON<input type="file" accept=".filter.json,application/json" aria-label="导入阅读清单筛选 JSON" :disabled="queueFilterReceiveBusy" @change="readQueueFilterFile" @cancel="cancelQueueFilterImport" /></label>
+          <button v-if="queueFilterIncoming" type="button" @click="cancelQueueFilterImportPreview">取消接收预览</button>
+        </div>
+        <label v-if="queueFilterShare">只读筛选 JSON<textarea readonly aria-label="当前阅读清单筛选分享 JSON" :value="queueFilterShare"></textarea></label>
+        <div v-if="queueFilterShare" class="actions">
+          <button type="button" :disabled="queueFilterCopying" v-bind="{ onClick: copyQueueFilterShare }">{{ queueFilterCopying ? '正在复制…' : '复制筛选条件' }}</button>
+          <a :href="`data:application/json;charset=utf-8,${encodeURIComponent(queueFilterShare)}`" download="tangwz-reading-queue-filter.json" @click="queueFilterDownload">下载筛选条件 JSON</a>
+          <button type="button" @click="dismissQueueFilterShare">清除分享显示</button>
+        </div>
+        <p v-if="queueFilterNotice" role="status">{{ queueFilterNotice }}</p>
+        <template v-if="queueFilterIncoming">
+          <p role="status">筛选预览：{{ queueFilterIncoming.group || '全部分组' }}，{{ queueFilterIncoming.tags.length ? queueFilterIncoming.tags.join('、') : '无包含标签' }}，{{ queueFilterIncoming.match === 'any' ? '任一标签' : '全部标签' }}，排除 {{ queueFilterIncoming.refinement.excluded.join('、') || '无' }}，标题查询 {{ queueFilterIncoming.query ? `“${queueFilterIncoming.query}”` : '空' }}；原始序号 {{ queueFilterIncoming.refinement.from }}–{{ queueFilterIncoming.refinement.to }}；本机将命中 {{ queueFilterImportedMatches.length }} / {{ queue.length }} 篇。{{ queueFilterImportNotice }}</p>
+          <button type="button" :disabled="queueFilterReceiveBusy || missingQueueFilterKeys(queue, queueFilterIncoming).length > 0" @click="applyQueueFilterImport">确认仅本页应用筛选</button>
+        </template>
+        <p role="status">{{ queueFilterImportNotice }}</p>
+      </details>
       <fieldset v-if="tagFilters.length" class="tag-filters">
         <legend>多标签筛选</legend>
         <div class="actions">
@@ -637,6 +901,23 @@ onBeforeUnmount(() => {
           <button type="button" :aria-pressed="tagMatch === 'any'" @click="tagMatch = 'any'">任一标签</button>
           <button type="button" :aria-pressed="tagMatch === 'all'" @click="tagMatch = 'all'">全部标签</button>
           <button type="button" :disabled="!selectedTags.length" @click="selectedTags = []">重置多标签</button>
+        </div>
+        <fieldset class="excluded-tag-filters">
+          <legend>排除标签（任一命中即隐藏）</legend>
+          <label v-for="filter in queueExcludedFilters" :key="filter.key" class="choice">
+            <input type="checkbox" :checked="queueRefinement.excluded.includes(filter.key)" :aria-label="`排除清单标签：${filter.key}`"
+              @change="queueRefinement.excluded = ($event.target as HTMLInputElement).checked
+                ? [...queueRefinement.excluded, filter.key] : queueRefinement.excluded.filter(key => key !== filter.key)" />
+            排除 {{ filter.key }}（{{ filter.count }}）
+          </label>
+        </fieldset>
+        <div class="queue-position-filter" role="group" aria-label="清单原始序号范围">
+          <label>起始位置<input type="number" min="1" :max="queueLimit" aria-label="清单筛选起始位置" :value="queueRefinement.from"
+            @input="queueRefinement.from = Math.max(1, Math.min(queueLimit, Number(($event.target as HTMLInputElement).value) || 1))" /></label>
+          <label>结束位置<input type="number" min="1" :max="queueLimit" aria-label="清单筛选结束位置" :value="queueRefinement.to"
+            @input="queueRefinement.to = Math.max(1, Math.min(queueLimit, Number(($event.target as HTMLInputElement).value) || 1))" /></label>
+          <button type="button" :disabled="!queueRefinement.excluded.length && queueRefinement.from === 1 && queueRefinement.to === queueLimit"
+            @click="queueRefinement = emptyQueueFilterRefinement()">重置排除 / 序号细分</button>
         </div>
         <p role="status">{{ selectedTags.length ? `已选 ${selectedTags.length} 个标签，${tagMatch === 'any' ? '命中任一项' : '必须全部符合'}` : '未启用多标签筛选' }} · 当前 {{ filtered.length }} / {{ visible.length }} 篇</p>
       </fieldset>
@@ -727,9 +1008,21 @@ onBeforeUnmount(() => {
           </div>
           <template v-if="trend">
             <p>趋势行筛选只影响本表和本次比较导出，不改变快照序列范围或手动快照。当前筛选后 {{ trendRows.length }} / {{ trend.rows.length }} 行。所选起点 → 终点：清单篇数变化 {{ signedCount(trend.totalDelta) }}；未标记篇数变化 {{ signedCount(trend.untaggedDelta) }}；标签关联次数变化 {{ signedCount(trend.assignmentsDelta) }}。{{ trend.changed }} 种标签篇数改变。</p>
-            <p v-if="trendSummary" role="status">标签结果：新增 {{ trendSummary.appeared }}，消失 {{ trendSummary.disappeared }}，增加 {{ trendSummary.increased }}，减少 {{ trendSummary.decreased }}，未变化 {{ trendSummary.unchanged }}；共比较 {{ trendSummary.labels }} 种实际标签。</p>
+            <p v-if="trendSummary" role="status">完整端点比较：新增 {{ trendSummary.appeared }}，消失 {{ trendSummary.disappeared }}，增加 {{ trendSummary.increased }}，减少 {{ trendSummary.decreased }}，未变化 {{ trendSummary.unchanged }}；共比较 {{ trendSummary.labels }} 种实际标签。</p>
+            <p role="status">当前筛选显示 {{ displayedTrendSummary.labels }} 行：新增 {{ displayedTrendSummary.appeared }}，消失 {{ displayedTrendSummary.disappeared }}，增加 {{ displayedTrendSummary.increased }}，减少 {{ displayedTrendSummary.decreased }}，未变化 {{ displayedTrendSummary.unchanged }}。此摘要与下表及比较导出一致。</p>
             <p v-if="selectedTagObservation" role="status">「{{ trendTag }}」实际观察 {{ selectedTagObservation.observations }} 次：首 {{ selectedTagObservation.first }}、末 {{ selectedTagObservation.last }}、最小 {{ selectedTagObservation.minimum }}、最大 {{ selectedTagObservation.maximum }}、观测范围 {{ selectedTagObservation.range }}、净变化 {{ signedCount(selectedTagObservation.delta) }}。相邻保留观察的篇数差值：增加 {{ selectedTagObservation.increasing }} 次、减少 {{ selectedTagObservation.decreasing }} 次、未变 {{ selectedTagObservation.unchanged }} 次；正向差值合计 {{ selectedTagObservation.positiveDelta }}、负向差值绝对值合计 {{ selectedTagObservation.negativeDelta }}。这些仅是标签篇数差值，不代表文章增删事件或连续趋势。</p>
             <table v-if="trendSteps.length"><caption>相邻手动观察摘要（仅保留时点）</caption><thead><tr><th>时点</th><th>总篇数</th><th>相对前次</th><th>结果</th></tr></thead><tbody><tr v-for="step in trendSteps" :key="step.at"><th>{{ new Date(step.at).toLocaleString() }}</th><td>{{ step.total }}</td><td>{{ step.totalDelta === null ? '起点' : signedCount(step.totalDelta) }}</td><td>{{ step.outcomes ? `新增 ${step.outcomes.appeared}、消失 ${step.outcomes.disappeared}、增加 ${step.outcomes.increased}、减少 ${step.outcomes.decreased}、未变化 ${step.outcomes.unchanged}` : '无前一观察，不计算变化' }}</td></tr></tbody></table>
+            <div class="actions" role="group" aria-label="相邻手动观察区间筛选">
+              <label>清单变化<select :value="intervalFilter.direction" aria-label="手动区间变化方向" @change="intervalFilter.direction = ($event.target as HTMLSelectElement).value as typeof intervalFilter.direction"><option value="all">全部方向</option><option value="increase">清单增加</option><option value="decrease">清单减少</option><option value="unchanged">清单不变</option></select></label>
+              <label>最小绝对变化<input type="number" min="0" :max="queueLimit" aria-label="手动区间最小变化" :value="intervalFilter.minDelta" @input="intervalFilter.minDelta = Number(($event.target as HTMLInputElement).value)" /></label>
+              <button type="button" @click="intervalFilter = emptyQueueTagIntervalFilter()">重置区间筛选</button>
+            </div>
+            <p role="status">相邻保留快照区间显示 {{ visibleIntervals.length }} 项：增加 {{ intervalSummary.increase }}、减少 {{ intervalSummary.decrease }}、不变 {{ intervalSummary.unchanged }}；所选区间清单净变化累计 {{ signedCount(intervalSummary.totalDelta) }}。筛选仅隐藏实际相邻区间，不跨隐藏时点拼接；累计值不代表连续活动或文章增删事件。</p>
+            <div v-if="visibleIntervals.length" class="statistics-table"><table>
+              <caption>实际相邻手动快照区间</caption><thead><tr><th scope="col">起点 → 终点</th><th scope="col">清单篇数</th><th scope="col">净变化</th><th scope="col">标签结果</th></tr></thead>
+              <tbody><tr v-for="interval in visibleIntervals" :key="`${interval.from}-${interval.to}`"><th scope="row">{{ new Date(interval.from).toLocaleString() }} → {{ new Date(interval.to).toLocaleString() }}</th><td>{{ interval.beforeTotal }} → {{ interval.total }}</td><td>{{ signedCount(interval.delta) }}</td><td>新增 {{ interval.outcomes.appeared }} · 消失 {{ interval.outcomes.disappeared }} · 增加 {{ interval.outcomes.increased }} · 减少 {{ interval.outcomes.decreased }} · 未变 {{ interval.outcomes.unchanged }}</td></tr></tbody>
+            </table></div>
+            <p v-else-if="tagSnapshots.length > 1">没有符合条件的实际相邻区间；首条观察不会伪造起点差值。</p>
             <fieldset class="trend-tag-series">
               <legend>单个标签的手动时间序列</legend>
               <p>按记录顺序列出最多六次实际快照，不补造中间日期或零值来源之外的记录；新出现标签在前次未记录按 0 篇显示。</p>
@@ -758,6 +1051,7 @@ onBeforeUnmount(() => {
               <thead><tr><th scope="col">标签</th><th scope="col">起点</th><th scope="col">终点</th><th scope="col">变化篇数</th><th scope="col">状态</th></tr></thead>
               <tbody><tr v-for="row in trendRows" :key="row.tag"><th scope="row">#{{ row.tag }}</th><td>{{ row.previous }}</td><td>{{ row.current }}</td><td>{{ signedCount(row.delta) }}</td><td>{{ row.state }}</td></tr></tbody>
             </table></div>
+            <details class="trend-count-share"><summary>分享当前趋势计数（不含标签）</summary><p>手动生成的 JSON 只包括当前显示行的分类计数，不包含个人标签名、查询文字、快照时点、清单身份或趋势行；确认复制前不会调用剪贴板。</p><button type="button" @click="prepareTrendCountShare">生成趋势计数预览</button><label v-if="trendCountShare">只读趋势计数 JSON<textarea readonly aria-label="当前趋势计数分享 JSON" :value="trendCountShare"></textarea></label><div v-if="trendCountShare" class="actions"><button type="button" :disabled="trendCountCopying" v-bind="{ onClick: copyTrendCountShare }">{{ trendCountCopying ? '正在复制…' : '复制趋势计数' }}</button><button type="button" @click="clearTrendCountShare">清除分享显示</button></div><p v-if="trendCountNotice" role="status">{{ trendCountNotice }}</p></details>
             <p v-if="!trendRows.length">所选范围没有符合显示条件的个人标签变化。</p>
           </template>
           <p v-else>{{ tagSnapshots.length > 1 ? '请选择先后不同的起点和终点，不倒推或补造时间。' : '至少手动记录两次，才可比较变化。' }}</p>
@@ -765,6 +1059,8 @@ onBeforeUnmount(() => {
             <summary>导出发起记录 · {{ exportHistory.length }} / {{ queueTagExportHistoryLimit }}</summary>
             <p>这里只记录当前面板内明确点击下载链接的安全元数据，不代表浏览器已保存文件；不保留文件名、链接、标签名或导出内容。范围只按基础导出选项分类，不记录额外行级筛选；“基础全部”不保证包含全部标签行。累计行次和字符数是发起记录的简单相加，可能重复，不代表独立条目数。</p>
             <p role="status">保留 {{ exportHistory.length }} 次，当前显示 {{ exportHistoryRows.length }} 次；统计 {{ exportHistorySummary.statistics }}、比较 {{ exportHistorySummary.comparison }}、序列 {{ exportHistorySummary.series }}；基础全部 {{ exportHistorySummary.whole }}、基础子集 {{ exportHistorySummary.limited }}；JSON {{ exportHistorySummary.json }}、CSV {{ exportHistorySummary.csv }}；观测 {{ exportHistorySummary.observations }} 次、累计 {{ exportHistorySummary.rows }} 行次与 {{ exportHistorySummary.characters }} 字符。</p>
+            <table v-if="exportHistoryGroups.length" class="export-history-groups"><caption>当前记录筛选的请求分组统计（重复发起逐次计数）</caption><thead><tr><th scope="col">类型 / 格式</th><th scope="col">请求次数</th><th scope="col">零行</th><th scope="col">累计行次</th><th scope="col">字符总和</th><th scope="col">最小 / 最大载荷字符</th></tr></thead><tbody><tr v-for="row in exportHistoryGroups" :key="`${row.kind}-${row.format}`"><th scope="row">{{ row.kind }} / {{ row.format.toUpperCase() }}</th><td>{{ row.requests }}</td><td>{{ row.empty }}</td><td>{{ row.rows }}</td><td>{{ row.characters }}</td><td>{{ row.smallest }} / {{ row.largest }}</td></tr></tbody></table>
+            <p>分组只描述当前筛选下的安全元数据；累计字符不是字节数，不证明文件保存；重复请求不会去重。</p>
             <div class="actions" role="group" aria-label="导出历史筛选"><label>记录类型<select aria-label="导出记录类型" :value="exportHistoryFilter.kind" @change="exportHistoryFilter.kind = ($event.target as HTMLSelectElement).value as typeof exportHistoryFilter.kind"><option value="all">全部类型</option><option value="statistics">标签统计</option><option value="comparison">趋势比较</option><option value="series">快照序列</option></select></label><label>格式<select aria-label="导出记录格式" :value="exportHistoryFilter.format" @change="exportHistoryFilter.format = ($event.target as HTMLSelectElement).value as typeof exportHistoryFilter.format"><option value="all">全部格式</option><option value="json">JSON</option><option value="csv">CSV</option></select></label><label>范围<select aria-label="导出记录范围" :value="exportHistoryFilter.scope" @change="exportHistoryFilter.scope = ($event.target as HTMLSelectElement).value as typeof exportHistoryFilter.scope"><option value="all">全部范围</option><option value="whole">基础全部</option><option value="limited">基础子集</option></select></label><label>最少聚合行数<input type="number" min="0" :max="queueLimit * queueTagLimit * queueTagSnapshotLimit" :value="exportHistoryFilter.minRows" aria-label="导出记录最少行数" @input="exportHistoryFilter.minRows = Number(($event.target as HTMLInputElement).value)" /></label><button type="button" @click="exportHistoryFilter = emptyQueueTagExportFilter()">重置导出记录筛选</button><label>记录导出格式<select :value="exportHistoryFormat" aria-label="导出记录导出格式" @change="setExportHistoryFormat"><option value="json">JSON</option><option value="csv">CSV</option></select></label><a v-if="exportHistoryPayload" :href="exportHistoryDownload" :download="exportHistoryFilename" @click="exportHistoryClick">下载当前记录筛选 · {{ exportHistoryRows.length }} 条</a></div>
             <p v-if="!exportHistoryRows.length">没有匹配的记录；不会回退显示全部记录。</p>
             <ol v-else aria-label="阅读清单导出发起记录"><li v-for="record in exportHistoryRows" :key="record.id">第 {{ record.id }} 次 · {{ new Date(record.at).toLocaleString() }} · {{ record.kind === 'statistics' ? '标签统计' : record.kind === 'comparison' ? '趋势比较' : '快照序列' }} · 范围 {{ record.scope }} · {{ record.format.toUpperCase() }} · {{ record.observations }} 个观测 · {{ record.rows }} 行 · {{ record.characters }} 字符</li></ol>
@@ -797,13 +1093,31 @@ onBeforeUnmount(() => {
         </p>
         <button type="button" :disabled="!batchPlan.canApply" @click="applyBatch">保存批量标签</button>
       </fieldset>
+      <fieldset v-if="queue.length" class="queue-batch-move">
+        <legend>批量调整阅读顺序（只作用于已选文章）</legend>
+        <p>选择来自当前显示结果，但确认会在完整清单上稳定排序：已选文章彼此保持原顺序，未选文章（包括被筛选隐藏的文章）也保持彼此相对顺序。</p>
+        <div class="actions" role="group" aria-label="批量调整阅读顺序目标">
+          <button type="button" :aria-pressed="batchMoveDestination === 'front'" :disabled="!effectiveBatchSelection.size" @click="setBatchDestination('front')">置于队首</button>
+          <button type="button" :aria-pressed="batchMoveDestination === 'back'" :disabled="!effectiveBatchSelection.size" @click="setBatchDestination('back')">移至队尾</button>
+          <button type="button" :disabled="!effectiveBatchSelection.size" @click="previewBatchMove">预览批量排序</button>
+          <button v-if="batchMovePreview" type="button" @click="cancelBatchMove">取消排序预览</button>
+        </div>
+        <p role="status">当前用于排序的选择 {{ effectiveBatchSelection.size }} / {{ queue.length }} 篇。{{ batchMoveNotice }}</p>
+        <section v-if="batchMovePreview" role="group" aria-label="批量排序确认预览">
+          <p>即将{{ batchMovePreview.destination === 'front' ? '置于队首' : '移至队尾' }} {{ batchMovePreview.selectedCount }} 篇；{{ batchMovePreview.affectedPositions.length }} 篇文章的绝对序号会变化，其中 {{ batchMovePreview.shiftedOthers }} 篇未选文章。每篇移动列出标题、原／新序号；筛选隐藏的未选文章也会按完整清单移动，但彼此相对顺序不变。</p>
+          <ol aria-label="批量排序全部受影响文章位置变化"><li v-for="row in batchMovePreview.affectedPositions" :key="row.slug">{{ row.title }}{{ row.selected ? '（已选）' : '（未选，含筛选隐藏项）' }}：第 {{ row.from }} → 第 {{ row.to }} 位</li></ol>
+          <button type="button" v-bind="{ onClick: confirmCurrentBatchMove }">确认批量排序</button>
+        </section>
+      </fieldset>
+      <p v-if="queueFiltersActive" role="status">当前组合筛选命中 {{ filtered.length }} / {{ visible.length }} 篇；序号按完整清单原位，不按过滤后重新编号。标题只在本机清单中查找；排除条件优先隐藏，筛选变化会清空批量勾选，不请求文章正文或扩展目录。</p>
+      <p v-if="queue.length && !filtered.length" role="status">没有符合当前清单筛选的文章；可调整条件或重置筛选，不会自动显示全部。</p>
       <ol aria-label="阅读顺序">
         <li v-for="(item, i) in filtered" :key="item.slug" :value="item.position">
           <RouterLink :to="target(item.slug)">{{ item.title }}</RouterLink>
           <span>{{ item.record ? `上次约 ${Math.round(item.record.ratio * 100)}%` : '暂无位置' }}</span>
           <p>{{ item.tags?.map(tag => `#${tag}`).join(' · ') ?? '未标记' }}</p>
           <div class="actions">
-            <template v-if="!group && !selectedTags.length">
+            <template v-if="!queueFiltersActive">
               <button type="button" :disabled="i === 0" :aria-label="`置顶：${item.title}`" @click="move(i, 0)">置顶</button>
               <button type="button" :disabled="i === 0" :aria-label="`上移：${item.title}`" @click="move(i, i - 1)">上移</button>
               <button type="button" :disabled="i === queue.length - 1" :aria-label="`下移：${item.title}`" @click="move(i, i + 1)">下移</button>

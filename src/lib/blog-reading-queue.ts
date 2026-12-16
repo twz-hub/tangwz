@@ -28,12 +28,105 @@ export const untaggedFilterKey = '未标记'
 export const queueTagFilterKey = (tag: string) => `#${tag}`
 
 /** Filter on personal labels; public article tags are deliberately not involved. */
-export function filterQueueItems<T extends QueueItem>(items: readonly T[], filters: readonly string[], match: QueueTagMatch): T[] {
-  if (!filters.length) return [...items]
+export function filterQueueItems<T extends QueueItem>(items: readonly T[], filters: readonly string[], match: QueueTagMatch,
+  titleQuery = ''): T[] {
+  if (!Array.isArray(items) || !Array.isArray(filters) || !['any', 'all'].includes(match) || typeof titleQuery !== 'string' ||
+    titleQuery.length > 80 || /[\p{Cc}\p{Cs}]/u.test(titleQuery)) return []
+  const query = titleQuery.trim().normalize('NFKC').toLowerCase()
   return items.filter(item => {
+    if (query && !item.title.normalize('NFKC').toLowerCase().includes(query)) return false
+    if (!filters.length) return true
     const keys = item.tags?.length ? item.tags.map(queueTagFilterKey) : [untaggedFilterKey]
     return match === 'all' ? filters.every(key => keys.includes(key)) : filters.some(key => keys.includes(key))
   })
+}
+
+export interface QueueFilterRefinement {
+  excluded: string[]
+  from: number
+  to: number
+}
+export function emptyQueueFilterRefinement(): QueueFilterRefinement {
+  return { excluded: [], from: 1, to: queueLimit }
+}
+function validQueueFilterKey(key: unknown): key is string {
+  if (key === untaggedFilterKey) return true
+  if (typeof key !== 'string' || !key.startsWith('#')) return false
+  try { return queueTags([key.slice(1)])[0] === key.slice(1) } catch { return false }
+}
+function validQueueFilterKeys(keys: unknown): keys is string[] {
+  return Array.isArray(keys) && keys.length <= queueLimit * queueTagLimit + 1 &&
+    new Set(keys).size === keys.length && keys.every(validQueueFilterKey)
+}
+export function validQueueFilterRefinement(filter: QueueFilterRefinement): boolean {
+  return !!filter && Object.keys(filter).length === 3 &&
+    Object.keys(filter).every(key => ['excluded', 'from', 'to'].includes(key)) &&
+    validQueueFilterKeys(filter.excluded) && Number.isSafeInteger(filter.from) &&
+    Number.isSafeInteger(filter.to) && filter.from >= 1 && filter.to <= queueLimit && filter.from <= filter.to
+}
+/** Positions belong to the full canonical queue, not the already filtered array.
+ * Exclusions are an OR veto, after title/group/inclusion matching; contradictory
+ * include/exclude conditions intentionally produce no results, never a fallback. */
+export function refineQueueItems<T extends QueueItem>(items: readonly T[], canonical: readonly QueueItem[],
+  filter: QueueFilterRefinement): T[] {
+  if (!validQueueFilterRefinement(filter)) return []
+  const positions = new Map(canonical.map((row, index) => [row.slug, index + 1]))
+  return items.filter(row => {
+    const position = positions.get(row.slug)
+    const keys = row.tags?.length ? row.tags.map(queueTagFilterKey) : [untaggedFilterKey]
+    return position !== undefined && position >= filter.from && position <= filter.to &&
+      !filter.excluded.some(key => keys.includes(key))
+  })
+}
+export interface QueueFilterProfile {
+  group: string
+  tags: string[]
+  match: QueueTagMatch
+  query: string
+  refinement: QueueFilterRefinement
+}
+export const queueFilterShareLimit = 16_000
+/** Fixed-field copies only: filter sharing never serializes a queue item, reading
+ * position, saved state or export selection. Labels and title-query text are public
+ * to a recipient, so sharing is always an explicit preview-and-copy action. */
+function copyQueueFilterProfile(profile: QueueFilterProfile): QueueFilterProfile | null {
+  if (!profile || Object.keys(profile).length !== 5 ||
+    Object.keys(profile).some(key => !['group', 'tags', 'match', 'query', 'refinement'].includes(key)) ||
+    (profile.group !== '' && !validQueueFilterKey(profile.group)) || !validQueueFilterKeys(profile.tags) ||
+    !['any', 'all'].includes(profile.match) || typeof profile.query !== 'string' || profile.query.length > 80 ||
+    /[\p{Cc}\p{Cs}]/u.test(profile.query) || !validQueueFilterRefinement(profile.refinement)) return null
+  return { group: profile.group, tags: [...profile.tags], match: profile.match, query: profile.query,
+    refinement: { excluded: [...profile.refinement.excluded], from: profile.refinement.from, to: profile.refinement.to } }
+}
+export function encodeQueueFilterProfile(profile: QueueFilterProfile): string {
+  const filter = copyQueueFilterProfile(profile)
+  if (!filter) throw new Error('filter')
+  const raw = JSON.stringify({ format: 'tangwz-reading-queue-filter', version: 1, filter })
+  if (raw.length > queueFilterShareLimit) throw new Error('size')
+  return raw
+}
+export function decodeQueueFilterProfile(raw: string): QueueFilterProfile {
+  if (typeof raw !== 'string' || raw.length > queueFilterShareLimit) throw new Error('size')
+  const envelope = JSON.parse(raw)
+  if (!envelope || Array.isArray(envelope) || Object.keys(envelope).length !== 3 ||
+    Object.keys(envelope).some(key => !['format', 'version', 'filter'].includes(key)) ||
+    envelope.format !== 'tangwz-reading-queue-filter' || envelope.version !== 1) throw new Error('format')
+  const filter = copyQueueFilterProfile(envelope.filter)
+  if (!filter) throw new Error('filter')
+  return filter
+}
+/** Unknown referenced labels block reception rather than being dropped and silently
+ * broadening a filter. A personal label named 未标记 is still distinct from no label. */
+export function missingQueueFilterKeys(items: readonly QueueItem[], profile: QueueFilterProfile): string[] {
+  if (!copyQueueFilterProfile(profile)) throw new Error('filter')
+  const present = new Set(items.flatMap(row => row.tags?.length ? row.tags.map(queueTagFilterKey) : [untaggedFilterKey]))
+  const requested = [profile.group, ...profile.tags, ...profile.refinement.excluded].filter(Boolean)
+  return [...new Set(requested)].filter(key => !present.has(key))
+}
+export function filterQueueByProfile<T extends QueueItem>(items: readonly T[], profile: QueueFilterProfile): T[] {
+  if (!copyQueueFilterProfile(profile) || missingQueueFilterKeys(items, profile).length) return []
+  const grouped = profile.group ? filterQueueItems(items, [profile.group], 'any') : items
+  return refineQueueItems(filterQueueItems(grouped, profile.tags, profile.match, profile.query), items, profile.refinement)
 }
 
 /** Counts describe this queue only, never public article tags or reading completion.
@@ -225,6 +318,58 @@ export function planQueueTagBatch(
   const changed = changedCount > 0
   return { items, selectedCount, changedCount, unchangedCount, overLimitCount, invalid: false, tooLarge, changed,
     canApply: changed && !overLimitCount && !tooLarge }
+}
+
+export type QueueBatchDestination = 'front' | 'back'
+export interface QueueBatchMovePlan {
+  readonly source: readonly QueueItem[]
+  readonly fingerprint: string
+  readonly selected: readonly string[]
+  readonly destination: QueueBatchDestination
+  readonly selectedCount: number
+  readonly shiftedOthers: number
+  readonly changed: boolean
+  readonly positions: readonly Readonly<{ slug: string; title: string; from: number; to: number }>[]
+  readonly affectedPositions: readonly Readonly<{ slug: string; title: string; from: number; to: number; selected: boolean }>[]
+}
+/** Stable partition only: selected and unselected entries each retain canonical
+ * relative order, including unselected entries hidden by the panel's filters. */
+export function planQueueBatchMove(current: readonly QueueItem[], selected: readonly string[],
+  destination: QueueBatchDestination): QueueBatchMovePlan | null {
+  if (!Array.isArray(current) || !Array.isArray(selected) || !selected.length ||
+    !['front', 'back'].includes(destination) || new Set(selected).size !== selected.length) return null
+  let fingerprint: string
+  try { fingerprint = encodeQueue(current); decodeQueue(fingerprint) } catch { return null }
+  if (selected.some(slug => !current.some(row => row.slug === slug))) return null
+  const chosen = new Set(selected)
+  const picked = current.filter(row => chosen.has(row.slug))
+  const others = current.filter(row => !chosen.has(row.slug))
+  const ordered = destination === 'front' ? [...picked, ...others] : [...others, ...picked]
+  const positions = new Map(ordered.map((row, index) => [row.slug, index + 1]))
+  const affectedPositions = current.flatMap((row, index) => {
+    const to = positions.get(row.slug)!
+    return to === index + 1 ? [] : [{ slug: row.slug, title: row.title, from: index + 1, to, selected: chosen.has(row.slug) }]
+  })
+  const selectedOrder = Object.freeze(picked.map(row => row.slug))
+  const selectedPositions = Object.freeze(current.flatMap((row, index) => chosen.has(row.slug)
+    ? [Object.freeze({ slug: row.slug, title: row.title, from: index + 1, to: positions.get(row.slug)! })] : []))
+  const affected = Object.freeze(affectedPositions.map(row => Object.freeze(row)))
+  return Object.freeze({ source: current, fingerprint, selected: selectedOrder, destination,
+    selectedCount: picked.length,
+    shiftedOthers: affected.filter(row => !row.selected).length,
+    changed: ordered.some((row, index) => row !== current[index]),
+    positions: selectedPositions, affectedPositions: affected })
+}
+/** Revalidate the exact source at confirmation, then derive the order again rather
+ * than trusting a mutable preview array. The store still performs its own CAS. */
+export function applyQueueBatchMove(current: readonly QueueItem[], plan: QueueBatchMovePlan): QueueItem[] | null {
+  if (!plan || plan.source !== current) return null
+  const fresh = planQueueBatchMove(current, plan.selected, plan.destination)
+  if (!fresh?.changed || fresh.fingerprint !== plan.fingerprint) return null
+  const chosen = new Set(fresh.selected)
+  const picked = current.filter(row => chosen.has(row.slug))
+  const others = current.filter(row => !chosen.has(row.slug))
+  return fresh.destination === 'front' ? [...picked, ...others] : [...others, ...picked]
 }
 
 export function queueItem(post: QueueItem): QueueItem {

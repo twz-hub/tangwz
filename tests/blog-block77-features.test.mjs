@@ -6,7 +6,7 @@ import { encodeQueueTagStatistics, encodeQueueTagStatisticsCsv, filterQueueTagSt
 import {
   appendQueueTagSnapshot, applyQueueTagSnapshotRemoval, captureQueueTagSnapshot, compareQueueTagSnapshots, queueTagSnapshotSteps,
   encodeQueueTagSnapshotSeries, encodeQueueTagTrend, encodeQueueTagTrendCsv,
-  planQueueTagSnapshotRemoval, queueTagSnapshotLimit, queueTagTrendExportLimit,
+  planQueueTagSnapshotRemoval, queueTagSnapshotLimit, queueTagTrendExportLimit, summarizeQueueTagTrendRows,
 } from '../src/lib/blog-queue-tag-trends.ts'
 import * as queueTrends from '../src/lib/blog-queue-tag-trends.ts'
 import { encodeBlogOfflineCleanupReportsCsv, summarizeBlogOfflineCleanupReports } from '../src/lib/blog-offline-storage.ts'
@@ -162,6 +162,49 @@ test('Block84 aggregate exports and retained-observation summaries use the same 
   assert.match(encodeQueueTagTrendCsv(one, two, false, filter), /beta/u)
   assert.doesNotMatch(encodeQueueTagTrendCsv(one, two, false, filter), /alpha/u)
   assert.deepEqual(queueTrends.filterQueueTagTrendRows(pair.rows, false, { ...filter, minDelta: 30 }), [])
+  const displayed = queueTrends.filterQueueTagTrendRows(pair.rows, false, filter)
+  assert.deepEqual(summarizeQueueTagTrendRows(displayed), { appeared: 1, disappeared: 0, increased: 0, decreased: 0, unchanged: 0, labels: 1 })
+  assert.deepEqual(summarizeQueueTagTrendRows([]), { appeared: 0, disappeared: 0, increased: 0, decreased: 0, unchanged: 0, labels: 0 })
+  assert.deepEqual(summarizeQueueTagTrendRows(undefined), { appeared: 0, disappeared: 0, increased: 0, decreased: 0, unchanged: 0, labels: 0 })
+  assert.equal(displayed.length, filteredJson.rows.length, 'the displayed statistics use exactly the exported row projection')
+  assert.deepEqual(JSON.parse(encodeQueueTagTrend(one, two, false, { ...filter, query: 'missing' })).rows, [])
+})
+
+test('Block88 interval projections preserve actual adjacent windows and export groups reconcile filtered history', () => {
+  const one = captureQueueTagSnapshot([{ slug: 'a', title: 'private', tags: ['alpha'] }], 1_000)
+  const two = captureQueueTagSnapshot([{ slug: 'a', title: 'private', tags: ['alpha', 'beta'] }, { slug: 'b', title: 'secret', tags: ['beta'] }], 2_000)
+  const three = captureQueueTagSnapshot([{ slug: 'a', title: 'private', tags: ['beta'] }], 3_000)
+  const history = [one, two, three]
+  assert.deepEqual(queueTrends.filterQueueTagIntervals(history, { direction: 'increase', minDelta: 1 }).map(row => [row.from, row.to, row.delta]), [[1_000, 2_000, 1]])
+  assert.deepEqual(queueTrends.filterQueueTagIntervals(history, { direction: 'decrease', minDelta: 1 }).map(row => [row.from, row.to, row.delta]), [[2_000, 3_000, -1]])
+  assert.deepEqual(queueTrends.filterQueueTagIntervals(history, { direction: 'unchanged', minDelta: 0 }), [])
+  assert.deepEqual(queueTrends.filterQueueTagIntervals(history, { direction: 'all', minDelta: 0 }).map(row => row.delta), [1, -1])
+  assert.deepEqual(queueTrends.filterQueueTagIntervals(history.slice(1), { direction: 'all', minDelta: 0 }).map(row => [row.from, row.to]), [[2_000, 3_000]], 'removal makes the remaining first observation a baseline, not a zero-delta interval')
+  assert.deepEqual(queueTrends.filterQueueTagIntervals(history, { direction: 'wat', minDelta: 0 }), [])
+
+  const records = [
+    { id: 1, at: 1, kind: 'statistics', scope: 'queue', format: 'json', observations: 1, rows: 2, characters: 120 },
+    { id: 2, at: 2, kind: 'statistics', scope: 'queue', format: 'json', observations: 1, rows: 2, characters: 120 },
+    { id: 3, at: 3, kind: 'comparison', scope: 'changed', format: 'csv', observations: 2, rows: 0, characters: 50 },
+  ]
+  const groups = queueTrends.groupQueueTagExportRequests(records)
+  assert.deepEqual(groups, [
+    { kind: 'statistics', format: 'json', requests: 2, empty: 0, rows: 4, characters: 240, smallest: 120, largest: 120 },
+    { kind: 'comparison', format: 'csv', requests: 1, empty: 1, rows: 0, characters: 50, smallest: 50, largest: 50 },
+  ])
+  assert.deepEqual(queueTrends.groupQueueTagExportRequests([records[2]]), [groups[1]], 'groups consume the already selected safe projection')
+  const exportFilter = { kind: 'statistics', format: 'json', scope: 'whole', minRows: 2 }
+  const json = JSON.parse(queueTrends.encodeQueueTagExportRequests(records, exportFilter, 'json'))
+  assert.equal(json.version, 2, 'group summaries use an explicit export envelope version')
+  assert.equal(json.retained, 3, 'filtering changes the visible export projection but keeps the retained count')
+  assert.deepEqual(json.groups, [groups[0]])
+  assert.deepEqual(json.entries.map(row => row.id), [1, 2])
+  assert.equal(json.summary.requests, 2)
+  assert.equal(JSON.stringify(json).includes('private'), false, 'export history contains request metadata only')
+  const csv = queueTrends.encodeQueueTagExportRequests(records, exportFilter, 'csv')
+  assert.match(csv, /statistics,json,2,0,4,240,120,120/u, 'CSV includes the same filtered kind/format groups')
+  assert.doesNotMatch(csv, /comparison,csv,1,1/u)
+  assert.throws(() => queueTrends.groupQueueTagExportRequests([{ ...records[0], title: 'private' }]), /history/u)
 })
 
 test('Block78 batch actions only update selected safe drafts and block ambiguous or multiply claimed replacements', () => {
@@ -307,6 +350,48 @@ test('Block82 valid six-snapshot five-tag aggregate series stays within the exis
     const output = encodeQueueTagSnapshotSeries(history, format)
     assert.ok(output.length <= queueTagTrendExportLimit, `${format} valid bounded output should fit`)
   }
+})
+
+test('Block87 count-only summaries validate exact projections and omit user-provided labels and snapshots', () => {
+  const first = captureQueueTagSnapshot([{ slug: 'private-id', title: 'private title', tags: ['secret-label'] }], 10_000)
+  const second = captureQueueTagSnapshot([{ slug: 'other-id', title: 'other title', tags: ['new-secret'] }], 20_000)
+  const comparison = compareQueueTagSnapshots(first, second)
+  const trendRaw = queueTrends.encodeQueueTagTrendCountSummary(comparison.rows)
+  const trend = JSON.parse(trendRaw)
+  assert.deepEqual(trend, { format: 'tangwz-reading-queue-trend-counts', version: 1, scope: 'visible-rows', rows: 2,
+    outcomes: { appeared: 1, disappeared: 1, increased: 0, decreased: 0, unchanged: 0 } })
+  assert.equal(trendRaw.includes('secret-label'), false)
+  assert.equal(trendRaw.includes('private-id'), false)
+  const labelsForSnapshot = prefix => Array.from({ length: 30 }, (_, item) => ({ slug: `${prefix}-${item}`, title: 'private',
+    tags: Array.from({ length: 5 }, (_, tag) => `${prefix}${item}-${tag}`) }))
+  const maxUnion = compareQueueTagSnapshots(captureQueueTagSnapshot(labelsForSnapshot('left'), 30_000),
+    captureQueueTagSnapshot(labelsForSnapshot('right'), 40_000))
+  assert.equal(JSON.parse(queueTrends.encodeQueueTagTrendCountSummary(maxUnion.rows)).rows, 300,
+    'two valid endpoint snapshots may contribute a 300-label union')
+  assert.throws(() => queueTrends.encodeQueueTagTrendCountSummary([{ ...comparison.rows[0], extra: 'private' }]), /rows/u)
+  assert.throws(() => queueTrends.encodeQueueTagTrendCountSummary([{ ...comparison.rows[0], delta: 900 }]), /rows/u)
+  assert.throws(() => queueTrends.encodeQueueTagTrendCountSummary([comparison.rows[0], comparison.rows[0]]), /rows/u)
+  assert.throws(() => queueTrends.encodeQueueTagTrendCountSummary([{ ...comparison.rows[0], tag: 'bad,tag' }]), /tag|rows/u)
+
+  let history = batchHistory.emptyLocalBatchHistory()
+  history = batchHistory.recordLocalBatch(history, 'private-before', 'private-after', {
+    action: 'copy', selected: 2, changed: 1, blocked: 1, transitions: [{ from: 'skip', to: 'copy', count: 1 }],
+  })
+  history = batchHistory.recordLocalBatch(history, 'other-before', 'other-after', {
+    action: 'replace', selected: 1, changed: 1, blocked: 0, transitions: [{ from: 'copy', to: 'replace', count: 1 }],
+  })
+  const filter = { ...batchHistory.emptyLocalBatchFilter(), query: 'second-private-query' }
+  const details = batchHistory.emptyLocalBatchDetailFilter()
+  const raw = batchHistory.encodeLocalBatchCountSummary(history, filter, details)
+  const summary = JSON.parse(raw)
+  assert.deepEqual(summary.statistics, batchHistory.projectLocalBatchHistory(history, filter, details).statistics)
+  for (const secret of ['private-before', 'private-after', 'other-before', 'other-after', 'second-private-query', 'transitions']) {
+    assert.equal(raw.includes(secret), false, `count-only share omits ${secret}`)
+  }
+  const noMatches = JSON.parse(batchHistory.encodeLocalBatchCountSummary(history,
+    { ...filter, query: 'not-present' }, details))
+  assert.equal(noMatches.statistics.displayed, 0, 'empty filtered history does not expand to all retained rows')
+  assert.equal(noMatches.statistics.retained, 2)
 })
 
 test('Block79 trend exports are formula-safe and explicitly refuse oversized aggregate labels', () => {
