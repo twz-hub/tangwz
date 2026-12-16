@@ -32,11 +32,13 @@ const helper = evaluate(read('src/lib/home-activity-wall.ts'), {}, { TextEncoder
 const appearance = evaluate(read('src/lib/home-appearance.ts'))
 const profile = { resolveProfile: key => ({ name: key === 'lixq' ? 'Lixq' : 'Tangwz' }) }
 const storage = new Map()
+const homeClipboard = []
+let homeClipboardWrite = async value => { homeClipboard.push(value) }
 const batchHistory = evaluate(read('src/lib/local-batch-history.ts'))
 const Wall = component('src/components/HomeActivityWall.vue', {
   vue, '@/lib/home-activity-wall': helper, '@/lib/local-batch-history': batchHistory, '@/composables/useSiteConfig': profile,
   '@/utils': { safeStorage: { get: key => storage.get(key) ?? null, set: (key, value) => { storage.set(key, value); return true } } },
-}, { window: { location: { origin: 'https://example.test' } } })
+}, { window: { location: { origin: 'https://example.test' } }, navigator: { clipboard: { writeText: value => homeClipboardWrite(value) } } })
 const node = (tag, text = '') => ({ tag, text, props: {}, children: [], parent: null, style: {}, listeners: {},
   focus(options) { this.focused = options }, scrollIntoView(options) { this.scrolled = options },
   matches() { return false }, addEventListener(name, handler) { this.listeners[name] = handler }, removeEventListener(name) { delete this.listeners[name] }, getRootNode() { return { activeElement: null } },
@@ -370,6 +372,8 @@ test('Block79 batch view actions undo only the latest draft change without touch
 })
 
 test('Block81 Home batch-history filters only redacted decision summaries and leave full rollback available', async () => {
+  homeClipboard.length = 0
+  homeClipboardWrite = async value => { homeClipboard.push(value) }
   const key = viewsKey('tangwz')
   const local = [savedView('winter', { name: 'Winter', isDefault: true })]
   const incoming = [savedView('winter', { name: 'Winter' }), savedView('fresh', { name: 'Fresh' })]
@@ -407,7 +411,18 @@ test('Block81 Home batch-history filters only redacted decision summaries and le
     assert.equal(exportedHistory.statistics.retained, 6)
     assert.equal(JSON.stringify(exportedHistory).includes('Winter'), false, 'history exports stay redacted')
     assert.match(text(h.root), /回退仍包含被筛选隐藏的后续活动批次/u)
+    await click(button(h, '生成计数分享预览'))
+    const countArea = () => h.nodes().find(n => n.tag === 'textarea' && n.props['aria-label'] === '当前批量历史计数分享 JSON')
+    const countPayload = countArea().props.value
+    assert.equal(JSON.parse(countPayload).format, 'tangwz-batch-count-summary')
+    assert.equal(JSON.stringify(JSON.parse(countPayload)).includes('跳过'), false, 'count share omits the active history query')
+    assert.equal(countArea().props.readonly, '')
+    const staleCountCopy = button(h, '复制计数摘要').props.onClick
     query.props.onInput({ target: { value: 'Winter' } }); await vue.nextTick()
+    assert.equal(countArea(), undefined, 'changing the history filter clears the old count share')
+    await staleCountCopy(); await vue.nextTick()
+    assert.deepEqual(homeClipboard, [], 'a stale share never accesses the clipboard')
+    assert.doesNotMatch(text(h.root), /已确认复制当前计数摘要/u, 'the invalidated preview cannot report an old copy')
     assert.match(text(h.root), /匹配 0 \/ 6 次/u)
     const presetName = h.nodes().find(n => n.tag === 'input' && n.props['aria-label'] === '历史筛选预设名称')
     const detailInput = label => h.nodes().find(n => n.tag === 'input' && n.props['aria-label'] === label)
@@ -432,6 +447,45 @@ test('Block81 Home batch-history filters only redacted decision summaries and le
     assert.match(text(h.root), /匹配 0 \/ 6 次/u, 'stale preset update cannot apply')
     query.props.onInput({ target: { value: '' } }); await vue.nextTick()
     assert.match(text(h.root), /匹配 2 \/ 6 次/u, 'the transition detail filter still limits display to the two select-all decisions')
+    await click(button(h, '重置历史筛选'))
+    await click(button(h, '生成计数分享预览'))
+    const currentCount = h.nodes().find(n => n.tag === 'textarea' && n.props['aria-label'] === '当前批量历史计数分享 JSON').props.value
+    await button(h, '复制计数摘要').props.onClick(); await vue.nextTick()
+    assert.deepEqual(homeClipboard, [currentCount], 'an explicit successful copy sends only the visible aggregate envelope')
+    assert.match(text(h.root), /浏览器已确认复制当前计数摘要/u)
+    let releaseClipboard
+    homeClipboardWrite = () => new Promise(resolve => { releaseClipboard = resolve })
+    await click(button(h, '生成计数分享预览'))
+    const stalePendingCopy = button(h, '复制计数摘要').props.onClick
+    const pendingCopy = stalePendingCopy()
+    assert.equal(homeClipboard.length, 1, 'the delayed stub has not added a completed clipboard value')
+    await click(button(h, '重置历史筛选'))
+    await click(button(h, '生成计数分享预览'))
+    const newCount = h.nodes().find(n => n.tag === 'textarea' && n.props['aria-label'] === '当前批量历史计数分享 JSON').props.value
+    assert.equal(button(h, '复制计数摘要').props.disabled, false, 'invalidation releases the old busy state immediately')
+    assert.match(text(h.root), /预览仅含当前筛选的计数/u, 'the replacement preview does not inherit an old success')
+    homeClipboardWrite = async value => { homeClipboard.push(value) }
+    await stalePendingCopy(); await vue.nextTick()
+    assert.equal(homeClipboard.length, 1, 'an old callback cannot copy the new preview even when its count bytes match')
+    let releaseNewClipboard
+    homeClipboardWrite = value => new Promise(resolve => { releaseNewClipboard = () => { homeClipboard.push(value); resolve() } })
+    const newPendingCopy = button(h, '复制计数摘要').props.onClick()
+    await vue.nextTick()
+    assert.ok(button(h, '正在复制…').props.disabled)
+    releaseClipboard()
+    await pendingCopy; await vue.nextTick()
+    assert.equal(h.nodes().find(n => n.tag === 'textarea' && n.props['aria-label'] === '当前批量历史计数分享 JSON').props.value, newCount)
+    assert.doesNotMatch(text(h.root), /浏览器已确认复制/u, 'late success cannot claim the replacement preview was copied')
+    assert.ok(button(h, '正在复制…').props.disabled, 'the old finally block cannot clear a newer pending copy')
+    releaseNewClipboard()
+    await newPendingCopy; await vue.nextTick()
+    homeClipboardWrite = async value => { homeClipboard.push(value) }
+    assert.deepEqual(homeClipboard, [currentCount, newCount])
+    assert.match(text(h.root), /浏览器已确认复制当前计数摘要/u)
+    detailInput('历史最低改变项数').props.onInput({ target: { value: '2' } }); await vue.nextTick()
+    detailSelect('历史转移前').props.onChange({ target: { value: '原状态' } }); await vue.nextTick()
+    detailSelect('历史转移后').props.onChange({ target: { value: 'select-all' } }); await vue.nextTick()
+    assert.match(text(h.root), /匹配 2 \/ 6 次/u, 'restore the intended detail filters after the share-invalidation resets')
     presetName.props.onInput({ target: { value: '已更新筛选' } }); await vue.nextTick()
     await click(h.nodes().find(n => n.tag === 'button' && text(n).includes('预览更新筛选「仅看冬天」')))
     assert.match(text(h.root), /最低改变 2、最低阻止 0、转移前 原状态、转移后 select-all/u)

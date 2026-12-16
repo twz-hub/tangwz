@@ -29,6 +29,12 @@ const renderer = vue.createRenderer({
   setText(node, value) { node.text = value }, setElementText(node, value) { node.text = value; node.children = [] },
   parentNode: node => node.parent, nextSibling: node => node.parent?.children[node.parent.children.indexOf(node) + 1] ?? null,
   patchProp(node, key, _previous, value) { node.props[key] = value }, remove,
+  insertStaticContent(content, parent, anchor = null) {
+    const node = element('#static', content)
+    parent.children.splice(anchor ? parent.children.indexOf(anchor) : parent.children.length, 0, node)
+    node.parent = parent
+    return [node, node]
+  },
   insert(node, parent, anchor = null) {
     remove(node)
     parent.children.splice(anchor ? parent.children.indexOf(anchor) : parent.children.length, 0, node)
@@ -36,9 +42,10 @@ const renderer = vue.createRenderer({
   },
 })
 
-function mount(t, initial = [], { results = [], denied = '' } = {}) {
+function mount(t, initial = [], { results = [], denied = '', clipboardWrite, now = () => Date.now() } = {}) {
   const values = new Map([[queue.queueKey, queue.encodeQueue(initial)]])
   const writes = []
+  const clipboard = []
   const listeners = new Map()
   const storage = {
     getItem(key) {
@@ -59,7 +66,7 @@ function mount(t, initial = [], { results = [], denied = '' } = {}) {
     '@/lib/blog-reading-memory': { READING_MEMORY_KEY: 'progress', readReadingMemory: () => ({ record: { ratio: .4 }, sessionOnly: false }) },
   }
   const module = { exports: {} }
-  vm.runInNewContext(compiled, { window, module, exports: module.exports, Set, clearTimeout, setTimeout,
+  vm.runInNewContext(compiled, { window, module, exports: module.exports, Set, Date: class extends Date { static now() { return now() } }, navigator: { clipboard: { writeText: clipboardWrite ?? (async value => clipboard.push(value)) } }, clearTimeout, setTimeout,
     require(id) { assert.ok(Object.hasOwn(imports, id), `Unexpected import ${id}`); return imports[id] },
   })
   const root = element('root')
@@ -68,7 +75,8 @@ function mount(t, initial = [], { results = [], denied = '' } = {}) {
     return () => vue.h('a', { to: props.to }, slots.default())
   } })
   app.mount(root)
-  const unmount = () => { if (listeners.size) app.unmount(); assert.equal(listeners.size, 0) }
+  let mounted = true
+  const unmount = () => { if (!mounted) return; mounted = false; if (listeners.size) app.unmount(); assert.equal(listeners.size, 0) }
   t.after(unmount)
   const button = label => all(root, 'button').find(node => (node.props['aria-label'] ?? text(node).trim()) === label)
   const list = label => [...all(root, 'ul'), ...all(root, 'ol')].find(node => node.props['aria-label'] === label)
@@ -137,9 +145,9 @@ function mount(t, initial = [], { results = [], denied = '' } = {}) {
     editor().props.onInput({ target: { value } })
     await vue.nextTick()
   }
-  return { input, writes, listeners, values, links, exported, link, rows, list, check, button, select, click, toggle,
+  return { root, input, writes, listeners, values, links, exported, link, rows, list, check, button, select, click, toggle,
     editor, group, browse, titleQuery, typeTags, filterTag, selectBatch, batchInput, typeBatch, choose, read, load, unmount,
-    text: () => text(root), stored: () => queue.decodeQueue(values.get(queue.queueKey)) }
+    text: () => text(root), stored: () => queue.decodeQueue(values.get(queue.queueKey)), clipboard }
 }
 
 test('queue labels round-trip v1, normalize and deduplicate, and reject malformed tag fields atomically', async t => {
@@ -499,6 +507,169 @@ test('queue transfer keeps confirmed imports in memory and reports denied reads 
     assert.deepEqual(h.exported().items, denied === 'write' ? [article('persisted'), article('new')] : [article('new')])
     assert.deepEqual(h.writes, denied === 'write' ? [queue.queueKey] : [])
   }
+})
+
+test('Block87 batch move uses exact full-queue order and rejects malformed, duplicate or stale plans', () => {
+  const rows = [article('a'), article('b'), article('c'), article('d')]
+  const plan = queue.planQueueBatchMove(rows, ['c', 'a'], 'front')
+  assert.ok(plan)
+  assert.ok(Object.isFrozen(plan) && Object.isFrozen(plan.selected) && Object.isFrozen(plan.affectedPositions), 'the displayed plan cannot be changed before confirmation')
+  assert.deepEqual(Array.from(plan.selected), ['a', 'c'], 'selection follows queue order, not checkbox order')
+  assert.deepEqual(plan.positions.map(row => [row.slug, row.from, row.to]), [['a', 1, 1], ['c', 3, 2]])
+  assert.deepEqual(plan.affectedPositions.map(row => [row.slug, row.from, row.to, row.selected]), [['b', 2, 3, false], ['c', 3, 2, true]])
+  assert.equal(plan.shiftedOthers, 1)
+  assert.deepEqual(queue.applyQueueBatchMove(rows, plan), [rows[0], rows[2], rows[1], rows[3]])
+  assert.equal(queue.applyQueueBatchMove([...rows], plan), null, 'same contents in a different source array invalidate identity-bound previews')
+  const staleFingerprint = { ...plan, source: rows, fingerprint: `${plan.fingerprint} ` }
+  assert.equal(queue.applyQueueBatchMove(rows, staleFingerprint), null, 'confirmation rejects a stale source fingerprint even when its array identity is reused')
+  const back = queue.planQueueBatchMove(rows, ['b', 'd'], 'back')
+  assert.ok(back)
+  assert.deepEqual(queue.applyQueueBatchMove(rows, back), [rows[0], rows[2], rows[1], rows[3]])
+  assert.deepEqual(queue.applyQueueBatchMove(rows, queue.planQueueBatchMove(rows, ['c'], 'back')), [rows[0], rows[1], rows[3], rows[2]])
+  assert.equal(queue.planQueueBatchMove(rows, [], 'front'), null)
+  assert.equal(queue.planQueueBatchMove(rows, ['a', 'a'], 'front'), null)
+  assert.equal(queue.planQueueBatchMove(rows, ['missing'], 'front'), null)
+  assert.equal(queue.planQueueBatchMove(rows, ['a'], 'middle'), null)
+  assert.equal(queue.planQueueBatchMove(rows, ['c'], 'back').changed, true)
+  assert.equal(queue.planQueueBatchMove(rows, ['d'], 'back').changed, false, 'already-satisfied order is not writable')
+})
+
+test('Block87 filtered batch move preserves hidden and selected relative order, confirms once and rejects stale UI actions', async t => {
+  const initial = [
+    { ...article('a', 'Alpha'), tags: ['甲'] },
+    { ...article('b', 'Beta'), tags: ['乙'] },
+    { ...article('c', 'Gamma'), tags: ['甲'] },
+    { ...article('d', 'Delta'), tags: ['乙'] },
+  ]
+  const h = mount(t, initial)
+  await h.filterTag('#甲', true)
+  await h.selectBatch('Gamma', true)
+  await h.selectBatch('Alpha', true)
+  const before = h.button('预览批量排序').props.onClick
+  before()
+  await vue.nextTick()
+  assert.match(h.text(), /已选文章彼此保持原顺序/u)
+  assert.match(h.text(), /1 篇未选文章位置将变化/u)
+  assert.ok(all(h.root, 'ol').some(node => node.props['aria-label'] === '批量排序全部受影响文章位置变化'))
+  assert.match(h.text(), /Beta（未选，含筛选隐藏项）：第 2 → 第 3 位/u)
+  assert.deepEqual(h.stored(), initial, 'preview never writes')
+  assert.deepEqual(h.writes, [])
+  const confirm = h.button('确认批量排序').props.onClick
+  await h.click('移至队尾')
+  confirm()
+  assert.deepEqual(h.stored(), initial, 'changing the target invalidates captured confirmation')
+  assert.match(h.text(), /排序目标已变化/u)
+  await h.click('预览批量排序')
+  const staleSelectionConfirm = h.button('确认批量排序').props.onClick
+  await h.selectBatch('Gamma', false)
+  staleSelectionConfirm()
+  assert.deepEqual(h.stored(), initial, 'selection changes invalidate captured confirmation')
+  await h.selectBatch('Gamma', true)
+  await h.click('置于队首')
+  const secondPreview = h.button('预览批量排序').props.onClick
+  secondPreview()
+  await vue.nextTick()
+  const staleFilterConfirm = h.button('确认批量排序').props.onClick
+  await h.filterTag('#甲', false)
+  await vue.nextTick()
+  staleFilterConfirm()
+  assert.deepEqual(h.stored(), initial, 'filter changes invalidate captured confirmation')
+  await h.filterTag('#甲', true)
+  await h.selectBatch('Alpha', true)
+  await h.selectBatch('Gamma', true)
+  await h.click('预览批量排序')
+  await h.click('确认批量排序')
+  assert.match(h.text(), /本机清单已更新/u)
+  assert.deepEqual(h.stored().map(row => row.slug), ['a', 'c', 'b', 'd'])
+  assert.deepEqual(h.writes, [queue.queueKey])
+  await h.filterTag('#甲', false)
+  await h.selectBatch('Beta', true)
+  await h.click('移至队尾')
+  await h.click('预览批量排序')
+  const stale = h.button('确认批量排序').props.onClick
+  h.values.set(queue.queueKey, queue.encodeQueue([article('external')]))
+  h.listeners.get('storage')({ key: queue.queueKey })
+  stale()
+  await vue.nextTick()
+  assert.deepEqual(h.stored(), [article('external')], 'cross-tab queue writes win over stale reorder plans')
+  assert.match(h.text(), /清单已变化/u)
+})
+
+test('Block87 queue reorder truthfully reports when storage falls back to this session', async t => {
+  const initial = [article('first'), article('second')]
+  const h = mount(t, initial, { denied: 'write' })
+  await h.selectBatch('second', true)
+  await h.click('置于队首')
+  await h.click('预览批量排序')
+  await h.click('确认批量排序')
+  assert.deepEqual(h.stored(), initial, 'a denied write does not alter persistent storage')
+  assert.deepEqual(h.exported().items.map(row => row.slug), ['second', 'first'], 'the current session still receives the approved order')
+  assert.match(h.text(), /排序仅在本次会话内更新，未保存到本机存储/u)
+})
+
+test('Block87 trend count share uses displayed outcomes, revokes stale views and copies only on explicit action', async t => {
+  const clipboard = []
+  let pendingCopy
+  let now = 1000
+  const initial = [{ ...article('a'), tags: ['alpha'] }]
+  const h = mount(t, initial, { now: () => now, clipboardWrite: async value => { clipboard.push(value); return pendingCopy ?? Promise.resolve() } })
+  try {
+    await h.click('记录当前全清单快照')
+    h.values.set(queue.queueKey, queue.encodeQueue([...initial, { ...article('b'), tags: ['beta'] }]))
+    h.listeners.get('storage')({ key: queue.queueKey })
+    await vue.nextTick()
+    now = 2000
+    await h.click('记录当前全清单快照')
+    assert.match(h.text(), /新增 1，消失 0，增加 0，减少 0/u)
+    const search = all(h.root, 'input').find(node => node.props['aria-label'] === '查找趋势标签')
+    search.props.onInput({ target: { value: 'beta' } }); await vue.nextTick()
+    assert.match(h.text(), /当前筛选显示 1 行：新增 1/u)
+    const generate = all(h.root, 'button').find(node => text(node) === '生成趋势计数预览')
+    assert.ok(generate)
+    generate.props.onClick(); await vue.nextTick()
+    const payload = JSON.parse(all(h.root, 'textarea').find(node => node.props['aria-label'] === '当前趋势计数分享 JSON').props.value)
+    assert.equal(payload.scope, 'visible-rows')
+    assert.equal(JSON.stringify(payload).includes('beta'), false)
+    assert.equal(JSON.stringify(payload).includes('query'), false)
+    assert.deepEqual(payload.outcomes, { appeared: 1, disappeared: 0, increased: 0, decreased: 0, unchanged: 0 })
+    assert.deepEqual(clipboard, [], 'generating a preview never accesses the clipboard')
+    const copy = all(h.root, 'button').find(node => text(node) === '复制趋势计数')
+    await copy.props.onClick(); await vue.nextTick()
+    assert.deepEqual(JSON.parse(clipboard[0]), payload, 'explicit copy sends the exact preview bytes')
+    assert.match(h.text(), /浏览器已确认复制当前趋势计数摘要/u)
+    const regenerate = all(h.root, 'button').find(node => text(node) === '生成趋势计数预览')
+    regenerate.props.onClick(); await vue.nextTick()
+    const stale = all(h.root, 'button').find(node => text(node) === '复制趋势计数').props.onClick
+    let resolveCopy
+    pendingCopy = new Promise(resolve => { resolveCopy = resolve })
+    const inFlight = stale()
+    assert.equal(clipboard.length, 2, 'the explicit click starts one clipboard operation')
+    search.props.onInput({ target: { value: 'alpha' } }); await vue.nextTick()
+    assert.match(h.text(), /复制回执均已清除/u, 'filter changes revoke an in-flight copy receipt')
+    await h.click('生成趋势计数预览')
+    const newPreview = all(h.root, 'textarea').find(node => node.props['aria-label'] === '当前趋势计数分享 JSON').props.value
+    assert.equal(all(h.root, 'textarea').find(node => node.props['aria-label'] === '当前趋势计数分享 JSON').props.value, newPreview)
+    assert.match(h.text(), /预览只含当前筛选行/u, 'new preview remains available while the old clipboard call is pending')
+    assert.doesNotMatch(h.text(), /浏览器已确认复制/u, 'pending old copy cannot claim the replacement preview was copied')
+    const replacementCopy = h.button('复制趋势计数')
+    assert.equal(replacementCopy.props.disabled, false, 'a stale in-flight operation cannot keep the new copy control disabled')
+    await stale(); await vue.nextTick()
+    assert.equal(clipboard.length, 2, 'the captured old action cannot copy a replacement preview')
+    let resolveNewCopy
+    pendingCopy = new Promise(resolve => { resolveNewCopy = resolve })
+    const newInFlight = replacementCopy.props.onClick()
+    await vue.nextTick()
+    assert.ok(h.button('正在复制…').props.disabled)
+    resolveCopy()
+    await inFlight; await vue.nextTick()
+    assert.ok(h.button('正在复制…').props.disabled, 'the old finally block cannot clear the newer copy state')
+    resolveNewCopy()
+    await newInFlight; await vue.nextTick()
+    pendingCopy = undefined
+    assert.equal(clipboard.length, 3)
+    assert.equal(clipboard.at(-1), newPreview)
+    assert.match(h.text(), /浏览器已确认复制当前趋势计数摘要/u)
+  } finally { h.unmount() }
 })
 
 test('queue title query composes with group and personal tags without reordering or storage effects', async t => {

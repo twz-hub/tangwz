@@ -232,6 +232,58 @@ export function planQueueTagBatch(
     canApply: changed && !overLimitCount && !tooLarge }
 }
 
+export type QueueBatchDestination = 'front' | 'back'
+export interface QueueBatchMovePlan {
+  readonly source: readonly QueueItem[]
+  readonly fingerprint: string
+  readonly selected: readonly string[]
+  readonly destination: QueueBatchDestination
+  readonly selectedCount: number
+  readonly shiftedOthers: number
+  readonly changed: boolean
+  readonly positions: readonly Readonly<{ slug: string; title: string; from: number; to: number }>[]
+  readonly affectedPositions: readonly Readonly<{ slug: string; title: string; from: number; to: number; selected: boolean }>[]
+}
+/** Stable partition only: selected and unselected entries each retain canonical
+ * relative order, including unselected entries hidden by the panel's filters. */
+export function planQueueBatchMove(current: readonly QueueItem[], selected: readonly string[],
+  destination: QueueBatchDestination): QueueBatchMovePlan | null {
+  if (!Array.isArray(current) || !Array.isArray(selected) || !selected.length ||
+    !['front', 'back'].includes(destination) || new Set(selected).size !== selected.length) return null
+  let fingerprint: string
+  try { fingerprint = encodeQueue(current); decodeQueue(fingerprint) } catch { return null }
+  if (selected.some(slug => !current.some(row => row.slug === slug))) return null
+  const chosen = new Set(selected)
+  const picked = current.filter(row => chosen.has(row.slug))
+  const others = current.filter(row => !chosen.has(row.slug))
+  const ordered = destination === 'front' ? [...picked, ...others] : [...others, ...picked]
+  const positions = new Map(ordered.map((row, index) => [row.slug, index + 1]))
+  const affectedPositions = current.flatMap((row, index) => {
+    const to = positions.get(row.slug)!
+    return to === index + 1 ? [] : [{ slug: row.slug, title: row.title, from: index + 1, to, selected: chosen.has(row.slug) }]
+  })
+  const selectedOrder = Object.freeze(picked.map(row => row.slug))
+  const selectedPositions = Object.freeze(current.flatMap((row, index) => chosen.has(row.slug)
+    ? [Object.freeze({ slug: row.slug, title: row.title, from: index + 1, to: positions.get(row.slug)! })] : []))
+  const affected = Object.freeze(affectedPositions.map(row => Object.freeze(row)))
+  return Object.freeze({ source: current, fingerprint, selected: selectedOrder, destination,
+    selectedCount: picked.length,
+    shiftedOthers: affected.filter(row => !row.selected).length,
+    changed: ordered.some((row, index) => row !== current[index]),
+    positions: selectedPositions, affectedPositions: affected })
+}
+/** Revalidate the exact source at confirmation, then derive the order again rather
+ * than trusting a mutable preview array. The store still performs its own CAS. */
+export function applyQueueBatchMove(current: readonly QueueItem[], plan: QueueBatchMovePlan): QueueItem[] | null {
+  if (!plan || plan.source !== current) return null
+  const fresh = planQueueBatchMove(current, plan.selected, plan.destination)
+  if (!fresh?.changed || fresh.fingerprint !== plan.fingerprint) return null
+  const chosen = new Set(fresh.selected)
+  const picked = current.filter(row => chosen.has(row.slug))
+  const others = current.filter(row => !chosen.has(row.slug))
+  return fresh.destination === 'front' ? [...picked, ...others] : [...others, ...picked]
+}
+
 export function queueItem(post: QueueItem): QueueItem {
   const title = post.title.trim().slice(0, 240).replace(/[\ud800-\udbff]$/, '')
   const tags = post.tags === undefined ? [] : queueTags(post.tags)

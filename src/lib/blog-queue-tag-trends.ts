@@ -61,6 +61,34 @@ export function summarizeQueueTagTrendRows(rows: readonly QueueTagTrendRow[]) {
   }
   return summary
 }
+/** Count-only handoff for one exact visible comparison. It intentionally omits tag
+ * labels, query text, endpoint times, snapshot rows and article identity. */
+export function encodeQueueTagTrendCountSummary(rows: readonly QueueTagTrendRow[]): string {
+  // Both endpoints can have entirely different labels: the union is twice one
+  // snapshot's maximum, even though neither snapshot exceeds its original cap.
+  if (!Array.isArray(rows) || rows.length > queueLimit * queueTagLimit * 2) throw new Error('rows')
+  const seen = new Set<string>()
+  const valid = rows.every(row => {
+    if (!row || Object.keys(row).length !== 5 || Object.keys(row).some(key => !['tag', 'previous', 'current', 'delta', 'state'].includes(key)) ||
+      typeof row.tag !== 'string' || queueTags([row.tag])[0] !== row.tag || seen.has(row.tag)) return false
+    seen.add(row.tag)
+    const state = row.previous === 0 ? '新增标签' : row.current === 0 ? '已消失标签' :
+      row.delta > 0 ? '篇数增加' : row.delta < 0 ? '篇数减少' : '未变化'
+    return Number.isSafeInteger(row.previous) && row.previous >= 0 && row.previous <= queueLimit &&
+      Number.isSafeInteger(row.current) && row.current >= 0 && row.current <= queueLimit &&
+      row.previous + row.current > 0 && row.delta === row.current - row.previous && row.state === state
+  })
+  if (!valid) throw new Error('rows')
+  const selected = filterQueueTagTrendRows(rows, false, emptyQueueTagTrendFilter())
+  if (selected.length !== rows.length) throw new Error('rows')
+  const counts = summarizeQueueTagTrendRows(selected)
+  return JSON.stringify({ format: 'tangwz-reading-queue-trend-counts', version: 1,
+    scope: 'visible-rows', rows: counts.labels, outcomes: {
+      appeared: counts.appeared, disappeared: counts.disappeared, increased: counts.increased,
+      decreased: counts.decreased, unchanged: counts.unchanged,
+    } })
+}
+
 export interface QueueTagTrendFilter {
   query: string
   state: 'all' | typeof queueTagTrendStates[number]

@@ -315,6 +315,48 @@ test('Block82 valid six-snapshot five-tag aggregate series stays within the exis
   }
 })
 
+test('Block87 count-only summaries validate exact projections and omit user-provided labels and snapshots', () => {
+  const first = captureQueueTagSnapshot([{ slug: 'private-id', title: 'private title', tags: ['secret-label'] }], 10_000)
+  const second = captureQueueTagSnapshot([{ slug: 'other-id', title: 'other title', tags: ['new-secret'] }], 20_000)
+  const comparison = compareQueueTagSnapshots(first, second)
+  const trendRaw = queueTrends.encodeQueueTagTrendCountSummary(comparison.rows)
+  const trend = JSON.parse(trendRaw)
+  assert.deepEqual(trend, { format: 'tangwz-reading-queue-trend-counts', version: 1, scope: 'visible-rows', rows: 2,
+    outcomes: { appeared: 1, disappeared: 1, increased: 0, decreased: 0, unchanged: 0 } })
+  assert.equal(trendRaw.includes('secret-label'), false)
+  assert.equal(trendRaw.includes('private-id'), false)
+  const labelsForSnapshot = prefix => Array.from({ length: 30 }, (_, item) => ({ slug: `${prefix}-${item}`, title: 'private',
+    tags: Array.from({ length: 5 }, (_, tag) => `${prefix}${item}-${tag}`) }))
+  const maxUnion = compareQueueTagSnapshots(captureQueueTagSnapshot(labelsForSnapshot('left'), 30_000),
+    captureQueueTagSnapshot(labelsForSnapshot('right'), 40_000))
+  assert.equal(JSON.parse(queueTrends.encodeQueueTagTrendCountSummary(maxUnion.rows)).rows, 300,
+    'two valid endpoint snapshots may contribute a 300-label union')
+  assert.throws(() => queueTrends.encodeQueueTagTrendCountSummary([{ ...comparison.rows[0], extra: 'private' }]), /rows/u)
+  assert.throws(() => queueTrends.encodeQueueTagTrendCountSummary([{ ...comparison.rows[0], delta: 900 }]), /rows/u)
+  assert.throws(() => queueTrends.encodeQueueTagTrendCountSummary([comparison.rows[0], comparison.rows[0]]), /rows/u)
+  assert.throws(() => queueTrends.encodeQueueTagTrendCountSummary([{ ...comparison.rows[0], tag: 'bad,tag' }]), /tag|rows/u)
+
+  let history = batchHistory.emptyLocalBatchHistory()
+  history = batchHistory.recordLocalBatch(history, 'private-before', 'private-after', {
+    action: 'copy', selected: 2, changed: 1, blocked: 1, transitions: [{ from: 'skip', to: 'copy', count: 1 }],
+  })
+  history = batchHistory.recordLocalBatch(history, 'other-before', 'other-after', {
+    action: 'replace', selected: 1, changed: 1, blocked: 0, transitions: [{ from: 'copy', to: 'replace', count: 1 }],
+  })
+  const filter = { ...batchHistory.emptyLocalBatchFilter(), query: 'second-private-query' }
+  const details = batchHistory.emptyLocalBatchDetailFilter()
+  const raw = batchHistory.encodeLocalBatchCountSummary(history, filter, details)
+  const summary = JSON.parse(raw)
+  assert.deepEqual(summary.statistics, batchHistory.projectLocalBatchHistory(history, filter, details).statistics)
+  for (const secret of ['private-before', 'private-after', 'other-before', 'other-after', 'second-private-query', 'transitions']) {
+    assert.equal(raw.includes(secret), false, `count-only share omits ${secret}`)
+  }
+  const noMatches = JSON.parse(batchHistory.encodeLocalBatchCountSummary(history,
+    { ...filter, query: 'not-present' }, details))
+  assert.equal(noMatches.statistics.displayed, 0, 'empty filtered history does not expand to all retained rows')
+  assert.equal(noMatches.statistics.retained, 2)
+})
+
 test('Block79 trend exports are formula-safe and explicitly refuse oversized aggregate labels', () => {
   const make = (at, suffix) => captureQueueTagSnapshot([
     { slug: `one-${suffix}`, title: 'private', tags: ['=formula', `tag-${suffix}`] },

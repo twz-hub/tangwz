@@ -684,10 +684,12 @@ test('lazy search options add bounded clauses and persist a saved compound prese
   const storageListeners = new Map()
   const clipboard = []
   const delayed = Promise.withResolvers()
+  let summaryDelay
   const writeText = async value => {
     clipboard.push(value)
+    if (value.startsWith('{"format":"tangwz-batch-count-summary"') && summaryDelay) return summaryDelay.promise
     if (clipboard.length === 2) return delayed.promise
-    if (clipboard.length > 2) throw new Error('copy unavailable')
+    if (clipboard.length > 2 && !value.startsWith('{"format":"tangwz-batch-count-summary"')) throw new Error('copy unavailable')
   }
   globalThis.window = {
     location: { origin: 'https://example.test' },
@@ -1081,6 +1083,52 @@ test('lazy search options add bounded clauses and persist a saved compound prese
         const currentExport = historyExport()
         currentExport.props.onClick({ defaultPrevented: false, preventDefault() {}, currentTarget: { getAttribute: key => key === 'href' ? currentExport.props.href : currentExport.props.download, } }); await vue.nextTick()
         assert.match(textOf(root), /已发起 JSON 历史摘要下载/u)
+        await click(button('生成计数分享预览'))
+        const summaryArea = () => nodes().find(node => node.type === 'textarea' && node.props['aria-label'] === '当前批量历史计数分享 JSON')
+        const countSummary = JSON.parse(summaryArea().props.value)
+        assert.equal(countSummary.format, 'tangwz-batch-count-summary')
+        assert.equal(countSummary.scope, 'displayed')
+        assert.equal(JSON.stringify(countSummary).includes('替换'), false, 'summary omits query text, row details and preset names')
+        const staleSummaryCopy = button('复制计数摘要').props.onClick
+        batchQuery.props.onInput({ target: { value: 'changed after preview' } }); await vue.nextTick()
+        assert.equal(summaryArea(), undefined, 'history/filter changes clear the old summary preview')
+        await staleSummaryCopy(); await vue.nextTick()
+        assert.doesNotMatch(textOf(root), /已确认复制当前计数摘要/u)
+        batchQuery.props.onInput({ target: { value: '' } }); await vue.nextTick()
+        await click(button('生成计数分享预览'))
+        const currentSummary = summaryArea().props.value
+        await button('复制计数摘要').props.onClick(); await vue.nextTick()
+        assert.ok(clipboard.includes(currentSummary), 'clipboard success is reported only after the browser promise resolves')
+        assert.match(textOf(root), /浏览器已确认复制当前计数摘要/u)
+        assert.match(textOf(root), /已确认复制当前计数摘要/u)
+        await click(button('生成计数分享预览'))
+        const stalePendingSummary = button('复制计数摘要').props.onClick
+        const oldSummaryDelay = summaryDelay = Promise.withResolvers()
+        const pendingSummary = stalePendingSummary()
+        await vue.nextTick()
+        assert.ok(button('正在复制…').props.disabled)
+        batchQuery.props.onInput({ target: { value: 'zero-match' } }); await vue.nextTick()
+        await click(button('生成计数分享预览'))
+        const newSummary = summaryArea().props.value
+        assert.equal(button('复制计数摘要').props.disabled, false, 'filter invalidation releases the old copying flag')
+        const beforeStaleCopy = clipboard.length
+        await stalePendingSummary(); await vue.nextTick()
+        assert.equal(clipboard.length, beforeStaleCopy, 'an old callback cannot send the new summary')
+        const newSummaryDelay = summaryDelay = Promise.withResolvers()
+        const newPendingSummary = button('复制计数摘要').props.onClick()
+        await vue.nextTick()
+        assert.ok(button('正在复制…').props.disabled)
+        oldSummaryDelay.resolve()
+        await pendingSummary; await vue.nextTick()
+        assert.ok(button('正在复制…').props.disabled, 'the old finally block cannot clear the newer copy state')
+        newSummaryDelay.resolve()
+        await newPendingSummary; await vue.nextTick()
+        summaryDelay = undefined
+        assert.equal(summaryArea().props.value, newSummary)
+        assert.match(textOf(root), /浏览器已确认复制当前计数摘要/u, 'only the new copy may claim success')
+        assert.equal(clipboard.at(-1), newSummary)
+        await click(button('清除分享显示'))
+        assert.equal(summaryArea(), undefined)
         await click(button('重置历史筛选'))
         await click(rollback())
         const staleExternal = button('确认回退草案').props.onClick

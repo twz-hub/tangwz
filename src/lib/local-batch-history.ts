@@ -245,6 +245,16 @@ export function planLocalBatchHistoryExport(history: LocalBatchHistory, filter: 
   return { payload, format, retained: projection.retained, displayed: projection.entries.length,
     statistics: projection.statistics, characters: payload.length, limit: localBatchHistoryExportLimit }
 }
+/** A count-only alternative to row-bearing exports and filter sharing. Query text,
+ * preset names, ids, transitions and reversible decisions never enter the payload.
+ * Invalid presentation filters retain the canonical retained count but display zero. */
+export function encodeLocalBatchCountSummary(history: LocalBatchHistory, filter: LocalBatchHistoryFilter,
+  details: LocalBatchHistoryDetailFilter = emptyLocalBatchDetailFilter()): string {
+  const { statistics } = projectLocalBatchHistory(history, filter, details)
+  return JSON.stringify({ format: 'tangwz-batch-count-summary', version: 1, scope: 'displayed',
+    counting: 'repeated-items-not-unique', statistics: { ...statistics } })
+}
+
 /** Presentation only: never searches reversible snapshots, names or filter payloads.
  * Filtering does not redefine the full active suffix used by rollback. */
 export function filterLocalBatchHistory(history: LocalBatchHistory, filter: LocalBatchHistoryFilter,

@@ -4,6 +4,18 @@ Status checked: 2026-12-16 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
+## B lane Block87 — 稳定批量队列排序、趋势计数分享与历史计数交接（2026-12-16，本地验收通过，待提交双推）
+
+- [x] 阅读队列可从当前筛选结果勾选文章，预览后稳定置于完整清单队首／队尾；预览列出全部序号改变的条目（含筛选隐藏项），已选／未选项各自保持原顺序。空选择与无变化顺序不写；确认复核精确源数组和序列化快照，并继续通过现有队列存储 CAS。筛选、选择、跨标签页更新和卸载使旧预览失效。
+- [x] 趋势表可显式生成当前可见行的分类计数 JSON，按新增／消失／增／减／未变汇总，不带个人标签名、查询、快照时点、明细或文章身份。博客与主页批量历史均可预览后手动复制当前筛选计数；有效确认前不访问剪贴板，状态变化清除预览、过期异步回执不覆盖新状态。
+- [x] 六组聚焦回归 **105/105**，0 失败／取消／跳过／todo；日志 `output/block87-final/focused-accepted-attempt.log`。最后一次修复加入 VM renderer 的静态内容接口并移除吞错式卸载处理，同时补回 BlogReadingQueue 卸载时的排序选择和趋势分享清理；Home 回归在分享失效重置后显式恢复细分条件，再测预设更新。初期失败轮和修复前轮保留，均不计验收。
+- [x] fresh 单 CPU 串行全量流水线退出 **0**，CPU0、Node 堆 1,536 MiB、`MALLOC_ARENA_MAX=2`、测试并发 1：Node **2,902 总／2,895 通过／7 项既有构建门控 skip／0 失败／0 取消／0 todo**；Worker／Functions／Vue 类型、fresh 生产构建、资源完整性及现有性能预算通过。引用 **205** 个资源、扫描 **115** 个文件，缺失／孤儿均为 0。日志 `output/block87-final/check-fresh.log`；保留本机 `%VITE_API_BASE%` 未设置提示。
+- [x] 同一 fresh `site-dist` 的 Stage4／5／6、BlogList／Post／Home Stage10 六门控 **83/83** 通过，0 失败／取消／跳过／todo；门控前后源码和产物 SHA-256 指纹一致。报告 `output/block87-final/stage6-final.json`，门控日志 `gates-wrapper.log`。冷 gzip：入口 JS／CSS **54,230／3,793 B**，Home **74,769／10,645 B**，BlogList **73,567／6,989 B**，文章 **69,153／6,396 B**。BlogList JS 距不变的 **74,500 B** 上限余 **933 B**，未放宽预算；本地 gzip 不代表真实网络或设备性能。
+- [x] 最终范围审计通过：12 个预期 B lane 路径、实现净增 **319 行**，136 个受保护跟踪文件未改；两份文档在先前记录之后的旧内容保持不变，无非忽略未跟踪项／越界文件，错误迁移 `worker/migrations/0005_auth_rate_limit.sql` 不存在，新增凭证模式命中 0，`git diff --check` 通过。报告 `output/block87-final/scope-audit-final.json`。无浏览器／设备／Axe／真实剪贴板验收声明。
+- [x] 本地验收结果、实现范围和边界已同步到本节与 `docs/home-blog-redesign.md`；验收证据留在忽略目录 `output/block87-final/`。
+- [ ] 全绿后单一署名提交；origin／alt 各用专属 key 和指定 known-hosts 推一次，并认证 `ls-remote` 核 SHA；更新外部 STATUS，确认工作树干净后停等评审。不合 main、不部署。
+- 流程偏差／非验收尝试：最早在其他 lane 进程退出前启动 CPU3 四文件探索轮（94 项，91 通过、3 失败），违反等待时序，不计验收；随后两轮 Block87 聚焦失败也保留且不计验收，最终修复轮为 105/105。全量检查后 subhub-worker 又启动 `npm run check && npm test && npm run check:scripts`，两次门控启动前 `ps` 复核检测到该外部工作树进程，因此两次均未启动门控；等其进程确实退出并复核为零后，才完成六个门控。没有停止、干预任何其他 lane 进程或工作树。本块没有启动子代理。
+
 ## B lane Block86 — 阅读队列筛选、历史导出预检、趋势统计与分享替换（2026-12-16，本地工程验收通过，待提交双推）
 
 - [x] 阅读清单新增仅对本机保存标题执行的有界查询，并与分组、个人标签任一／全部过滤组合；保留全局序号，筛选时隐藏重排按钮，筛选变化按原规则清空批量勾选，不请求正文或扩展目录。

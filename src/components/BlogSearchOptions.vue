@@ -10,7 +10,7 @@ import {
   applyLocalBatchRollback, emptyLocalBatchHistory, invalidateLocalBatches, localBatchActionLabel,
   localBatchHistoryLimit, localBatchStateLabel, localBatchSummary, planLocalBatchRollback, recordLocalBatch,
   emptyLocalBatchFilter, projectLocalBatchHistory, localBatchActions, localBatchFilterPresetLimit, saveLocalBatchFilterPreset,
-  decodeLocalBatchFilterBundle, encodeLocalBatchFilterBundle, planLocalBatchHistoryExport, localBatchFilterShareLimit,
+  decodeLocalBatchFilterBundle, encodeLocalBatchFilterBundle, planLocalBatchHistoryExport, encodeLocalBatchCountSummary, localBatchFilterShareLimit,
   updateLocalBatchFilterPreset, emptyLocalBatchDetailFilter,
   type LocalBatchAction, type LocalBatchRollback, type LocalBatchFilterPreset, type LocalBatchHistoryFilter,
   type LocalBatchHistoryDetailFilter,
@@ -112,6 +112,11 @@ const batchFilterIncoming = ref('')
 const batchFilterReceiveTarget = ref<BatchFilterReceiveTarget>('new')
 const batchFilterPreview = shallowRef<{ raw: string; filter: LocalBatchHistoryFilter; details: LocalBatchHistoryDetailFilter; version: 1 | 2; target: BatchFilterReceiveTarget; targetPreset?: LocalBatchFilterPreset }>()
 const batchHistoryFormat = ref<'json' | 'csv'>('json')
+const batchSummaryShare = ref('')
+const batchSummaryNotice = ref('')
+const batchSummaryCopying = ref(false)
+const batchSummaryRevision = ref(0)
+let batchSummaryPendingPayload = ''
 const batchExportNotice = ref('')
 let batchExportRevision = 0
 let historyDisposed = false
@@ -119,7 +124,14 @@ watch([batchFilterIncoming, batchFilterReceiveTarget], () => { batchFilterPrevie
 watch(batchFilterPresets, () => { batchFilterShare.value = ''; batchFilterPreview.value = undefined; batchFilterUpdate.value = undefined }, { flush: 'sync' })
 watch([batchFilterName, batchFilterReplace, batchHistoryFilter, batchHistoryDetails], () => { batchFilterUpdate.value = undefined }, { deep: true, flush: 'sync' })
 watch([batchHistory, batchHistoryFilter, batchHistoryDetails, batchHistoryFormat], () => {
+  const hadShare = !!(batchSummaryShare.value || batchSummaryPendingPayload)
+  const hadCopy = batchSummaryCopying.value
   batchExportRevision++
+  batchSummaryRevision.value++
+  batchSummaryCopying.value = false
+  batchSummaryPendingPayload = ''
+  batchSummaryShare.value = ''
+  batchSummaryNotice.value = hadShare || hadCopy ? '历史或筛选已变化，旧计数分享预览与复制回执均已清除。' : ''
   batchExportNotice.value = ''
 }, { deep: true, flush: 'sync' })
 function shareBatchFilter(preset: LocalBatchFilterPreset): void {
@@ -183,6 +195,44 @@ const batchHistoryExport = computed(() => {
     }, plan }
   } catch { return null }
 })
+function prepareBatchSummaryShare(): void {
+  batchSummaryShare.value = ''
+  batchSummaryPendingPayload = ''
+  batchSummaryNotice.value = ''
+  batchSummaryRevision.value++
+  batchSummaryCopying.value = false
+  try {
+    batchSummaryShare.value = encodeLocalBatchCountSummary(batchHistory.value, batchHistoryFilter.value, batchHistoryDetails.value)
+    batchSummaryPendingPayload = batchSummaryShare.value
+    batchSummaryNotice.value = '预览仅含当前筛选的计数，不含查询文字、预设名称、记录序号、决定明细或可回退快照；确认后可手动复制。'
+  } catch { batchSummaryNotice.value = '当前历史无法生成安全计数分享；未生成数据。' }
+}
+const copyBatchSummaryShare = computed(() => {
+  const payload = batchSummaryShare.value
+  const revision = batchSummaryRevision.value
+  return async (): Promise<void> => {
+    if (!payload || payload !== batchSummaryShare.value || payload !== batchSummaryPendingPayload ||
+      revision !== batchSummaryRevision.value || historyDisposed || batchSummaryCopying.value) return
+    batchSummaryPendingPayload = ''
+    batchSummaryCopying.value = true
+    try {
+      await navigator.clipboard.writeText(payload)
+      if (historyDisposed || revision !== batchSummaryRevision.value || payload !== batchSummaryShare.value) return
+      batchSummaryNotice.value = '浏览器已确认复制当前计数摘要；接收方仍需自行处理。'
+    } catch {
+      if (!historyDisposed && revision === batchSummaryRevision.value) batchSummaryNotice.value = '无法使用剪贴板；可从只读文本框手动复制当前计数摘要。'
+    } finally {
+      if (!historyDisposed && revision === batchSummaryRevision.value) batchSummaryCopying.value = false
+    }
+  }
+})
+function clearBatchSummaryShare(): void {
+  batchSummaryRevision.value++
+  batchSummaryCopying.value = false
+  batchSummaryPendingPayload = ''
+  batchSummaryShare.value = ''
+  batchSummaryNotice.value = '已清除此页的计数分享显示；无法撤回此前复制的内容。'
+}
 function clearBatchFilterShare(): void {
   batchFilterShare.value = ''
   batchFilterNotice.value = '已清除本页分享显示，无法撤回已被复制的数据。'
@@ -542,6 +592,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   historyDisposed = true
   disposed = true
+  clearBatchSummaryShare()
   resetTransfer()
   undoDeletion.value = undefined
   deletion.value = undefined
@@ -936,7 +987,8 @@ function applyPreset(preset: SearchPreset): void {
               </li>
             </ol>
             <p>历史只保留本次文件的有界动作与决策状态；逐项编辑、换文件、关闭或确认保存后失效，不含筛选文本和方案名称。</p>
-            <div class="history-export"><label>历史导出格式<select v-model="batchHistoryFormat" aria-label="博客批量历史导出格式"><option value="json">JSON</option><option value="csv">CSV</option></select></label><span v-if="batchHistoryExport" role="status">导出预览：{{ batchHistoryExport.plan.format.toUpperCase() }} · 显示 {{ batchHistoryExport.plan.displayed }} / 保留 {{ batchHistoryExport.plan.retained }} 次 · 活动 {{ batchHistoryExport.plan.statistics.active }}、撤销 {{ batchHistoryExport.plan.statistics.undone }}、失效 {{ batchHistoryExport.plan.statistics.invalid }} · 覆盖 {{ batchHistoryExport.plan.statistics.selected }}、改变 {{ batchHistoryExport.plan.statistics.changed }}、阻止 {{ batchHistoryExport.plan.statistics.blocked }}（累计次数）· {{ batchHistoryExport.plan.characters }} 字符（上限 {{ batchHistoryExport.plan.limit }}）；内容与下方下载相同，仅含脱敏摘要。</span><a v-if="batchHistoryExport" :href="batchHistoryExport.href" :download="batchHistoryExport.filename" @click="batchHistoryExport.activate">下载当前历史摘要</a><span v-else role="status">当前筛选没有可导出的安全摘要；不回退到全部记录。</span></div><p v-if="batchExportNotice" role="status">{{ batchExportNotice }}</p>
+            <div class="history-export"><label>历史导出格式<select v-model="batchHistoryFormat" aria-label="博客批量历史导出格式"><option value="json">JSON</option><option value="csv">CSV</option></select></label><span v-if="batchHistoryExport" role="status">导出预览：{{ batchHistoryExport.plan.format.toUpperCase() }} · 显示 {{ batchHistoryExport.plan.displayed }} / 保留 {{ batchHistoryExport.plan.retained }} 次 · 活动 {{ batchHistoryExport.plan.statistics.active }}、撤销 {{ batchHistoryExport.plan.statistics.undone }}、失效 {{ batchHistoryExport.plan.statistics.invalid }} · 覆盖 {{ batchHistoryExport.plan.statistics.selected }}、改变 {{ batchHistoryExport.plan.statistics.changed }}、阻止 {{ batchHistoryExport.plan.statistics.blocked }}（累计次数）· {{ batchHistoryExport.plan.characters }} 字符（上限 {{ batchHistoryExport.plan.limit }}）；内容与下方下载相同，仅含脱敏摘要。</span><a v-if="batchHistoryExport" :href="batchHistoryExport.href" :download="batchHistoryExport.filename" @click="batchHistoryExport.activate">下载当前历史摘要</a><span v-else role="status">当前筛选没有可导出的安全摘要；不回退到全部记录。</span></div>
+            <details class="batch-count-share"><summary>分享当前历史计数（不含筛选条件）</summary><p>手动生成并明确复制的 JSON 只包含当前过滤结果的聚合计数，不含筛选关键词、预设名、记录序号、动作明细或可回退内容；分享是主动披露，不能撤回已复制数据。</p><button type="button" @click="prepareBatchSummaryShare">生成计数分享预览</button><label v-if="batchSummaryShare">只读计数分享 JSON<textarea readonly aria-label="当前批量历史计数分享 JSON" :value="batchSummaryShare"></textarea></label><div v-if="batchSummaryShare" class="actions"><button type="button" :disabled="batchSummaryCopying" v-bind="{ onClick: copyBatchSummaryShare }">{{ batchSummaryCopying ? '正在复制…' : '复制计数摘要' }}</button><button type="button" @click="clearBatchSummaryShare">清除分享显示</button></div><p v-if="batchSummaryNotice" role="status">{{ batchSummaryNotice }}</p></details><p v-if="batchExportNotice" role="status">{{ batchExportNotice }}</p>
             <button type="button" @click="clearBatchHistory(); batchImportNotice = '本次批量历史已清空，导入草案和本机方案未变。'">清空本次操作历史</button>
           </details>
           <section v-if="rollbackPreview" class="share-preset" role="group" aria-label="批量导入草案回退预览">

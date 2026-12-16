@@ -6,7 +6,8 @@ import {
   decodeQueue, encodeQueue, encodeQueueTagStatistics, encodeQueueTagStatisticsCsv,
   planQueueImport, queueItem, queueKey, queueLimit, queueStore, reminderKey,
   filterQueueItems, planQueueTagBatch, queueTagFilterKey, queueTagLength, queueTagLimit, queueTags, queueTagStatistics,
-  emptyQueueTagStatisticsFilter, filterQueueTagStatistics,
+  emptyQueueTagStatisticsFilter, filterQueueTagStatistics, applyQueueBatchMove, planQueueBatchMove,
+  type QueueBatchDestination, type QueueBatchMovePlan,
   type QueueItem, type QueueMergePolicy, type QueueTagMatch,
 } from '@/lib/blog-reading-queue'
 
@@ -17,7 +18,7 @@ import {
   queueTagObservationStatistics, queueTagSnapshotSteps, appendQueueTagExportRequest, queueTagExportHistoryLimit,
   applyQueueTagComparison, planQueueTagComparison, emptyQueueTagExportFilter, filterQueueTagExportRequests,
   summarizeQueueTagExportRequests, encodeQueueTagExportRequests,
-  emptyQueueTagTrendFilter, filterQueueTagTrendRows, summarizeQueueTagTrendRows,
+  emptyQueueTagTrendFilter, filterQueueTagTrendRows, summarizeQueueTagTrendRows, encodeQueueTagTrendCountSummary,
   type QueueTagSnapshot, type QueueTagSnapshotRemoval, type QueueTagExportRecord, type QueueTagExportRequest,
 } from '@/lib/blog-queue-tag-trends'
 
@@ -265,6 +266,57 @@ function confirmSnapshotRemoval(plan: QueueTagSnapshotRemoval | undefined): void
     trendTag.value = ''
   }
 }
+const trendCountShare = ref('')
+const trendCountNotice = ref('')
+const trendCountCopying = ref(false)
+const trendCountRevision = ref(0)
+let trendCountPendingPayload = ''
+watch([trendRows, trendFrom, trendTo, trendChangedOnly, () => trendFilter.value.query, () => trendFilter.value.state, () => trendFilter.value.minDelta], () => {
+  const hadShare = !!(trendCountShare.value || trendCountPendingPayload)
+  trendCountRevision.value++
+  trendCountCopying.value = false
+  trendCountPendingPayload = ''
+  trendCountShare.value = ''
+  trendCountNotice.value = hadShare ? '趋势比较或筛选已变化，旧分享预览与复制回执均已清除。' : ''
+}, { flush: 'sync' })
+function prepareTrendCountShare(): void {
+  trendCountShare.value = ''
+  trendCountPendingPayload = ''
+  trendCountNotice.value = ''
+  trendCountRevision.value++
+  trendCountCopying.value = false
+  try {
+    trendCountShare.value = encodeQueueTagTrendCountSummary(trendRows.value)
+    trendCountPendingPayload = trendCountShare.value
+    trendCountNotice.value = '预览只含当前筛选行的新增／消失／增减／未变化数量，不含标签名、查询文字、时点或快照明细。'
+  } catch { trendCountNotice.value = '当前趋势行无效，未生成计数分享。' }
+}
+const copyTrendCountShare = computed(() => {
+  const payload = trendCountShare.value
+  const revision = trendCountRevision.value
+  return async (): Promise<void> => {
+    if (!payload || payload !== trendCountShare.value || payload !== trendCountPendingPayload ||
+      revision !== trendCountRevision.value || disposed || trendCountCopying.value) return
+    trendCountPendingPayload = ''
+    trendCountCopying.value = true
+    try {
+      await navigator.clipboard.writeText(payload)
+      if (disposed || revision !== trendCountRevision.value || payload !== trendCountShare.value) return
+      trendCountNotice.value = '浏览器已确认复制当前趋势计数摘要。'
+    } catch {
+      if (!disposed && revision === trendCountRevision.value) trendCountNotice.value = '无法使用剪贴板；可从只读文本框手动复制趋势计数。'
+    } finally {
+      if (!disposed && revision === trendCountRevision.value) trendCountCopying.value = false
+    }
+  }
+})
+function clearTrendCountShare(): void {
+  trendCountRevision.value++
+  trendCountCopying.value = false
+  trendCountPendingPayload = ''
+  trendCountShare.value = ''
+  trendCountNotice.value = '已清除本页趋势计数显示；无法撤回此前复制的数据。'
+}
 const trendExport = computed(() => {
   if (!trend.value) return ''
   const before = tagSnapshots.value.find(row => row.at === trendFrom.value)
@@ -325,11 +377,24 @@ watch(tagFilters, filters => {
   selectedTags.value = selectedTags.value.filter(key => present.has(key))
 })
 const batchSelection = ref(new Set<string>())
-watch([group, selectedTags, tagMatch, queueTitleQuery], () => clearBatch())
+const batchMoveDestination = ref<QueueBatchDestination>('front')
+const batchMovePreview = shallowRef<QueueBatchMovePlan>()
+const batchMoveNotice = ref('')
+watch([group, selectedTags, tagMatch, queueTitleQuery], () => {
+  if (batchMovePreview.value) batchMoveNotice.value = '筛选已变化，旧批量排序预览失效。'
+  batchMovePreview.value = undefined
+  clearBatch()
+}, { deep: true, flush: 'sync' })
+watch(batchSelection, () => {
+  if (batchMovePreview.value) batchMoveNotice.value = '选择已变化，旧批量排序预览失效。'
+  batchMovePreview.value = undefined
+}, { deep: true, flush: 'sync' })
 watch(queue, () => {
+  if (batchMovePreview.value) batchMoveNotice.value = '清单已变化，旧批量排序预览失效。'
+  batchMovePreview.value = undefined
   clearBatch()
   if (tagSnapshots.value.length > 1) trendNotice.value = '阅读清单已变化；历史快照仍是手动记录时的旧状态，可按需再记录一次。'
-})
+}, { flush: 'sync' })
 const batchText = ref('')
 const batchAction = ref<'add' | 'remove'>('add')
 const batchSelectedVisible = computed(() => new Set(filtered.value.map(item => item.slug)))
@@ -344,8 +409,48 @@ function toggleBatch(slug: string, checked: boolean): void {
   else next.delete(slug)
   batchSelection.value = next
 }
+function setBatchDestination(destination: QueueBatchDestination): void {
+  if (batchMoveDestination.value === destination) return
+  const hadPreview = !!batchMovePreview.value
+  batchMoveDestination.value = destination
+  if (hadPreview) batchMoveNotice.value = '排序目标已变化，旧批量排序预览失效。'
+  batchMovePreview.value = undefined
+}
 function selectFiltered(): void { batchSelection.value = new Set(filtered.value.map(item => item.slug)) }
 function clearBatch(): void { batchSelection.value = new Set() }
+function previewBatchMove(): void {
+  batchMovePreview.value = undefined
+  const plan = planQueueBatchMove(queue.value, [...effectiveBatchSelection.value], batchMoveDestination.value)
+  batchMovePreview.value = plan?.changed ? plan : undefined
+  batchMoveNotice.value = !plan ? '请从当前显示结果选择有效文章后重新预览。' : plan.changed
+    ? `预览将${plan.destination === 'front' ? '置于队首' : '移至队尾'} ${plan.selectedCount} 篇；${plan.shiftedOthers} 篇未选文章位置将变化，但它们彼此相对顺序不变。筛选隐藏的文章也保留原相对顺序。`
+    : '所选文章已在目标顺序，无需保存。'
+}
+function cancelBatchMove(): void {
+  batchMovePreview.value = undefined
+  batchMoveNotice.value = '已取消排序预览，清单未变。'
+}
+const confirmCurrentBatchMove = computed(() => {
+  const plan = batchMovePreview.value
+  return () => confirmBatchMove(plan)
+})
+function confirmBatchMove(plan: QueueBatchMovePlan | undefined): void {
+  if (disposed || !plan || plan !== batchMovePreview.value) return
+  const next = applyQueueBatchMove(queue.value, plan)
+  if (!next) {
+    batchMovePreview.value = undefined
+    batchMoveNotice.value = '清单或选择已变化，旧排序预览失效；请重新预览。'
+    return
+  }
+  if (!commit(next)) {
+    batchMovePreview.value = undefined
+    batchMoveNotice.value = '清单冲突或存储受限；未确认排序，请重新读取后再试。'
+    return
+  }
+  batchMovePreview.value = undefined
+  clearBatch()
+  batchMoveNotice.value = temporary.value ? '排序仅在本次会话内更新，未保存到本机存储。' : '已确认排序并更新本机清单。'
+}
 function applyBatch(): void {
   const plan = batchPlan.value
   if (!plan.canApply || !effectiveBatchSelection.value.size) return
@@ -598,6 +703,9 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   disposed = true
+  batchMovePreview.value = undefined
+  batchSelection.value = new Set()
+  clearTrendCountShare()
   tagSnapshots.value = []
   clearSnapshotSelection()
   comparisonSelection.value = []
@@ -766,6 +874,7 @@ onBeforeUnmount(() => {
               <thead><tr><th scope="col">标签</th><th scope="col">起点</th><th scope="col">终点</th><th scope="col">变化篇数</th><th scope="col">状态</th></tr></thead>
               <tbody><tr v-for="row in trendRows" :key="row.tag"><th scope="row">#{{ row.tag }}</th><td>{{ row.previous }}</td><td>{{ row.current }}</td><td>{{ signedCount(row.delta) }}</td><td>{{ row.state }}</td></tr></tbody>
             </table></div>
+            <details class="trend-count-share"><summary>分享当前趋势计数（不含标签）</summary><p>手动生成的 JSON 只包括当前显示行的分类计数，不包含个人标签名、查询文字、快照时点、清单身份或趋势行；确认复制前不会调用剪贴板。</p><button type="button" @click="prepareTrendCountShare">生成趋势计数预览</button><label v-if="trendCountShare">只读趋势计数 JSON<textarea readonly aria-label="当前趋势计数分享 JSON" :value="trendCountShare"></textarea></label><div v-if="trendCountShare" class="actions"><button type="button" :disabled="trendCountCopying" v-bind="{ onClick: copyTrendCountShare }">{{ trendCountCopying ? '正在复制…' : '复制趋势计数' }}</button><button type="button" @click="clearTrendCountShare">清除分享显示</button></div><p v-if="trendCountNotice" role="status">{{ trendCountNotice }}</p></details>
             <p v-if="!trendRows.length">所选范围没有符合显示条件的个人标签变化。</p>
           </template>
           <p v-else>{{ tagSnapshots.length > 1 ? '请选择先后不同的起点和终点，不倒推或补造时间。' : '至少手动记录两次，才可比较变化。' }}</p>
@@ -804,6 +913,22 @@ onBeforeUnmount(() => {
           <template v-else-if="!batchPlan.changed">没有可保存的变化。</template>
         </p>
         <button type="button" :disabled="!batchPlan.canApply" @click="applyBatch">保存批量标签</button>
+      </fieldset>
+      <fieldset v-if="queue.length" class="queue-batch-move">
+        <legend>批量调整阅读顺序（只作用于已选文章）</legend>
+        <p>选择来自当前显示结果，但确认会在完整清单上稳定排序：已选文章彼此保持原顺序，未选文章（包括被筛选隐藏的文章）也保持彼此相对顺序。</p>
+        <div class="actions" role="group" aria-label="批量调整阅读顺序目标">
+          <button type="button" :aria-pressed="batchMoveDestination === 'front'" :disabled="!effectiveBatchSelection.size" @click="setBatchDestination('front')">置于队首</button>
+          <button type="button" :aria-pressed="batchMoveDestination === 'back'" :disabled="!effectiveBatchSelection.size" @click="setBatchDestination('back')">移至队尾</button>
+          <button type="button" :disabled="!effectiveBatchSelection.size" @click="previewBatchMove">预览批量排序</button>
+          <button v-if="batchMovePreview" type="button" @click="cancelBatchMove">取消排序预览</button>
+        </div>
+        <p role="status">当前用于排序的选择 {{ effectiveBatchSelection.size }} / {{ queue.length }} 篇。{{ batchMoveNotice }}</p>
+        <section v-if="batchMovePreview" role="group" aria-label="批量排序确认预览">
+          <p>即将{{ batchMovePreview.destination === 'front' ? '置于队首' : '移至队尾' }} {{ batchMovePreview.selectedCount }} 篇；{{ batchMovePreview.affectedPositions.length }} 篇文章的绝对序号会变化，其中 {{ batchMovePreview.shiftedOthers }} 篇未选文章。每篇移动列出标题、原／新序号；筛选隐藏的未选文章也会按完整清单移动，但彼此相对顺序不变。</p>
+          <ol aria-label="批量排序全部受影响文章位置变化"><li v-for="row in batchMovePreview.affectedPositions" :key="row.slug">{{ row.title }}{{ row.selected ? '（已选）' : '（未选，含筛选隐藏项）' }}：第 {{ row.from }} → 第 {{ row.to }} 位</li></ol>
+          <button type="button" v-bind="{ onClick: confirmCurrentBatchMove }">确认批量排序</button>
+        </section>
       </fieldset>
       <p v-if="queueTitleQuery.trim() || selectedTags.length || group" role="status">当前组合筛选命中 {{ filtered.length }} / {{ visible.length }} 篇；标题只在本机清单中查找，不请求文章正文或扩展目录；筛选变化会清空批量勾选。</p>
       <p v-if="queue.length && !filtered.length" role="status">没有符合当前清单筛选的文章；可调整条件或重置筛选，不会自动显示全部。</p>
