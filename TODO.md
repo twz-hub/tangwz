@@ -4,6 +4,19 @@ Status checked: 2026-12-16 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
+## B lane Block84 — 分享管理、导出细分、趋势统计与历史筛选（2026-12-16，本地工程验收完成，待双推后停等评审）
+
+- [x] 博客预设与主页活动墙的批量历史筛选增加本会话内管理：精确更新／改名、预览后显式确认，保留其他预设次序，拒绝过期目标与规范化重名；不自动应用，不写入搜索方案、主页视图或 localStorage。v1 分享继续严格只有 query/action/state/blocked 四字段，接收须预览和本地命名确认；细分筛选不进入分享。
+- [x] 阅读清单聚合统计增加最高篇数；手动标签趋势比较增加标签文字、结果类别、最小绝对变化筛选。表格和 JSON／CSV 下载使用相同聚合投影，保留原统计行身份、公式安全和大小上限；无结果不扩展，不读取文章身份／标题／正文／阅读进度。
+- [x] 保留手动快照上的标签观测摘要深化为实际取值范围、相邻增加／减少／未变次数和正／负差值合计；首个观察不伪造差值，不自动采样、不插值、不推断速率或文章新增／删除事件。
+- [x] 首页与博客批量历史增加已改变／已阻止下限及转移前后状态细分；界面与 JSON／CSV 共享同一 redacted 显示投影，过滤只影响呈现，不缩短完整活动回退后缀，不导出 before／after 草案。
+- [x] 四套聚焦套件在最终更正断言后串行通过 **77/77**，无失败／取消／跳过／todo，日志 `output/block84-final/focused-serial-final.log`。非验收尝试如实保留：此前队列文件级运行曾在约 70 秒后只输出通用 `test failed`，没有捕获可归因根因；修正仍残留的旧导出记录空态断言和趋势筛选确实改变投影的陈旧链接用例后，隔离队列用例 **1/1**、四套最终合跑 **77/77** 通过。先前错误期望、TDZ 断言和文件级失败均不计通过。
+- [x] 先显式 fetch 并 ff-only 核对 `origin/main`；B 分支快进到 `e06c00d8dc584795d049d02e5d21ba7755005169`，后再次 fetch 为 Already up to date；该 HEAD 是 `origin/main`，未将本地 Block84 合入 main。仅 10 个 B lane 实现／测试路径修改；相对 Block83 的三个 Nest 文件差异均随上游引入，本地保护文件更改为 0。
+- [x] 冻结源码后 CPU 0、`NODE_OPTIONS=--max-old-space-size=1536`、`MALLOC_ARENA_MAX=2`、测试并发 1 的 fresh 全量流水线退出 0：Node **2,882 项／2,875 通过／7 项既有构建门控 skip／0 失败、取消或 todo**；Worker／Functions／Vue 类型、fresh 生产构建、**205 项资源引用／115 个扫描文件／缺失与孤儿 0**及既有普通性能预算均通过。日志 `output/block84-final/check-fresh-final.log`。本机 `%VITE_API_BASE%` 未设置提示保留；Vue 类型检查通过。
+- [x] 同一 fresh `site-dist` 的 Stage4／5／6、BlogList Stage10、Post Stage10、Home Stage10 **83/83**、0 失败／取消／跳过／todo。门控前后源码和构建指纹一致。首屏／Home／BlogList／文章静态闭包 gzip JS／CSS 分别 **54,238／3,793、74,785／10,645、73,580／6,989、69,157／6,396 B**；BlogList 冷 JS 距 74,500 B 上限 **920 B**，未修改任何预算。证据 `output/block84-final/{gates-final.log,stage6-final.json,source-before-gates.sha256,source-after-gates.sha256,artifacts-before-gates.sha256,artifacts-after-gates.sha256}`。
+- [x] 范围审计通过：136 个保护文件无本地改动，Block83 与更早 TODO 正文保持原样，错误迁移 `worker/migrations/0005_auth_rate_limit.sql` 不存在；新增凭证模式命中 0，`git diff --check` 通过。未做 Ego／浏览器／真机／Axe／真实下载验收；未合 main、不部署、不操作 Worker／Functions／D1／生产数据／Cloudflare。流程偏差：Block84 累计曾使用一个只读计划子代理，重启续作后未新增代理／工作流代理；没有超出用户的最多 2 个子代理限制。
+- [ ] 仅在本地全绿后创建一个署名提交，origin／alt 各使用专属 SSH key 推送一次，并显式设置指定 `UserKnownHostsFile` 做认证 `ls-remote` 完整 SHA 核对；之后更新外部 STATUS、确认干净工作树并停等评审。
+
 ## B lane Block83 — 预设分享、统计筛选、历史导出与快照趋势（2026-12-16，本地工程验收完成，待双推后停等评审）
 
 - [x] 历史筛选预设在主页活动墙与博客预设导入中支持显式分享、接收和四字段预览；分享格式仅含版本化 query/action/state/blocked，接收须本会话命名确认，不自动应用，不写搜索方案、主页视图或 localStorage；取消、换文件、切换主页和卸载清理预览。

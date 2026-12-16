@@ -46,6 +46,29 @@ export function compareQueueTagSnapshots(before: QueueTagSnapshot, after: QueueT
  * worst case bounded without leaking queue article ids, titles, or reading state. */
 export const queueTagTrendExportLimit = 24_000
 export type QueueTagTrendRow = { tag: string; previous: number; current: number; delta: number; state: string }
+export const queueTagTrendStates = ['新增标签', '已消失标签', '篇数增加', '篇数减少', '未变化'] as const
+export interface QueueTagTrendFilter {
+  query: string
+  state: 'all' | typeof queueTagTrendStates[number]
+  minDelta: number
+}
+export function emptyQueueTagTrendFilter(): QueueTagTrendFilter { return { query: '', state: 'all', minDelta: 0 } }
+function validTrendFilter(filter: QueueTagTrendFilter): boolean {
+  return !!filter && typeof filter.query === 'string' && filter.query.length <= 80 && !/[\p{Cc}\p{Cs}]/u.test(filter.query) &&
+    ['all', ...queueTagTrendStates].includes(filter.state) && Number.isSafeInteger(filter.minDelta) && filter.minDelta >= 0 && filter.minDelta <= queueLimit
+}
+/** The same aggregate projection supplies both the table and downloads; never
+ * reconstruct article identities from label counts or silently broaden no matches. */
+export function filterQueueTagTrendRows(rows: readonly QueueTagTrendRow[], changedOnly: boolean,
+  filter: QueueTagTrendFilter = emptyQueueTagTrendFilter()): QueueTagTrendRow[] {
+  if (!validTrendFilter(filter) || !Array.isArray(rows) || typeof changedOnly !== 'boolean' || rows.some(row =>
+    !row || typeof row.tag !== 'string' || !Number.isSafeInteger(row.previous) || row.previous < 0 ||
+    !Number.isSafeInteger(row.current) || row.current < 0 || row.delta !== row.current - row.previous ||
+    !queueTagTrendStates.includes(row.state as typeof queueTagTrendStates[number]))) return []
+  const query = filter.query.trim().normalize('NFKC').toLowerCase()
+  return rows.filter(row => (!changedOnly || row.delta !== 0) && Math.abs(row.delta) >= filter.minDelta &&
+    (filter.state === 'all' || row.state === filter.state) && row.tag.normalize('NFKC').toLowerCase().includes(query))
+}
 export interface QueueTagTrendExport {
   format: 'tangwz-reading-queue-tag-trend'
   version: 1
@@ -61,10 +84,11 @@ export interface QueueTagTrendExport {
   rows: Array<[string, number, number, number, string]>
 }
 
-function trendExportPayload(before: QueueTagSnapshot, after: QueueTagSnapshot, changedOnly: boolean): QueueTagTrendExport {
+function trendExportPayload(before: QueueTagSnapshot, after: QueueTagSnapshot, changedOnly: boolean,
+  filter: QueueTagTrendFilter = emptyQueueTagTrendFilter()): QueueTagTrendExport {
   const comparison = compareQueueTagSnapshots(before, after)
   if (!comparison) throw new Error('time order')
-  const rows = (changedOnly ? comparison.rows.filter(row => row.delta !== 0) : comparison.rows)
+  const rows = filterQueueTagTrendRows(comparison.rows, changedOnly, filter)
     .map(row => [row.tag, row.previous, row.current, row.delta, row.state] as [string, number, number, number, string])
   return {
     format: 'tangwz-reading-queue-tag-trend', version: 1, from: before.at, to: after.at,
@@ -76,8 +100,9 @@ function trendExportPayload(before: QueueTagSnapshot, after: QueueTagSnapshot, c
 }
 
 /** JSON is a portable comparison, not a dump of either queue snapshot. */
-export function encodeQueueTagTrend(before: QueueTagSnapshot, after: QueueTagSnapshot, changedOnly = false): string {
-  const raw = JSON.stringify(trendExportPayload(before, after, changedOnly))
+export function encodeQueueTagTrend(before: QueueTagSnapshot, after: QueueTagSnapshot, changedOnly = false,
+  filter: QueueTagTrendFilter = emptyQueueTagTrendFilter()): string {
+  const raw = JSON.stringify(trendExportPayload(before, after, changedOnly, filter))
   if (raw.length > queueTagTrendExportLimit) throw new Error('size')
   return raw
 }
@@ -89,8 +114,9 @@ function trendCsvCell(value: string | number): string {
 }
 
 /** CSV has the same aggregate-only boundary and is safe to open in spreadsheet apps. */
-export function encodeQueueTagTrendCsv(before: QueueTagSnapshot, after: QueueTagSnapshot, changedOnly = false): string {
-  const payload = trendExportPayload(before, after, changedOnly)
+export function encodeQueueTagTrendCsv(before: QueueTagSnapshot, after: QueueTagSnapshot, changedOnly = false,
+  filter: QueueTagTrendFilter = emptyQueueTagTrendFilter()): string {
+  const payload = trendExportPayload(before, after, changedOnly, filter)
   const lines = [
     ['起点', new Date(payload.from).toISOString()], ['终点', new Date(payload.to).toISOString()],
     ['起点总篇数', payload.before.total], ['终点总篇数', payload.after.total],
@@ -168,7 +194,16 @@ export function queueTagObservationStatistics(history: readonly QueueTagSnapshot
   if (!tag || !history.some(snapshot => snapshot.rows.some(row => row.tag === tag))) return null
   const counts = history.map(snapshot => snapshot.rows.find(row => row.tag === tag)?.count ?? 0)
   const first = counts[0]!, last = counts.at(-1)!
-  return { observations: counts.length, first, last, minimum: Math.min(...counts), maximum: Math.max(...counts), delta: last - first }
+  let increasing = 0, decreasing = 0, unchanged = 0, positiveDelta = 0, negativeDelta = 0
+  for (let index = 1; index < counts.length; index++) {
+    const delta = counts[index]! - counts[index - 1]!
+    if (delta > 0) { increasing++; positiveDelta += delta }
+    else if (delta < 0) { decreasing++; negativeDelta += Math.abs(delta) }
+    else unchanged++
+  }
+  return { observations: counts.length, first, last, minimum: Math.min(...counts), maximum: Math.max(...counts),
+    range: Math.max(...counts) - Math.min(...counts), delta: last - first, increasing, decreasing, unchanged,
+    positiveDelta, negativeDelta }
 }
 
 /** Adjacent retained observations only: deletion/eviction redefines the visible

@@ -40,9 +40,37 @@ export function saveLocalBatchFilterPreset(presets: readonly LocalBatchFilterPre
   const label = name.trim().normalize('NFKC')
   const copy = copyLocalBatchFilter(filter)
   if (!label || [...label].length > 24 || /[\u0000-\u001f\u007f\ud800-\udfff]/u.test(label) || !copy ||
-    presets.length >= localBatchFilterPresetLimit || presets.some(row => typeof row?.name === 'string' && row.name.toLowerCase() === label.toLowerCase())) return null
+    presets.length >= localBatchFilterPresetLimit || presets.some(row => typeof row?.name === 'string' && row.name.normalize('NFKC').toLowerCase() === label.toLowerCase())) return null
   return [...presets, { name: label, filter: copy }].map(row => ({ name: row.name, filter: { ...row.filter } }))
 }
+/** Updates preserve order and require the exact currently held target. Copies never
+ * mutate the original list; duplicate names cannot replace another preset. */
+export function updateLocalBatchFilterPreset(presets: readonly LocalBatchFilterPreset[], target: LocalBatchFilterPreset,
+  name: string, filter: LocalBatchHistoryFilter): LocalBatchFilterPreset[] | null {
+  const label = typeof name === 'string' ? name.trim().normalize('NFKC') : ''
+  const copy = copyLocalBatchFilter(filter)
+  if (!presets.includes(target) || presets.length > localBatchFilterPresetLimit || !label || [...label].length > 24 ||
+    /[\u0000-\u001f\u007f\ud800-\udfff]/u.test(label) || !copy ||
+    presets.some(row => row !== target && row.name.normalize('NFKC').toLowerCase() === label.toLowerCase())) return null
+  return presets.map(row => row === target ? { name: label, filter: copy } : { name: row.name, filter: { ...row.filter } })
+}
+
+export interface LocalBatchHistoryDetailFilter {
+  minChanged: number
+  minBlocked: number
+  from: 'all' | '原状态' | LocalBatchAction
+  to: 'all' | LocalBatchAction
+}
+export function emptyLocalBatchDetailFilter(): LocalBatchHistoryDetailFilter {
+  return { minChanged: 0, minBlocked: 0, from: 'all', to: 'all' }
+}
+function validLocalBatchDetails(filter: LocalBatchHistoryDetailFilter): boolean {
+  return !!filter && Object.keys(filter).length === 4 &&
+    Object.keys(filter).every(key => ['minChanged', 'minBlocked', 'from', 'to'].includes(key)) &&
+    [filter.minChanged, filter.minBlocked].every(n => Number.isSafeInteger(n) && n >= 0 && n <= 8) &&
+    ['all', '原状态', ...localBatchActions].includes(filter.from) && ['all', ...localBatchActions].includes(filter.to)
+}
+
 export const localBatchFilterShareLimit = 1024
 /** Sharing requires explicit disclosure: query text is readable, but no preset name,
  * import payload, reversible decision or profile identity belongs in this format. */
@@ -67,10 +95,10 @@ export const localBatchHistoryExportLimit = 12_000
 /** Export the visible redacted decisions, never LocalBatchEntry itself. The caller
  * supplies a display filter, not an arbitrary selection of replayable snapshots. */
 export function encodeLocalBatchHistory(history: LocalBatchHistory, filter: LocalBatchHistoryFilter,
-  format: 'json' | 'csv'): string {
-  if (!copyLocalBatchFilter(filter) || !['json', 'csv'].includes(format) || !Array.isArray(history.entries) ||
+  format: 'json' | 'csv', details: LocalBatchHistoryDetailFilter = emptyLocalBatchDetailFilter()): string {
+  if (!copyLocalBatchFilter(filter) || !validLocalBatchDetails(details) || !['json', 'csv'].includes(format) || !Array.isArray(history.entries) ||
     history.entries.length > localBatchHistoryLimit) throw new Error('history')
-  const entries = filterLocalBatchHistory(history, filter).map(entry => {
+  const entries = filterLocalBatchHistory(history, filter, details).map(entry => {
     if (!Number.isSafeInteger(entry.id) || entry.id < 1 || !localBatchActions.includes(entry.action) ||
       !['active', 'undone', 'invalid'].includes(entry.state) ||
       ![entry.selected, entry.changed, entry.blocked].every(n => Number.isSafeInteger(n) && n >= 0 && n <= 8) ||
@@ -96,10 +124,14 @@ export function encodeLocalBatchHistory(history: LocalBatchHistory, filter: Loca
 
 /** Presentation only: never searches reversible snapshots, names or filter payloads.
  * Filtering does not redefine the full active suffix used by rollback. */
-export function filterLocalBatchHistory(history: LocalBatchHistory, filter: LocalBatchHistoryFilter): readonly LocalBatchEntry[] {
-  if (!copyLocalBatchFilter(filter)) return []
+export function filterLocalBatchHistory(history: LocalBatchHistory, filter: LocalBatchHistoryFilter,
+  details: LocalBatchHistoryDetailFilter = emptyLocalBatchDetailFilter()): readonly LocalBatchEntry[] {
+  if (!copyLocalBatchFilter(filter) || !validLocalBatchDetails(details)) return []
   const query = filter.query.trim().normalize('NFKC').toLowerCase()
   return history.entries.slice(-localBatchHistoryLimit).filter(entry =>
+    entry.changed >= details.minChanged && entry.blocked >= details.minBlocked &&
+    ((details.from === 'all' && details.to === 'all') || entry.transitions.some(row =>
+      (details.from === 'all' || row.from === details.from) && (details.to === 'all' || row.to === details.to))) &&
     (filter.action === 'all' || entry.action === filter.action) &&
     (filter.state === 'all' || entry.state === filter.state) &&
     (filter.blocked === 'all' || (filter.blocked === 'blocked' ? entry.blocked > 0 : entry.blocked === 0)) &&

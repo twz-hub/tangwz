@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  applyLocalBatchRollback, decodeLocalBatchFilter, emptyLocalBatchFilter, emptyLocalBatchHistory, encodeLocalBatchFilter,
+  applyLocalBatchRollback, decodeLocalBatchFilter, emptyLocalBatchFilter, emptyLocalBatchHistory, emptyLocalBatchDetailFilter, encodeLocalBatchFilter,
   encodeLocalBatchHistory, filterLocalBatchHistory, invalidateLocalBatches, localBatchHistoryExportLimit,
-  localBatchHistoryLimit, planLocalBatchRollback, recordLocalBatch, saveLocalBatchFilterPreset,
+  localBatchHistoryLimit, planLocalBatchRollback, recordLocalBatch, saveLocalBatchFilterPreset, updateLocalBatchFilterPreset,
 } from '../src/lib/local-batch-history.ts'
 
 const entry = (from, to, changed = 1, blocked = 0) => ({
@@ -68,6 +68,31 @@ test('batch-history filters search only bounded fixed decision metadata and neve
   assert.equal(filterLocalBatchHistory(history, { ...emptyLocalBatchFilter(), query: 'x'.repeat(81) }).length, 0)
   const plan = planLocalBatchRollback(history, 1, 'third-secret')
   assert.equal(plan.steps, 2, 'rollback still covers hidden suffix entries regardless of presentation filters')
+})
+
+test('Block84 management updates one exact preset and detail filters share export scope without changing rollback suffix', () => {
+  const original = saveLocalBatchFilterPreset([], '有阻止', { ...emptyLocalBatchFilter(), blocked: 'blocked' })
+  const other = saveLocalBatchFilterPreset(original, '全部复制', { ...emptyLocalBatchFilter(), action: 'copy' })
+  assert.ok(other)
+  const target = other[0]
+  const renamed = updateLocalBatchFilterPreset(other, target, '有阻止（改名）', target.filter)
+  assert.equal(renamed[0].name, '有阻止(改名)', 'preset names retain existing NFKC normalization')
+  assert.equal(other[0].name, '有阻止', 'update is immutable')
+  assert.equal(updateLocalBatchFilterPreset(renamed, target, 'stale', target.filter), null)
+  assert.equal(updateLocalBatchFilterPreset(other, target, '全部复制', target.filter), null, 'cannot collide with another preset')
+  assert.equal(updateLocalBatchFilterPreset(other, target, '坏\u0000名', target.filter), null)
+
+  let history = emptyLocalBatchHistory()
+  history = recordLocalBatch(history, 'a', 'b', entry('skip', 'copy', 2, 1))
+  history = recordLocalBatch(history, 'b', 'c', entry('copy', 'replace', 1, 0))
+  const details = { ...emptyLocalBatchDetailFilter(), minChanged: 2, minBlocked: 1, from: 'skip', to: 'copy' }
+  assert.deepEqual(filterLocalBatchHistory(history, emptyLocalBatchFilter(), details).map(row => row.id), [1])
+  assert.deepEqual(JSON.parse(encodeLocalBatchHistory(history, emptyLocalBatchFilter(), 'json', details)).entries.map(row => row.id), [1])
+  assert.match(encodeLocalBatchHistory(history, emptyLocalBatchFilter(), 'csv', details), /导出批次数,1/u)
+  assert.deepEqual(filterLocalBatchHistory(history, emptyLocalBatchFilter(), { ...details, from: 'skip', to: 'replace' }), [])
+  assert.deepEqual(filterLocalBatchHistory(history, emptyLocalBatchFilter(), { ...details, minChanged: 9 }), [])
+  assert.throws(() => encodeLocalBatchHistory(history, emptyLocalBatchFilter(), 'json', { ...details, to: 'secret' }), /history/u)
+  assert.equal(planLocalBatchRollback(history, 1, 'c').steps, 2, 'detail filters never trim the active rollback suffix')
 })
 
 test('rollback only consumes an exact active suffix and stale callbacks cannot replay', () => {

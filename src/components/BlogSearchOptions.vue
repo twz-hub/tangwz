@@ -11,6 +11,7 @@ import {
   localBatchHistoryLimit, localBatchStateLabel, localBatchSummary, planLocalBatchRollback, recordLocalBatch,
   emptyLocalBatchFilter, filterLocalBatchHistory, localBatchActions, localBatchFilterPresetLimit, saveLocalBatchFilterPreset,
   decodeLocalBatchFilter, encodeLocalBatchFilter, encodeLocalBatchHistory, localBatchFilterShareLimit,
+  updateLocalBatchFilterPreset, emptyLocalBatchDetailFilter,
   type LocalBatchAction, type LocalBatchRollback, type LocalBatchFilterPreset, type LocalBatchHistoryFilter,
 } from '@/lib/local-batch-history'
 
@@ -92,12 +93,18 @@ const batchHistory = shallowRef(emptyLocalBatchHistory())
 const rollbackPreview = shallowRef<LocalBatchRollback>()
 const batchHistoryOpen = ref(false)
 const batchHistoryFilter = ref(emptyLocalBatchFilter())
-const visibleBatchHistory = computed(() => filterLocalBatchHistory(batchHistory.value, batchHistoryFilter.value))
-function resetBatchHistoryFilter(): void { batchHistoryFilter.value = emptyLocalBatchFilter() }
+const batchHistoryDetails = ref(emptyLocalBatchDetailFilter())
+const visibleBatchHistory = computed(() => filterLocalBatchHistory(batchHistory.value, batchHistoryFilter.value, batchHistoryDetails.value))
+function resetBatchHistoryFilter(): void {
+  batchHistoryFilter.value = emptyLocalBatchFilter()
+  batchHistoryDetails.value = emptyLocalBatchDetailFilter()
+}
 const batchFilterName = ref('')
 const batchFilterPresets = shallowRef<LocalBatchFilterPreset[]>([])
 const batchFilterNotice = ref('')
 const batchFilterShare = ref('')
+const batchFilterReplace = ref(false)
+const batchFilterUpdate = shallowRef<{ presets: readonly LocalBatchFilterPreset[]; target: LocalBatchFilterPreset; name: string; filter: LocalBatchHistoryFilter }>()
 const batchFilterIncoming = ref('')
 const batchFilterPreview = shallowRef<{ raw: string; filter: LocalBatchHistoryFilter }>()
 const batchHistoryFormat = ref<'json' | 'csv'>('json')
@@ -105,8 +112,9 @@ const batchExportNotice = ref('')
 let batchExportRevision = 0
 let historyDisposed = false
 watch(batchFilterIncoming, () => { batchFilterPreview.value = undefined }, { flush: 'sync' })
-watch(batchFilterPresets, () => { batchFilterShare.value = '' }, { flush: 'sync' })
-watch([batchHistory, batchHistoryFilter, batchHistoryFormat], () => {
+watch(batchFilterPresets, () => { batchFilterShare.value = ''; batchFilterPreview.value = undefined; batchFilterUpdate.value = undefined }, { flush: 'sync' })
+watch([batchFilterName, batchFilterReplace, batchHistoryFilter], () => { batchFilterUpdate.value = undefined }, { deep: true, flush: 'sync' })
+watch([batchHistory, batchHistoryFilter, batchHistoryDetails, batchHistoryFormat], () => {
   batchExportRevision++
   batchExportNotice.value = ''
 }, { deep: true, flush: 'sync' })
@@ -125,8 +133,9 @@ function previewBatchFilter(): void {
 const receiveBatchFilter = computed(() => {
   const preview = batchFilterPreview.value
   const nameAtCapture = batchFilterName.value
+  const presetsAtCapture = batchFilterPresets.value
   return () => {
-    if (historyDisposed || !preview || preview !== batchFilterPreview.value || preview.raw !== batchFilterIncoming.value || nameAtCapture !== batchFilterName.value) return
+    if (historyDisposed || presetsAtCapture !== batchFilterPresets.value || !preview || preview !== batchFilterPreview.value || preview.raw !== batchFilterIncoming.value || nameAtCapture !== batchFilterName.value) return
     const next = saveLocalBatchFilterPreset(batchFilterPresets.value, batchFilterName.value, preview.filter)
     if (!next) { batchFilterNotice.value = '接收未保存：请核对名称、重名和三个预设上限。'; return }
     batchFilterPresets.value = next
@@ -138,21 +147,47 @@ const receiveBatchFilter = computed(() => {
 })
 const batchHistoryExport = computed(() => {
   const history = batchHistory.value, format = batchHistoryFormat.value, revision = batchExportRevision
-  const filter = JSON.stringify(batchHistoryFilter.value)
+  const filter = JSON.stringify([batchHistoryFilter.value, batchHistoryDetails.value])
   try {
-    const raw = encodeLocalBatchHistory(history, batchHistoryFilter.value, format)
+    const raw = encodeLocalBatchHistory(history, batchHistoryFilter.value, format, batchHistoryDetails.value)
     const href = `data:${format === 'json' ? 'application/json' : 'text/csv'};charset=utf-8,${encodeURIComponent(raw)}`
     const filename = `tangwz-blog-batch-decisions.${format}`
     return { href, filename, activate: (event: Event): void => {
       const anchor = event.currentTarget as HTMLAnchorElement | null
       if (event.defaultPrevented) return
-      if (historyDisposed || revision !== batchExportRevision || history !== batchHistory.value || filter !== JSON.stringify(batchHistoryFilter.value) ||
+      if (historyDisposed || revision !== batchExportRevision || history !== batchHistory.value || filter !== JSON.stringify([batchHistoryFilter.value, batchHistoryDetails.value]) ||
         format !== batchHistoryFormat.value || !anchor || anchor.getAttribute('href') !== href || anchor.getAttribute('download') !== filename) {
         event.preventDefault(); return
       }
       batchExportNotice.value = '已发起历史摘要下载；不代表浏览器已保存文件。'
     } }
   } catch { return null }
+})
+function clearBatchFilterShare(): void {
+  batchFilterShare.value = ''
+  batchFilterNotice.value = '已清除本页分享显示，无法撤回已被复制的数据。'
+}
+function cancelBatchFilterReceive(): void {
+  batchFilterPreview.value = undefined
+  batchFilterIncoming.value = ''
+  batchFilterNotice.value = '已取消接收预览，预设与当前筛选未变。'
+}
+function previewBatchFilterUpdate(target: LocalBatchFilterPreset): void {
+  if (historyDisposed || !batchFilterPresets.value.includes(target)) return
+  batchFilterUpdate.value = { presets: batchFilterPresets.value, target, name: batchFilterName.value,
+    filter: { ...(batchFilterReplace.value ? batchHistoryFilter.value : target.filter) } }
+}
+const confirmBatchFilterUpdate = computed(() => {
+  const plan = batchFilterUpdate.value
+  return () => {
+    if (historyDisposed || !plan || plan !== batchFilterUpdate.value || plan.presets !== batchFilterPresets.value) return
+    const next = updateLocalBatchFilterPreset(plan.presets, plan.target, plan.name, plan.filter)
+    if (!next) { batchFilterNotice.value = '更新未保存：名称须合法且不重复。'; return }
+    batchFilterPresets.value = next
+    batchFilterName.value = ''
+    batchFilterReplace.value = false
+    batchFilterNotice.value = '已更新本会话预设；未应用筛选，旧分享显示已清除。'
+  }
 })
 function saveBatchFilter(): void {
   const next = saveLocalBatchFilterPreset(batchFilterPresets.value, batchFilterName.value, batchHistoryFilter.value)
@@ -164,11 +199,13 @@ function saveBatchFilter(): void {
 function applyBatchFilter(preset: LocalBatchFilterPreset): void {
   if (!batchFilterPresets.value.includes(preset)) return
   batchHistoryFilter.value = { ...preset.filter }
+  batchFilterUpdate.value = undefined
   batchFilterNotice.value = '已应用历史显示筛选；回退仍按完整活动后缀处理。'
 }
 function removeBatchFilter(preset: LocalBatchFilterPreset): void {
   if (!batchFilterPresets.value.includes(preset)) return
   batchFilterPresets.value = batchFilterPresets.value.filter(row => row !== preset)
+  batchFilterUpdate.value = undefined
   batchFilterNotice.value = '已移除筛选预设，当前筛选和草案未变。'
 }
 type DraftDecision = Pick<PresetImportDraft, 'include' | 'replace'> & { action: NonNullable<PresetImportDraft['action']> | null }
@@ -195,6 +232,8 @@ function applyImportDraftSnapshot(raw: string): void {
   importSelection.value = decoded.selected
 }
 function clearBatchHistory(): void {
+  batchFilterUpdate.value = undefined
+  batchFilterReplace.value = false
   batchFilterPreview.value = undefined
   batchFilterIncoming.value = ''
   batchFilterShare.value = ''
@@ -845,16 +884,23 @@ function applyPreset(preset: SearchPreset): void {
               <label>批量动作<select :value="batchHistoryFilter.action" aria-label="历史批量动作" @change="batchHistoryFilter.action = ($event.target as HTMLSelectElement).value as typeof batchHistoryFilter.action"><option value="all">全部动作</option><option v-for="action in localBatchActions" :key="action" :value="action">{{ localBatchActionLabel(action) }}</option></select></label>
               <label>决定状态<select :value="batchHistoryFilter.state" aria-label="历史决定状态" @change="batchHistoryFilter.state = ($event.target as HTMLSelectElement).value as typeof batchHistoryFilter.state"><option value="all">全部状态</option><option value="active">可撤销草案</option><option value="undone">已撤销</option><option value="invalid">逐项编辑后已失效</option></select></label>
               <label>阻止情况<select :value="batchHistoryFilter.blocked" aria-label="历史阻止情况" @change="batchHistoryFilter.blocked = ($event.target as HTMLSelectElement).value as typeof batchHistoryFilter.blocked"><option value="all">不限阻止数</option><option value="blocked">有被阻止项目</option><option value="unblocked">没有被阻止项目</option></select></label>
+              <label>最低改变项数<input type="number" min="0" max="8" aria-label="历史最低改变项数" :value="batchHistoryDetails.minChanged" @input="batchHistoryDetails.minChanged = Number(($event.target as HTMLInputElement).value)" /></label>
+              <label>最低阻止项数<input type="number" min="0" max="8" aria-label="历史最低阻止项数" :value="batchHistoryDetails.minBlocked" @input="batchHistoryDetails.minBlocked = Number(($event.target as HTMLInputElement).value)" /></label>
+              <label>转移前<select aria-label="历史转移前" :value="batchHistoryDetails.from" @change="batchHistoryDetails.from = ($event.target as HTMLSelectElement).value as typeof batchHistoryDetails.from"><option value="all">不限</option><option value="原状态">原状态</option><option v-for="action in localBatchActions" :key="action" :value="action">{{ localBatchActionLabel(action) }}</option></select></label>
+              <label>转移后<select aria-label="历史转移后" :value="batchHistoryDetails.to" @change="batchHistoryDetails.to = ($event.target as HTMLSelectElement).value as typeof batchHistoryDetails.to"><option value="all">不限</option><option v-for="action in localBatchActions" :key="action" :value="action">{{ localBatchActionLabel(action) }}</option></select></label>
               <button type="button" @click="resetBatchHistoryFilter">重置历史筛选</button>
             </div>
             <fieldset class="batch-filter-presets">
               <legend>历史筛选预设 · {{ batchFilterPresets.length }} / {{ localBatchFilterPresetLimit }}</legend>
               <p>仅暂存当前文件会话的显示条件，不保存方案或草案；关闭导入、换文件、确认写入或清空历史后释放。</p>
-              <label>筛选预设名称<input type="text" maxlength="48" aria-label="历史筛选预设名称" :value="batchFilterName" @input="batchFilterName = ($event.target as HTMLInputElement).value" /></label>
+              <label>筛选预设名称<input type="text" maxlength="24" aria-label="历史筛选预设名称" :value="batchFilterName" @input="batchFilterName = ($event.target as HTMLInputElement).value" /></label>
               <button type="button" :disabled="batchFilterPresets.length >= localBatchFilterPresetLimit" @click="saveBatchFilter">保存当前历史筛选</button>
-              <ul aria-label="本次历史筛选预设"><li v-for="preset in batchFilterPresets" :key="preset.name"><span>{{ preset.name }}</span><button type="button" @click="applyBatchFilter(preset)">应用筛选「{{ preset.name }}」</button><button type="button" @click="shareBatchFilter(preset)">分享筛选「{{ preset.name }}」</button><button type="button" @click="removeBatchFilter(preset)">移除筛选「{{ preset.name }}」</button></li></ul>
-              <label v-if="batchFilterShare">分享数据（只含固定筛选字段）<textarea readonly aria-label="历史筛选分享数据" :value="batchFilterShare"></textarea></label>
-              <details class="batch-filter-transfer"><summary>接收历史筛选分享</summary><p>接收方只会看到四项显示条件；不会自动应用，不会写入本机搜索方案。预览后请用上方名称确认加入当前会话。</p><textarea maxlength="1024" aria-label="历史筛选分享数据输入" :value="batchFilterIncoming" @input="batchFilterIncoming = ($event.target as HTMLTextAreaElement).value"></textarea><button type="button" @click="previewBatchFilter">预览分享筛选</button><div v-if="batchFilterPreview" role="status"><p>预览：关键词「{{ batchFilterPreview.filter.query || '不限' }}」；动作 {{ batchFilterPreview.filter.action }}；状态 {{ batchFilterPreview.filter.state }}；阻止 {{ batchFilterPreview.filter.blocked }}。</p><button type="button" :disabled="!batchFilterName.trim()" v-bind="{ onClick: receiveBatchFilter }">确认接收为本地预设</button></div></details>
+              <p>预设与 v1 分享只含关键词、动作、状态、阻止四字段；数量和转移细分仅本页生效，应用预设不重置这些细分。分享关键词为明文，复制前请核对。</p>
+              <label><input type="checkbox" aria-label="更新预设时替换四项筛选" :checked="batchFilterReplace" @change="batchFilterReplace = ($event.target as HTMLInputElement).checked" />更新时用当前四项筛选替换；不勾选则仅改名</label>
+              <ul aria-label="本次历史筛选预设"><li v-for="preset in batchFilterPresets" :key="preset.name"><span>{{ preset.name }}</span><button type="button" @click="applyBatchFilter(preset)">应用筛选「{{ preset.name }}」</button><button type="button" @click="shareBatchFilter(preset)">分享筛选「{{ preset.name }}」</button><button type="button" @click="previewBatchFilterUpdate(preset)">预览更新筛选「{{ preset.name }}」</button><button type="button" @click="removeBatchFilter(preset)">移除筛选「{{ preset.name }}」</button></li></ul>
+              <section v-if="batchFilterUpdate" aria-label="历史筛选预设更新预览"><p>「{{ batchFilterUpdate.target.name }}」→「{{ batchFilterUpdate.name || '未命名' }}」；关键词「{{ batchFilterUpdate.filter.query || '不限' }}」、动作 {{ batchFilterUpdate.filter.action }}、状态 {{ batchFilterUpdate.filter.state }}、阻止 {{ batchFilterUpdate.filter.blocked }}。确认只更新预设，不应用。</p><button type="button" v-bind="{ onClick: confirmBatchFilterUpdate }">确认更新筛选预设</button><button type="button" @click="batchFilterUpdate = undefined">取消预设更新</button></section>
+              <div v-if="batchFilterShare"><label>分享数据（关键词明文可读，只含四字段）<textarea readonly aria-label="历史筛选分享数据" :value="batchFilterShare"></textarea></label><button type="button" @click="clearBatchFilterShare">清除分享显示</button><p>清除仅隐藏本页数据，不能撤回已复制的分享。</p></div>
+              <details class="batch-filter-transfer"><summary>接收历史筛选分享</summary><p>接收方只会看到四项显示条件；不会自动应用，不会写入本机搜索方案。预览后请用上方名称确认加入当前会话。</p><textarea maxlength="1024" aria-label="历史筛选分享数据输入" :value="batchFilterIncoming" @input="batchFilterIncoming = ($event.target as HTMLTextAreaElement).value"></textarea><button type="button" @click="previewBatchFilter">预览分享筛选</button><button type="button" @click="cancelBatchFilterReceive">取消接收分享</button><div v-if="batchFilterPreview" role="status"><p>预览：关键词「{{ batchFilterPreview.filter.query || '不限' }}」；动作 {{ batchFilterPreview.filter.action }}；状态 {{ batchFilterPreview.filter.state }}；阻止 {{ batchFilterPreview.filter.blocked }}。</p><button type="button" :disabled="!batchFilterName.trim()" v-bind="{ onClick: receiveBatchFilter }">确认接收为本地预设</button></div></details>
               <p v-if="batchFilterNotice" role="status">{{ batchFilterNotice }}</p>
             </fieldset>
             <p role="status">匹配 {{ visibleBatchHistory.length }} / {{ batchHistory.entries.length }} 次；只查固定摘要，不查名称或筛选内容。回退仍包含被筛选隐藏的后续活动批次。</p>

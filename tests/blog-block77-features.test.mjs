@@ -126,6 +126,44 @@ test('Block83 statistics row filtering preserves canonical identity and adjacent
   assert.equal(steps[1].outcomes.appeared, 0)
 })
 
+test('Block84 aggregate exports and retained-observation summaries use the same validated projections', () => {
+  const items = [
+    { slug: 'a', title: 'private', tags: ['alpha', '=formula'] },
+    { slug: 'b', title: 'private', tags: ['alpha', 'beta'] },
+    { slug: 'c', title: 'private', tags: ['beta'] },
+  ]
+  const stats = queueTagStatistics(items, items.slice(0, 2))
+  const range = { query: '', minCount: 1, maxCount: 2, presence: 'all' }
+  const selected = filterQueueTagStatistics(stats, 'queue', range)
+  assert.deepEqual(selected.map(row => row.tag), ['alpha', 'beta', '=formula'])
+  assert.equal(selected[0], stats.rows[0], 'filtered table/export projection retains source row identity')
+  assert.deepEqual(filterQueueTagStatistics(stats, 'filtered', { ...range, maxCount: 1 }).map(row => row.tag), ['beta', '=formula'])
+  assert.deepEqual(filterQueueTagStatistics(stats, 'queue', { ...range, minCount: 3 }), [], 'reversed range fails closed')
+  assert.deepEqual(JSON.parse(encodeQueueTagStatistics(stats, 'queue', selected)).rows.map(row => row.tag), ['alpha', 'beta', '=formula'])
+  const statsCsv = encodeQueueTagStatisticsCsv(stats, 'queue', selected)
+  assert.match(statsCsv, /alpha/u)
+  assert.match(statsCsv, /'=formula/u, 'canonical formula-like tags remain included and safely escaped')
+  assert.throws(() => encodeQueueTagStatistics(stats, 'queue', [structuredClone(stats.rows[0])]), /rows/u)
+
+  const one = captureQueueTagSnapshot([{ slug: 'a', title: 'private', tags: ['alpha'] }], 1_000)
+  const two = captureQueueTagSnapshot([{ slug: 'a', title: 'private', tags: ['alpha', 'beta'] }], 2_000)
+  const three = captureQueueTagSnapshot([{ slug: 'a', title: 'private', tags: ['beta'] }], 3_000)
+  const statsTrend = queueTrends.queueTagObservationStatistics([one, two, three], 'alpha')
+  assert.deepEqual(statsTrend, { observations: 3, first: 1, last: 0, minimum: 0, maximum: 1, range: 1, delta: -1,
+    increasing: 0, decreasing: 1, unchanged: 1, positiveDelta: 0, negativeDelta: 1 })
+  assert.deepEqual(queueTrends.queueTagObservationStatistics([one], 'alpha'), { observations: 1, first: 1, last: 1,
+    minimum: 1, maximum: 1, range: 0, delta: 0, increasing: 0, decreasing: 0, unchanged: 0, positiveDelta: 0, negativeDelta: 0 })
+  const pair = compareQueueTagSnapshots(one, two)
+  const filter = { query: 'B', state: '新增标签', minDelta: 1 }
+  assert.deepEqual(queueTrends.filterQueueTagTrendRows(pair.rows, false, filter).map(row => row.tag), ['beta'])
+  assert.deepEqual(queueTrends.filterQueueTagTrendRows(pair.rows, false, { ...filter, state: '已消失标签' }), [])
+  const filteredJson = JSON.parse(encodeQueueTagTrend(one, two, false, filter))
+  assert.deepEqual(filteredJson.rows.map(row => row[0]), ['beta'])
+  assert.match(encodeQueueTagTrendCsv(one, two, false, filter), /beta/u)
+  assert.doesNotMatch(encodeQueueTagTrendCsv(one, two, false, filter), /alpha/u)
+  assert.deepEqual(queueTrends.filterQueueTagTrendRows(pair.rows, false, { ...filter, minDelta: 30 }), [])
+})
+
 test('Block78 batch actions only update selected safe drafts and block ambiguous or multiply claimed replacements', () => {
   const current = [
     { id: 'a', name: 'A', ...filters('a') },
@@ -224,7 +262,8 @@ test('Block82 snapshot filters and trend summaries remain presentation-only and 
   assert.deepEqual(queueTrends.filterQueueTagSnapshots(history, { tag: '', population: 'untagged', minTotal: 3 }), [])
   assert.deepEqual(history.map(row => row.at), [10_000, 20_000], 'filtering cannot replace canonical history')
   assert.deepEqual(queueTrends.summarizeQueueTagComparison(first, second), { appeared: 1, disappeared: 0, increased: 0, decreased: 0, unchanged: 1, labels: 2 })
-  assert.deepEqual(queueTrends.queueTagObservationStatistics(history, 'alpha'), { observations: 2, first: 1, last: 1, minimum: 1, maximum: 1, delta: 0 })
+  assert.deepEqual(queueTrends.queueTagObservationStatistics(history, 'alpha'), { observations: 2, first: 1, last: 1, minimum: 1, maximum: 1,
+    range: 0, delta: 0, increasing: 0, decreasing: 0, unchanged: 1, positiveDelta: 0, negativeDelta: 0 })
   assert.equal(queueTrends.queueTagObservationStatistics(history, 'missing'), null)
 })
 

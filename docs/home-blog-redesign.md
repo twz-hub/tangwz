@@ -244,6 +244,23 @@ Ego 在当前 Linux 环境不可用；未启动系统 Edge 或重型 Playwright 
   - 本地范围脚本漏列简报允许的 `src/composables/blogBrowseCache.ts`。补入该精确路径后复查通过，10 个文件在授权范围内，62 个受保护文件未变，Pages 规则 100/100。9 个实现及测试文件指纹与 `git diff --check` 通过。验证日志位于 `output/home-redesign-20261213/{check,postbuild,budget,scope}-block32-final.log`。
   - Ego 不可用，未进行浏览器、真机和 Axe 验收。未合并 main、未部署、未操作生产数据或 Cloudflare。
 
+## Block84：分享管理、导出细分、趋势统计与历史筛选（2026-12-16，本地工程验收完成，待双推后停等评审）
+
+### 实现与边界
+
+- 批量历史预设在博客搜索导入与主页活动墙内支持精确目标更新／改名，并提供预览和显式确认；更新保留次序、拒绝过期对象与规范化重名，不自动应用。历史 v1 分享仍仅携带 `query/action/state/blocked` 四字段；数量与转移细分只在本页会话有效、不随分享。
+- 阅读清单统计增加最高篇数范围；手动趋势比较新增标签查询、结果类别、最小绝对变化过滤。表格与 JSON／CSV 导出复用同一筛选投影并保留 canonical 行身份，仍只含聚合标签／计数、公式安全和现有限额。
+- 保留的手动标签观察展示 min/max 实际取值范围、相邻上升／下降／不变观察次数及正／负差值累计；首点没有 delta，不插值、不自动采样、不推断速率或文章增删事件。
+- 首页及博客批量决策历史增加改变数、阻止数下限与迁移前／后状态筛选；界面与 JSON／CSV 共享同一 redacted 结果投影，过滤不更改完整回退后缀。可逆 before／after 草案、名称、筛选载荷和文章数据仍不导出。
+
+### 最终工程验收
+
+- 从评审通过 Block83 `3175a203c53c0e136e3cda4588830a18dd6d9833` 续作。显式 fetch `origin/main` 并 ff-only 快进 B 分支到 `e06c00d8dc584795d049d02e5d21ba7755005169`；再次 fetch 后为 Already up to date。当前本地 Block84 未合入 main。最终仅 10 个实现／测试文件本地改变；与 Block83 指纹不同的三处 Nest 文件均为此上游快进所带入，保护文件本地修改数为 0。
+- 最终冻结源码的四套聚焦回归串行通过 **77/77**，0 失败／取消／跳过／todo，日志 `output/block84-final/focused-serial-final.log`。先前队列文件级运行曾在约 70 秒后仅有通用 `test failed`、未给出可证实原因，不能算通过；更正残留的旧导出历史空态断言和趋势过滤改变导出投影的陈旧链接用例后，隔离队列用例 1/1 与最终聚焦合跑 77/77 均通过。
+- 源码冻结后的 CPU 0、Node 堆 1,536 MiB、测试并发 1 fresh 全量流水线退出 0：Node **2,882 项／2,875 通过／7 项已有构建门控 skip／0 失败、取消或 todo**；Worker／Functions／Vue 类型、生产构建、**205 项资源引用／115 文件／缺失与孤儿 0**及现有普通预算全过。日志 `output/block84-final/check-fresh-final.log`。构建保留本机 `%VITE_API_BASE%` 未设置警告。
+- 同一 fresh `site-dist` 的 Stage4／5／6、BlogList Stage10、Post Stage10、Home Stage10 门控 **83/83**，0 失败／取消／跳过／todo；源码及构建指纹在门控前后相同。首屏／Home／BlogList／文章冷闭包 gzip JS／CSS：**54,238／3,793、74,785／10,645、73,580／6,989、69,157／6,396 B**。BlogList JS 在不变的 **74,500 B** 冷包上限内、余 **920 B**；未改预算。证据 `output/block84-final/{gates-final.log,stage6-final.json,source-before-gates.sha256,source-after-gates.sha256,artifacts-before-gates.sha256,artifacts-after-gates.sha256}`。
+- `git diff --check`、新增内容凭证模式扫描和保护边界审计通过：136 个受保护文件无本地变化，旧 TODO 正文逐字不变，错误迁移 `worker/migrations/0005_auth_rate_limit.sql` 不存在。未做 Ego／浏览器／真机／Axe／真实下载验收；不合 main、不部署、不操作 Worker／Functions／D1／生产数据／Cloudflare。Block84 累计曾使用只读计划代理 1 个，续作未新增代理／工作流代理，总数没有超过 2。提交、origin／alt 单次推送和外部 STATUS 更新待最终一并完成。
+
 ## Block83：预设分享、统计筛选、历史导出与快照趋势（2026-12-16，本地工程验收完成，待双推后停等评审）
 
 ### 实现与边界
