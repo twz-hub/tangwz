@@ -8,8 +8,17 @@ const aboutSource = readFileSync(resolve(process.cwd(), 'src/views/AboutView.vue
 describe('AboutView profile and printable resume', () => {
   it('renders skill visualization progress bars and groups', () => {
     assert.match(aboutSource, /skillHighlights/)
-    assert.match(aboutSource, /role="progressbar"/)
+    assert.match(aboutSource, /role="progressbar"[^>]*:aria-label="`\$\{skill\.name\}熟练度`"/)
     assert.match(aboutSource, /skill-bar-fill/)
+  })
+
+  it('exposes interactive skill nodes as a group while retaining the static radar image', () => {
+    const graph = readFileSync(new URL('../src/components/about/AboutSkillGraph.vue', import.meta.url), 'utf8')
+    assert.match(graph, /<svg\b[^>]*class="skill-svg"[^>]*role="group"[^>]*>/)
+    assert.match(graph, /<g\b[^>]*role="button"[^>]*tabindex="0"/)
+    assert.match(graph, /@keydown\.enter="selectSkill\(node\.id\)"/)
+    assert.match(graph, /@keydown\.space\.prevent="selectSkill\(node\.id\)"/)
+    assert.match(graph, /<svg\b[^>]*role="img"[^>]*>/)
   })
 
   it('renders contact cards with one-click copy feedback', () => {

@@ -1,6 +1,17 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { buildYearbookHtml, isInlineYearbookPhoto, sortYearbookRecords } from '../src/lib/yearbook.ts'
+import {
+  buildYearbookCsvExport,
+  buildYearbookExportSummary,
+  buildYearbookHtml,
+  buildYearbookJsonExport,
+  escapeYearbookCsvCell,
+  isInlineYearbookPhoto,
+  countYearbookUtf8Bytes,
+  sanitizeYearbookFilenamePart,
+  sortYearbookRecords,
+  YearbookExportTooLargeError,
+} from '../src/lib/yearbook.ts'
 import {
   buildMultiYearTrend,
   buildYearbookCompareInsights,
@@ -64,6 +75,102 @@ test('year selection cannot accidentally export records from another year or inv
   assert.throws(() => buildYearbookHtml(options([record({ date: '2026-02-30' })])), /不属于选定年份/)
   assert.throws(() => buildYearbookHtml(options([])), /请选择/)
   assert.throws(() => buildYearbookHtml(options(Array.from({ length: 21 }, (_, index) => record({ key: `diary:${index}` })))), /请选择/)
+})
+
+test('structured export summary validates selection and computes source, author, month and offline-photo accounting', () => {
+  const summary = buildYearbookExportSummary(options([
+    record({ key: 'moment:3', source: 'moment', date: '2026-12-01', author: 'Lixq', photos: [
+      { dataUrl: png, caption: '冬日' },
+      { dataUrl: 'https://private.invalid/photo.jpg', caption: '远程图' },
+    ] }),
+    record({ key: 'daily:2', source: 'daily', date: '2026-01-05', author: 'Tangwz', photos: [] }),
+  ]))
+  assert.equal(summary.recordCount, 2)
+  assert.deepEqual(summary.sourceCounts, { diary: 0, daily: 1, album: 0, moment: 1 })
+  assert.deepEqual(summary.authorCounts.map((item) => item.author), ['Lixq', 'Tangwz'])
+  assert.deepEqual(summary.monthCounts.map((item) => [item.month, item.count, item.photoCount]), [['01', 1, 0], ['12', 1, 2]])
+  assert.equal(summary.totalPhotos, 2)
+  assert.equal(summary.inlinePhotoCount, 1)
+  assert.equal(summary.omittedPhotoCount, 1)
+  assert.equal(summary.csvPhotoPolicy, 'omitted-inline-image-data')
+  assert.ok(summary.textBytes > 0)
+  assert.equal(countYearbookUtf8Bytes('Aé中😀'), 10)
+  assert.equal(countYearbookUtf8Bytes('x\ud800'), 4)
+  assert.ok(summary.inlinePhotoBytes > 0)
+  assert.ok(summary.largestRecordBytes >= png.length)
+  assert.equal(buildYearbookExportSummary(options([record({ photos: [{ dataUrl: png, caption: 'caption' }] })]), {
+    includeInlinePhotos: false, includePhotoCaptions: false,
+  }).inlinePhotoCount, 0)
+  assert.equal(buildYearbookExportSummary(options([record({ photos: [{ dataUrl: png, caption: 'caption' }] })]), {
+    includeInlinePhotos: false, includePhotoCaptions: false,
+  }).omittedPhotoCount, 1)
+  assert.throws(() => buildYearbookExportSummary(options([record({ key: 'daily:1' })])), /来源不匹配/)
+  assert.throws(() => buildYearbookExportSummary(options([record(), record()])), /重复/)
+  assert.throws(() => buildYearbookExportSummary(options([record({ key: 'diary:1', date: 'not-a-date' })])), /日期/)
+  assert.throws(() => buildYearbookExportSummary(options([record({ key: 'diary:01' })])), /来源不匹配/)
+  assert.throws(() => buildYearbookExportSummary(options([record({ key: 'diary:9007199254740992' })])), /来源不匹配/)
+  assert.equal(buildYearbookExportSummary(options([record({ title: 'x'.repeat(121) })])).recordCount, 1)
+  assert.throws(() => buildYearbookExportSummary(options(Array.from({ length: 21 }, (_, index) => record({ key: `diary:${index + 1}` })))), /1 至 20/)
+})
+
+test('JSON export sorts selected records, embeds only valid offline photos, and never leaks remote URLs', () => {
+  const json = JSON.parse(buildYearbookJsonExport(options([
+    record({ key: 'moment:2', source: 'moment', date: '2026-12-01', title: '后选', photos: [
+      { dataUrl: 'https://secret.invalid/never-include.jpg', caption: '远程' },
+      { dataUrl: png, caption: '内嵌' },
+    ] }),
+    record({ key: 'diary:2', date: '2026-01-03', title: '先选' }),
+  ])))
+  assert.deepEqual(json.records.map((item) => item.title), ['先选', '后选'])
+  assert.equal(json.records[1].photos[0].dataUrl, null)
+  assert.equal(json.records[1].photos[0].includedOffline, false)
+  assert.equal(json.records[1].photos[1].dataUrl, png)
+  assert.equal(json.records[1].photos[1].includedOffline, true)
+  assert.doesNotMatch(JSON.stringify(json), /secret\.invalid/)
+  const lean = JSON.parse(buildYearbookJsonExport(options([record({ photos: [{ dataUrl: png, caption: '私密说明' }] })]), false))
+  assert.equal(lean.records[0].photos[0].dataUrl, null)
+  assert.doesNotMatch(JSON.stringify(lean), /私密说明/)
+})
+
+test('CSV export quotes cells, preserves line breaks, prefixes formulas, and omits image payloads', () => {
+  const csv = buildYearbookCsvExport(options([record({
+    title: '=HYPERLINK("https://evil.invalid")',
+    author: '  +cmd',
+    content: '第一行, "引号"\r\n第二行',
+    photos: [{ dataUrl: png, caption: '@SUM(1,1)' }, { dataUrl: 'https://secret.invalid/a', caption: '照片' }],
+  })]))
+  assert.ok(csv.startsWith('﻿'))
+  assert.match(csv, /\r\n/)
+  assert.ok(csv.includes("'=HYPERLINK("))
+  assert.ok(csv.includes("'  +cmd"))
+  assert.ok(csv.includes("'@SUM(1,1)"))
+  assert.ok(csv.includes('"第一行, ""引号""\r\n第二行"'))
+  assert.ok(csv.includes('"2","1"'))
+  assert.doesNotMatch(csv, /data:image|secret\.invalid/)
+  const noCaptions = buildYearbookCsvExport(options([record({ photos: [{ dataUrl: png, caption: '不可导出说明' }] })]), false)
+  assert.doesNotMatch(noCaptions, /不可导出说明/)
+})
+
+test('CSV formula escaping and file-name sanitization cover controls, reserved names and Unicode', () => {
+  assert.equal(escapeYearbookCsvCell('=1+1'), `"'=1+1"`)
+  assert.equal(escapeYearbookCsvCell('-2'), `"'-2"`)
+  assert.equal(sanitizeYearbookFilenamePart('../夜\\\u0000晚:*?<>|'), '-夜-晚-')
+  assert.equal(sanitizeYearbookFilenamePart('CON.txt'), '_CON.txt')
+  assert.equal(sanitizeYearbookFilenamePart('😀😀', 1), '😀')
+  assert.equal(sanitizeYearbookFilenamePart('... '), '年度回忆册')
+  assert.equal(sanitizeYearbookFilenamePart('报告', Number.NaN), '报告')
+  assert.equal(sanitizeYearbookFilenamePart(`report${String.fromCharCode(0x202e)}gpj.exe`).includes(String.fromCharCode(0x202e)), false)
+})
+
+test('structured export hard byte limit aborts before producing oversized JSON or CSV', () => {
+  assert.throws(
+    () => buildYearbookJsonExport(options([record({ content: '长文'.repeat(500) })]), false, 128),
+    (error) => error instanceof YearbookExportTooLargeError && error.limitBytes === 128 && error.observedBytes > 128,
+  )
+  assert.throws(
+    () => buildYearbookCsvExport(options([record({ content: '长文'.repeat(500) })]), true, 128),
+    YearbookExportTooLargeError,
+  )
 })
 
 test('stable date ordering leaves the source selection unchanged', () => {

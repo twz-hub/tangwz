@@ -341,6 +341,15 @@ async function exportJsonBundle(): Promise<void> {
       <div>
         <h3>旅行地图聚合</h3>
         <p>{{ filteredAggregation.totalDestinations }} 个目的地 · {{ filteredAggregation.totalRegions }} 个区域 · {{ filteredAggregation.totalRecords }} 次出发与足迹 · 约 {{ trajectory.totalDistanceKm }} km</p>
+        <p v-if="filteredAggregation.clusters.length > 0" class="tma-top-dest">
+          <button
+            type="button"
+            class="tma-reset"
+            @click="toggleCity(filteredAggregation.clusters[0].destination)"
+          >
+            最常去：{{ filteredAggregation.clusters[0].destination }} ({{ filteredAggregation.clusters[0].count }} 次)
+          </button>
+        </p>
       </div>
       <div class="tma-actions">
         <button type="button" class="tma-reset" @click="copySummary">

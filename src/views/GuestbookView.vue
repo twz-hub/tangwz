@@ -300,6 +300,7 @@ const loading = ref(true)
 const loadFailed = ref(false)
 const refreshing = ref(false)
 const filterQuery = ref('')
+const searchScope = ref<'all' | 'author' | 'reply'>('all')
 const selectedAuthor = ref<string | null>(null)
 const wallTab = ref<'all' | 'hot' | 'moderation'>('all')
 const hotTimeRange = ref<HotTimeRange>('all')
@@ -383,6 +384,14 @@ const filteredMessages = computed(() => {
   }
   if (q) {
     base = base.filter((m) => {
+      if (searchScope.value === 'author') {
+        return m.nickname.toLowerCase().includes(q) || repliesFor(m.id).some((r) => r.nickname.toLowerCase().includes(q))
+      }
+      if (searchScope.value === 'reply') {
+        return repliesFor(m.id).some(
+          (r) => r.content.toLowerCase().includes(q) || r.nickname.toLowerCase().includes(q),
+        )
+      }
       if (m.content.toLowerCase().includes(q) || m.nickname.toLowerCase().includes(q)) return true
       return repliesFor(m.id).some(
         (r) => r.content.toLowerCase().includes(q) || r.nickname.toLowerCase().includes(q),
@@ -905,6 +914,14 @@ function timeAgo(ts: number): string {
             @click="jumpToNextMatch"
           >
             下一条匹配
+          </button>
+          <button
+            class="sort-btn"
+            type="button"
+            :aria-pressed="searchScope !== 'all'"
+            @click="searchScope = searchScope === 'all' ? 'author' : searchScope === 'author' ? 'reply' : 'all'"
+          >
+            {{ searchScope === 'all' ? '搜：全部' : searchScope === 'author' ? '搜：仅昵称' : '搜：仅回复' }}
           </button>
           <button v-if="filterQuery" class="clear-btn" type="button" @click="filterQuery = ''">清除</button>
         </div>
