@@ -56,8 +56,9 @@ const FAVORITE_COMPARISON_HISTORY_LIMIT = 8
 const favoriteComparisonHistory = shallowRef<readonly FavoriteTrendExport[]>(Object.freeze([]))
 const favoriteTrendSnapshots = shallowRef<readonly FavoriteCountSnapshot[]>(Object.freeze([]))
 const selectedFavoriteTrendBaseline = shallowRef<FavoriteCountSnapshot>()
+const favoriteTrendHistoryTrimmed = ref(false)
 const favoriteTrendBaselineOptions = computed(() => favoriteTrendSnapshots.value.map((_, index) =>
-  index === 0 ? '打开时样本' : `留存样本 ${index + 1}`))
+  index === 0 ? (favoriteTrendHistoryTrimmed.value ? '清理后起点' : '打开时样本') : `留存样本 ${index + 1}`))
 const favoriteTrendBaselineIndex = computed(() => {
   const samples = favoriteTrendSnapshots.value
   const selected = selectedFavoriteTrendBaseline.value
@@ -85,13 +86,19 @@ function favoriteCountSnapshot(): FavoriteCountSnapshot {
 }
 
 function beginFavoriteTrend(): void {
+  favoriteTrendManagementRevision++
   selectedFavoriteTrendBaseline.value = undefined
+  favoriteTrendHistoryTrimmed.value = false
+  favoriteTrendManagementStatus.value = ''
   favoriteTrendSnapshots.value = Object.freeze([favoriteCountSnapshot()])
 }
 
 function clearFavoriteTrend(): void {
+  favoriteTrendManagementRevision++
   favoriteTrendSnapshots.value = Object.freeze([])
   selectedFavoriteTrendBaseline.value = undefined
+  favoriteTrendHistoryTrimmed.value = false
+  favoriteTrendManagementStatus.value = ''
 }
 
 // Counts only, in canonical order: no card identity, text, names or invented time samples.
@@ -106,7 +113,23 @@ function recordFavoriteTrend(): void {
   if (selectedFavoriteTrendBaseline.value && !next.includes(selectedFavoriteTrendBaseline.value)) {
     selectedFavoriteTrendBaseline.value = undefined
   }
+  favoriteTrendManagementRevision++
   favoriteTrendSnapshots.value = Object.freeze(next)
+}
+
+function clearFavoriteTrendHistory() {
+  const samples = favoriteTrendSnapshots.value
+  const current = samples.at(-1)
+  const revision = favoriteTrendManagementRevision
+  return (event: MouseEvent): void => {
+    if (!usable(event) || samples !== favoriteTrendSnapshots.value || current !== favoriteTrendSnapshots.value.at(-1)
+      || revision !== favoriteTrendManagementRevision || samples.length <= 1 || !current) return
+    favoriteTrendManagementRevision++
+    favoriteTrendSnapshots.value = Object.freeze([current])
+    selectedFavoriteTrendBaseline.value = undefined
+    favoriteTrendHistoryTrimmed.value = true
+    favoriteTrendManagementStatus.value = '已清除旧收藏数量样本，仅保留最新样本。'
+  }
 }
 
 const favoriteGroupTrend = computed(() => {
@@ -139,12 +162,48 @@ const favoriteGroupComparison = computed(() => {
     return { group, from, to, share: currentShare.toFixed(1), points: `${delta > 0 ? '+' : ''}${delta.toFixed(1)}` }
   })
 })
+const FAVORITE_TREND_FILTERS = Object.freeze({ all: '全部净变化', up: '数量增加', down: '数量减少', same: '数量不变' })
+type FavoriteTrendFilter = keyof typeof FAVORITE_TREND_FILTERS
+const favoriteTrendFilter = ref<FavoriteTrendFilter>('all')
+function matchesFavoriteTrend(delta: number, filter: FavoriteTrendFilter): boolean {
+  return filter === 'all' || (filter === 'up' ? delta > 0 : filter === 'down' ? delta < 0 : delta === 0)
+}
+const visibleFavoriteGroupTrend = computed(() => favoriteGroupTrend.value.groups.filter(row => matchesFavoriteTrend(row.delta, favoriteTrendFilter.value)))
+const favoriteTrendFilterCounts = computed(() => {
+  const groups = favoriteGroupTrend.value.groups
+  return Object.freeze({
+    all: groups.length,
+    up: groups.filter(row => row.delta > 0).length,
+    down: groups.filter(row => row.delta < 0).length,
+    same: groups.filter(row => row.delta === 0).length,
+  })
+})
+const visibleFavoriteGroupComparison = computed(() => favoriteGroupComparison.value.filter(row => {
+  const counts = favoriteGroupTrend.value.groups.find(item => item.group === row.group)
+  return matchesFavoriteTrend(counts?.delta ?? 0, favoriteTrendFilter.value)
+}))
+let favoriteTrendFilterRevision = 0
+function favoriteTrendFilterClick(filter: FavoriteTrendFilter) {
+  const revision = favoriteTrendFilterRevision
+  const samples = favoriteTrendSnapshots.value
+  const baseline = favoriteTrendBaselineIndex.value
+  const groups = favoriteGroups.value
+  const names = favoriteGroupNames.value
+  return (event: MouseEvent): void => {
+    if (!usable(event) || revision !== favoriteTrendFilterRevision || samples !== favoriteTrendSnapshots.value
+      || baseline !== favoriteTrendBaselineIndex.value || groups !== favoriteGroups.value || names !== favoriteGroupNames.value
+      || !Object.hasOwn(FAVORITE_TREND_FILTERS, filter)) return
+    favoriteTrendFilter.value = filter
+  }
+}
 const favoriteTrendExportPreview = shallowRef<FavoriteTrendExportPreview>()
 const favoriteTrendExportButton = ref<HTMLButtonElement>()
 const favoriteTrendExportStatus = ref('')
+const favoriteTrendManagementStatus = ref('')
 let favoriteTrendExportUrl = ''
 let favoriteTrendPreviewEvent: MouseEvent | null = null
 let favoriteTrendExportRevision = 0
+let favoriteTrendManagementRevision = 0
 function createFavoriteTrendExportPreview(): FavoriteTrendExportPreview | null {
   const samples = favoriteTrendSnapshots.value
   const baseline = samples[favoriteTrendBaselineIndex.value]
@@ -236,6 +295,8 @@ const favoriteRetainedTrend = computed(() => {
 
 const favoriteGroupNames = shallowRef<VisitorWallFavoriteGroupNames>(createVisitorWallFavoriteGroupNames())
 watch([favoriteTrendSnapshots, selectedFavoriteTrendBaseline, favoriteRows, favoriteGroups, favoriteGroupNames], clearFavoriteTrendExport, { flush: 'sync' })
+watch([favoriteTrendSnapshots, selectedFavoriteTrendBaseline, favoriteTrendFilter, favoriteGroups, favoriteGroupNames],
+  () => { favoriteTrendFilterRevision++ }, { flush: 'sync' })
 type FavoriteGroupExport = Readonly<{
   version: 1
   groupOrder: readonly VisitorWallFavoriteGroup['id'][]
@@ -415,6 +476,22 @@ function replaceFavorites(cards: readonly VisitorWallFeaturedCard[]): void {
 const status = ref('')
 const notes = ref<Array<VisitorWallEntry & { id: number }>>([])
 const full = computed(() => notes.value.length >= VISITOR_WALL_CAPACITY)
+const visitorStats = computed(() => {
+  const templates: VisitorWallTemplate[] = [...VISITOR_WALL_TEMPLATES]
+  for (const note of notes.value) if (!templates.includes(note.template)) templates.push(note.template)
+  return Object.freeze({
+    total: notes.value.length,
+    remaining: Math.max(0, VISITOR_WALL_CAPACITY - notes.value.length),
+    templates: Object.freeze(templates.map(template => Object.freeze({
+      id: template.id, label: template.label, count: notes.value.filter(note => note.template === template).length,
+    }))),
+    greetings: Object.freeze({
+      accepted: notes.value.filter(note => note.reaction === 'accepted').length,
+      cooldown: notes.value.filter(note => note.reaction === 'cooldown').length,
+      unavailable: notes.value.filter(note => note.reaction === 'unavailable').length,
+    }),
+  })
+})
 const greeting = computed(() => visitorMoods.find(option => option.value === selected.value?.card.mood)?.label)
 let nextId = 0
 let closed = false
@@ -444,6 +521,7 @@ function release(): void {
   replaceFavorites([])
   clearFavoriteTrend()
   favoriteComparisonHistory.value = Object.freeze([])
+  favoriteTrendFilter.value = 'all'
   favoriteGroups.value = VISITOR_WALL_FAVORITE_GROUPS
   favoriteGroupNames.value = createVisitorWallFavoriteGroupNames()
   feature.value = undefined
@@ -753,25 +831,31 @@ onBeforeUnmount(() => {
         <small v-else>还没有收藏。预览精选纸条后，点「收藏」就能留在这里。</small>
         <section class="favorite-trend" :aria-labelledby="`${id}-favorite-trend`">
           <h3 :id="`${id}-favorite-trend`">收藏分组趋势</h3>
-          <p>按全部收藏统计；本次打开起最多 24 份手动采样。可选一个已有留存样本作为比较起点；初始默认打开时样本，起点若移出留存范围则回到打开时样本。只表示数量差异，不代表时间走势。</p>
+          <p>按全部收藏统计；本次打开起最多 24 份手动采样。可选一个已有留存样本作为比较起点；默认以{{ favoriteTrendHistoryTrimmed ? '清理后的最新样本' : '打开时样本' }}为起点，所选起点若移出留存范围则回到{{ favoriteTrendHistoryTrimmed ? '清理后的起点' : '打开时样本' }}。只表示数量差异，不代表时间走势。</p>
           <label v-if="favoriteTrendSnapshots.length > 1" :for="`${id}-favorite-trend-baseline`">趋势比较起点</label>
           <select v-if="favoriteTrendSnapshots.length > 1" :id="`${id}-favorite-trend-baseline`" data-favorite-trend-baseline :value="favoriteTrendBaselineIndex" :onChange="favoriteTrendBaselineChange(favoriteTrendSnapshots)">
             <option v-for="(label, index) in favoriteTrendBaselineOptions" :key="index" :value="index">{{ label }}</option>
           </select>
           <p data-favorite-trend-baseline-label role="status" aria-live="polite" aria-atomic="true">比较起点：{{ favoriteGroupTrend.baselineLabel }}；当前为最新留存样本。</p>
           <p v-if="!favoriteGroupTrend.changed" class="empty">各组与总计均无净变化{{ favorites.length ? '。' : '，当前没有收藏。' }}</p>
+          <div class="group-options" role="group" aria-label="筛选收藏分组净变化">
+            <button v-for="(label, filter) in FAVORITE_TREND_FILTERS" :key="filter" type="button"
+              :data-favorite-trend-filter="filter" :aria-pressed="favoriteTrendFilter === filter"
+              :onClick="favoriteTrendFilterClick(filter)">{{ label }} {{ favoriteTrendFilterCounts[filter] }}</button>
+          </div>
           <ul aria-label="所选留存样本到当前的收藏数量净变化">
-            <li v-for="({ group, from, to, delta }) in favoriteGroupTrend.groups" :key="group.id">
+            <li v-for="({ group, from, to, delta }) in visibleFavoriteGroupTrend" :key="group.id">
               {{ groupLabel(group) }}：{{ from }} → {{ to }} 张（净变化 {{ favoriteTrendDelta(delta) }}）
             </li>
-            <li>总计：{{ favoriteGroupTrend.total.from }} → {{ favoriteGroupTrend.total.to }} 张（净变化 {{ favoriteTrendDelta(favoriteGroupTrend.total.delta) }}）</li>
+            <li v-if="favoriteTrendFilter === 'all' || matchesFavoriteTrend(favoriteGroupTrend.total.delta, favoriteTrendFilter)">总计：{{ favoriteGroupTrend.total.from }} → {{ favoriteGroupTrend.total.to }} 张（净变化 {{ favoriteTrendDelta(favoriteGroupTrend.total.delta) }}）</li>
+            <li v-if="!visibleFavoriteGroupTrend.length && favoriteTrendFilter !== 'all' && !matchesFavoriteTrend(favoriteGroupTrend.total.delta, favoriteTrendFilter)" class="empty">当前筛选没有匹配的分组或总计变化。</li>
           </ul>
           <div class="favorite-comparison-scroll" role="region" :aria-labelledby="`${id}-favorite-comparison-title`" tabindex="0">
             <table class="favorite-comparison" :aria-describedby="`${id}-favorite-share-note`" data-favorite-group-comparison>
-              <caption :id="`${id}-favorite-comparison-title`">全部收藏的分组占比净比较</caption>
+              <caption :id="`${id}-favorite-comparison-title`">全部收藏的分组占比净比较 · {{ FAVORITE_TREND_FILTERS[favoriteTrendFilter] }} · {{ visibleFavoriteGroupComparison.length }} / {{ favoriteGroupComparison.length }} 组</caption>
               <thead><tr><th scope="col">分组</th><th scope="col">比较起点（张）</th><th scope="col">当前（张）</th><th scope="col">当前占比（%）</th><th scope="col">占比变化（百分点）</th></tr></thead>
               <tbody>
-                <tr v-for="row in favoriteGroupComparison" :key="row.group.id" :data-favorite-comparison-group="row.group.id">
+                <tr v-for="row in visibleFavoriteGroupComparison" :key="row.group.id" :data-favorite-comparison-group="row.group.id">
                   <th scope="row">{{ groupLabel(row.group) }}</th><td>{{ row.from }}</td><td>{{ row.to }}</td><td>{{ row.share }}%</td><td>{{ row.points }}</td>
                 </tr>
               </tbody>
@@ -798,7 +882,11 @@ onBeforeUnmount(() => {
           </details>
           <details data-favorite-retained-trend>
             <summary>留存数量样本比较 · {{ favoriteRetainedTrend.count }}/{{ FAVORITE_TREND_SNAPSHOT_LIMIT }}</summary>
-            <p :id="`${id}-favorite-retained-note`">仅使用已有留存样本：最多 {{ FAVORITE_TREND_SNAPSHOT_LIMIT }} 份，保留打开时与最近 {{ FAVORITE_TREND_SNAPSHOT_LIMIT - 1 }} 份数量变化。最低/最高仅指留存范围，旧样本移出后可能变化，不是全程极值；最近两份不是时间区间，不推断频率、次数或累计增减。不足两份时比较起点与最新样本相同，净变化按 0 计。</p>
+            <p :id="`${id}-favorite-retained-note`">仅使用已有留存样本：最多 {{ FAVORITE_TREND_SNAPSHOT_LIMIT }} 份，保留{{ favoriteTrendHistoryTrimmed ? '清理时的最新样本作为新起点，及其后的' : '打开时与最近' }} {{ favoriteTrendHistoryTrimmed ? favoriteTrendSnapshots.length - 1 : FAVORITE_TREND_SNAPSHOT_LIMIT - 1 }} 份数量变化。最低/最高仅指留存范围，旧样本移出或手动清理后可能变化，不是全程极值；最近两份不是时间区间，不推断频率、次数或累计增减。不足两份时比较起点与最新样本相同，净变化按 0 计。</p>
+            <div class="form-row" v-if="favoriteTrendSnapshots.length > 1">
+              <button type="button" data-favorite-trend-clear-history :aria-describedby="`${id}-favorite-retained-note`" :onClick="clearFavoriteTrendHistory()">清除旧样本，仅保留最新</button>
+            </div>
+            <p v-if="favoriteTrendManagementStatus" data-favorite-trend-management-status role="status" aria-live="polite">{{ favoriteTrendManagementStatus }}</p>
             <div class="favorite-comparison-scroll" role="region" :aria-labelledby="`${id}-favorite-retained-title`" tabindex="0">
               <table class="favorite-comparison" :aria-describedby="`${id}-favorite-retained-note`" data-favorite-retained-comparison>
                 <caption :id="`${id}-favorite-retained-title`">全部收藏的留存数量范围与最近两份比较（张）</caption>
@@ -840,8 +928,16 @@ onBeforeUnmount(() => {
           <small>{{ available ? '招呼只传递固定情绪。5 秒冷却期间仍可贴纸条，不会自动重试。' : '场景暂不可用，仍可只贴纸条。' }}</small>
         </div>
         <p class="result" role="status" aria-live="polite" aria-atomic="true">{{ status }}</p>
+        <section class="visitor-statistics favorite-distribution" :aria-labelledby="`${id}-visitor-statistics-title`" data-visitor-statistics>
+          <h3 :id="`${id}-visitor-statistics-title`">本次纸条统计</h3>
+          <p role="status" aria-live="polite" aria-atomic="true">已贴 {{ visitorStats.total }} / {{ VISITOR_WALL_CAPACITY }} 张 · 还可贴 {{ visitorStats.remaining }} 张。仅统计当前弹窗内的固定纸条，不代表访客人数、访问次数或站点流量。</p>
+          <ul aria-label="本次固定纸条张数">
+            <li v-for="row in visitorStats.templates" :key="row.id"><span>{{ row.label }}</span><span>{{ row.count }} 张</span></li>
+          </ul>
+          <small>显式招呼结果：触发 {{ visitorStats.greetings.accepted }} 次 · 冷却 {{ visitorStats.greetings.cooldown }} 次 · 不可用 {{ visitorStats.greetings.unavailable }} 次。未触发招呼的纸条不计入此项。</small>
+        </section>
         <div class="form-row">
-          <strong>纸条墙 · {{ notes.length }} / {{ VISITOR_WALL_CAPACITY }}</strong>
+          <strong>纸条墙 · {{ visitorStats.total }} / {{ VISITOR_WALL_CAPACITY }}</strong>
           <button v-if="notes.length" type="button" @click="usable($event) && reset()">清空纸条</button>
         </div>
         <p v-if="full">墙已满，取下一张就能贴新的。</p>
@@ -881,11 +977,11 @@ fieldset { padding: 0; margin: 0 0 16px; border: 0; min-width: 0; } legend { mar
 .templates { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .favorite-distribution { margin: 8px 0 12px; padding: 10px 12px; border-inline-start: 2px solid #dec48b; background: #ffffff08; }
 .favorite-distribution p { margin: 0 0 6px; }
-.favorite-distribution ol { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr)); gap: 4px 12px; margin: 0; padding: 0; list-style: none; }
+.favorite-distribution ol, .visitor-statistics ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr)); gap: 4px 12px; margin: 0; padding: 0; list-style: none; }
 .favorite-distribution li { display: flex; justify-content: space-between; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
 .favorite-distribution li span:last-child { flex: 0 0 auto; color: #e0e8df; font-variant-numeric: tabular-nums; }
 .favorite-trend { margin: 12px 0 16px; }
-.favorite-trend h3 { margin: 0 0 6px; font-size: 14px; font-weight: 650; }
+.favorite-trend h3, .visitor-statistics h3 { margin: 0 0 6px; font-size: 14px; font-weight: 650; }
 .favorite-trend p { margin: 0 0 6px; }
 .favorite-trend ul { margin: 0 0 6px; padding-inline-start: 1.5em; font-variant-numeric: tabular-nums; }
 .favorite-comparison-scroll { max-width: 100%; margin-block: 10px 6px; overflow-x: auto; overscroll-behavior-inline: contain; }
