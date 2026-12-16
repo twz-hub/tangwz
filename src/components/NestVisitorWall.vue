@@ -56,7 +56,13 @@ const FAVORITE_COMPARISON_HISTORY_LIMIT = 8
 const favoriteComparisonHistory = shallowRef<readonly FavoriteTrendExport[]>(Object.freeze([]))
 const favoriteTrendSnapshots = shallowRef<readonly FavoriteCountSnapshot[]>(Object.freeze([]))
 const selectedFavoriteTrendBaseline = shallowRef<FavoriteCountSnapshot>()
+type FavoriteTrendRangeSelection = Readonly<{ start?: FavoriteCountSnapshot; end?: FavoriteCountSnapshot; group?: VisitorWallFavoriteGroup }>
+const favoriteTrendRangeSelection = shallowRef<FavoriteTrendRangeSelection>(Object.freeze({}))
+const favoriteTrendRangeStartInput = ref<HTMLSelectElement>()
+let favoriteTrendRangeRevision = 0
+const favoriteTrendRangeAutoReset = ref(false)
 const favoriteTrendHistoryTrimmed = ref(false)
+const favoriteTrendSamplesOmitted = ref(false)
 const favoriteTrendBaselineOptions = computed(() => favoriteTrendSnapshots.value.map((_, index) =>
   index === 0 ? (favoriteTrendHistoryTrimmed.value ? '清理后起点' : '打开时样本') : `留存样本 ${index + 1}`))
 const favoriteTrendBaselineIndex = computed(() => {
@@ -75,6 +81,47 @@ function favoriteTrendBaselineChange(samples: readonly FavoriteCountSnapshot[]) 
     selectedFavoriteTrendBaseline.value = samples[index]
   }
 }
+const favoriteTrendRangeStartIndex = computed(() => {
+  const samples = favoriteTrendSnapshots.value
+  const selected = favoriteTrendRangeSelection.value.start
+  const index = selected ? samples.indexOf(selected) : -1
+  return index >= 0 ? index : 0
+})
+const favoriteTrendRangeEndIndex = computed(() => {
+  const samples = favoriteTrendSnapshots.value
+  const selected = favoriteTrendRangeSelection.value.end
+  const index = selected ? samples.indexOf(selected) : -1
+  return index >= 0 ? index : Math.max(0, samples.length - 1)
+})
+function favoriteTrendRangeChange(key: 'start' | 'end' | 'group', samples: readonly FavoriteCountSnapshot[]) {
+  const selection = favoriteTrendRangeSelection.value
+  const revision = favoriteTrendRangeRevision
+  return (event: Event): void => {
+    const target = event?.target as HTMLSelectElement | null
+    if (closed || !locked || !panel.value?.open || document.hidden || !event || composing(event) || event.defaultPrevented
+      || event.type !== 'change' || event.isTrusted !== true || !target || typeof target.value !== 'string'
+      || !['start', 'end', 'group'].includes(key) || samples !== favoriteTrendSnapshots.value
+      || selection !== favoriteTrendRangeSelection.value || revision !== favoriteTrendRangeRevision) return
+    if (key === 'group') {
+      const group = VISITOR_WALL_FAVORITE_GROUPS.find(candidate => candidate.id === target.value)
+      if (target.value !== 'total' && !group) return
+      favoriteTrendRangeSelection.value = Object.freeze({ ...selection, group })
+      favoriteTrendRangeRevision++
+      favoriteTrendRangeAutoReset.value = false
+      return
+    }
+    if (!/^\d+$/.test(target.value)) return
+    const index = Number(target.value)
+    if (!Number.isSafeInteger(index) || index < 0 || index >= samples.length) return
+    const startIndex = key === 'start' ? index : favoriteTrendRangeStartIndex.value
+    const endIndex = key === 'end' ? index : favoriteTrendRangeEndIndex.value
+    const start = samples[Math.min(startIndex, endIndex)]
+    const end = samples[Math.max(startIndex, endIndex)]
+    favoriteTrendRangeSelection.value = Object.freeze({ ...selection, start, end })
+    favoriteTrendRangeRevision++
+    favoriteTrendRangeAutoReset.value = false
+  }
+}
 
 function favoriteCountSnapshot(): FavoriteCountSnapshot {
   const counts = VISITOR_WALL_FAVORITE_GROUPS.map(() => 0)
@@ -87,6 +134,10 @@ function favoriteCountSnapshot(): FavoriteCountSnapshot {
 
 function beginFavoriteTrend(): void {
   favoriteTrendManagementRevision++
+  favoriteTrendRangeSelection.value = Object.freeze({})
+  favoriteTrendRangeRevision++
+  favoriteTrendRangeAutoReset.value = false
+  favoriteTrendSamplesOmitted.value = false
   selectedFavoriteTrendBaseline.value = undefined
   favoriteTrendHistoryTrimmed.value = false
   favoriteTrendManagementStatus.value = ''
@@ -95,6 +146,10 @@ function beginFavoriteTrend(): void {
 
 function clearFavoriteTrend(): void {
   favoriteTrendManagementRevision++
+  favoriteTrendRangeSelection.value = Object.freeze({})
+  favoriteTrendRangeRevision++
+  favoriteTrendRangeAutoReset.value = false
+  favoriteTrendSamplesOmitted.value = false
   favoriteTrendSnapshots.value = Object.freeze([])
   selectedFavoriteTrendBaseline.value = undefined
   favoriteTrendHistoryTrimmed.value = false
@@ -109,7 +164,16 @@ function recordFavoriteTrend(): void {
   const previous = favoriteTrendSnapshots.value.at(-1)
   if (previous?.total === total && counts.every((count, index) => count === previous.counts[index])) return
   const next = [...favoriteTrendSnapshots.value, snapshot]
-  if (next.length > FAVORITE_TREND_SNAPSHOT_LIMIT) next.splice(1, next.length - FAVORITE_TREND_SNAPSHOT_LIMIT)
+  if (next.length > FAVORITE_TREND_SNAPSHOT_LIMIT) {
+    next.splice(1, next.length - FAVORITE_TREND_SNAPSHOT_LIMIT)
+    favoriteTrendSamplesOmitted.value = true
+  }
+  const range = favoriteTrendRangeSelection.value
+  if ((range.start && !next.includes(range.start)) || (range.end && !next.includes(range.end))) {
+    favoriteTrendRangeSelection.value = Object.freeze({ group: range.group })
+    favoriteTrendRangeRevision++
+    favoriteTrendRangeAutoReset.value = true
+  }
   if (selectedFavoriteTrendBaseline.value && !next.includes(selectedFavoriteTrendBaseline.value)) {
     selectedFavoriteTrendBaseline.value = undefined
   }
@@ -125,6 +189,10 @@ function clearFavoriteTrendHistory() {
     if (!usable(event) || samples !== favoriteTrendSnapshots.value || current !== favoriteTrendSnapshots.value.at(-1)
       || revision !== favoriteTrendManagementRevision || samples.length <= 1 || !current) return
     favoriteTrendManagementRevision++
+    favoriteTrendRangeSelection.value = Object.freeze({})
+    favoriteTrendRangeRevision++
+    favoriteTrendRangeAutoReset.value = false
+    favoriteTrendSamplesOmitted.value = false
     favoriteTrendSnapshots.value = Object.freeze([current])
     selectedFavoriteTrendBaseline.value = undefined
     favoriteTrendHistoryTrimmed.value = true
@@ -292,8 +360,64 @@ const favoriteRetainedTrend = computed(() => {
     total: retainedCountComparison(samples.map(sample => sample.total)),
   })
 })
+const favoriteTrendRange = computed(() => {
+  const samples = favoriteTrendSnapshots.value
+  if (!samples.length) return Object.freeze({ rows: Object.freeze([]), observations: 0, start: 0, end: 0,
+    first: 0, latest: 0, net: 0, min: 0, max: 0, increases: 0, decreases: 0, unchanged: 0,
+    increaseTotal: 0, decreaseTotal: 0, skipped: 0, scope: '总收藏' })
+  const start = favoriteTrendRangeStartIndex.value
+  const end = Math.max(start, favoriteTrendRangeEndIndex.value)
+  const selectedGroup = favoriteTrendRangeSelection.value.group
+  const groupIndex = selectedGroup ? VISITOR_WALL_FAVORITE_GROUPS.indexOf(selectedGroup) : -1
+  const scope = selectedGroup ? favoriteGroupNames.value[selectedGroup.id] : '总收藏'
+  const values = samples.slice(start, end + 1).map((sample, offset) => {
+    const index = start + offset
+    const count = groupIndex < 0 ? sample.total : sample.counts[groupIndex] ?? 0
+    const previous = index > start ? samples[index - 1] : undefined
+    // The cap retains the opening sample and the latest suffix, not their missing transition.
+    const crossesEvictedSamples = !!previous && favoriteTrendSamplesOmitted.value && index === 1
+    const before = previous && !crossesEvictedSamples
+      ? groupIndex < 0 ? previous.total : previous.counts[groupIndex] ?? 0
+      : undefined
+    const delta = before === undefined ? undefined : count - before
+    return Object.freeze({ index, label: favoriteTrendBaselineOptions.value[index] ?? `留存样本 ${index + 1}`,
+      count, delta, gap: crossesEvictedSamples })
+  })
+  const counts = values.map(row => row.count)
+  const deltas = values.flatMap(row => row.delta === undefined ? [] : [row.delta])
+  return Object.freeze({ rows: Object.freeze(values), observations: values.length, start, end,
+    first: counts[0] ?? 0, latest: counts.at(-1) ?? 0, net: (counts.at(-1) ?? 0) - (counts[0] ?? 0),
+    min: counts.length ? Math.min(...counts) : 0, max: counts.length ? Math.max(...counts) : 0,
+    increases: deltas.filter(delta => delta > 0).length, decreases: deltas.filter(delta => delta < 0).length,
+    unchanged: deltas.filter(delta => delta === 0).length,
+    increaseTotal: deltas.filter(delta => delta > 0).reduce((sum, delta) => sum + delta, 0),
+    decreaseTotal: Math.abs(deltas.filter(delta => delta < 0).reduce((sum, delta) => sum + delta, 0)),
+    skipped: values.filter(row => row.gap).length, scope,
+  })
+})
+function resetFavoriteTrendRange() {
+  const selection = favoriteTrendRangeSelection.value
+  const samples = favoriteTrendSnapshots.value
+  const revision = favoriteTrendRangeRevision
+  return (event: MouseEvent): void => {
+    if (!usable(event) || selection !== favoriteTrendRangeSelection.value || samples !== favoriteTrendSnapshots.value
+      || revision !== favoriteTrendRangeRevision) return
+    const button = event.currentTarget
+    const restoreFocus = !!button && document.activeElement === button
+    favoriteTrendRangeSelection.value = Object.freeze({})
+    favoriteTrendRangeRevision++
+    favoriteTrendRangeAutoReset.value = false
+    const focusRevision = favoriteTrendRangeRevision
+    if (restoreFocus) void nextTick(() => {
+      if (!usable(event) || focusRevision !== favoriteTrendRangeRevision
+        || (document.activeElement !== button && document.activeElement !== document.body)) return
+      favoriteTrendRangeStartInput.value?.focus()
+    })
+  }
+}
 
 const favoriteGroupNames = shallowRef<VisitorWallFavoriteGroupNames>(createVisitorWallFavoriteGroupNames())
+watch([favoriteTrendSnapshots, favoriteGroups, favoriteGroupNames], () => { favoriteTrendRangeRevision++ }, { flush: 'sync' })
 watch([favoriteTrendSnapshots, selectedFavoriteTrendBaseline, favoriteRows, favoriteGroups, favoriteGroupNames], clearFavoriteTrendExport, { flush: 'sync' })
 watch([favoriteTrendSnapshots, selectedFavoriteTrendBaseline, favoriteTrendFilter, favoriteGroups, favoriteGroupNames],
   () => { favoriteTrendFilterRevision++ }, { flush: 'sync' })
@@ -389,6 +513,7 @@ const renameEdit = ref<RenameEdit | null>(null)
 const renameInput = ref<HTMLInputElement>()
 const renameButton = ref<HTMLButtonElement>()
 let groupRevision = 0
+watch(() => renameEdit.value?.composing, () => { favoriteTrendRangeRevision++ }, { flush: 'sync' })
 watch(() => [favoriteRows.value, favoriteGroups.value, favoriteGroupNames.value] as const,
   () => { if (favoriteExportPreview.value) clearFavoriteExport() }, { flush: 'sync' })
 
@@ -940,6 +1065,44 @@ onBeforeUnmount(() => {
                 <tfoot><tr data-favorite-retained-total><th scope="row">全部收藏</th><td>{{ favoriteRetainedTrend.total.min }}</td><td>{{ favoriteRetainedTrend.total.max }}</td><td>{{ favoriteRetainedTrend.total.from }}</td><td>{{ favoriteRetainedTrend.total.to }}</td><td>{{ favoriteTrendDelta(favoriteRetainedTrend.total.delta) }}</td></tr></tfoot>
               </table>
             </div>
+            <section class="retained-range" :aria-labelledby="`${id}-retained-range-title`" data-favorite-retained-range>
+              <h4 :id="`${id}-retained-range-title`">按样本范围查看数量变化</h4>
+              <p>从已留存的真实计数样本中选择范围和固定分组；这是观察序号，不是日期或等间隔时间。默认覆盖全部留存样本，选择端点后固定范围；端点倒序时按前后顺序排列，移出留存范围时回到全部留存样本。只汇总范围内可比较的相邻样本，不补造清理掉的样本，不推断新增或移除收藏的操作次数。</p>
+              <div class="form-row retained-range-controls" role="group" :aria-describedby="`${id}-retained-range-note`" aria-label="选择留存样本与收藏分组">
+                <label :for="`${id}-retained-range-start`">从样本</label>
+                <select :id="`${id}-retained-range-start`" ref="favoriteTrendRangeStartInput" data-favorite-range-start :value="favoriteTrendRangeStartIndex" :onChange="favoriteTrendRangeChange('start', favoriteTrendSnapshots)">
+                  <option v-for="(label, index) in favoriteTrendBaselineOptions" :key="`start-${index}`" :value="index">{{ label }}</option>
+                </select>
+                <label :for="`${id}-retained-range-end`">到样本</label>
+                <select :id="`${id}-retained-range-end`" data-favorite-range-end :value="favoriteTrendRangeEndIndex" :onChange="favoriteTrendRangeChange('end', favoriteTrendSnapshots)">
+                  <option v-for="(label, index) in favoriteTrendBaselineOptions" :key="`end-${index}`" :value="index">{{ label }}</option>
+                </select>
+                <label :for="`${id}-retained-range-group`">统计范围</label>
+                <select :id="`${id}-retained-range-group`" data-favorite-range-group :value="favoriteTrendRangeSelection.group?.id ?? 'total'" :onChange="favoriteTrendRangeChange('group', favoriteTrendSnapshots)">
+                  <option value="total">全部收藏</option>
+                  <option v-for="group in VISITOR_WALL_FAVORITE_GROUPS" :key="group.id" :value="group.id">{{ groupLabel(group) }}</option>
+                </select>
+                <button v-if="favoriteTrendRangeSelection.start || favoriteTrendRangeSelection.end || favoriteTrendRangeSelection.group" type="button" data-favorite-range-reset :onClick="resetFavoriteTrendRange()">重置范围</button>
+              </div>
+              <p v-if="favoriteTrendRangeAutoReset" role="status" aria-live="polite" data-favorite-range-reset-status>所选样本已移出留存范围，范围已回到当前可用样本；没有重建旧样本。</p>
+              <p :id="`${id}-retained-range-note`" role="status" aria-live="polite" aria-atomic="true" data-favorite-range-summary>
+                {{ favoriteTrendRange.scope }} · {{ favoriteTrendRange.observations }} 份实际样本 · {{ favoriteTrendRange.first }} → {{ favoriteTrendRange.latest }} 张，端点净变化 {{ favoriteTrendDelta(favoriteTrendRange.net) }}；留存最低/最高 {{ favoriteTrendRange.min }}/{{ favoriteTrendRange.max }} 张。可比较相邻变化：增加 {{ favoriteTrendRange.increases }} 次（差值合计 {{ favoriteTrendDelta(favoriteTrendRange.increaseTotal) }} 张）· 减少 {{ favoriteTrendRange.decreases }} 次（差值合计 {{ favoriteTrendDelta(-favoriteTrendRange.decreaseTotal) }} 张）· 不变 {{ favoriteTrendRange.unchanged }} 次。{{ favoriteTrendRange.skipped ? `另有 ${favoriteTrendRange.skipped} 处跨已淘汰样本边界，未计作相邻变化。` : '' }}仅为当前保留数据范围，不代表全程。
+              </p>
+              <div class="favorite-comparison-scroll" role="region" :aria-labelledby="`${id}-retained-range-table-title`" tabindex="0">
+                <table class="favorite-comparison retained-range-table" :aria-describedby="`${id}-retained-range-note`" data-favorite-retained-range-table>
+                  <caption :id="`${id}-retained-range-table-title`">{{ favoriteTrendRange.scope }} · 所选留存样本计数（张）</caption>
+                  <thead><tr><th scope="col">样本</th><th scope="col">张数</th><th scope="col">与前一份相邻留存样本之差</th></tr></thead>
+                  <tbody>
+                    <tr v-for="row in favoriteTrendRange.rows" :key="row.index" :data-favorite-range-sample="row.index">
+                      <th scope="row">{{ row.label }}{{ row.gap ? ' · 前序样本已淘汰' : '' }}</th>
+                      <td>{{ row.count }}</td>
+                      <td>{{ row.delta === undefined ? '不可比较' : favoriteTrendDelta(row.delta) }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <small>此范围面板只显示聚合数量，不接入比较下载，不导出分组自定义名称、纸条、身份、日期或样本时间。</small>
+            </section>
           </details>
         </section>
         <section class="favorite-trend" :aria-labelledby="`${id}-favorite-export-title`">
@@ -1037,7 +1200,15 @@ fieldset { padding: 0; margin: 0 0 16px; border: 0; min-width: 0; } legend { mar
 .favorite-distribution li span:last-child { flex: 0 0 auto; color: #e0e8df; font-variant-numeric: tabular-nums; }
 .favorite-trend { margin: 12px 0 16px; }
 .favorite-trend h3, .visitor-statistics h3 { margin: 0 0 6px; font-size: 14px; font-weight: 650; }
+.favorite-trend h4 { margin: 12px 0 6px; font-size: 13px; font-weight: 650; }
 .favorite-trend p { margin: 0 0 6px; }
+.retained-range { margin-top: 14px; padding: 12px; border: 1px solid #ffffff26; border-radius: 8px; background: #ffffff08; }
+.retained-range-controls { align-items: center; }
+.retained-range-controls label { flex: 0 0 auto; font-size: 12px; color: #e0e8df; }
+.retained-range-controls select { flex: 1 1 8em; min-width: 7em; min-height: 40px; padding: 6px 24px 6px 8px; border: 1px solid #ffffff55; border-radius: 6px; background: #0c1c18; color: #fff; font: inherit; }
+.retained-range-controls select:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.retained-range [data-favorite-range-summary] { font-variant-numeric: tabular-nums; }
+.retained-range [data-favorite-range-reset-status] { color: #e0e8df; }
 .favorite-trend ul { margin: 0 0 6px; padding-inline-start: 1.5em; font-variant-numeric: tabular-nums; }
 .favorite-comparison-scroll { max-width: 100%; margin-block: 10px 6px; overflow-x: auto; overscroll-behavior-inline: contain; }
 .favorite-comparison-scroll:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
@@ -1045,6 +1216,7 @@ fieldset { padding: 0; margin: 0 0 16px; border: 0; min-width: 0; } legend { mar
 .favorite-comparison caption { text-align: start; padding-bottom: 6px; }
 .favorite-comparison th, .favorite-comparison td { padding: 6px 4px; border-bottom: 1px solid #ffffff40; text-align: end; vertical-align: top; overflow-wrap: anywhere; }
 .favorite-comparison th:first-child { text-align: start; }
+.retained-range-table { min-width: 360px; }
 .favorites { margin: 0; padding-inline-start: 1.5em; }
 .favorites .form-row > .templates, .favorites .form-row > button { flex: 1 1 12em; min-width: 0; }
 .group-options { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
