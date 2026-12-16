@@ -15,6 +15,8 @@ import {
   applyQueueTagSnapshotRemoval, encodeQueueTagSnapshotSeries, planQueueTagSnapshotRemoval,
   queueTagSnapshotLimit, emptyQueueTagSnapshotFilter, filterQueueTagSnapshots, summarizeQueueTagComparison,
   queueTagObservationStatistics, queueTagSnapshotSteps, appendQueueTagExportRequest, queueTagExportHistoryLimit,
+  applyQueueTagComparison, planQueueTagComparison, emptyQueueTagExportFilter, filterQueueTagExportRequests,
+  summarizeQueueTagExportRequests, encodeQueueTagExportRequests,
   emptyQueueTagTrendFilter, filterQueueTagTrendRows,
   type QueueTagSnapshot, type QueueTagSnapshotRemoval, type QueueTagExportRecord, type QueueTagExportRequest,
 } from '@/lib/blog-queue-tag-trends'
@@ -88,10 +90,37 @@ const filteredSnapshots = computed(() => filterQueueTagSnapshots(tagSnapshots.va
 const snapshotFilterTagOptions = computed(() => [...new Set(tagSnapshots.value.flatMap(snapshot => snapshot.rows.map(row => row.tag)))].sort((a, b) => a.localeCompare(b, 'zh-CN')))
 const snapshotFilterNotice = ref('')
 const exportHistory = shallowRef<QueueTagExportRecord[]>([])
+const exportHistoryFilter = ref(emptyQueueTagExportFilter())
+const exportHistoryFormat = ref<'json' | 'csv'>('json')
+const exportHistoryRows = computed(() => filterQueueTagExportRequests(exportHistory.value, exportHistoryFilter.value))
+const exportHistorySummary = computed(() => summarizeQueueTagExportRequests(exportHistoryRows.value))
+const exportHistoryPayload = computed(() => {
+  try { return encodeQueueTagExportRequests(exportHistory.value, exportHistoryFilter.value, exportHistoryFormat.value) }
+  catch { return '' }
+})
+const exportHistoryDownload = computed(() => exportHistoryFormat.value === 'json'
+  ? `data:application/json;charset=utf-8,${encodeURIComponent(exportHistoryPayload.value)}`
+  : `data:text/csv;charset=utf-8,${encodeURIComponent(`﻿${exportHistoryPayload.value}`)}`)
+const exportHistoryFilename = computed(() => `tangwz-reading-queue-export-requests.${exportHistoryFormat.value}`)
+function exportHistoryClick(event: Event): void {
+  const anchor = event.currentTarget as HTMLAnchorElement | null
+  if (event.defaultPrevented) return
+  if (disposed || !exportHistoryPayload.value || !anchor ||
+    anchor.getAttribute('href') !== exportHistoryDownload.value || anchor.getAttribute('download') !== exportHistoryFilename.value) {
+    event.preventDefault()
+    return
+  }
+  // Meta-export intentionally does not append another export request.
+}
+function setExportHistoryFormat(event: Event): void {
+  const value = (event.target as HTMLSelectElement).value
+  if (value === 'json' || value === 'csv') exportHistoryFormat.value = value
+}
 let disposed = false
 function recordExport(request: QueueTagExportRequest): void {
   if (disposed) return
   try { exportHistory.value = appendQueueTagExportRequest(exportHistory.value, request) } catch { /* stale or invalid link: no history entry */ }
+  exportHistoryFilter.value = emptyQueueTagExportFilter()
 }
 function makeSeriesExportHandler(payload: string, href: string, filename: string, scope: 'all' | 'tag', format: 'json' | 'csv', observations: number, rows: number) {
   return (event?: Event): void => {
@@ -158,17 +187,25 @@ function setSnapshotSeriesScope(event: Event): void {
   if (value === 'all' || value === 'tag') snapshotSeriesScope.value = value
 }
 const snapshotSelection = ref<number[]>([])
+const comparisonSelection = ref<number[]>([])
+const comparisonPreview = shallowRef<ReturnType<typeof planQueueTagComparison>>()
+const comparisonNotice = ref('')
 const snapshotRemovalPreview = shallowRef<QueueTagSnapshotRemoval>()
-watch([trendFrom, trendTo, trendChangedOnly, trendTag, snapshotFilter, () => trendFilter.value.query, () => trendFilter.value.state, () => trendFilter.value.minDelta], () => { snapshotRemovalPreview.value = undefined }, { deep: true, flush: 'sync' })
+watch([trendFrom, trendTo, trendChangedOnly, trendTag, snapshotFilter, () => trendFilter.value.query, () => trendFilter.value.state, () => trendFilter.value.minDelta], () => { snapshotRemovalPreview.value = undefined; comparisonPreview.value = undefined }, { deep: true, flush: 'sync' })
+watch(comparisonSelection, () => { comparisonPreview.value = undefined }, { deep: true, flush: 'sync' })
 watch(snapshotFilter, () => {
   snapshotRemovalPreview.value = undefined
+  comparisonPreview.value = undefined
   const present = new Set(filteredSnapshots.value.map(snapshot => snapshot.at))
   snapshotSelection.value = snapshotSelection.value.filter(at => present.has(at))
+  comparisonSelection.value = comparisonSelection.value.filter(at => present.has(at))
   if (present.size === filteredSnapshots.value.length && (present.has(trendFrom.value) && present.has(trendTo.value))) snapshotFilterNotice.value = ''
   else snapshotFilterNotice.value = '当前筛选隐藏了比较时点；原始快照与导出范围未变。'
 }, { deep: true, flush: 'sync' })
 watch(tagSnapshots, rows => {
   snapshotSelection.value = snapshotSelection.value.filter(at => rows.some(row => row.at === at))
+  comparisonSelection.value = comparisonSelection.value.filter(at => rows.some(row => row.at === at))
+  comparisonPreview.value = undefined
 }, { flush: 'sync' })
 const snapshotRemovalNotice = ref('')
 const confirmCurrentSnapshotRemoval = computed(() => {
@@ -180,6 +217,29 @@ function toggleSnapshotRemoval(at: number, checked: boolean): void {
   snapshotRemovalPreview.value = undefined
 }
 function clearSnapshotSelection(): void { snapshotSelection.value = []; snapshotRemovalPreview.value = undefined }
+function toggleComparisonSelection(at: number, checked: boolean): void {
+  comparisonSelection.value = checked ? [...new Set([...comparisonSelection.value, at])] : comparisonSelection.value.filter(value => value !== at)
+  comparisonPreview.value = undefined
+}
+function previewSnapshotComparison(): void {
+  comparisonPreview.value = planQueueTagComparison(tagSnapshots.value, comparisonSelection.value) ?? undefined
+  comparisonNotice.value = comparisonPreview.value ? '预览将明确替换趋势比较端点；不会改变、重排或删除快照。' : '请选择两个不同且仍保留的手动快照。'
+}
+function cancelSnapshotComparison(): void { comparisonPreview.value = undefined; comparisonNotice.value = '已取消比较端点预览，原选择未变。' }
+const confirmCurrentSnapshotComparison = computed(() => {
+  const plan = comparisonPreview.value
+  return () => confirmSnapshotComparison(plan)
+})
+function confirmSnapshotComparison(plan: typeof comparisonPreview.value): void {
+  if (!plan || plan !== comparisonPreview.value) return
+  const applied = applyQueueTagComparison(tagSnapshots.value, plan)
+  if (!applied) { comparisonPreview.value = undefined; comparisonNotice.value = '快照已变化，旧比较预览失效。'; return }
+  trendFrom.value = applied.from
+  trendTo.value = applied.to
+  comparisonSelection.value = []
+  comparisonPreview.value = undefined
+  comparisonNotice.value = '已确认比较时点；快照与序列导出未改。'
+}
 function previewSnapshotRemoval(): void {
   snapshotRemovalPreview.value = planQueueTagSnapshotRemoval(tagSnapshots.value, snapshotSelection.value) ?? undefined
   snapshotRemovalNotice.value = snapshotRemovalPreview.value ? '预览仅调整本面板手动快照，不触及阅读清单或标签。' : '所选快照已变化，请重新选择。'
@@ -537,6 +597,9 @@ onBeforeUnmount(() => {
   disposed = true
   tagSnapshots.value = []
   clearSnapshotSelection()
+  comparisonSelection.value = []
+  comparisonPreview.value = undefined
+  exportHistoryFilter.value = emptyQueueTagExportFilter()
   trendTag.value = ''
   snapshotFilter.value = emptyQueueTagSnapshotFilter()
   exportHistory.value = []
@@ -641,6 +704,18 @@ onBeforeUnmount(() => {
             </ol>
             <div class="actions"><button type="button" :disabled="!snapshotSelection.length" @click="previewSnapshotRemoval">预览移除所选快照（{{ snapshotSelection.length }}）</button><button type="button" :disabled="!snapshotSelection.length" @click="clearSnapshotSelection">清空选择</button></div>
           </fieldset>
+          <fieldset v-if="tagSnapshots.length > 1" class="snapshot-comparison-manager">
+            <legend>管理比较端点</legend>
+            <p>独立选择两个不同的手动时点，预览后显式确认替换起点／终点；不会修改快照或序列导出。当前已选 {{ comparisonSelection.length }} / 2 个。</p>
+            <p v-if="!filteredSnapshots.length">当前快照筛选为空，不能从隐藏记录选择比较端点。</p>
+            <ol v-else aria-label="手动趋势比较端点选择"><li v-for="snapshot in filteredSnapshots" :key="snapshot.at"><label><input type="checkbox" :checked="comparisonSelection.includes(snapshot.at)" :aria-label="`选择比较端点：${new Date(snapshot.at).toLocaleString()}`" :disabled="!comparisonSelection.includes(snapshot.at) && comparisonSelection.length >= 2" @change="toggleComparisonSelection(snapshot.at, ($event.target as HTMLInputElement).checked)" />第 {{ tagSnapshots.findIndex(row => row.at === snapshot.at) + 1 }} 次 · {{ new Date(snapshot.at).toLocaleString() }} · {{ snapshot.total }} 篇</label></li></ol>
+            <div class="actions"><button type="button" :disabled="comparisonSelection.length !== 2" @click="previewSnapshotComparison">预览设置比较端点</button><button type="button" :disabled="!comparisonSelection.length" @click="comparisonSelection = []; comparisonPreview = undefined">清空比较选择</button></div>
+          </fieldset>
+          <p v-if="comparisonNotice" role="status">{{ comparisonNotice }}</p>
+          <section v-if="comparisonPreview" class="activity-state" role="group" aria-label="手动快照比较端点预览">
+            <p>将按原快照时间顺序把第 {{ tagSnapshots.findIndex(row => row.at === comparisonPreview!.from) + 1 }} 次设为起点、第 {{ tagSnapshots.findIndex(row => row.at === comparisonPreview!.to) + 1 }} 次设为终点；不会重排或移除记录。</p>
+            <button type="button" v-bind="{ onClick: confirmCurrentSnapshotComparison }">确认比较端点</button><button type="button" @click="cancelSnapshotComparison">取消比较预览</button>
+          </section>
           <section v-if="snapshotRemovalPreview" class="activity-state" role="group" aria-label="手动快照移除预览">
             <p>将从当前面板的 {{ tagSnapshots.length }} 个快照中移除 {{ snapshotRemovalPreview.removed.length }} 个，保留 {{ snapshotRemovalPreview.remaining.length }} 个；不会改动阅读清单、标签或浏览器存储。</p>
             <button type="button" v-bind="{ onClick: confirmCurrentSnapshotRemoval }">确认移除所选快照</button><button type="button" @click="cancelSnapshotRemoval">取消移除预览</button>
@@ -688,8 +763,11 @@ onBeforeUnmount(() => {
           <p v-else>{{ tagSnapshots.length > 1 ? '请选择先后不同的起点和终点，不倒推或补造时间。' : '至少手动记录两次，才可比较变化。' }}</p>
           <details v-if="exportHistory.length" class="export-history">
             <summary>导出发起记录 · {{ exportHistory.length }} / {{ queueTagExportHistoryLimit }}</summary>
-            <p>这里只记录当前面板内明确点击下载链接的安全元数据，不代表浏览器已保存文件；不保留文件名、链接、标签名或导出内容。</p>
-            <ol aria-label="阅读清单导出发起记录"><li v-for="record in exportHistory" :key="record.id">第 {{ record.id }} 次 · {{ new Date(record.at).toLocaleString() }} · {{ record.kind === 'statistics' ? '标签统计' : record.kind === 'comparison' ? '趋势比较' : '快照序列' }} · 范围 {{ record.scope }} · {{ record.format.toUpperCase() }} · {{ record.observations }} 个观测 · {{ record.rows }} 行 · {{ record.characters }} 字符</li></ol>
+            <p>这里只记录当前面板内明确点击下载链接的安全元数据，不代表浏览器已保存文件；不保留文件名、链接、标签名或导出内容。范围只按基础导出选项分类，不记录额外行级筛选；“基础全部”不保证包含全部标签行。累计行次和字符数是发起记录的简单相加，可能重复，不代表独立条目数。</p>
+            <p role="status">保留 {{ exportHistory.length }} 次，当前显示 {{ exportHistoryRows.length }} 次；统计 {{ exportHistorySummary.statistics }}、比较 {{ exportHistorySummary.comparison }}、序列 {{ exportHistorySummary.series }}；基础全部 {{ exportHistorySummary.whole }}、基础子集 {{ exportHistorySummary.limited }}；JSON {{ exportHistorySummary.json }}、CSV {{ exportHistorySummary.csv }}；观测 {{ exportHistorySummary.observations }} 次、累计 {{ exportHistorySummary.rows }} 行次与 {{ exportHistorySummary.characters }} 字符。</p>
+            <div class="actions" role="group" aria-label="导出历史筛选"><label>记录类型<select aria-label="导出记录类型" :value="exportHistoryFilter.kind" @change="exportHistoryFilter.kind = ($event.target as HTMLSelectElement).value as typeof exportHistoryFilter.kind"><option value="all">全部类型</option><option value="statistics">标签统计</option><option value="comparison">趋势比较</option><option value="series">快照序列</option></select></label><label>格式<select aria-label="导出记录格式" :value="exportHistoryFilter.format" @change="exportHistoryFilter.format = ($event.target as HTMLSelectElement).value as typeof exportHistoryFilter.format"><option value="all">全部格式</option><option value="json">JSON</option><option value="csv">CSV</option></select></label><label>范围<select aria-label="导出记录范围" :value="exportHistoryFilter.scope" @change="exportHistoryFilter.scope = ($event.target as HTMLSelectElement).value as typeof exportHistoryFilter.scope"><option value="all">全部范围</option><option value="whole">基础全部</option><option value="limited">基础子集</option></select></label><label>最少聚合行数<input type="number" min="0" :max="queueLimit * queueTagLimit * queueTagSnapshotLimit" :value="exportHistoryFilter.minRows" aria-label="导出记录最少行数" @input="exportHistoryFilter.minRows = Number(($event.target as HTMLInputElement).value)" /></label><button type="button" @click="exportHistoryFilter = emptyQueueTagExportFilter()">重置导出记录筛选</button><label>记录导出格式<select :value="exportHistoryFormat" aria-label="导出记录导出格式" @change="setExportHistoryFormat"><option value="json">JSON</option><option value="csv">CSV</option></select></label><a v-if="exportHistoryPayload" :href="exportHistoryDownload" :download="exportHistoryFilename" @click="exportHistoryClick">下载当前记录筛选 · {{ exportHistoryRows.length }} 条</a></div>
+            <p v-if="!exportHistoryRows.length">没有匹配的记录；不会回退显示全部记录。</p>
+            <ol v-else aria-label="阅读清单导出发起记录"><li v-for="record in exportHistoryRows" :key="record.id">第 {{ record.id }} 次 · {{ new Date(record.at).toLocaleString() }} · {{ record.kind === 'statistics' ? '标签统计' : record.kind === 'comparison' ? '趋势比较' : '快照序列' }} · 范围 {{ record.scope }} · {{ record.format.toUpperCase() }} · {{ record.observations }} 个观测 · {{ record.rows }} 行 · {{ record.characters }} 字符</li></ol>
           </details>
         </details>
       </details>

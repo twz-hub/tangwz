@@ -31,30 +31,6 @@ function copyLocalBatchFilter(filter: LocalBatchHistoryFilter): LocalBatchHistor
   return { query: filter.query, action: filter.action, state: filter.state, blocked: filter.blocked }
 }
 export const localBatchFilterPresetLimit = 3
-export interface LocalBatchFilterPreset { name: string; filter: LocalBatchHistoryFilter }
-/** Explicit panel-memory copies only; never overwrite a duplicate or evict another preset.
- * These are history presentation filters, never article search/view schemes. */
-export function saveLocalBatchFilterPreset(presets: readonly LocalBatchFilterPreset[], name: string,
-  filter: LocalBatchHistoryFilter): LocalBatchFilterPreset[] | null {
-  if (typeof name !== 'string') return null
-  const label = name.trim().normalize('NFKC')
-  const copy = copyLocalBatchFilter(filter)
-  if (!label || [...label].length > 24 || /[\u0000-\u001f\u007f\ud800-\udfff]/u.test(label) || !copy ||
-    presets.length >= localBatchFilterPresetLimit || presets.some(row => typeof row?.name === 'string' && row.name.normalize('NFKC').toLowerCase() === label.toLowerCase())) return null
-  return [...presets, { name: label, filter: copy }].map(row => ({ name: row.name, filter: { ...row.filter } }))
-}
-/** Updates preserve order and require the exact currently held target. Copies never
- * mutate the original list; duplicate names cannot replace another preset. */
-export function updateLocalBatchFilterPreset(presets: readonly LocalBatchFilterPreset[], target: LocalBatchFilterPreset,
-  name: string, filter: LocalBatchHistoryFilter): LocalBatchFilterPreset[] | null {
-  const label = typeof name === 'string' ? name.trim().normalize('NFKC') : ''
-  const copy = copyLocalBatchFilter(filter)
-  if (!presets.includes(target) || presets.length > localBatchFilterPresetLimit || !label || [...label].length > 24 ||
-    /[\u0000-\u001f\u007f\ud800-\udfff]/u.test(label) || !copy ||
-    presets.some(row => row !== target && row.name.normalize('NFKC').toLowerCase() === label.toLowerCase())) return null
-  return presets.map(row => row === target ? { name: label, filter: copy } : { name: row.name, filter: { ...row.filter } })
-}
-
 export interface LocalBatchHistoryDetailFilter {
   minChanged: number
   minBlocked: number
@@ -64,16 +40,54 @@ export interface LocalBatchHistoryDetailFilter {
 export function emptyLocalBatchDetailFilter(): LocalBatchHistoryDetailFilter {
   return { minChanged: 0, minBlocked: 0, from: 'all', to: 'all' }
 }
-function validLocalBatchDetails(filter: LocalBatchHistoryDetailFilter): boolean {
+export function copyLocalBatchDetailFilter(filter: LocalBatchHistoryDetailFilter): LocalBatchHistoryDetailFilter | null {
   return !!filter && Object.keys(filter).length === 4 &&
     Object.keys(filter).every(key => ['minChanged', 'minBlocked', 'from', 'to'].includes(key)) &&
     [filter.minChanged, filter.minBlocked].every(n => Number.isSafeInteger(n) && n >= 0 && n <= 8) &&
     ['all', '原状态', ...localBatchActions].includes(filter.from) && ['all', ...localBatchActions].includes(filter.to)
+    ? { minChanged: filter.minChanged, minBlocked: filter.minBlocked, from: filter.from, to: filter.to } : null
+}
+export interface LocalBatchFilterPreset { name: string; filter: LocalBatchHistoryFilter; details?: LocalBatchHistoryDetailFilter }
+function copyLocalBatchFilterPreset(preset: LocalBatchFilterPreset): LocalBatchFilterPreset | null {
+  const filter = copyLocalBatchFilter(preset?.filter)
+  const details = copyLocalBatchDetailFilter(preset?.details ?? emptyLocalBatchDetailFilter())
+  return typeof preset?.name === 'string' && filter && details
+    ? { name: preset.name, filter, details } : null
+}
+/** Explicit panel-memory copies only; never overwrite a duplicate or evict another preset.
+ * These are history presentation filters, never article search/view schemes. */
+export function saveLocalBatchFilterPreset(presets: readonly LocalBatchFilterPreset[], name: string,
+  filter: LocalBatchHistoryFilter, details: LocalBatchHistoryDetailFilter = emptyLocalBatchDetailFilter()): LocalBatchFilterPreset[] | null {
+  if (!Array.isArray(presets) || typeof name !== 'string') return null
+  const label = name.trim().normalize('NFKC')
+  const copy = copyLocalBatchFilter(filter)
+  const detailCopy = copyLocalBatchDetailFilter(details)
+  if (!label || [...label].length > 24 || /[\u0000-\u001f\u007f\ud800-\udfff]/u.test(label) || !copy || !detailCopy ||
+    presets.length >= localBatchFilterPresetLimit || presets.some(row => typeof row?.name === 'string' && row.name.normalize('NFKC').toLowerCase() === label.toLowerCase())) return null
+  const existing = presets.map(copyLocalBatchFilterPreset)
+  if (existing.some(row => !row) || presets.some((row, index) => row.details === undefined && existing[index]?.details &&
+    Object.keys(row).some(key => !['name', 'filter', 'details'].includes(key)))) return null
+  return [...existing as LocalBatchFilterPreset[], { name: label, filter: copy, details: detailCopy }]
+}
+/** Updates preserve order and require the exact currently held target. Copies never
+ * mutate the original list; duplicate names cannot replace another preset. */
+export function updateLocalBatchFilterPreset(presets: readonly LocalBatchFilterPreset[], target: LocalBatchFilterPreset,
+  name: string, filter: LocalBatchHistoryFilter, details?: LocalBatchHistoryDetailFilter): LocalBatchFilterPreset[] | null {
+  if (!Array.isArray(presets)) return null
+  const label = typeof name === 'string' ? name.trim().normalize('NFKC') : ''
+  const copy = copyLocalBatchFilter(filter)
+  const detailCopy = copyLocalBatchDetailFilter(details ?? target?.details ?? emptyLocalBatchDetailFilter())
+  if (!presets.includes(target) || presets.length > localBatchFilterPresetLimit || !label || [...label].length > 24 ||
+    /[\u0000-\u001f\u007f\ud800-\udfff]/u.test(label) || !copy || !detailCopy ||
+    presets.some(row => row !== target && row.name.normalize('NFKC').toLowerCase() === label.toLowerCase())) return null
+  const existing = presets.map(row => row === target ? { name: label, filter: copy, details: detailCopy } : copyLocalBatchFilterPreset(row))
+  return existing.some(row => !row) || presets.some((row, index) => row !== target && row.details === undefined && existing[index]?.details &&
+    Object.keys(row).some(key => !['name', 'filter', 'details'].includes(key))) ? null : existing as LocalBatchFilterPreset[]
 }
 
 export const localBatchFilterShareLimit = 1024
-/** Sharing requires explicit disclosure: query text is readable, but no preset name,
- * import payload, reversible decision or profile identity belongs in this format. */
+/** v1 remains an exact four-field public format for compatibility. Query text is
+ * readable to recipients; no name, import payload, reversible decision or identity is shared. */
 export function encodeLocalBatchFilter(filter: LocalBatchHistoryFilter): string {
   const copy = copyLocalBatchFilter(filter)
   if (!copy) throw new Error('filter')
@@ -83,12 +97,44 @@ export function decodeLocalBatchFilter(raw: string): LocalBatchHistoryFilter {
   if (typeof raw !== 'string' || raw.length > localBatchFilterShareLimit) throw new Error('size')
   const value = JSON.parse(raw)
   if (!value || Array.isArray(value) || value.format !== 'tangwz-batch-history-filter' || value.version !== 1 ||
-    Object.keys(value).some(key => !['format', 'version', 'filter'].includes(key)) ||
+    Object.keys(value).length !== 3 || Object.keys(value).some(key => !['format', 'version', 'filter'].includes(key)) ||
     !value.filter || Array.isArray(value.filter) || Object.keys(value.filter).length !== 4 ||
     Object.keys(value.filter).some(key => !['query', 'action', 'state', 'blocked'].includes(key))) throw new Error('format')
   const copy = copyLocalBatchFilter(value.filter)
   if (!copy) throw new Error('filter')
   return copy
+}
+export interface LocalBatchFilterBundle {
+  version: 1 | 2
+  filter: LocalBatchHistoryFilter
+  details: LocalBatchHistoryDetailFilter
+}
+const bundleFilterFields: readonly string[] = ['query', 'action', 'state', 'blocked', 'minChanged', 'minBlocked', 'from', 'to']
+/** v2 flattens the four existing filter fields and four bounded detail fields inside
+ * `filter`; this keeps the envelope shape stable while v1 decoding stays strict. */
+export function encodeLocalBatchFilterBundle(filter: LocalBatchHistoryFilter,
+  details: LocalBatchHistoryDetailFilter = emptyLocalBatchDetailFilter()): string {
+  const base = copyLocalBatchFilter(filter)
+  const extra = copyLocalBatchDetailFilter(details)
+  if (!base || !extra) throw new Error('filter')
+  const raw = JSON.stringify({ format: 'tangwz-batch-history-filter', version: 2, filter: { ...base, ...extra } })
+  if (raw.length > localBatchFilterShareLimit) throw new Error('size')
+  return raw
+}
+export function decodeLocalBatchFilterBundle(raw: string): LocalBatchFilterBundle {
+  if (typeof raw !== 'string' || raw.length > localBatchFilterShareLimit) throw new Error('size')
+  const value = JSON.parse(raw)
+  if (!value || Array.isArray(value) || value.format !== 'tangwz-batch-history-filter' ||
+    Object.keys(value).length !== 3 || Object.keys(value).some(key => !['format', 'version', 'filter'].includes(key)) ||
+    !value.filter || Array.isArray(value.filter)) throw new Error('format')
+  if (value.version === 1) return { version: 1, filter: decodeLocalBatchFilter(raw), details: emptyLocalBatchDetailFilter() }
+  if (value.version !== 2 || Object.keys(value.filter).length !== 8 ||
+    Object.keys(value.filter).some(key => !bundleFilterFields.includes(key))) throw new Error('format')
+  const { minChanged, minBlocked, from, to, ...base } = value.filter
+  const filter = copyLocalBatchFilter(base)
+  const details = copyLocalBatchDetailFilter({ minChanged, minBlocked, from, to })
+  if (!filter || !details) throw new Error('filter')
+  return { version: 2, filter, details }
 }
 
 export const localBatchHistoryExportLimit = 12_000
@@ -96,9 +142,10 @@ export const localBatchHistoryExportLimit = 12_000
  * supplies a display filter, not an arbitrary selection of replayable snapshots. */
 export function encodeLocalBatchHistory(history: LocalBatchHistory, filter: LocalBatchHistoryFilter,
   format: 'json' | 'csv', details: LocalBatchHistoryDetailFilter = emptyLocalBatchDetailFilter()): string {
-  if (!copyLocalBatchFilter(filter) || !validLocalBatchDetails(details) || !['json', 'csv'].includes(format) || !Array.isArray(history.entries) ||
+  if (!copyLocalBatchFilter(filter) || !copyLocalBatchDetailFilter(details) || !['json', 'csv'].includes(format) || !Array.isArray(history.entries) ||
     history.entries.length > localBatchHistoryLimit) throw new Error('history')
-  const entries = filterLocalBatchHistory(history, filter, details).map(entry => {
+  const projection = projectLocalBatchHistory(history, filter, details)
+  const entries = projection.entries.map(entry => {
     if (!Number.isSafeInteger(entry.id) || entry.id < 1 || !localBatchActions.includes(entry.action) ||
       !['active', 'undone', 'invalid'].includes(entry.state) ||
       ![entry.selected, entry.changed, entry.blocked].every(n => Number.isSafeInteger(n) && n >= 0 && n <= 8) ||
@@ -110,9 +157,14 @@ export function encodeLocalBatchHistory(history: LocalBatchHistory, filter: Loca
     return { id, action, state, selected, changed, blocked,
       transitions: entry.transitions.map(({ from, to, count }) => ({ from, to, count })) }
   })
-  const raw = format === 'json' ? JSON.stringify({ format: 'tangwz-batch-decisions', version: 1,
-    scope: 'visible', retained: history.entries.length, entries }) : [
-    ['范围', '当前显示的批量决定'], ['保留批次数', history.entries.length], ['导出批次数', entries.length],
+  const raw = format === 'json' ? JSON.stringify({ format: 'tangwz-batch-decisions', version: 2,
+    scope: 'visible', retained: projection.retained, displayed: projection.entries.length,
+    statistics: projection.statistics, entries }) : [
+    ['范围', '当前显示的批量决定'], ['保留批次数', projection.retained], ['当前显示批次数', projection.entries.length],
+    ['导出批次数', projection.entries.length],
+    ['活动批次', projection.statistics.active], ['已撤销批次', projection.statistics.undone], ['已失效批次', projection.statistics.invalid],
+    ['重复覆盖项数合计（非唯一项目数）', projection.statistics.selected], ['重复改变项数合计（非唯一项目数）', projection.statistics.changed],
+    ['重复阻止项数合计（非唯一项目数）', projection.statistics.blocked],
     ['批次序号', '动作', '状态', '覆盖项数', '改变项数', '阻止项数', '决定变化'],
     ...entries.map(entry => [entry.id, localBatchActionLabel(entry.action), localBatchStateLabel(entry.state),
       entry.selected, entry.changed, entry.blocked, localBatchSummary(entry)]),
@@ -122,13 +174,42 @@ export function encodeLocalBatchHistory(history: LocalBatchHistory, filter: Loca
   return raw
 }
 
-/** Presentation only: never searches reversible snapshots, names or filter payloads.
- * Filtering does not redefine the full active suffix used by rollback. */
-export function filterLocalBatchHistory(history: LocalBatchHistory, filter: LocalBatchHistoryFilter,
-  details: LocalBatchHistoryDetailFilter = emptyLocalBatchDetailFilter()): readonly LocalBatchEntry[] {
-  if (!copyLocalBatchFilter(filter) || !validLocalBatchDetails(details)) return []
+export interface LocalBatchHistoryStatistics {
+  retained: number
+  displayed: number
+  active: number
+  undone: number
+  invalid: number
+  selected: number
+  changed: number
+  blocked: number
+}
+export interface LocalBatchHistoryProjection {
+  retained: number
+  entries: readonly LocalBatchEntry[]
+  statistics: LocalBatchHistoryStatistics
+}
+function validLocalBatchEntry(entry: LocalBatchEntry): boolean {
+  return !!entry && Number.isSafeInteger(entry.id) && entry.id > 0 && localBatchActions.includes(entry.action) &&
+    ['active', 'undone', 'invalid'].includes(entry.state) &&
+    [entry.selected, entry.changed, entry.blocked].every(n => Number.isSafeInteger(n) && n >= 0 && n <= 8) &&
+    entry.changed + entry.blocked <= entry.selected && Array.isArray(entry.transitions) && entry.transitions.length <= 18 &&
+    entry.transitions.every(row => !!row && [...localBatchActions, '原状态'].includes(row.from) && localBatchActions.includes(row.to) &&
+      Number.isSafeInteger(row.count) && row.count >= 1 && row.count <= entry.changed) &&
+    entry.transitions.reduce((sum, row) => sum + row.count, 0) <= entry.changed
+}
+/** One redacted projection drives both display statistics and file exports. Item
+ * counts are repeated per-action totals, not unique identities across batches. */
+export function projectLocalBatchHistory(history: LocalBatchHistory, filter: LocalBatchHistoryFilter,
+  details: LocalBatchHistoryDetailFilter = emptyLocalBatchDetailFilter()): LocalBatchHistoryProjection {
+  const empty = { retained: 0, displayed: 0, active: 0, undone: 0, invalid: 0, selected: 0, changed: 0, blocked: 0 }
+  if (!history || !Array.isArray(history.entries) || history.entries.length > localBatchHistoryLimit) return { retained: 0, entries: [], statistics: empty }
+  const retained = history.entries.length
+  if (!copyLocalBatchFilter(filter) || !copyLocalBatchDetailFilter(details) || !history.entries.every(validLocalBatchEntry))
+    return { retained, entries: [], statistics: { ...empty, retained } }
   const query = filter.query.trim().normalize('NFKC').toLowerCase()
-  return history.entries.slice(-localBatchHistoryLimit).filter(entry =>
+  const canonicalEntries = history.entries as readonly LocalBatchEntry[]
+  const entries = canonicalEntries.slice(-localBatchHistoryLimit).filter(entry =>
     entry.changed >= details.minChanged && entry.blocked >= details.minBlocked &&
     ((details.from === 'all' && details.to === 'all') || entry.transitions.some(row =>
       (details.from === 'all' || row.from === details.from) && (details.to === 'all' || row.to === details.to))) &&
@@ -137,6 +218,21 @@ export function filterLocalBatchHistory(history: LocalBatchHistory, filter: Loca
     (filter.blocked === 'all' || (filter.blocked === 'blocked' ? entry.blocked > 0 : entry.blocked === 0)) &&
     (!query || `第 ${entry.id} 次 ${localBatchActionLabel(entry.action)} 覆盖 ${entry.selected} 项 改变 ${entry.changed} 项 阻止 ${entry.blocked} 项 ${localBatchStateLabel(entry.state)} ${localBatchSummary(entry)}`
       .normalize('NFKC').toLowerCase().includes(query)))
+  const statistics: LocalBatchHistoryStatistics = { retained, displayed: entries.length, active: 0, undone: 0, invalid: 0,
+    selected: 0, changed: 0, blocked: 0 }
+  for (const entry of entries) {
+    statistics[entry.state]++
+    statistics.selected += entry.selected
+    statistics.changed += entry.changed
+    statistics.blocked += entry.blocked
+  }
+  return { retained, entries, statistics }
+}
+/** Presentation only: never searches reversible snapshots, names or filter payloads.
+ * Filtering does not redefine the full active suffix used by rollback. */
+export function filterLocalBatchHistory(history: LocalBatchHistory, filter: LocalBatchHistoryFilter,
+  details: LocalBatchHistoryDetailFilter = emptyLocalBatchDetailFilter()): readonly LocalBatchEntry[] {
+  return projectLocalBatchHistory(history, filter, details).entries
 }
 export interface LocalBatchRollback {
   history: LocalBatchHistory

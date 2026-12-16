@@ -267,16 +267,27 @@ test('Block82 snapshot filters and trend summaries remain presentation-only and 
   assert.equal(queueTrends.queueTagObservationStatistics(history, 'missing'), null)
 })
 
-test('Block82 filter presets copy bounded fields and export history stores only safe initiation metadata', () => {
+test('Block85 history filter presets copy and validate base plus detail fields, including updates', () => {
   let presets = []
   const filter = { query: '阻止', action: 'copy', state: 'active', blocked: 'blocked' }
-  const saved = batchHistory.saveLocalBatchFilterPreset(presets, '有阻止', filter)
+  const details = { minChanged: 2, minBlocked: 1, from: 'skip', to: 'copy' }
+  const saved = batchHistory.saveLocalBatchFilterPreset(presets, '有阻止', filter, details)
   assert.ok(saved)
   filter.query = 'secret'
+  details.minChanged = 7
   assert.equal(saved[0].filter.query, '阻止')
+  assert.equal(saved[0].details.minChanged, 2)
+  const renamed = batchHistory.updateLocalBatchFilterPreset(saved, saved[0], '改名', saved[0].filter)
+  assert.deepEqual(renamed[0].details, { minChanged: 2, minBlocked: 1, from: 'skip', to: 'copy' })
   assert.equal(batchHistory.saveLocalBatchFilterPreset(saved, '有阻止', filter), null)
   assert.equal(batchHistory.saveLocalBatchFilterPreset(saved, 'x'.repeat(25), filter), null)
   assert.equal(batchHistory.saveLocalBatchFilterPreset(saved, '第二个', { ...filter, query: '' })?.length, 2)
+  const legacy = [{ name: '旧版', filter: { query: '', action: 'all', state: 'all', blocked: 'all' } }]
+  const upgraded = batchHistory.saveLocalBatchFilterPreset(legacy, '第二个旧版', filter)
+  assert.deepEqual(upgraded[0].details, batchHistory.emptyLocalBatchDetailFilter(), 'old presets without details copy neutral defaults')
+  assert.equal(batchHistory.saveLocalBatchFilterPreset([], 'invalid', filter, { ...details, minBlocked: 9 }), null)
+  assert.equal(batchHistory.updateLocalBatchFilterPreset(renamed, renamed[0], 'bad update', filter,
+    { ...details, from: 'private' }), null)
   const stored = Array.from({ length: 7 }, (_, index) => queueTrends.appendQueueTagExportRequest(
     index ? [] : [], { at: index + 1, kind: 'series', scope: 'all', format: 'json', observations: 1, rows: 1, characters: 10 }))
   assert.equal(stored.at(-1).length, 1)

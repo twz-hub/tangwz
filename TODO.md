@@ -4,6 +4,18 @@ Status checked: 2026-12-16 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
+## B lane Block85 — 历史统计、筛选分享深化、导出记录与趋势管理（2026-12-16，本地工程验收通过，待单次双推）
+
+- [x] 博客与主页批量历史统计、筛选及分享细分：从统一脱敏投影计算保留／显示、活动／撤销／失效与重复累计数；v2 分享含四项基础和四项细分条件，严格保留 v1 接收及中性默认；扩展的历史 JSON envelope 升至 v2，过滤不缩短完整回退后缀。
+- [x] 阅读清单导出发起历史有界至六条，筛选、摘要与 JSON／CSV 共用验证投影，仅保存安全聚合元数据；明确“发起”不代表文件保存，导出历史不递归记录。范围分类只描述基础选项，不保存行级筛选或标签／文章信息。趋势端点需明确选择、预览和确认，拒绝旧回调采用新预览；快照保持只读、不重排、不插值。
+- [x] 最终源码聚焦回归 **81/81**，0 失败／取消／跳过／todo：`output/block85-final/focused-final-accepted.log`。之前因全量检查并行而主动停止的聚焦轮不计通过。类型修正、无效展示筛选 retained 计数、陈旧确认回调与快照测试选择器均有对应回归。
+- [x] 源码冻结后 CPU 0、`NODE_OPTIONS=--max-old-space-size=1536`、`MALLOC_ARENA_MAX=2`、测试并发 1 的 fresh 全量流水线退出 0：Node **2,886 项／2,879 通过／7 项既有构建门控 skip／0 失败／0 取消／0 todo**；Worker／Functions／Vue 类型、生产构建、**205 项资源引用／115 个扫描文件／缺失与孤儿 0**及现有普通性能预算均通过。日志 `output/block85-final/check-fresh-final.log`。本机构建保留 `%VITE_API_BASE%` 未设置及既有 `INEFFECTIVE_DYNAMIC_IMPORT`／`PLUGIN_TIMINGS` 警告。早先退出 75、被中止的重叠命令及类型修正前失败轮均不计验收。
+- [x] 同一 fresh `site-dist` 的 Stage4／5／6、BlogList Stage10、Post Stage10、Home Stage10 门控 **83/83**，0 失败／取消／跳过／todo。门控前后源码与构建产物指纹相同。首包／Home／BlogList／文章冷闭包 gzip JS／CSS 分别 **54,233／3,793、74,767／10,645、73,567／6,989、69,155／6,396 B**；BlogList JS 距不变的 **74,500 B** 上限余 **933 B**，未修改预算。证据 `output/block85-final/{gates-final.log,stage6-final.json,source-before-gates.sha256,source-after-gates.sha256,artifacts-before-gates.sha256,artifacts-after-gates.sha256}`。本地 gzip 不代表真实网络或设备性能。
+- [x] 最终审计：本块共 **12 路径**（10 个实现／测试路径 + 两份文档，含一个新测试文件），总计 **573 增／93 删，净增 480 行**；136 个受保护文件无本地更改，Block84／更早文档正文保持原样，错误迁移 `worker/migrations/0005_auth_rate_limit.sql` 不存在，新增凭证模式命中 0，`git diff --check` 通过。细节 `output/block85-final/scope-audit-final.json`。未做 Ego／浏览器／真机／Axe／真实下载验收；未合 main、部署或操作生产／Worker／Functions／D1／Cloudflare。
+- [x] 显式 fetch `origin/main` 并 ff-only 核实 Already up to date；基线 `d8bdb8e49a5a61d3a715aefea7330b3162c14c62`，main `e06c00d8dc584795d049d02e5d21ba7755005169`。未触碰用户列明保护路径和两条生产 TODO。
+- [ ] 文档冻结后复核保护／凭证边界与 diff、创建单一署名提交；origin／alt 各推一次，使用各自 SSH key 和指定 known-hosts 认证 `ls-remote` 核对完整 SHA，更新外部 STATUS、确认干净工作树并停等评审。
+- 流程偏差：审查 skill 意外启动嵌套审查代理，确定超过“总子代理≤2”限制；会话中至少观察到 **14 个不同审查任务 agent ID**，另有此前的一个实现代理。嵌套后代总数无法核实，不声称合规；发现后未再启动任何代理。本轮只限 B lane，不合 main、不部署。
+
 ## B lane Block84 — 分享管理、导出细分、趋势统计与历史筛选（2026-12-16，本地工程验收完成，待双推后停等评审）
 
 - [x] 博客预设与主页活动墙的批量历史筛选增加本会话内管理：精确更新／改名、预览后显式确认，保留其他预设次序，拒绝过期目标与规范化重名；不自动应用，不写入搜索方案、主页视图或 localStorage。v1 分享继续严格只有 query/action/state/blocked 四字段，接收须预览和本地命名确认；细分筛选不进入分享。

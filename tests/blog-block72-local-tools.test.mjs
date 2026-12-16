@@ -450,6 +450,23 @@ test('reading queue adds and reorders articles, then refreshes imported local pr
         currentTarget: { getAttribute: key => key === 'href' ? comparisonDownload().props.href : comparisonDownload().props.download } })
       await vue.nextTick()
       assert.match(textOf(statsExportHistory()), /趋势比较/u)
+      assert.match(textOf(trends), /保留 3 次，当前显示 3 次/u)
+      const exportKindFilter = nodes().find(node => node.type === 'select' && node.props['aria-label'] === '导出记录类型')
+      exportKindFilter.props.onChange({ target: { value: 'series' } }); await vue.nextTick()
+      assert.match(textOf(trends), /当前显示 0 次/u)
+      assert.match(textOf(trends), /没有匹配的记录；不会回退显示全部记录/u)
+      const historyPanel = () => nodes().find(node => node.type === 'details' && textOf(node).includes('导出发起记录'))
+      const historyBeforeMetaExport = textOf(historyPanel())
+      const historyExport = nodes().find(node => node.type === 'a' && node.props.download === 'tangwz-reading-queue-export-requests.json')
+      assert.ok(historyExport)
+      const metaExport = JSON.parse(decodeURIComponent(historyExport.props.href.split(',')[1]))
+      assert.equal(metaExport.retained, 3)
+      assert.equal(metaExport.summary.requests, 0)
+      assert.equal(JSON.stringify(metaExport).includes('private-slug'), false)
+      historyExport.props.onClick({ defaultPrevented: false, currentTarget: { getAttribute: key => key === 'href' ? historyExport.props.href : historyExport.props.download } })
+      await vue.nextTick()
+      assert.equal(textOf(historyPanel()), historyBeforeMetaExport, 'exporting the history is not recursively logged')
+      nodes().find(node => node.type === 'button' && textOf(node).includes('重置导出记录筛选')).props.onClick(); await vue.nextTick()
       trendQuery.props.onInput({ target: { value: '' } }); await vue.nextTick()
       nodes().find(node => node.type === 'button' && textOf(node).includes('重置趋势行筛选')).props.onClick(); await vue.nextTick()
       let seriesPayload = JSON.parse(decodeURIComponent(seriesDownload().props.href.split(',')[1]))
@@ -466,6 +483,39 @@ test('reading queue adds and reorders articles, then refreshes imported local pr
       assert.equal(JSON.stringify(seriesPayload).includes('Secret one'), false)
       assert.ok(nodes().find(node => node.type === 'select' && node.props['aria-label'] === '标签轨迹'),
         'tag selection remains available above the series export even before a two-point comparison is possible')
+      const comparisonChoices = () => nodes().filter(node => node.type === 'input' && node.props.type === 'checkbox' &&
+        String(node.props['aria-label'] ?? '').startsWith('选择比较端点：'))
+      const originalTrendStart = nodes().find(node => node.type === 'select' && node.props['aria-label'] === '趋势起点').props.value
+      assert.equal(comparisonChoices().length, 3)
+      comparisonChoices()[2].props.onChange({ target: { checked: true } }); await vue.nextTick()
+      comparisonChoices()[0].props.onChange({ target: { checked: true } }); await vue.nextTick()
+      nodes().find(node => node.type === 'button' && textOf(node).includes('预览设置比较端点')).props.onClick(); await vue.nextTick()
+      assert.match(textOf(trends), /第 1 次设为起点、第 3 次设为终点/u, 'selection order cannot reverse chronological endpoints')
+      const staleComparison = nodes().find(node => node.type === 'button' && textOf(node) === '确认比较端点').props.onClick
+      nodes().find(node => node.type === 'button' && textOf(node) === '取消比较预览').props.onClick(); await vue.nextTick()
+      await staleComparison(); await vue.nextTick()
+      assert.equal(nodes().find(node => node.type === 'select' && node.props['aria-label'] === '趋势起点').props.value, originalTrendStart,
+        'cancelled/old endpoint callbacks cannot change the current comparison')
+      comparisonChoices()[2].props.onChange({ target: { checked: false } }); await vue.nextTick()
+      comparisonChoices()[1].props.onChange({ target: { checked: true } }); await vue.nextTick()
+      nodes().find(node => node.type === 'button' && textOf(node).includes('预览设置比较端点')).props.onClick(); await vue.nextTick()
+      assert.match(textOf(trends), /第 1 次设为起点、第 2 次设为终点/u)
+      await staleComparison(); await vue.nextTick()
+      assert.equal(nodes().find(node => node.type === 'select' && node.props['aria-label'] === '趋势起点').props.value, originalTrendStart,
+        'an old confirmation cannot adopt a newer preview')
+      assert.ok(nodes().find(node => node.type === 'button' && textOf(node) === '确认比较端点'), 'the newer preview stays unconfirmed')
+      nodes().find(node => node.type === 'button' && textOf(node) === '取消比较预览').props.onClick(); await vue.nextTick()
+      comparisonChoices()[1].props.onChange({ target: { checked: false } }); await vue.nextTick()
+      comparisonChoices()[2].props.onChange({ target: { checked: true } }); await vue.nextTick()
+      nodes().find(node => node.type === 'button' && textOf(node).includes('预览设置比较端点')).props.onClick(); await vue.nextTick()
+      nodes().find(node => node.type === 'button' && textOf(node) === '确认比较端点').props.onClick(); await vue.nextTick()
+      assert.equal(nodes().find(node => node.type === 'select' && node.props['aria-label'] === '趋势起点').props.value,
+        Date.parse(new Date(seriesPayload.snapshots[0].at).toISOString()))
+      assert.equal(nodes().find(node => node.type === 'select' && node.props['aria-label'] === '趋势终点').props.value,
+        Date.parse(new Date(seriesPayload.snapshots[2].at).toISOString()))
+      const endpointSelections = nodes().filter(node => node.type === 'input' && node.props.type === 'checkbox' &&
+        String(node.props['aria-label'] ?? '').startsWith('选择比较端点：'))
+      assert.equal(endpointSelections.length, 3, 'endpoint confirmation leaves all manual snapshots intact')
       const trajectory = nodes().find(node => node.type === 'table' && textOf(node).includes('篇数轨迹'))
       assert.ok(trajectory)
       assert.match(textOf(trajectory), /第 1 次.*0.*起点/u)
@@ -480,7 +530,13 @@ test('reading queue adds and reorders articles, then refreshes imported local pr
       assert.match(decodeURIComponent(seriesDownload().props.href.split(',')[1]), /new/u)
       format.props.onChange({ target: { value: 'json' } }); await vue.nextTick()
       seriesScope.props.onChange({ target: { value: 'all' } }); await vue.nextTick()
-      const snapshotInputs = () => nodes().filter(node => node.type === 'input' && node.props.type === 'checkbox' && node.parent && textOf(node.parent).includes('第 '))
+      const snapshotInputs = () => nodes().filter(node => {
+        if (node.type !== 'input' || node.props.type !== 'checkbox') return false
+        for (let parent = node.parent; parent; parent = parent.parent) {
+          if (parent.type === 'ol' && parent.props['aria-label'] === '本面板标签汇总快照') return true
+        }
+        return false
+      })
       assert.equal(snapshotInputs().length, 3)
       const snapshotAtoms = snapshotInputs()
       snapshotAtoms[0].props.onChange({ target: { checked: true } }); await vue.nextTick()

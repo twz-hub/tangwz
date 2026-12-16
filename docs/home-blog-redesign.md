@@ -244,6 +244,22 @@ Ego 在当前 Linux 环境不可用；未启动系统 Edge 或重型 Playwright 
   - 本地范围脚本漏列简报允许的 `src/composables/blogBrowseCache.ts`。补入该精确路径后复查通过，10 个文件在授权范围内，62 个受保护文件未变，Pages 规则 100/100。9 个实现及测试文件指纹与 `git diff --check` 通过。验证日志位于 `output/home-redesign-20261213/{check,postbuild,budget,scope}-block32-final.log`。
   - Ego 不可用，未进行浏览器、真机和 Axe 验收。未合并 main、未部署、未操作生产数据或 Cloudflare。
 
+## Block85：批量历史统计与细分分享、阅读队列导出记录和趋势管理（2026-12-16，本地工程验收通过，待单次双推）
+
+### 实现与边界
+
+- 博客搜索导入与主页活动墙的批量历史共用验证过的脱敏投影：统计保留／当前显示数、活动／撤销／失效批次数及重复累计计数。历史展示筛选只作用于固定摘要，不检索草案／名称，不缩短完整可回退活动后缀；无效筛选不得把实际保留数报告为 0。包含新增统计字段的历史 JSON envelope 使用 v2；筛选分享兼容严格 v1，并以 v2 显式携带四项数量／转移细分。
+- 阅读队列最多记录六条当前面板明确下载激活的安全元数据；筛选、统计和 JSON／CSV 复用验证后的记录投影。记录不含文件名、URL、标签名、筛选内容或文章资料；“下载发起”不代表浏览器保存成功，导出该历史不递归记入。范围统计只描述基础范围选项，额外行筛选不持久记录。
+- 趋势比较使用两个明确选定的不同手动快照；先预览再确认。计划绑定原始历史及端点身份，确认回调也绑定创建时精确预览，防止取消后旧回调采用新预览。筛选只改变显示，不重排、删除或插值快照。
+
+### 验证与交付状态
+
+- 最终源码聚焦回归 **81/81**，0 失败／取消／跳过／todo：`output/block85-final/focused-final-accepted.log`。此前因并行全量检查中断的聚焦轮不计验收。
+- 冻结源码后 CPU 0、Node 堆上限 **1,536 MiB**、`MALLOC_ARENA_MAX=2`、测试并发 1 的 fresh 全量流水线退出 0：Node **2,886 项／2,879 通过／7 项既有构建门控 skip／0 失败／0 取消／0 todo**；Worker／Functions／Vue 类型、生产构建、**205 项资源引用／115 个扫描文件／缺失与孤儿 0**及既有普通性能预算均通过，日志 `output/block85-final/check-fresh-final.log`。构建保留本机 `%VITE_API_BASE%` 未设置及既有 `INEFFECTIVE_DYNAMIC_IMPORT`／`PLUGIN_TIMINGS` 警告。之前退出 75、重叠后停止的命令以及类型修正前失败轮均不计通过。
+- 同一 fresh 构建上的 Stage4／5／6、BlogList／Post／Home Stage10 共 **83/83**，0 失败／取消／跳过／todo；源码和构建产物门控前后指纹一致。首包／Home／BlogList／文章冷静态闭包 gzip JS／CSS 为 **54,233／3,793、74,767／10,645、73,567／6,989、69,155／6,396 B**。BlogList 冷 JS **73,567 B**，低于不变的 **74,500 B** 上限 **933 B**；未调整预算。证据见 `output/block85-final/` 中的 `gates-final.log`、`stage6-final.json` 及前后 source/artifact 指纹。gzip 数值不代表实际传输或设备性能。
+- 最终范围 **12 路径**（10 个实现／测试文件、两份文档），总计 **573 增／93 删**；136 个受保护文件未改，Block84 及更早文档正文未改，错误迁移 `worker/migrations/0005_auth_rate_limit.sql` 不存在，新增凭证模式命中 0，`git diff --check` 通过。审计 `output/block85-final/scope-audit-final.json`。未做 Ego／浏览器／真机／Axe／真实下载验收；未合 main、部署或操作生产／Worker／Functions／D1／Cloudflare。
+- 流程偏差：审查 skill 意外启动嵌套审查代理，确定超过用户“总子代理≤2”限制；至少观察到 14 个不同审查任务 agent ID，另有此前一个实现代理。后代总数无法核实；发现后未再启动代理，不声称符合子代理限制。当前仅 B lane，提交与 origin／alt 单次推送待完成，之后停等评审。
+
 ## Block84：分享管理、导出细分、趋势统计与历史筛选（2026-12-16，本地工程验收完成，待双推后停等评审）
 
 ### 实现与边界
