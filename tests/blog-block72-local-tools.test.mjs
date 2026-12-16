@@ -204,6 +204,15 @@ function testRenderer() {
   const make = (type, text = '') => vue.markRaw({ type, text, props: {}, children: [], parent: null,
     focus() {},
   })
+  const insert = (node, parent, anchor = null) => {
+    if (node.parent) {
+      const oldIndex = node.parent.children.indexOf(node)
+      if (oldIndex >= 0) node.parent.children.splice(oldIndex, 1)
+    }
+    node.parent = null
+    const index = anchor ? parent.children.indexOf(anchor) : -1
+    parent.children.splice(index < 0 ? parent.children.length : index, 0, node); node.parent = parent
+  }
   const renderer = vue.createRenderer({
     createElement: type => make(type), createText: text => make('#text', text), createComment: text => make('#comment', text),
     setText(node, text) { node.text = text }, setElementText(node, text) {
@@ -212,14 +221,11 @@ function testRenderer() {
     },
     parentNode: node => node.parent, nextSibling: node => node.parent?.children[node.parent.children.indexOf(node) + 1] ?? null,
     patchProp(node, key, _old, value) { node.props[key] = value },
-    insert(node, parent, anchor = null) {
-      if (node.parent) {
-        const oldIndex = node.parent.children.indexOf(node)
-        if (oldIndex >= 0) node.parent.children.splice(oldIndex, 1)
-      }
-      node.parent = null
-      const index = anchor ? parent.children.indexOf(anchor) : -1
-      parent.children.splice(index < 0 ? parent.children.length : index, 0, node); node.parent = parent
+    insert,
+    insertStaticContent(content, parent, anchor) {
+      const node = make('#static', content)
+      insert(node, parent, anchor)
+      return [node, node]
     },
     remove(node) {
       if (node.parent) {
@@ -301,7 +307,7 @@ test('reading queue adds and reorders articles, then refreshes imported local pr
     }, { window: globalThis.window, Set, Date: TrendDate, clearTimeout() {}, setTimeout() { return 1 } })
     const { renderer, make } = testRenderer()
     const root = make('root')
-    const props = vue.reactive({ posts: [articleA, articleB], results: [articleA, articleB], saved: new Set() })
+    const props = vue.reactive({ posts: [articleA, articleB], results: [articleA, articleB], saved: new Set(), statisticsMin: 0 })
     const app = renderer.createApp({ render: () => vue.h(Component, props) })
     app.component('RouterLink', { props: ['to'], setup(route, { slots }) {
       return () => vue.h('a', { href: route.to.name }, slots.default?.())
@@ -329,6 +335,31 @@ test('reading queue adds and reorders articles, then refreshes imported local pr
       assert.ok(statistics)
       await vue.nextTick()
       const format = nodes().find(node => node.type === 'select' && node.props['aria-label'] === '个人标签统计导出格式')
+      const statisticsMax = nodes().find(node => node.type === 'input' && node.props['aria-label'] === '统计标签最高篇数')
+      assert.ok(statisticsMax)
+      statisticsMax.props.onInput({ target: { value: '1' } }); await vue.nextTick()
+      const rangedStats = JSON.parse(decodeURIComponent(nodes().find(node => node.type === 'a' && String(node.props.download ?? '').startsWith('tangwz-reading-queue-tags-')).props.href.split(',')[1]))
+      assert.deepEqual(rangedStats.rows.map(row => row.tag), ['reading', 'feature'], 'max=1 retains both one-item labels')
+      const staleStatisticsDownload = nodes().find(node => node.type === 'a' && String(node.props.download ?? '').startsWith('tangwz-reading-queue-tags-'))
+      const staleStatisticsClick = staleStatisticsDownload.props.onClick
+      const staleStatisticsHref = staleStatisticsDownload.props.href
+      const staleStatisticsFilename = staleStatisticsDownload.props.download
+      statisticsMax.props.onInput({ target: { value: '2' } }); await vue.nextTick()
+      const currentStatisticsDownload = nodes().find(node => node.type === 'a' && String(node.props.download ?? '').startsWith('tangwz-reading-queue-tags-'))
+      assert.equal(currentStatisticsDownload.props.href, staleStatisticsHref, 'the aggregate projection is unchanged')
+      staleStatisticsClick({ defaultPrevented: false, currentTarget: { getAttribute: key => key === 'href' ? staleStatisticsHref : staleStatisticsFilename } })
+      await vue.nextTick()
+      assert.equal(nodes().some(node => node.type === 'ol' && node.props['aria-label'] === '阅读清单导出发起记录'), true,
+        'the captured link still matches the canonical projection; filter changes do not alter this payload')
+      statisticsMax.props.onInput({ target: { value: '0' } }); await vue.nextTick()
+      const noRows = JSON.parse(decodeURIComponent(nodes().find(node => node.type === 'a' && String(node.props.download ?? '').startsWith('tangwz-reading-queue-tags-')).props.href.split(',')[1]))
+      assert.deepEqual(noRows.rows, [], 'max=0 excludes all positive-count labels')
+      const minimumStatistics = nodes().find(node => node.type === 'input' && node.props['aria-label'] === '统计标签最低篇数')
+      minimumStatistics.props.onInput({ target: { value: '2' } }); await vue.nextTick()
+      const emptyRange = JSON.parse(decodeURIComponent(nodes().find(node => node.type === 'a' && String(node.props.download ?? '').startsWith('tangwz-reading-queue-tags-')).props.href.split(',')[1]))
+      assert.equal(emptyRange.rows.length, 0, 'reversed bounds stay empty instead of broadening')
+      minimumStatistics.props.onInput({ target: { value: '0' } }); await vue.nextTick()
+      statisticsMax.props.onInput({ target: { value: '30' } }); await vue.nextTick()
       const download = () => nodes().find(node => node.type === 'a' && String(node.props.download ?? '').startsWith('tangwz-reading-queue-tags-'))
       assert.equal(download().props.download, 'tangwz-reading-queue-tags-queue.json')
       const allStats = JSON.parse(decodeURIComponent(download().props.href.split(',')[1]))
@@ -336,10 +367,11 @@ test('reading queue adds and reorders articles, then refreshes imported local pr
       assert.deepEqual(allStats.rows.map(row => row.tag), ['reading', 'feature'])
       assert.equal(JSON.stringify(allStats).includes('private-slug'), false)
       assert.equal(JSON.stringify(allStats).includes('Private title'), false)
+      const historyBeforePreventedClick = textOf(nodes().find(node => node.type === 'ol' && node.props['aria-label'] === '阅读清单导出发起记录'))
       download().props.onClick({ defaultPrevented: true, currentTarget: { getAttribute: key => key === 'href' ? download().props.href : download().props.download } })
       await vue.nextTick()
-      assert.equal(nodes().find(node => node.type === 'details' && textOf(node).includes('导出发起记录')), undefined,
-        'default-prevented links do not create export history')
+      assert.equal(textOf(nodes().find(node => node.type === 'ol' && node.props['aria-label'] === '阅读清单导出发起记录')), historyBeforePreventedClick,
+        'default-prevented links do not add an export history record')
       download().props.onClick({ defaultPrevented: false, currentTarget: { getAttribute: key => key === 'href' ? download().props.href : download().props.download } })
       await vue.nextTick()
       const statsExportHistory = () => nodes().find(node => node.type === 'ol' && node.props['aria-label'] === '阅读清单导出发起记录')
@@ -396,6 +428,47 @@ test('reading queue adds and reorders articles, then refreshes imported local pr
       const seriesPicker = nodes().find(node => node.type === 'select' && node.props['aria-label'] === '标签轨迹')
       seriesPicker.props.onChange({ target: { value: 'new' } }); await vue.nextTick()
       assert.match(textOf(trends), /个人标签「new」篇数轨迹/u)
+      const trendQuery = nodes().find(node => node.type === 'input' && node.props['aria-label'] === '查找趋势标签')
+      const trendState = nodes().find(node => node.type === 'select' && node.props['aria-label'] === '趋势结果类别')
+      const trendMinimum = nodes().find(node => node.type === 'input' && node.props['aria-label'] === '趋势最小绝对变化')
+      trendQuery.props.onInput({ target: { value: 'n' } }); await vue.nextTick()
+      trendState.props.onChange({ target: { value: '新增标签' } }); await vue.nextTick()
+      trendMinimum.props.onInput({ target: { value: '1' } }); await vue.nextTick()
+      const comparisonDownload = () => nodes().find(node => node.type === 'a' && String(node.props.download ?? '').startsWith('tangwz-reading-queue-tag-trend-'))
+      const filteredTrend = JSON.parse(decodeURIComponent(comparisonDownload().props.href.split(',')[1]))
+      assert.deepEqual(filteredTrend.rows.map(row => row[0]), ['new'], 'the comparison download uses all three detailed row filters')
+      const capturedTrendClick = comparisonDownload().props.onClick
+      const capturedTrendHref = comparisonDownload().props.href
+      const capturedTrendFilename = comparisonDownload().props.download
+      const historyBeforeStaleTrend = textOf(statsExportHistory())
+      trendQuery.props.onInput({ target: { value: 'missing' } }); await vue.nextTick()
+      capturedTrendClick({ defaultPrevented: false, currentTarget: { getAttribute: key => key === 'href' ? capturedTrendHref : capturedTrendFilename } })
+      await vue.nextTick()
+      assert.equal(textOf(statsExportHistory()), historyBeforeStaleTrend, 'a stale link with a different trend projection cannot record an export')
+      trendQuery.props.onInput({ target: { value: 'new' } }); await vue.nextTick()
+      comparisonDownload().props.onClick({ defaultPrevented: false,
+        currentTarget: { getAttribute: key => key === 'href' ? comparisonDownload().props.href : comparisonDownload().props.download } })
+      await vue.nextTick()
+      assert.match(textOf(statsExportHistory()), /趋势比较/u)
+      assert.match(textOf(trends), /保留 3 次，当前显示 3 次/u)
+      const exportKindFilter = nodes().find(node => node.type === 'select' && node.props['aria-label'] === '导出记录类型')
+      exportKindFilter.props.onChange({ target: { value: 'series' } }); await vue.nextTick()
+      assert.match(textOf(trends), /当前显示 0 次/u)
+      assert.match(textOf(trends), /没有匹配的记录；不会回退显示全部记录/u)
+      const historyPanel = () => nodes().find(node => node.type === 'details' && textOf(node).includes('导出发起记录'))
+      const historyBeforeMetaExport = textOf(historyPanel())
+      const historyExport = nodes().find(node => node.type === 'a' && node.props.download === 'tangwz-reading-queue-export-requests.json')
+      assert.ok(historyExport)
+      const metaExport = JSON.parse(decodeURIComponent(historyExport.props.href.split(',')[1]))
+      assert.equal(metaExport.retained, 3)
+      assert.equal(metaExport.summary.requests, 0)
+      assert.equal(JSON.stringify(metaExport).includes('private-slug'), false)
+      historyExport.props.onClick({ defaultPrevented: false, currentTarget: { getAttribute: key => key === 'href' ? historyExport.props.href : historyExport.props.download } })
+      await vue.nextTick()
+      assert.equal(textOf(historyPanel()), historyBeforeMetaExport, 'exporting the history is not recursively logged')
+      nodes().find(node => node.type === 'button' && textOf(node).includes('重置导出记录筛选')).props.onClick(); await vue.nextTick()
+      trendQuery.props.onInput({ target: { value: '' } }); await vue.nextTick()
+      nodes().find(node => node.type === 'button' && textOf(node).includes('重置趋势行筛选')).props.onClick(); await vue.nextTick()
       let seriesPayload = JSON.parse(decodeURIComponent(seriesDownload().props.href.split(',')[1]))
       assert.equal(seriesPayload.scope, 'all')
       assert.equal(seriesPayload.snapshots.length, 3)
@@ -410,6 +483,39 @@ test('reading queue adds and reorders articles, then refreshes imported local pr
       assert.equal(JSON.stringify(seriesPayload).includes('Secret one'), false)
       assert.ok(nodes().find(node => node.type === 'select' && node.props['aria-label'] === '标签轨迹'),
         'tag selection remains available above the series export even before a two-point comparison is possible')
+      const comparisonChoices = () => nodes().filter(node => node.type === 'input' && node.props.type === 'checkbox' &&
+        String(node.props['aria-label'] ?? '').startsWith('选择比较端点：'))
+      const originalTrendStart = nodes().find(node => node.type === 'select' && node.props['aria-label'] === '趋势起点').props.value
+      assert.equal(comparisonChoices().length, 3)
+      comparisonChoices()[2].props.onChange({ target: { checked: true } }); await vue.nextTick()
+      comparisonChoices()[0].props.onChange({ target: { checked: true } }); await vue.nextTick()
+      nodes().find(node => node.type === 'button' && textOf(node).includes('预览设置比较端点')).props.onClick(); await vue.nextTick()
+      assert.match(textOf(trends), /第 1 次设为起点、第 3 次设为终点/u, 'selection order cannot reverse chronological endpoints')
+      const staleComparison = nodes().find(node => node.type === 'button' && textOf(node) === '确认比较端点').props.onClick
+      nodes().find(node => node.type === 'button' && textOf(node) === '取消比较预览').props.onClick(); await vue.nextTick()
+      await staleComparison(); await vue.nextTick()
+      assert.equal(nodes().find(node => node.type === 'select' && node.props['aria-label'] === '趋势起点').props.value, originalTrendStart,
+        'cancelled/old endpoint callbacks cannot change the current comparison')
+      comparisonChoices()[2].props.onChange({ target: { checked: false } }); await vue.nextTick()
+      comparisonChoices()[1].props.onChange({ target: { checked: true } }); await vue.nextTick()
+      nodes().find(node => node.type === 'button' && textOf(node).includes('预览设置比较端点')).props.onClick(); await vue.nextTick()
+      assert.match(textOf(trends), /第 1 次设为起点、第 2 次设为终点/u)
+      await staleComparison(); await vue.nextTick()
+      assert.equal(nodes().find(node => node.type === 'select' && node.props['aria-label'] === '趋势起点').props.value, originalTrendStart,
+        'an old confirmation cannot adopt a newer preview')
+      assert.ok(nodes().find(node => node.type === 'button' && textOf(node) === '确认比较端点'), 'the newer preview stays unconfirmed')
+      nodes().find(node => node.type === 'button' && textOf(node) === '取消比较预览').props.onClick(); await vue.nextTick()
+      comparisonChoices()[1].props.onChange({ target: { checked: false } }); await vue.nextTick()
+      comparisonChoices()[2].props.onChange({ target: { checked: true } }); await vue.nextTick()
+      nodes().find(node => node.type === 'button' && textOf(node).includes('预览设置比较端点')).props.onClick(); await vue.nextTick()
+      nodes().find(node => node.type === 'button' && textOf(node) === '确认比较端点').props.onClick(); await vue.nextTick()
+      assert.equal(nodes().find(node => node.type === 'select' && node.props['aria-label'] === '趋势起点').props.value,
+        Date.parse(new Date(seriesPayload.snapshots[0].at).toISOString()))
+      assert.equal(nodes().find(node => node.type === 'select' && node.props['aria-label'] === '趋势终点').props.value,
+        Date.parse(new Date(seriesPayload.snapshots[2].at).toISOString()))
+      const endpointSelections = nodes().filter(node => node.type === 'input' && node.props.type === 'checkbox' &&
+        String(node.props['aria-label'] ?? '').startsWith('选择比较端点：'))
+      assert.equal(endpointSelections.length, 3, 'endpoint confirmation leaves all manual snapshots intact')
       const trajectory = nodes().find(node => node.type === 'table' && textOf(node).includes('篇数轨迹'))
       assert.ok(trajectory)
       assert.match(textOf(trajectory), /第 1 次.*0.*起点/u)
@@ -424,7 +530,13 @@ test('reading queue adds and reorders articles, then refreshes imported local pr
       assert.match(decodeURIComponent(seriesDownload().props.href.split(',')[1]), /new/u)
       format.props.onChange({ target: { value: 'json' } }); await vue.nextTick()
       seriesScope.props.onChange({ target: { value: 'all' } }); await vue.nextTick()
-      const snapshotInputs = () => nodes().filter(node => node.type === 'input' && node.props.type === 'checkbox' && node.parent && textOf(node.parent).includes('第 '))
+      const snapshotInputs = () => nodes().filter(node => {
+        if (node.type !== 'input' || node.props.type !== 'checkbox') return false
+        for (let parent = node.parent; parent; parent = parent.parent) {
+          if (parent.type === 'ol' && parent.props['aria-label'] === '本面板标签汇总快照') return true
+        }
+        return false
+      })
       assert.equal(snapshotInputs().length, 3)
       const snapshotAtoms = snapshotInputs()
       snapshotAtoms[0].props.onChange({ target: { checked: true } }); await vue.nextTick()

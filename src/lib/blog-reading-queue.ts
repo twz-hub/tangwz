@@ -94,10 +94,11 @@ export function queueTagStatistics(items: readonly QueueItem[], visible: readonl
 export interface QueueTagStatisticsFilter {
   query: string
   minCount: number
+  maxCount?: number
   presence: 'all' | 'visible' | 'hidden'
 }
 export function emptyQueueTagStatisticsFilter(): QueueTagStatisticsFilter {
-  return { query: '', minCount: 0, presence: 'all' }
+  return { query: '', minCount: 0, maxCount: queueLimit, presence: 'all' }
 }
 /** Filter aggregate rows only. Preserve canonical row identity for table/export parity;
  * the scope sets which count the threshold tests, never a new article selection. */
@@ -105,10 +106,13 @@ export function filterQueueTagStatistics(stats: QueueTagStatistics, scope: Queue
   filter: QueueTagStatisticsFilter): QueueTagStatisticsRow[] {
   if (!['queue', 'filtered'].includes(scope) || !filter || typeof filter.query !== 'string' || filter.query.length > 80 ||
     /[\p{Cc}\p{Cs}]/u.test(filter.query) || !Number.isSafeInteger(filter.minCount) || filter.minCount < 0 ||
-    filter.minCount > queueLimit || !['all', 'visible', 'hidden'].includes(filter.presence)) return []
+    filter.minCount > queueLimit || !Number.isSafeInteger(filter.maxCount ?? queueLimit) ||
+    (filter.maxCount ?? queueLimit) < filter.minCount || (filter.maxCount ?? queueLimit) > queueLimit ||
+    !['all', 'visible', 'hidden'].includes(filter.presence)) return []
   const query = filter.query.trim().normalize('NFKC').toLowerCase()
   return stats.rows.filter(row => (scope === 'queue' || row.visibleCount > 0) &&
     (scope === 'queue' ? row.count : row.visibleCount) >= filter.minCount &&
+    (scope === 'queue' ? row.count : row.visibleCount) <= (filter.maxCount ?? queueLimit) &&
     (filter.presence === 'all' || (filter.presence === 'visible' ? row.visibleCount > 0 : row.visibleCount === 0)) &&
     row.tag.normalize('NFKC').toLowerCase().includes(query))
 }

@@ -126,6 +126,44 @@ test('Block83 statistics row filtering preserves canonical identity and adjacent
   assert.equal(steps[1].outcomes.appeared, 0)
 })
 
+test('Block84 aggregate exports and retained-observation summaries use the same validated projections', () => {
+  const items = [
+    { slug: 'a', title: 'private', tags: ['alpha', '=formula'] },
+    { slug: 'b', title: 'private', tags: ['alpha', 'beta'] },
+    { slug: 'c', title: 'private', tags: ['beta'] },
+  ]
+  const stats = queueTagStatistics(items, items.slice(0, 2))
+  const range = { query: '', minCount: 1, maxCount: 2, presence: 'all' }
+  const selected = filterQueueTagStatistics(stats, 'queue', range)
+  assert.deepEqual(selected.map(row => row.tag), ['alpha', 'beta', '=formula'])
+  assert.equal(selected[0], stats.rows[0], 'filtered table/export projection retains source row identity')
+  assert.deepEqual(filterQueueTagStatistics(stats, 'filtered', { ...range, maxCount: 1 }).map(row => row.tag), ['beta', '=formula'])
+  assert.deepEqual(filterQueueTagStatistics(stats, 'queue', { ...range, minCount: 3 }), [], 'reversed range fails closed')
+  assert.deepEqual(JSON.parse(encodeQueueTagStatistics(stats, 'queue', selected)).rows.map(row => row.tag), ['alpha', 'beta', '=formula'])
+  const statsCsv = encodeQueueTagStatisticsCsv(stats, 'queue', selected)
+  assert.match(statsCsv, /alpha/u)
+  assert.match(statsCsv, /'=formula/u, 'canonical formula-like tags remain included and safely escaped')
+  assert.throws(() => encodeQueueTagStatistics(stats, 'queue', [structuredClone(stats.rows[0])]), /rows/u)
+
+  const one = captureQueueTagSnapshot([{ slug: 'a', title: 'private', tags: ['alpha'] }], 1_000)
+  const two = captureQueueTagSnapshot([{ slug: 'a', title: 'private', tags: ['alpha', 'beta'] }], 2_000)
+  const three = captureQueueTagSnapshot([{ slug: 'a', title: 'private', tags: ['beta'] }], 3_000)
+  const statsTrend = queueTrends.queueTagObservationStatistics([one, two, three], 'alpha')
+  assert.deepEqual(statsTrend, { observations: 3, first: 1, last: 0, minimum: 0, maximum: 1, range: 1, delta: -1,
+    increasing: 0, decreasing: 1, unchanged: 1, positiveDelta: 0, negativeDelta: 1 })
+  assert.deepEqual(queueTrends.queueTagObservationStatistics([one], 'alpha'), { observations: 1, first: 1, last: 1,
+    minimum: 1, maximum: 1, range: 0, delta: 0, increasing: 0, decreasing: 0, unchanged: 0, positiveDelta: 0, negativeDelta: 0 })
+  const pair = compareQueueTagSnapshots(one, two)
+  const filter = { query: 'B', state: '新增标签', minDelta: 1 }
+  assert.deepEqual(queueTrends.filterQueueTagTrendRows(pair.rows, false, filter).map(row => row.tag), ['beta'])
+  assert.deepEqual(queueTrends.filterQueueTagTrendRows(pair.rows, false, { ...filter, state: '已消失标签' }), [])
+  const filteredJson = JSON.parse(encodeQueueTagTrend(one, two, false, filter))
+  assert.deepEqual(filteredJson.rows.map(row => row[0]), ['beta'])
+  assert.match(encodeQueueTagTrendCsv(one, two, false, filter), /beta/u)
+  assert.doesNotMatch(encodeQueueTagTrendCsv(one, two, false, filter), /alpha/u)
+  assert.deepEqual(queueTrends.filterQueueTagTrendRows(pair.rows, false, { ...filter, minDelta: 30 }), [])
+})
+
 test('Block78 batch actions only update selected safe drafts and block ambiguous or multiply claimed replacements', () => {
   const current = [
     { id: 'a', name: 'A', ...filters('a') },
@@ -224,20 +262,32 @@ test('Block82 snapshot filters and trend summaries remain presentation-only and 
   assert.deepEqual(queueTrends.filterQueueTagSnapshots(history, { tag: '', population: 'untagged', minTotal: 3 }), [])
   assert.deepEqual(history.map(row => row.at), [10_000, 20_000], 'filtering cannot replace canonical history')
   assert.deepEqual(queueTrends.summarizeQueueTagComparison(first, second), { appeared: 1, disappeared: 0, increased: 0, decreased: 0, unchanged: 1, labels: 2 })
-  assert.deepEqual(queueTrends.queueTagObservationStatistics(history, 'alpha'), { observations: 2, first: 1, last: 1, minimum: 1, maximum: 1, delta: 0 })
+  assert.deepEqual(queueTrends.queueTagObservationStatistics(history, 'alpha'), { observations: 2, first: 1, last: 1, minimum: 1, maximum: 1,
+    range: 0, delta: 0, increasing: 0, decreasing: 0, unchanged: 1, positiveDelta: 0, negativeDelta: 0 })
   assert.equal(queueTrends.queueTagObservationStatistics(history, 'missing'), null)
 })
 
-test('Block82 filter presets copy bounded fields and export history stores only safe initiation metadata', () => {
+test('Block85 history filter presets copy and validate base plus detail fields, including updates', () => {
   let presets = []
   const filter = { query: '阻止', action: 'copy', state: 'active', blocked: 'blocked' }
-  const saved = batchHistory.saveLocalBatchFilterPreset(presets, '有阻止', filter)
+  const details = { minChanged: 2, minBlocked: 1, from: 'skip', to: 'copy' }
+  const saved = batchHistory.saveLocalBatchFilterPreset(presets, '有阻止', filter, details)
   assert.ok(saved)
   filter.query = 'secret'
+  details.minChanged = 7
   assert.equal(saved[0].filter.query, '阻止')
+  assert.equal(saved[0].details.minChanged, 2)
+  const renamed = batchHistory.updateLocalBatchFilterPreset(saved, saved[0], '改名', saved[0].filter)
+  assert.deepEqual(renamed[0].details, { minChanged: 2, minBlocked: 1, from: 'skip', to: 'copy' })
   assert.equal(batchHistory.saveLocalBatchFilterPreset(saved, '有阻止', filter), null)
   assert.equal(batchHistory.saveLocalBatchFilterPreset(saved, 'x'.repeat(25), filter), null)
   assert.equal(batchHistory.saveLocalBatchFilterPreset(saved, '第二个', { ...filter, query: '' })?.length, 2)
+  const legacy = [{ name: '旧版', filter: { query: '', action: 'all', state: 'all', blocked: 'all' } }]
+  const upgraded = batchHistory.saveLocalBatchFilterPreset(legacy, '第二个旧版', filter)
+  assert.deepEqual(upgraded[0].details, batchHistory.emptyLocalBatchDetailFilter(), 'old presets without details copy neutral defaults')
+  assert.equal(batchHistory.saveLocalBatchFilterPreset([], 'invalid', filter, { ...details, minBlocked: 9 }), null)
+  assert.equal(batchHistory.updateLocalBatchFilterPreset(renamed, renamed[0], 'bad update', filter,
+    { ...details, from: 'private' }), null)
   const stored = Array.from({ length: 7 }, (_, index) => queueTrends.appendQueueTagExportRequest(
     index ? [] : [], { at: index + 1, kind: 'series', scope: 'all', format: 'json', observations: 1, rows: 1, characters: 10 }))
   assert.equal(stored.at(-1).length, 1)
