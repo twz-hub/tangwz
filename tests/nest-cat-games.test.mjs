@@ -222,7 +222,7 @@ const compiled = ts.transpileModule(script.content, { compilerOptions: { module:
 // Mount the actual compiled SFC with real Vue reactivity/lifecycles and native-dialog stand-ins.
 // The host uses a controllable in-memory safeStorage stand-in.
 function component(settings = {}) {
-  const calls = [], events = [], listeners = new Map()
+  const calls = [], events = [], listeners = new Map(), downloads = []
   class HTMLElement {
     isConnected = true
     focus(options) { calls.push(['focus', options]) }
@@ -278,9 +278,15 @@ function component(settings = {}) {
     remove(value) { if (value.parent) value.parent.children.splice(value.parent.children.indexOf(value), 1); value.parent = null },
     querySelector(selector) { assert.equal(selector, 'body'); return body },
   })
+  const URL = { createObjectURL(blob) { downloads.push(blob); return `blob:achievement-${downloads.length}` }, revokeObjectURL() {} }
+  const Blob = class TestBlob { constructor(parts, options) { this.parts = parts; this.type = options?.type } }
   const module = { exports: {} }
+  document.createElement = type => {
+    assert.equal(type, 'a')
+    return { href: '', download: '', click() { downloads.push({ href: this.href, download: this.download }) } }
+  }
   vm.runInNewContext(compiled, {
-    module, exports: module.exports, document, HTMLElement, Date: TestDate,
+    module, exports: module.exports, document, HTMLElement, Date: TestDate, URL, Blob,
     require(id) {
       if (id === 'vue') return { ...vue, useId: () => settings.uid ?? 'cat-games-test' }
       if (id === '@/utils') return { safeStorage }
@@ -330,7 +336,7 @@ function component(settings = {}) {
   const flip = index => click(cards()[index])
   const text = () => all().map(value => value.text).join(' ')
   const best = game => find(node => node.props['data-game-best'] === game)?.text
-  return { localValues, reads, writes, best, document, opener, calls, events, listeners, render, dialog, cards, sequenceSteps, challengeCards, dailyCells, yarnBaskets, click, start, selectGame, flip, text, find,
+  return { localValues, reads, writes, downloads, best, document, opener, calls, events, listeners, render, dialog, cards, sequenceSteps, challengeCards, dailyCells, yarnBaskets, click, start, selectGame, flip, text, find,
     setCurrentGame(value) { currentGame = value },
     unmount() { renderer.render(null, root) } }
 }
@@ -374,6 +380,9 @@ const rowText = (c, game) => nodeText(wallRow(c, game))
 const achievement = (c, game) => c.find(node => node.props['data-game-achievement-detail'] === game)
 const achievementSummary = (c, game) => achievement(c, game).children.find(node => node.type === 'summary')
 const achievementTrend = c => c.find(node => node.props['data-game-achievement-trend'] !== undefined)
+const retainedAchievementValues = c => descendants(c.find(node => node.props['data-game-retained-table'] !== undefined))
+  .filter(node => node.props['data-game-retained-row'] !== undefined)
+  .map(node => [node.props['data-game-retained-row'], ...node.children.filter(child => child.type === 'td').map(nodeText)])
 
 // Expectations are independent of the generated wall. Scores use the existing units.
 const wallGames = [
@@ -385,6 +394,65 @@ const wallGames = [
   ['maze', '毛线球迷宫', '寻宝向导', '24 步内找齐三个毛线球', 14, '步'],
   ['yarn-sort', '毛线归筐', '收纳能手', '从第一关连续完成三关归筐，中途不重开', 38, '步'],
 ]
+
+test('achievement management changes only stable display order, composes with filters, and rejects stale or inactive actions', async t => {
+  const ownerRecord = records.recordGameWin(records.createGameRecord(), 'memory', 6)
+  const localValues = new Map([
+    [games.puzzleBestKey('memory-challenge'), '6'],
+    [games.puzzleBestKey('sequence'), '6'], [games.puzzleBestKey('maze'), '12'],
+  ])
+  const c = component({ props: { record: ownerRecord, memoryWon: true }, localValues })
+  t.after(() => c.unmount())
+  await c.start()
+  const [first, second] = pairs(games.createMemoryRound(1))[0]
+  await c.flip(first)
+  const round = c.cards()[first]
+  const hint = badgeHint(c), writes = [...c.writes], events = [...c.events], reads = [...c.reads]
+  await c.click(wallSummary(c))
+  const management = value => c.find(node => node.props['data-game-achievement-management'] === value)
+  const labels = () => c.find(node => node.props['data-game-achievement-management'] === 'catalog')
+    .parent.children.filter(node => node.type === 'button').map(node => [node.props['data-game-achievement-management'], node.props['aria-pressed']])
+  assert.deepEqual(labels(), [['catalog', true], ['pending-first', false], ['earned-first', false]])
+  assert.deepEqual(visibleGames(c), wallGames.map(([id]) => id))
+  const captured = management('pending-first').props.onClick
+  for (const event of [null, {}, { type: 'keydown', isTrusted: true }, { type: 'click', isTrusted: false },
+    { type: 'click', isTrusted: true, isComposing: true }, { type: 'click', isTrusted: true, keyCode: 229 }]) captured(event)
+  c.setCurrentGame(false); captured(filterClick); c.setCurrentGame(true)
+  c.dialog().props.onCompositionstart(key('Process')); captured(filterClick); c.dialog().props.onCompositionend(key('Process')); captured(filterClick)
+  await vue.nextTick()
+  assert.deepEqual(labels()[0], ['catalog', true], 'invalid and inactive callbacks do not reorder')
+  const order = value => {
+    management(value).props.onClick(filterClick)
+    return vue.nextTick().then(() => visibleGames(c))
+  }
+  assert.deepEqual(await order('pending-first'), ['daily-lights', 'sliding', 'yarn-sort', 'memory', 'memory-challenge', 'sequence', 'maze'])
+  assert.deepEqual(await order('earned-first'), ['memory', 'memory-challenge', 'sequence', 'maze', 'daily-lights', 'sliding', 'yarn-sort'])
+  const stale = management('pending-first').props.onClick
+  await c.click(filterButton(c, '待获得'))
+  stale(filterClick); await vue.nextTick()
+  assert.deepEqual(labels()[2], ['earned-first', true], 'filter updates retire prior management callbacks')
+  assert.deepEqual(visibleGames(c), ['daily-lights', 'sliding', 'yarn-sort'])
+  await c.click(wallGameButton(c, 'daily-lights'))
+  assert.deepEqual(visibleGames(c), ['daily-lights'])
+  assert.equal(c.find(node => node.props['data-game-wall-empty'] !== undefined), undefined)
+  await c.click(wallGameButton(c, 'sequence'))
+  assert.deepEqual(visibleGames(c), [], 'presentation ordering composes with an empty game filter')
+  await c.click(c.find(node => node.props['data-game-wall-reset'] !== undefined))
+  assert.deepEqual(visibleGames(c), ['memory', 'memory-challenge', 'sequence', 'maze', 'daily-lights', 'sliding', 'yarn-sort'])
+  const preHide = management('pending-first').props.onClick
+  c.document.hidden = true; c.listeners.get('visibilitychange')(); c.document.hidden = false
+  preHide(filterClick); await vue.nextTick()
+  assert.equal(c.dialog().open, false)
+  assert.deepEqual(c.events, [['close']])
+  assert.deepEqual(c.writes, writes)
+  assert.deepEqual(c.events.slice(1), [])
+  assert.deepEqual(c.reads, reads)
+  assert.match(badgeHint(c), /下一枚徽章「六对巧手」/, 'closing clears the current game and recalculates existing next-badge guidance')
+  assert.notEqual(round, undefined)
+  assert.deepEqual(c.cards(), [], 'hide closes and clears the live round rather than altering its score')
+  c.unmount()
+  assert.ok(events.length === 0)
+})
 
 test('badge progress counts real board objectives without turning attempts into completion', () => {
   const memory = games.createMemoryRound(1)
@@ -514,16 +582,24 @@ test('empty wall places seven named goals in one labelled read-only list and rej
     assert.equal(icon.children.some(child => child.type === 'path'), false)
   }
   function checkReadOnly(node) {
+    if (node.props['data-game-achievement-management'] !== undefined
+      || node.props['data-game-achievement-export-preview'] !== undefined
+      || node.props['data-game-achievement-export-cancel'] !== undefined
+      || node.props['data-game-achievement-export-confirm'] !== undefined) return
     assert.ok(!['button', 'input', 'a'].includes(node.type))
     assert.ok(!Object.keys(node.props).some(prop => /^on[A-Z]/.test(prop)))
     node.children.forEach(checkReadOnly)
   }
-  // Only the four filter groups and conditional reset control are actionable.
+  // The management-order controls are presentation-only; filter groups remain the other actionable controls.
   assert.equal(details.children.filter(node => node.props.class === 'wall-filter').length, 4)
   assert.equal(details.children.some(node => node.props['data-game-wall-empty'] !== undefined), false)
   for (const child of details.children) {
     if (child.props.class !== 'wall-filter' && child.props['data-game-wall-reset'] === undefined) checkReadOnly(child)
   }
+  const management = descendants(details).find(node => node.props['data-game-achievement-management'] !== undefined)
+  assert.equal(management.props.role, 'group')
+  assert.deepEqual(management.children.filter(node => node.type === 'button').map(node => node.text), ['图鉴顺序', '待获得优先', '已获得优先'])
+  assert.ok(management.children.filter(node => node.type === 'button').every(node => typeof node.props.onClick === 'function'))
   assert.deepEqual(c.events, [])
   assert.deepEqual(c.writes, [])
   c.unmount()
@@ -792,6 +868,74 @@ test('achievement game filters clear on hide, native close, invalidation and unm
   })
 })
 
+test('achievement filter chips remove only their own active condition and never affect the selected game or scores', async t => {
+  const props = { record: records.recordGameWin(records.createGameRecord(), 'memory', 7), memoryWon: false }
+  const localValues = new Map([[games.puzzleBestKey('sequence'), '6'], [games.puzzleBestKey('maze'), '12']])
+  const c = component({ props, localValues, recordStorageAvailable: false })
+  t.after(() => c.unmount())
+  await c.selectGame('memory'); await c.start()
+  const [first] = pairs(games.createMemoryRound(1))[0]
+  await c.flip(first)
+  await c.click(wallSummary(c))
+  const captured = { card: c.cards()[first], hint: badgeHint(c), writes: [...c.writes], events: [...c.events], reads: [...c.reads] }
+  const apply = async (button, trusted = true) => { button.props.onClick({ type: 'click', isTrusted: trusted }); await vue.nextTick() }
+  const clear = key => descendants(wall(c)).find(node => node.props['data-game-wall-clear-filter'] === key)
+  const buttons = () => descendants(wall(c)).filter(node => node.props['data-game-wall-clear-filter'] !== undefined)
+  const setBadge = async () => c.click(filterButton(c, '已获得'))
+  const setBest = async () => c.click(filterButton(c, '有纪录'))
+  const setScope = async () => c.click(c.find(node => node.props['data-game-wall-scope'] === 'local'))
+  const setGame = async () => c.click(wallGameButton(c, 'sequence'))
+  for (const [key, select, expectedKeys] of [
+    ['badge', setBadge, ['badge']],
+    ['best', setBest, ['best']],
+    ['scope', setScope, ['scope']],
+    ['game', setGame, ['game']],
+  ]) {
+    await select()
+    const filtered = visibleGames(c)
+    assert.ok(filtered.length < 7)
+    assert.deepEqual(buttons().map(node => node.props['data-game-wall-clear-filter']), expectedKeys)
+    const node = clear(key)
+    assert.ok(node)
+    assert.match(node.props['aria-label'], /移除.*筛选/)
+    await apply(node, false)
+    assert.deepEqual(visibleGames(c), filtered, 'untrusted control activation is ignored')
+    await apply(node)
+    assert.deepEqual(visibleGames(c), wallGames.map(([id]) => id), 'removing the sole condition restores the remaining all view')
+    assert.equal(buttons().length, 0)
+    assert.equal(c.find(item => item.props['data-game-wall-stats'] === 'filtered'), undefined)
+  }
+  await setBadge(); await setBest()
+  await c.click(c.find(node => node.props['data-game-wall-scope'] === 'temporary'))
+  await c.click(wallGameButton(c, 'maze'))
+  assert.deepEqual(visibleGames(c), [], 'badge, record, scope and game dimensions can combine to an empty result')
+  await apply(clear('scope'))
+  assert.deepEqual(visibleGames(c), ['maze'], 'clearing scope preserves badge and game filters')
+  assert.deepEqual(buttons().map(node => node.props['data-game-wall-clear-filter']), ['badge', 'best', 'game'])
+  const stale = clear('badge').props.onClick
+  c.dialog().props.onCompositionstart(key('Process'))
+  stale({ type: 'click', isTrusted: true }); await vue.nextTick()
+  c.dialog().props.onCompositionend(key('Process'))
+  stale({ type: 'click', isTrusted: true }); await vue.nextTick()
+  assert.deepEqual(visibleGames(c), ['maze'], 'IME invalidates detached clear controls')
+  const staleGameClear = clear('game').props.onClick
+  c.setCurrentGame(false)
+  const inactiveClear = clear('game')
+  await apply(inactiveClear)
+  staleGameClear({ type: 'click', isTrusted: true }); await vue.nextTick()
+  assert.deepEqual(visibleGames(c), ['maze'], 'an inactive scene rejects clears')
+  c.setCurrentGame(true)
+  await vue.nextTick()
+  assert.equal(c.cards()[first], captured.card)
+  assert.equal(c.cards()[first].props['aria-pressed'], true)
+  assert.equal(c.find(node => node.props['data-game-select'] === 'memory').props['aria-pressed'], true)
+  assert.equal(gameControl(c, 'confirm'), undefined)
+  assert.deepEqual(c.writes, captured.writes)
+  assert.deepEqual(c.events, captured.events)
+  assert.deepEqual(c.reads, captured.reads)
+  c.unmount()
+})
+
 test('all and filtered statistic tables use correct denominators, all scopes and unique accessible IDs without changing gameplay', async t => {
   const props = { record: records.recordGameWin(records.createGameRecord(), 'memory', 4), memoryWon: false }
   const localValues = new Map([[games.puzzleBestKey('sequence'), '6'], [games.puzzleBestKey('maze'), '12']])
@@ -957,6 +1101,94 @@ test('achievement trend anchors to loaded wall totals and ignores filters while 
   assert.match(trend(), /已获徽章 0 → 0（净变化 \+0）；有最佳纪录 0 → 0（净变化 \+0）/)
 })
 
+test('retained achievement table compares aggregate counts separately and ignores filters, numeric scores and board play', async t => {
+  const props = { record: records.recordGameWin(records.createGameRecord(), 'memory', 7), memoryWon: false, recordStorageAvailable: true }
+  const c = component({ props, localValues: new Map([[games.puzzleBestKey('sequence'), '6']]) })
+  t.after(() => c.unmount())
+  await vue.nextTick()
+  const initial = [['earnedCount', '1', '1', '1', '1', '0'], ['bestCount', '2', '2', '2', '2', '0']]
+  assert.deepEqual(retainedAchievementValues(c), initial)
+  assert.ok(c.find(node => node.props['data-game-retained-empty'] !== undefined))
+  await c.start(); await c.flip(0)
+  const board = c.cards(), record = props.record
+  await c.click(wallSummary(c))
+  const disclosure = c.find(node => node.props['data-game-retained-trend'] !== undefined)
+  await c.click(disclosure.children.find(node => node.type === 'summary'))
+  assert.equal(disclosure.open, true)
+  await c.click(filterButton(c, '无纪录'))
+  await c.click(c.find(node => node.props['data-game-wall-game'] === 'memory'))
+  assert.deepEqual(visibleGames(c), [])
+  assert.deepEqual(retainedAchievementValues(c), initial, 'an empty filtered view does not hide the full-set samples')
+  props.memoryWon = true
+  c.render(); await vue.nextTick()
+  assert.deepEqual(retainedAchievementValues(c), [
+    ['earnedCount', '1', '2', '1', '2', '+1'], ['bestCount', '2', '2', '2', '2', '0'],
+  ])
+  assert.equal(c.find(node => node.props['data-game-retained-empty'] !== undefined), undefined)
+  props.record = records.recordGameWin(props.record, 'memory', 5)
+  c.render(); await vue.nextTick()
+  assert.deepEqual(retainedAchievementValues(c)[1], ['bestCount', '2', '2', '2', '2', '0'], 'a better score is not another record-bearing game')
+  props.record = records.clearGameRecord(props.record)
+  c.render(); await vue.nextTick()
+  assert.deepEqual(retainedAchievementValues(c), [
+    ['earnedCount', '1', '2', '2', '2', '0'], ['bestCount', '1', '2', '2', '1', '-1'],
+  ])
+  assert.equal(props.memoryWon, true, 'clearing a best never clears the badge')
+  await c.click(c.find(node => node.props['data-game-wall-reset'] !== undefined))
+  assert.deepEqual(c.cards(), board)
+  assert.equal(record.memoryBestMoves, 7, 'source snapshots remain unchanged')
+  assert.deepEqual(c.writes, []); assert.deepEqual(c.events, [])
+})
+
+test('retained achievement table names its count units and sample limits with unique accessible native semantics', async () => {
+  const left = component({ uid: 'retained-left' }), right = component({ uid: 'retained-right' })
+  try {
+    for (const [c, uid] of [[left, 'retained-left'], [right, 'retained-right']]) {
+      await vue.nextTick()
+      const table = c.find(node => node.props['data-game-retained-table'] !== undefined)
+      const caption = table.children.find(node => node.type === 'caption')
+      assert.equal(caption.props.id, `${uid}-retained-trend-caption`)
+      assert.equal(table.parent.props['aria-labelledby'], caption.props.id)
+      assert.equal(table.parent.props.tabindex, '0')
+      assert.equal(table.props['aria-describedby'], `${uid}-retained-trend-note`)
+      assert.ok(descendants(table).filter(node => node.type === 'th').every(node => ['row', 'col'].includes(node.props.scope)))
+      assert.ok(descendants(table).every(node => !['input', 'button', 'a', 'svg', 'canvas'].includes(node.type)))
+      assert.match(nodeText(table), /已获徽章（枚）/); assert.match(nodeText(table), /有最佳纪录（款）/)
+      const note = c.find(node => node.props.id === `${uid}-retained-trend-note`).text
+      for (const text of ['全部七款', '不随筛选变化', '最近 11 份', '不是全程极值或完整历史', '不是时间区间', '不混合各游戏分数或单位']) assert.ok(note.includes(text), text)
+      assert.deepEqual(retainedAchievementValues(c), [
+        ['earnedCount', '0', '0', '0', '0', '0'], ['bestCount', '0', '0', '0', '0', '0'],
+      ])
+      assert.deepEqual(c.writes, []); assert.deepEqual(c.events, [])
+    }
+  } finally { left.unmount(); right.unmount() }
+})
+
+test('retained achievement comparisons retire on native close, hidden, unavailable, unmount and rejected mount', async t => {
+  for (const reason of ['close', 'hide', 'unavailable', 'unmount', 'failOpen']) await t.test(reason, async () => {
+    const props = { memoryWon: true }
+    const c = component({ props, failOpen: reason === 'failOpen' })
+    try {
+      await vue.nextTick()
+      if (reason === 'close') c.dialog().close()
+      else if (reason === 'hide') { c.document.hidden = true; c.listeners.get('visibilitychange')(); c.document.hidden = false }
+      else if (reason === 'unavailable') c.render(false)
+      else if (reason === 'unmount') c.unmount()
+      props.memoryWon = false
+      if (reason !== 'unmount') c.render(false)
+      await vue.nextTick()
+      if (reason !== 'unmount') assert.deepEqual(retainedAchievementValues(c), [
+        ['earnedCount', '0', '0', '0', '0', '0'], ['bestCount', '0', '0', '0', '0', '0'],
+      ])
+      assert.deepEqual(c.writes, [])
+      const fresh = component()
+      await vue.nextTick()
+      assert.deepEqual(retainedAchievementValues(fresh)[0], ['earnedCount', '0', '0', '0', '0', '0'])
+      fresh.unmount()
+    } finally { c.unmount() }
+  })
+})
+
 test('achievement trend snapshots are immutable, bounded, deduplicated and never encode filters, scores or history', () => {
   const stateScript = compileScript(descriptor, { id: 'achievement-trend-state' })
   const code = ts.transpileModule(stateScript.content, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
@@ -993,6 +1225,9 @@ test('achievement trend snapshots are immutable, bounded, deduplicated and never
     props.recordStorageAvailable = false
     state.puzzleBests.value = { sequence: 5 }
     assert.equal(state.achievementTrend.value, initial, 'view filters, scope and numeric score improvements do not add points')
+    assert.deepEqual(JSON.parse(JSON.stringify(state.retainedAchievementTrend.value)).map(row => [row.key, row.min, row.max, row.previous, row.current, row.delta]), [
+      ['earnedCount', 1, 1, 1, 1, 0], ['bestCount', 1, 1, 1, 1, 0],
+    ], 'best-count baseline includes only the locally loaded sequence record')
     props.memoryWon = true
     props.record = records.recordGameWin(records.createGameRecord(), 'memory', 8)
     assert.deepEqual(JSON.parse(JSON.stringify(state.achievementTrend.value.at(-1))), { earnedCount: 2, bestCount: 2 })
@@ -1012,11 +1247,25 @@ test('achievement trend snapshots are immutable, bounded, deduplicated and never
       assert.ok(Object.values(snapshot).every(value => Number.isInteger(value) && value >= 0 && value <= 7))
       if (index) assert.notDeepEqual(snapshot, snapshots[index - 1])
     })
+    state.puzzleBests.value = Object.fromEntries(wallGames.slice(1).map(([id, , , , score]) => [id, score]))
+    assert.equal(state.retainedAchievementTrend.value.find(row => row.key === 'bestCount').max, 6)
+    state.puzzleBests.value = { sequence: 5 }
+    for (let i = 0; i < 30; i++) props.memoryWon = !props.memoryWon
+    const retained = state.retainedAchievementTrend.value
+    assert.ok(Object.isFrozen(retained) && retained.every(Object.isFrozen))
+    assert.deepEqual(JSON.parse(JSON.stringify(retained)).map(row => [row.key, row.min, row.max]), [
+      ['earnedCount', 1, 2], ['bestCount', 1, 1],
+    ], 'rolled-out extremes are not misrepresented as all-time ranges')
+    const beforeStale = state.achievementTrend.value
+    props.isCurrentGame = () => false
+    props.memoryWon = !props.memoryWon
+    assert.equal(state.achievementTrend.value, beforeStale, 'an obsolete parent scene cannot add samples')
     document.hidden = true
     listeners.get('visibilitychange')()
     document.hidden = false
     props.memoryWon = !props.memoryWon
     assert.equal(state.achievementTrend.value.length, 0, 'cleanup retires the trend and later canonical changes cannot revive it')
+    assert.ok(state.retainedAchievementTrend.value.every(row => row.min === 0 && row.max === 0 && row.delta === 0))
     assert.deepEqual(writes, [])
   } finally { cleanups.forEach(fn => fn()); scope.stop() }
 })
@@ -2232,6 +2481,41 @@ test('record confirmation cannot emit during IME or hidden state', async () => {
   c.unmount()
 })
 
+test('achievement export previews canonical aggregate rows and confirms a bounded JSON download', async t => {
+  const ownerRecord = records.recordGameWin(records.createGameRecord(), 'memory', 6)
+  const c = component({ props: { record: ownerRecord, memoryWon: true }, localValues: new Map([[games.puzzleBestKey('maze'), '12']]) })
+  t.after(() => c.unmount())
+  await c.click(wallSummary(c))
+  const preview = c.find(node => node.props['data-game-achievement-export-preview'] !== undefined)
+  preview.props.onClick({ type: 'click', isTrusted: true })
+  await vue.nextTick()
+  const proposal = c.find(node => node.props['data-game-achievement-export-proposal'] !== undefined)
+  assert.ok(proposal)
+  assert.match(c.text(), /7 款游戏/)
+  const confirm = c.find(node => node.props['data-game-achievement-export-confirm'] !== undefined)
+  const stale = confirm.props.onClick
+  confirm.props.onClick({ type: 'click', isTrusted: true })
+  await vue.nextTick()
+  assert.equal(c.downloads.at(-1).download, 'maimai-achievements-v1.json')
+  const payload = JSON.parse(c.downloads.at(-2).parts.join(''))
+  assert.deepEqual(Object.keys(payload).sort(), ['kind', 'rows', 'summary', 'version'])
+  assert.equal(payload.rows.length, 7)
+  assert.equal(payload.summary.earned, 2)
+  assert.equal(payload.rows.find(row => row.id === 'maze').best, 12)
+  assert.doesNotMatch(JSON.stringify(payload), /moves|date|identity|round|notes/i)
+  stale({ type: 'click', isTrusted: true })
+  assert.equal(c.downloads.filter(entry => entry.download === 'maimai-achievements-v1.json').length, 1)
+
+  const secondPreview = c.find(node => node.props['data-game-achievement-export-preview'] !== undefined)
+  secondPreview.props.onClick({ type: 'click', isTrusted: true })
+  await vue.nextTick()
+  const secondConfirm = c.find(node => node.props['data-game-achievement-export-confirm'] !== undefined)
+  const oldConfirm = secondConfirm.props.onClick
+  c.setCurrentGame(false)
+  oldConfirm({ type: 'click', isTrusted: true })
+  assert.equal(c.downloads.filter(entry => entry.download === 'maimai-achievements-v1.json').length, 1)
+})
+
 test('template compiles with named native controls, live feedback, reduced motion and no external side effects', () => {
   const result = compileTemplate({ source: descriptor.template.content, filename: filename.pathname, id: 'cat-games-test', compilerOptions: { bindingMetadata: script.bindings } })
   assert.deepEqual(result.errors, [])
@@ -2253,7 +2537,7 @@ test('template compiles with named native controls, live feedback, reduced motio
   assert.match(source, /关闭、切到后台或离开即清空本轮牌局/)
   const helper = readFileSync(new URL('../src/nest/cat-games.ts', import.meta.url), 'utf8')
   assert.doesNotMatch(source + helper, /localStorage|sessionStorage|fetch\(|sendBeacon|https?:\/\/|setTimeout|setInterval|requestAnimationFrame|Math\.random|AudioContext|Date\.now/)
-  assert.doesNotMatch(source + helper, /navigator\s*\??\.\s*(?:canShare|share|clipboard)|\bdownload\b|createObjectURL|toDataURL|toBlob/)
+  assert.doesNotMatch(helper, /navigator\s*\??\.\s*(?:canShare|share|clipboard)|\bdownload\b|createObjectURL|toDataURL|toBlob/)
 })
 
 // Independent breadth-first search over the authored baskets (bottom to top).

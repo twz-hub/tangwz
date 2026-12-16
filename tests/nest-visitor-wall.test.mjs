@@ -50,12 +50,13 @@ function component({ available = true, result = 'accepted', silentFailure = fals
   const cache = []
   function render() {
     const root = module.exports.render({}, cache, props, vue.proxyRefs(state))
-    const buttons = new Map(), named = new Map(), inputs = [], listItems = [], tables = []
+    const buttons = new Map(), named = new Map(), inputs = [], selects = [], listItems = [], tables = []
     function collect(node) {
       if (typeof node === 'string') return node
       if (!node || node.type === vue.Comment) return ''
       const text = Array.isArray(node.children) ? node.children.map(collect).join('') : node.children ?? ''
       if (node.type === 'input') inputs.push(node.props)
+      if (node.type === 'select') selects.push(node.props)
       if (node.type === 'li') listItems.push(text.trim())
       if (node.type === 'table') tables.push({ node, props: node.props, text: text.trim() })
       if (node.type === 'button') {
@@ -64,7 +65,7 @@ function component({ available = true, result = 'accepted', silentFailure = fals
       }
       return text
     }
-    return { text: collect(root), buttons, named, inputs, listItems, tables }
+    return { text: collect(root), buttons, named, inputs, selects, listItems, tables }
   }
   doc.createElement = type => {
     assert.equal(type, 'a')
@@ -76,7 +77,7 @@ function component({ available = true, result = 'accepted', silentFailure = fals
     state.select(click, card)
     return state.postClick(state.selected.value, greet)
   }
-  return { state, calls, events, unmount, app, doc, opener, choose, listeners, render, blobs, downloads, revoked }
+  return { state, calls, events, unmount, app, doc, opener, choose, listeners, render, blobs, downloads, revoked, get mountedPanel() { return state.panel.value } }
 }
 
 test('only frozen allowlisted template IDs resolve; untrusted text and lookalikes never reach the scene', () => {
@@ -1294,6 +1295,7 @@ test('group comparison renders every canonical group in display order with deter
   const fixture = component()
   const { state, render, doc, listeners } = fixture
   const press = label => render().buttons.get(label).onClick(click)
+  const baseline = () => render().selects.find(props => props['data-favorite-trend-baseline'] !== undefined)
   const table = () => render().tables.find(({ props }) => props['data-favorite-group-comparison'] !== undefined)
   const textOf = node => typeof node === 'string' ? node : !node ? '' : Array.isArray(node.children)
     ? node.children.map(textOf).join('') : node.children ?? node.text ?? ''
@@ -1310,7 +1312,9 @@ test('group comparison renders every canonical group in display order with deter
   assert.equal(table().node.props['aria-describedby'], 'wall-test-favorite-share-note')
   expectedRows([['none', '未分组', '0', '0', '0.0%', '0.0'], ['company', '陪伴', '0', '0', '0.0%', '0.0'],
     ['play', '玩耍', '0', '0', '0.0%', '0.0'], ['wishes', '祝福', '0', '0', '0.0%', '0.0']])
-  assert.match(render().text, /打开时全部 0 张、当前全部 0 张.*总数为 0 时该侧占比按 0% 计.*百分点差/)
+  assert.match(render().text, /比较起点全部 0 张、当前全部 0 张.*总数为 0 时该侧占比按 0% 计.*百分点差/)
+  assert.equal(render().selects.some(props => props['data-favorite-trend-baseline'] !== undefined), false,
+    'the baseline selector is omitted until at least two actual samples exist')
   assert.equal(render().text.includes('实时时间线'), false)
 
   const save = () => {
@@ -1321,7 +1325,7 @@ test('group comparison renders every canonical group in display order with deter
   const first = save()
   expectedRows([['none', '未分组', '0', '1', '100.0%', '+100.0'], ['company', '陪伴', '0', '0', '0.0%', '0.0'],
     ['play', '玩耍', '0', '0', '0.0%', '0.0'], ['wishes', '祝福', '0', '0', '0.0%', '0.0']])
-  assert.match(render().text, /打开时全部 0 张、当前全部 1 张/)
+  assert.match(render().text, /比较起点全部 0 张、当前全部 1 张/)
   press('换一张')
   const second = save()
   render().named.get(`将「${second.label}」移到「陪伴」`).onClick(click)
@@ -1334,7 +1338,9 @@ test('group comparison renders every canonical group in display order with deter
   assign(first, '陪伴')
   expectedRows([['none', '未分组', '1', '0', '0.0%', '-33.3'], ['company', '陪伴', '1', '2', '66.7%', '+33.3'],
     ['play', '玩耍', '1', '1', '33.3%', '0.0'], ['wishes', '祝福', '0', '0', '0.0%', '0.0']])
-  assert.match(render().text, /打开时全部 3 张、当前全部 3 张/)
+  assert.match(render().text, /比较起点全部 3 张、当前全部 3 张/)
+  assert.match(render().text, /比较起点：打开时样本；当前为最新留存样本/)
+  assert.equal(baseline().value, 0)
   assign(second, '玩耍')
   expectedRows([['none', '未分组', '1', '0', '0.0%', '-33.3'], ['company', '陪伴', '1', '1', '33.3%', '0.0'],
     ['play', '玩耍', '1', '2', '66.7%', '+33.3'], ['wishes', '祝福', '0', '0', '0.0%', '0.0']])
@@ -1478,6 +1484,81 @@ function saveFeatured(fixture) {
   return card
 }
 
+test('group trend baseline uses only retained samples and recalculates fixed-group count and share deltas', () => {
+  const fixture = component()
+  const { state, render } = fixture
+  const trend = () => state.favoriteGroupTrend.value
+  const baseline = () => render().selects.find(props => props['data-favorite-trend-baseline'] !== undefined)
+  const save = () => saveFeatured(fixture)
+  const select = (index, event = { type: 'change', isTrusted: true, target: { value: String(index) } }) => {
+    const current = baseline()
+    current.onChange(event)
+  }
+  const first = save()
+  assert.equal(trend().baselineIndex, 0)
+  assert.deepEqual([trend().total.from, trend().total.to, trend().total.delta], [0, 1, 1])
+  const firstSample = state.favoriteTrendSnapshots.value[0]
+  render().buttons.get('换一张').onClick(click)
+  const second = save()
+  assert.equal(baseline().value, 0, 'default start stays on the retained opening sample')
+  const secondSample = state.favoriteTrendSnapshots.value.at(-1)
+  assert.equal(trend().total.delta, 2)
+  select(1)
+  assert.equal(state.favoriteGroupTrend.value.baselineIndex, 1)
+  assert.deepEqual([trend().total.from, trend().total.to, trend().total.delta], [1, 2, 1])
+  assert.deepEqual(trend().groups.map(row => [row.group.id, row.from, row.to, row.delta]), [
+    ['none', 1, 2, 1], ['company', 0, 0, 0], ['play', 0, 0, 0], ['wishes', 0, 0, 0],
+  ])
+  assert.equal(trend().baselineLabel, '留存样本 2')
+  assert.match(render().text, /比较起点全部 1 张、当前全部 2 张收藏/)
+  const table = () => render().tables.find(({ props }) => props['data-favorite-group-comparison'] !== undefined)
+  const textOf = node => typeof node === 'string' ? node : !node ? '' : Array.isArray(node.children) ? node.children.map(textOf).join('') : node.children ?? ''
+  const body = () => table().node.children.find(node => node?.type === 'tbody')
+  const row = id => {
+    let result
+    const walk = node => { if (!node || typeof node === 'string') return; if (node.type === 'tr' && node.props['data-favorite-comparison-group'] === id) result = node; else if (Array.isArray(node.children)) node.children.forEach(walk) }
+    walk(body()); return result
+  }
+  assert.deepEqual(Array.from(row('none').children.slice(1), textOf), ['1', '2', '100.0%', '0.0'])
+  assert.match(render().text, /比较起点：留存样本 2；当前为最新留存样本/)
+  const selectedSamples = state.favoriteTrendSnapshots.value
+  select(0, { type: 'change', isTrusted: false, target: { value: '0' } })
+  select(0, { type: 'input', isTrusted: true, target: { value: '0' } })
+  select(9)
+  select('1;alert(1)')
+  assert.equal(state.favoriteTrendSnapshots.value, selectedSamples)
+  assert.equal(state.favoriteGroupTrend.value.baselineIndex, 1)
+  const staleChange = baseline().onChange
+  render().buttons.get('换一张').onClick(click)
+  const third = save()
+  assert.equal(state.favoriteTrendSnapshots.value.at(-1).total, 3)
+  staleChange({ type: 'change', isTrusted: true, target: { value: '0' } })
+  assert.equal(trend().baselineIndex, 1, 'old select events cannot target a later sample list')
+  const expectedBefore = trend().total
+  const beforeRows = state.favoriteRows.value
+  const beforeGroups = state.favoriteGroups.value
+  const current = baseline()
+  current.onChange({ type: 'change', isTrusted: true, target: { value: '0' } })
+  assert.deepEqual([trend().total.from, trend().total.to, trend().total.delta], [0, 3, 3])
+  assert.equal(state.favoriteRows.value, beforeRows)
+  assert.equal(state.favoriteGroups.value, beforeGroups)
+  assert.ok(first && second && third && firstSample !== secondSample && expectedBefore.delta === 2)
+  select(1)
+  assert.equal(trend().baselineIndex, 1, 'select a real sample before forcing it out of the retained window')
+  render().buttons.get(`取消收藏「${third.label}」`).onClick(click)
+  for (let index = 0; index < 24; index++) {
+    render().buttons.get(`收藏「${third.label}」`).onClick(click)
+    render().buttons.get(`取消收藏「${third.label}」`).onClick(click)
+  }
+  assert.equal(state.favoriteTrendSnapshots.value.length, 24)
+  assert.equal(state.favoriteTrendSnapshots.value[0].total, 0)
+  assert.equal(state.favoriteGroupTrend.value.baselineIndex, 0)
+  assert.equal(state.favoriteGroupTrend.value.baselineLabel, '打开时样本', 'an evicted selected sample falls back to the opening sample')
+  assert.equal(state.favoriteGroupTrend.value.total.delta, 2)
+  assert.equal(baseline().value, 0)
+  fixture.unmount()
+})
+
 test('retained group comparison reads real bounded samples, separates local group changes from global net change, and is read-only', () => {
   const storageAccess = []
   const fixture = component({ storageAccess })
@@ -1575,6 +1656,7 @@ test('retained extrema explicitly cover only the kept start plus recent samples 
     assert.ok(Object.isFrozen(sample) && Object.isFrozen(sample.counts))
   }
   assert.match(render().text, /保留打开时与最近 23 份/)
+  assert.match(render().text, /起点若移出留存范围则回到打开时样本/)
   assert.match(render().text, /旧样本移出后可能变化，不是全程极值/)
   assert.match(render().text, /最近两份不是时间区间，不推断频率、次数或累计增减/)
   fixture.unmount()
@@ -1747,9 +1829,16 @@ test('favorite-group JSON export is deterministic, canonical, filter-independent
     press('下移分组')
     const before = { rows: state.favoriteRows.value, groups: state.favoriteGroups.value, names: state.favoriteGroupNames.value,
       trend: state.favoriteTrendSnapshots.value, feature: state.feature.value, notes: state.notes.value, selected: state.selected.value }
-    const exportButton = () => render().buttons.get('导出收藏分组 JSON')
+    const exportButton = () => render().buttons.get('预览分组 JSON')
+    const confirmButton = () => render().buttons.get('确认下载 JSON')
     assert.equal(blobs.length, 0)
     exportButton().onClick(click)
+    assert.equal(blobs.length, 0, 'preview does not create a file or a URL')
+    assert.match(state.favoriteExportStatus.value, /尚未下载/)
+    assert.deepEqual(Array.from(state.favoriteExportSummary.value, row => [row.id, row.name, row.count]), [
+      ['none', '未分组', 2], ['play', '玩耍', 0], ['company', '旅行 分组', 1], ['wishes', '祝福', 0],
+    ])
+    confirmButton().onClick(click)
     assert.equal(blobs[0].type, 'application/json;charset=utf-8')
     const json = blobs[0].parts.join(''), payload = JSON.parse(json)
     assert.deepEqual(Object.keys(payload).sort(), ['cards', 'groupNames', 'groupOrder', 'version'])
@@ -1764,11 +1853,13 @@ test('favorite-group JSON export is deterministic, canonical, filter-independent
     assert.equal(downloads[0].download, 'maimai-favorite-groups-v1.json')
     for (const key of Object.keys(before)) assert.equal(state[({ rows: 'favoriteRows', groups: 'favoriteGroups', names: 'favoriteGroupNames', trend: 'favoriteTrendSnapshots', feature: 'feature', notes: 'notes', selected: 'selected' })[key]].value, before[key])
     exportButton().onClick(click)
+    confirmButton().onClick(click)
     assert.equal(blobs[1].parts.join(''), json)
     assert.deepEqual(revoked, [downloads[0].href])
     press('全部 3')
     fixture.control('下移', first).onClick(click)
     exportButton().onClick(click)
+    confirmButton().onClick(click)
     assert.equal(blobs[2].parts.join(''), json, 'favorite order and group filters are not exported')
     assert.equal(state.notes.value.length, 0)
     assert.deepEqual(fixture.calls, [])
@@ -1776,13 +1867,51 @@ test('favorite-group JSON export is deterministic, canonical, filter-independent
   } finally { fixture.unmount() }
 })
 
+test('favorite export preview is read-only, cancelable and invalidated when its source changes', () => {
+  const fixture = savedWall()
+  const { state, render, first, blobs, downloads, revoked } = fixture
+  try {
+    let focusCount = 0
+    state.favoriteExportButton.value = { focus() { focusCount++ } }
+    const before = { trend: state.favoriteTrendSnapshots.value, notes: state.notes.value, calls: [...fixture.calls] }
+    const previewClick = () => render().buttons.get('预览分组 JSON').onClick
+    previewClick()(click)
+    assert.equal(blobs.length, 0); assert.equal(downloads.length, 0); assert.equal(revoked.length, 0)
+    const staleConfirm = render().buttons.get('确认下载 JSON').onClick
+    assert.equal(render().buttons.get('预览分组 JSON')['aria-expanded'], true)
+    render().buttons.get('取消预览').onClick(click)
+    assert.equal(state.favoriteExportPreview.value, undefined)
+    assert.equal(focusCount, 1, 'cancel restores focus to the surviving preview control')
+    assert.equal(blobs.length, 0)
+    staleConfirm(click)
+    assert.equal(downloads.length, 0, 'confirmation captured before cancel cannot download')
+    previewClick()(click)
+    const staleSource = render().buttons.get('确认下载 JSON').onClick
+    fixture.control('下移', first).onClick(click)
+    assert.equal(state.favoriteExportPreview.value, undefined, 'a favorite mutation dismisses the derived preview')
+    staleSource(click)
+    assert.equal(downloads.length, 0, 'stale previews cannot export changed assignments')
+    previewClick()(click)
+    const staleName = render().buttons.get('确认下载 JSON').onClick
+    state.favoriteGroupNames.value = Object.freeze({ ...state.favoriteGroupNames.value, company: '新名字' })
+    assert.equal(state.favoriteExportPreview.value, undefined, 'name changes retire the old export snapshot')
+    staleName(click)
+    assert.equal(downloads.length, 0)
+    assert.equal(state.favoriteRows.value.length, 3)
+    assert.equal(state.notes.value, before.notes)
+    assert.equal(state.favoriteTrendSnapshots.value, before.trend)
+    assert.deepEqual(fixture.calls, before.calls)
+  } finally { fixture.unmount() }
+})
+
 test('favorite-group export rejects untrusted, stale and noncanonical objects and releases URLs on every close path', () => {
   for (const reason of ['close', 'hide', 'unmount']) {
     const c = savedWall()
     const { state, render, blobs, downloads, revoked, doc, listeners } = c
-    const fresh = () => render().buttons.get('导出收藏分组 JSON').onClick
+    const fresh = () => render().buttons.get('预览分组 JSON').onClick
+    const invalidEvents = [null, { ...click, type: 'keydown' }, { ...click, isTrusted: false }, { ...click, isTrusted: 1 }, { ...click, isComposing: true }, { ...click, keyCode: 229 }]
     let handler = fresh()
-    for (const event of [null, { ...click, type: 'keydown' }, { ...click, isTrusted: false }, { ...click, isTrusted: 1 }, { ...click, isComposing: true }, { ...click, keyCode: 229 }]) handler(event)
+    for (const event of invalidEvents) handler(event)
     doc.hidden = true; handler(click); doc.hidden = false
     state.panel.value.open = false; handler(click); state.panel.value.open = true
     assert.equal(blobs.length, 0)
@@ -1809,8 +1938,26 @@ test('favorite-group export rejects untrusted, stale and noncanonical objects an
     fresh()(click)
     assert.equal(blobs.length, 0, 'reserved or duplicate normalized names cannot leak into export')
     state.favoriteGroupNames.value = names
-    handler = fresh()
+    fresh()(click)
+    const preview = state.favoriteExportPreview.value
+    assert.ok(Object.isFrozen(preview) && Object.isFrozen(preview.payload) && Object.isFrozen(preview.payload.cards)
+      && preview.payload.cards.every(Object.isFrozen) && Object.isFrozen(preview.payload.groupOrder)
+      && Object.isFrozen(preview.payload.groupNames) && preview.payload.groupNames.every(Object.isFrozen))
+    const confirm = render().buttons.get('确认下载 JSON').onClick
+    for (const event of invalidEvents) confirm(event)
+    doc.hidden = true; confirm(click); doc.hidden = false
+    state.panel.value.open = false; confirm(click); state.panel.value.open = true
+    for (const bad of [null, { ...preview }, { ...preview, payload: { ...preview.payload, identity: 'never-export' } }]) state.favoriteExportClick(bad, 'download')(click)
+    state.favoriteExportClick(preview, 'other')(click)
+    assert.equal(blobs.length, 0)
+    fresh()(click)
+    confirm(click)
+    assert.equal(blobs.length, 0, 'a replaced preview retires its confirmation callback')
+    handler = render().buttons.get('确认下载 JSON').onClick
     handler(click)
+    assert.equal(state.favoriteExportPreview.value, undefined, 'a successful download consumes its explicit preview')
+    handler(click)
+    assert.equal(downloads.length, 1, 'replaying one confirmation cannot start another download')
     const url = downloads.at(-1).href
     if (reason === 'hide') { doc.hidden = true; listeners.get('visibilitychange')(); doc.hidden = false }
     else if (reason === 'unmount') c.unmount()
@@ -1822,9 +1969,141 @@ test('favorite-group export rejects untrusted, stale and noncanonical objects an
     if (reason !== 'unmount') c.unmount()
   }
   const empty = component()
-  empty.render().buttons.get('导出收藏分组 JSON').onClick(click)
+  empty.render().buttons.get('预览分组 JSON').onClick(click)
+  assert.deepEqual(Array.from(empty.state.favoriteExportSummary.value, row => row.count), [0, 0, 0, 0])
+  empty.render().buttons.get('确认下载 JSON').onClick(click)
   assert.deepEqual(JSON.parse(empty.blobs[0].parts.join('')).cards, [])
   empty.unmount()
+})
+
+test('favorite-count comparison export previews baseline/current canonical aggregates and confirms a separate privacy-bounded JSON download', () => {
+  const fixture = savedWall()
+  const { state, render, last, assign, blobs, downloads, revoked } = fixture
+  try {
+    assign(last, '祝福').onClick(click)
+    assert.deepEqual(state.favoriteTrendSnapshots.value.at(-1).counts, [2, 0, 0, 1])
+    const exportPreview = () => render().buttons.get('预览数量比较 JSON')
+    const confirm = () => render().buttons.get('确认下载比较 JSON')
+    assert.equal(blobs.length, 0)
+    exportPreview().onClick({ ...click })
+    assert.equal(blobs.length, 0, 'preview must not allocate a file')
+    assert.match(state.favoriteTrendExportStatus.value, /尚未下载/)
+    assert.ok(state.favoriteTrendExportPreview.value)
+    const payload = state.favoriteTrendExportPreview.value.payload
+    assert.equal(payload.kind, 'favorite-count-comparison')
+    assert.deepEqual(payload.baseline.counts.map(row => [row.groupId, row.count]), [['none', 0], ['company', 0], ['play', 0], ['wishes', 0]])
+    assert.deepEqual(payload.current.counts.map(row => [row.groupId, row.count]), [['none', 2], ['company', 0], ['play', 0], ['wishes', 1]])
+    assert.deepEqual(payload.delta.counts.map(row => [row.groupId, row.count, row.sharePercent, row.sharePointDelta]), [
+      ['none', 2, '66.7', '+66.7'], ['company', 0, '0.0', '0.0'], ['play', 0, '0.0', '0.0'], ['wishes', 1, '33.3', '+33.3'],
+    ])
+    assert.deepEqual([payload.baseline.total, payload.current.total, payload.delta.total], [0, 3, 3])
+    const json = JSON.stringify(payload)
+    assert.doesNotMatch(json, /text|label|mood|identity|notes|date|time|timestamp|blob:|https?:/i)
+    assert.deepEqual(Object.keys(payload).sort(), ['baseline', 'current', 'delta', 'kind', 'version'])
+    assert.match(render().text, /比较起点：打开时样本 · 0 张；当前 3 张/)
+    assert.deepEqual(fixture.calls, [])
+    assert.equal(state.notes.value.length, 0)
+    const stale = confirm().onClick
+    confirm().onClick({ ...click })
+    assert.equal(blobs[0].type, 'application/json;charset=utf-8')
+    assert.equal(blobs[0].parts.join(''), json)
+    assert.equal(downloads[0].download, 'maimai-favorite-count-comparison-v1.json')
+    assert.equal(state.favoriteTrendExportPreview.value, undefined, 'confirmation consumes this one-use preview')
+    assert.equal(state.favoriteComparisonHistory.value.length, 1)
+    assert.deepEqual(state.favoriteComparisonHistory.value[0].delta.total, 3)
+    stale(click)
+    assert.equal(downloads.length, 1)
+    assert.match(state.favoriteTrendExportStatus.value, /不含纸条内容/)
+
+    // Choose the middle retained sample as baseline; presentation-only filters do not change the payload.
+    const oldExportUrl = downloads[0].href
+    state.selectedFavoriteTrendBaseline.value = state.favoriteTrendSnapshots.value[1]
+    assert.equal(state.favoriteTrendExportPreview.value, undefined)
+    assert.ok(revoked.includes(oldExportUrl), 'changing the baseline retires a prior export URL')
+    exportPreview().onClick({ ...click })
+    const secondPayload = state.favoriteTrendExportPreview.value.payload
+    assert.equal(secondPayload.baseline.total, 1)
+    assert.equal(secondPayload.current.total, 3)
+    assert.equal(secondPayload.delta.total, 2)
+    assert.equal(secondPayload.baseline.counts[0].count, 1)
+    assert.equal(secondPayload.current.counts[0].count, 2)
+    assert.equal(secondPayload.delta.counts[0].count, 1)
+    assert.equal(secondPayload.delta.counts[0].sharePointDelta, '-33.3')
+    state.favoriteFilter.value = state.favoriteGroups.value[1]
+    assert.ok(state.favoriteTrendExportPreview.value, 'filtering the visible list does not change canonical totals or this preview')
+    assert.equal(state.favoriteTrendExportPreview.value.payload.current.total, 3)
+    const canceled = confirm().onClick
+    render().buttons.get('取消预览').onClick({ ...click })
+    canceled({ ...click })
+    assert.equal(downloads.length, 1)
+    assert.equal(state.favoriteTrendExportPreview.value, undefined)
+
+    // Zero denominators remain finite and format as zero, never NaN/Infinity.
+    state.favoriteRows.value = Object.freeze([])
+    state.favoriteFilter.value = null
+    state.recordFavoriteTrend()
+    assert.equal(state.favoriteTrendSnapshots.value.at(-1).total, 0)
+    exportPreview().onClick({ ...click })
+    const zero = state.favoriteTrendExportPreview.value.payload
+    assert.equal(zero.current.total, 0)
+    assert.ok(zero.delta.counts.every(row => row.sharePercent === '0.0'))
+    assert.deepEqual(zero.delta.counts.map(row => row.sharePointDelta), ['-100.0', '0.0', '0.0', '0.0'],
+      'an empty current sample still subtracts the nonempty selected baseline shares')
+    assert.doesNotMatch(JSON.stringify(zero), /NaN|Infinity/)
+    state.selectedFavoriteTrendBaseline.value = state.favoriteTrendSnapshots.value[0]
+    exportPreview().onClick({ ...click })
+    const bothZero = state.favoriteTrendExportPreview.value.payload
+    assert.equal(bothZero.baseline.total, 0)
+    assert.equal(bothZero.current.total, 0)
+    assert.ok(bothZero.delta.counts.every(row => row.sharePercent === '0.0' && row.sharePointDelta === '0.0'))
+    assert.deepEqual(fixture.calls, [])
+    assert.equal(state.notes.value.length, 0)
+    assert.deepEqual(revoked, [downloads[0].href], 'a successful new preview/export path revokes an earlier object URL when replaced')
+  } finally { fixture.unmount() }
+})
+
+test('favorite-count export confirmation is independent, trusted, freshness-guarded and revokes URLs on every lifecycle path', () => {
+  for (const reason of ['sample', 'baseline', 'favorite', 'groups', 'hide', 'close', 'unmount']) {
+    const fixture = savedWall()
+    const { state, render, first, middle, blobs, downloads, revoked, doc, listeners } = fixture
+    const previewButton = () => render().buttons.get('预览数量比较 JSON')
+    const confirmButton = () => render().buttons.get('确认下载比较 JSON')
+    const invalidEvents = [null, { ...click, type: 'keydown' }, { ...click, isTrusted: false }, { ...click, isTrusted: 1 },
+      { ...click, isComposing: true }, { ...click, keyCode: 229 }]
+    let handler = previewButton().onClick
+    for (const event of invalidEvents) handler(event)
+    doc.hidden = true; handler(click); doc.hidden = false
+    state.panel.value.open = false; handler(click); state.panel.value.open = true
+    assert.equal(blobs.length, 0)
+    handler = previewButton().onClick
+    handler({ ...click })
+    const staleConfirm = confirmButton().onClick
+    if (reason === 'sample' || reason === 'favorite') state.favoriteClick(state.selected.value)(click)
+    else if (reason === 'baseline') state.selectedFavoriteTrendBaseline.value = state.favoriteTrendSnapshots.value[0]
+    else if (reason === 'groups') state.favoriteGroups.value = Object.freeze([...state.favoriteGroups.value].reverse())
+    else if (reason === 'hide') { doc.hidden = true; listeners.get('visibilitychange')(); doc.hidden = false }
+    else if (reason === 'close') state.close()
+    else fixture.unmount()
+    staleConfirm(click)
+    assert.equal(downloads.length, 0, `${reason} retires a pending preview before confirmation`)
+    assert.equal(state.favoriteTrendExportPreview.value, undefined)
+    if (reason !== 'unmount') fixture.unmount()
+  }
+  const fixture = savedWall()
+  const { state, render, downloads, blobs, revoked } = fixture
+  try {
+    render().buttons.get('预览数量比较 JSON').onClick({ ...click })
+    const confirmation = render().buttons.get('确认下载比较 JSON').onClick
+    for (const event of [null, { ...click, type: 'keydown' }, { ...click, isTrusted: false }, { ...click, isComposing: true }]) confirmation(event)
+    assert.equal(blobs.length, 0)
+    confirmation({ ...click })
+    assert.equal(downloads.length, 1)
+    const url = downloads[0].href
+    state.close()
+    confirmation(click)
+    assert.equal(downloads.length, 1)
+    assert.ok(revoked.includes(url))
+  } finally { fixture.unmount() }
 })
 
 test('wall compiles with fixed stationery, bounded rename input, no persistence or network APIs', () => {

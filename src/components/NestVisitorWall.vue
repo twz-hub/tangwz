@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId, watch } from 'vue'
 import { visitorMoods, type VisitorMood, type VisitorReactionResult } from '@/nest/visitor-reaction'
 import {
   createVisitorWallEntry, createVisitorWallFavoriteGroupNames, isVisitorWallFavoriteGroup, isVisitorWallFeaturedCard,
@@ -43,8 +43,37 @@ const favoriteGroupDistribution = computed(() => {
 })
 
 type FavoriteCountSnapshot = Readonly<{ counts: readonly number[]; total: number }>
+type FavoriteTrendExport = Readonly<{
+  version: 1
+  kind: 'favorite-count-comparison'
+  baseline: Readonly<{ counts: readonly Readonly<{ groupId: VisitorWallFavoriteGroup['id']; count: number }>[]; total: number }>
+  current: Readonly<{ counts: readonly Readonly<{ groupId: VisitorWallFavoriteGroup['id']; count: number }>[]; total: number }>
+  delta: Readonly<{ counts: readonly Readonly<{ groupId: VisitorWallFavoriteGroup['id']; count: number; sharePercent: string; sharePointDelta: string }>[]; total: number }>
+}>
+type FavoriteTrendExportPreview = Readonly<{ samples: readonly FavoriteCountSnapshot[]; baseline: FavoriteCountSnapshot; current: FavoriteCountSnapshot; payload: FavoriteTrendExport }>
 const FAVORITE_TREND_SNAPSHOT_LIMIT = 24
+const FAVORITE_COMPARISON_HISTORY_LIMIT = 8
+const favoriteComparisonHistory = shallowRef<readonly FavoriteTrendExport[]>(Object.freeze([]))
 const favoriteTrendSnapshots = shallowRef<readonly FavoriteCountSnapshot[]>(Object.freeze([]))
+const selectedFavoriteTrendBaseline = shallowRef<FavoriteCountSnapshot>()
+const favoriteTrendBaselineOptions = computed(() => favoriteTrendSnapshots.value.map((_, index) =>
+  index === 0 ? '打开时样本' : `留存样本 ${index + 1}`))
+const favoriteTrendBaselineIndex = computed(() => {
+  const samples = favoriteTrendSnapshots.value
+  const selected = selectedFavoriteTrendBaseline.value
+  const index = selected ? samples.indexOf(selected) : -1
+  return index >= 0 ? index : 0
+})
+function favoriteTrendBaselineChange(samples: readonly FavoriteCountSnapshot[]) {
+  return (event: Event) => {
+    const target = event.target as HTMLSelectElement | null
+    if (closed || !locked || !panel.value?.open || document.hidden || composing(event) || samples !== favoriteTrendSnapshots.value
+      || event.type !== 'change' || event.isTrusted !== true || !target || !/^\d+$/.test(target.value)) return
+    const index = Number(target.value)
+    if (!Number.isSafeInteger(index) || index < 0 || index >= samples.length) return
+    selectedFavoriteTrendBaseline.value = samples[index]
+  }
+}
 
 function favoriteCountSnapshot(): FavoriteCountSnapshot {
   const counts = VISITOR_WALL_FAVORITE_GROUPS.map(() => 0)
@@ -56,11 +85,13 @@ function favoriteCountSnapshot(): FavoriteCountSnapshot {
 }
 
 function beginFavoriteTrend(): void {
+  selectedFavoriteTrendBaseline.value = undefined
   favoriteTrendSnapshots.value = Object.freeze([favoriteCountSnapshot()])
 }
 
 function clearFavoriteTrend(): void {
   favoriteTrendSnapshots.value = Object.freeze([])
+  selectedFavoriteTrendBaseline.value = undefined
 }
 
 // Counts only, in canonical order: no card identity, text, names or invented time samples.
@@ -72,11 +103,14 @@ function recordFavoriteTrend(): void {
   if (previous?.total === total && counts.every((count, index) => count === previous.counts[index])) return
   const next = [...favoriteTrendSnapshots.value, snapshot]
   if (next.length > FAVORITE_TREND_SNAPSHOT_LIMIT) next.splice(1, next.length - FAVORITE_TREND_SNAPSHOT_LIMIT)
+  if (selectedFavoriteTrendBaseline.value && !next.includes(selectedFavoriteTrendBaseline.value)) {
+    selectedFavoriteTrendBaseline.value = undefined
+  }
   favoriteTrendSnapshots.value = Object.freeze(next)
 }
 
 const favoriteGroupTrend = computed(() => {
-  const start = favoriteTrendSnapshots.value[0]
+  const start = favoriteTrendSnapshots.value[favoriteTrendBaselineIndex.value]
   const current = favoriteTrendSnapshots.value.at(-1)
   const groups = Object.freeze(VISITOR_WALL_FAVORITE_GROUPS.map((group, index) => {
     const from = start?.counts[index] ?? 0
@@ -85,7 +119,9 @@ const favoriteGroupTrend = computed(() => {
   }))
   const from = start?.total ?? 0, to = current?.total ?? 0
   const total = Object.freeze({ from, to, delta: to - from })
-  return Object.freeze({ groups, total, changed: groups.some(({ delta }) => delta !== 0) })
+  return Object.freeze({ groups, total, baselineIndex: favoriteTrendBaselineIndex.value,
+    baselineLabel: favoriteTrendBaselineOptions.value[favoriteTrendBaselineIndex.value] ?? '当前样本',
+    changed: groups.some(({ delta }) => delta !== 0) })
 })
 
 function favoriteTrendDelta(delta: number): string {
@@ -103,7 +139,84 @@ const favoriteGroupComparison = computed(() => {
     return { group, from, to, share: currentShare.toFixed(1), points: `${delta > 0 ? '+' : ''}${delta.toFixed(1)}` }
   })
 })
-
+const favoriteTrendExportPreview = shallowRef<FavoriteTrendExportPreview>()
+const favoriteTrendExportButton = ref<HTMLButtonElement>()
+const favoriteTrendExportStatus = ref('')
+let favoriteTrendExportUrl = ''
+let favoriteTrendPreviewEvent: MouseEvent | null = null
+let favoriteTrendExportRevision = 0
+function createFavoriteTrendExportPreview(): FavoriteTrendExportPreview | null {
+  const samples = favoriteTrendSnapshots.value
+  const baseline = samples[favoriteTrendBaselineIndex.value]
+  const current = samples.at(-1)
+  if (!samples.length || !baseline || !current || !samples.includes(baseline)) return null
+  const baselineCounts = VISITOR_WALL_FAVORITE_GROUPS.map((group, index) => Object.freeze({ groupId: group.id, count: baseline.counts[index] ?? 0 }))
+  const currentCounts = VISITOR_WALL_FAVORITE_GROUPS.map((group, index) => Object.freeze({ groupId: group.id, count: current.counts[index] ?? 0 }))
+  const baseTotal = baseline.total, currentTotal = current.total
+  const deltaCounts = VISITOR_WALL_FAVORITE_GROUPS.map((group, index) => {
+    const from = baseline.counts[index] ?? 0, to = current.counts[index] ?? 0
+    const fromShare = baseTotal ? from / baseTotal * 100 : 0
+    const toShare = currentTotal ? to / currentTotal * 100 : 0
+    const points = Math.round((toShare - fromShare) * 10) / 10
+    return Object.freeze({ groupId: group.id, count: to - from, sharePercent: toShare.toFixed(1), sharePointDelta: `${points > 0 ? '+' : ''}${points.toFixed(1)}` })
+  })
+  const payload = Object.freeze({ version: 1 as const, kind: 'favorite-count-comparison' as const,
+    baseline: Object.freeze({ counts: Object.freeze(baselineCounts), total: baseTotal }),
+    current: Object.freeze({ counts: Object.freeze(currentCounts), total: currentTotal }),
+    delta: Object.freeze({ counts: Object.freeze(deltaCounts), total: currentTotal - baseTotal }),
+  })
+  return Object.freeze({ samples, baseline, current, payload })
+}
+function favoriteTrendExportClick(action: 'preview' | 'confirm' | 'cancel') {
+  const existing = favoriteTrendExportPreview.value
+  const captured = action === 'confirm' ? existing : createFavoriteTrendExportPreview()
+  const revision = favoriteTrendExportRevision
+  const previousEvent = favoriteTrendPreviewEvent
+  return (event: MouseEvent): void => {
+    if (!usable(event) || revision !== favoriteTrendExportRevision) return
+    if (action === 'cancel') {
+      if (!existing || existing !== favoriteTrendExportPreview.value) return
+      clearFavoriteTrendExport()
+      favoriteTrendExportButton.value?.focus()
+      return
+    }
+    if (!captured || captured.samples !== favoriteTrendSnapshots.value || captured.baseline !== favoriteTrendSnapshots.value[favoriteTrendBaselineIndex.value]
+      || captured.current !== favoriteTrendSnapshots.value.at(-1)) return
+    if (action === 'preview') {
+      if (favoriteTrendExportPreview.value) clearFavoriteTrendExport()
+      favoriteTrendExportPreview.value = captured
+      favoriteTrendPreviewEvent = event
+      favoriteTrendExportStatus.value = '已准备收藏数量比较预览；尚未下载。'
+      return
+    }
+    if (action !== 'confirm' || !existing || existing !== favoriteTrendExportPreview.value || existing !== captured
+      || !previousEvent || event === previousEvent
+      || existing.samples !== favoriteTrendSnapshots.value || existing.baseline !== favoriteTrendSnapshots.value[favoriteTrendBaselineIndex.value]
+      || existing.current !== favoriteTrendSnapshots.value.at(-1)) return
+    if (favoriteTrendExportUrl) URL.revokeObjectURL(favoriteTrendExportUrl)
+    favoriteTrendExportUrl = ''
+    try {
+      favoriteTrendExportUrl = URL.createObjectURL(new Blob([JSON.stringify(existing.payload)], { type: 'application/json;charset=utf-8' }))
+      const anchor = document.createElement('a')
+      anchor.href = favoriteTrendExportUrl
+      anchor.download = 'maimai-favorite-count-comparison-v1.json'
+      anchor.click()
+      if (!usable(event) || existing !== favoriteTrendExportPreview.value || existing.samples !== favoriteTrendSnapshots.value) {
+        clearFavoriteTrendExport()
+        return
+      }
+      favoriteTrendExportPreview.value = undefined
+      favoriteTrendPreviewEvent = null
+      favoriteTrendExportRevision++
+      favoriteComparisonHistory.value = Object.freeze([existing.payload, ...favoriteComparisonHistory.value].slice(0, FAVORITE_COMPARISON_HISTORY_LIMIT))
+      favoriteTrendExportStatus.value = '已发起收藏数量比较 JSON 下载；仅含固定分组聚合数据，不含纸条内容。'
+      favoriteTrendExportButton.value?.focus()
+    } catch {
+      clearFavoriteTrendExport()
+      if (usable(event)) favoriteTrendExportStatus.value = '未能导出收藏数量比较，请重试。'
+    }
+  }
+}
 // Retained count samples are not a complete event history after the cap is reached.
 function retainedCountComparison(values: readonly number[]) {
   const to = values.at(-1) ?? 0, from = values.at(-2) ?? to
@@ -122,12 +235,42 @@ const favoriteRetainedTrend = computed(() => {
 })
 
 const favoriteGroupNames = shallowRef<VisitorWallFavoriteGroupNames>(createVisitorWallFavoriteGroupNames())
+watch([favoriteTrendSnapshots, selectedFavoriteTrendBaseline, favoriteRows, favoriteGroups, favoriteGroupNames], clearFavoriteTrendExport, { flush: 'sync' })
+type FavoriteGroupExport = Readonly<{
+  version: 1
+  groupOrder: readonly VisitorWallFavoriteGroup['id'][]
+  groupNames: readonly Readonly<{ id: VisitorWallFavoriteGroup['id']; name: string }>[]
+  cards: readonly Readonly<{ id: VisitorWallFeaturedCard['id']; groupId: VisitorWallFavoriteGroup['id'] }>[]
+}>
+type FavoriteExportPreview = Readonly<{
+  rows: readonly Favorite[]; groups: readonly VisitorWallFavoriteGroup[]; names: VisitorWallFavoriteGroupNames
+  revision: number; payload: FavoriteGroupExport
+}>
+const favoriteExportPreview = shallowRef<FavoriteExportPreview>()
+const favoriteExportButton = ref<HTMLButtonElement>()
+const favoriteExportSummary = computed(() => {
+  const payload = favoriteExportPreview.value?.payload
+  return payload?.groupOrder.map(id => ({ id, name: payload.groupNames.find(group => group.id === id)!.name,
+    count: payload.cards.filter(card => card.groupId === id).length })) ?? []
+})
 const favoriteExportStatus = ref('')
 let favoriteExportUrl = ''
-function clearFavoriteExport(): void {
+function releaseFavoriteExportUrl(): void {
   if (favoriteExportUrl) URL.revokeObjectURL(favoriteExportUrl)
   favoriteExportUrl = ''
+}
+function clearFavoriteExport(): void {
+  releaseFavoriteExportUrl()
+  favoriteExportPreview.value = undefined
   favoriteExportStatus.value = ''
+}
+function clearFavoriteTrendExport() {
+  favoriteTrendExportRevision++
+  favoriteTrendPreviewEvent = null
+  if (favoriteTrendExportUrl) URL.revokeObjectURL(favoriteTrendExportUrl)
+  favoriteTrendExportUrl = ''
+  favoriteTrendExportPreview.value = undefined
+  favoriteTrendExportStatus.value = ''
 }
 function exportFavoriteGroups() {
   const rows = favoriteRows.value, groups = favoriteGroups.value, names = favoriteGroupNames.value
@@ -137,25 +280,45 @@ function exportFavoriteGroups() {
       || groups !== favoriteGroups.value || names !== favoriteGroupNames.value) return
     clearFavoriteExport()
     if (groups.length !== VISITOR_WALL_FAVORITE_GROUPS.length || new Set(groups).size !== groups.length
-      || !groups.every(isVisitorWallFavoriteGroup) || new Set(rows.map(row => row.card)).size !== rows.length
-      || !rows.every(row => isVisitorWallFeaturedCard(row.card) && isVisitorWallFavoriteGroup(row.group))) return
+      || !Array.from(groups).every(isVisitorWallFavoriteGroup)
+      || !Array.from(rows).every(row => row && isVisitorWallFeaturedCard(row.card) && isVisitorWallFavoriteGroup(row.group))
+      || new Set(rows.map(row => row.card)).size !== rows.length) return
     const groupNames = VISITOR_WALL_FAVORITE_GROUPS.map(group => ({
       id: group.id, name: normalizeVisitorWallFavoriteGroupName(names[group.id]),
     }))
     const normalizedNames = groupNames.map(group => group.name)
     if (normalizedNames.some(name => !name || name === '全部') || new Set(normalizedNames).size !== normalizedNames.length) return
-    const cards = rows.map(row => ({ id: row.card.id, groupId: row.group.id }))
+    const cards = rows.map(row => Object.freeze({ id: row.card.id, groupId: row.group.id }))
       .sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
-    const payload = { version: 1, groupOrder: groups.map(group => group.id), groupNames, cards }
+    const payload: FavoriteGroupExport = Object.freeze({ version: 1,
+      groupOrder: Object.freeze(groups.map(group => group.id)),
+      groupNames: Object.freeze(groupNames.map(group => Object.freeze({ id: group.id, name: group.name! }))),
+      cards: Object.freeze(cards),
+    })
+    favoriteExportPreview.value = Object.freeze({ rows, groups, names, revision, payload })
+    favoriteExportStatus.value = `已准备 ${groups.length} 个分组、${cards.length} 张收藏的配置预览；尚未下载。`
+  }
+}
+function favoriteExportClick(preview: FavoriteExportPreview, action: 'download' | 'cancel') {
+  return (event: MouseEvent): void => {
+    if (!usable(event) || !preview || preview !== favoriteExportPreview.value || preview.revision !== groupRevision
+      || preview.rows !== favoriteRows.value || preview.groups !== favoriteGroups.value || preview.names !== favoriteGroupNames.value) return
+    if (action === 'cancel') { clearFavoriteExport(); favoriteExportButton.value?.focus(); return }
+    if (action !== 'download') return
+    releaseFavoriteExportUrl()
     try {
-      favoriteExportUrl = URL.createObjectURL(new Blob([JSON.stringify(payload)], { type: 'application/json;charset=utf-8' }))
+      favoriteExportUrl = URL.createObjectURL(new Blob([JSON.stringify(preview.payload)], { type: 'application/json;charset=utf-8' }))
       const anchor = document.createElement('a')
       anchor.href = favoriteExportUrl
       anchor.download = 'maimai-favorite-groups-v1.json'
       anchor.click()
-      if (usable(event)) favoriteExportStatus.value = '已发起收藏分组 JSON 下载；仅含分组配置，不含纸条内容。'
+      if (usable(event)) {
+        favoriteExportPreview.value = undefined
+        favoriteExportStatus.value = '已发起收藏分组 JSON 下载；仅含分组配置，不含纸条内容。'
+        favoriteExportButton.value?.focus()
+      }
     } catch {
-      clearFavoriteExport()
+      releaseFavoriteExportUrl()
       if (usable(event)) favoriteExportStatus.value = '未能导出收藏分组，请重试。'
     }
   }
@@ -165,6 +328,8 @@ const renameEdit = ref<RenameEdit | null>(null)
 const renameInput = ref<HTMLInputElement>()
 const renameButton = ref<HTMLButtonElement>()
 let groupRevision = 0
+watch(() => [favoriteRows.value, favoriteGroups.value, favoriteGroupNames.value] as const,
+  () => { if (favoriteExportPreview.value) clearFavoriteExport() }, { flush: 'sync' })
 
 function groupLabel(group: VisitorWallFavoriteGroup): string {
   return favoriteGroupNames.value[group.id]
@@ -181,6 +346,7 @@ function favoriteShare(count: number): number {
 
 function clearRename(): void {
   groupRevision++
+  clearFavoriteExport()
   renameEdit.value = null
 }
 
@@ -211,6 +377,7 @@ function renameClick(action: 'begin' | 'save' | 'cancel') {
     const edit = renameEdit.value
     status.value = ''
     if (action === 'begin') {
+      clearFavoriteExport()
       groupRevision++
       renameEdit.value = { draft: groupLabel(group), composing: false, error: '' }
     } else if (edit) {
@@ -276,6 +443,7 @@ function release(): void {
   // Clearing posted notes is independent of the dialog's private bookmarks.
   replaceFavorites([])
   clearFavoriteTrend()
+  favoriteComparisonHistory.value = Object.freeze([])
   favoriteGroups.value = VISITOR_WALL_FAVORITE_GROUPS
   favoriteGroupNames.value = createVisitorWallFavoriteGroupNames()
   feature.value = undefined
@@ -486,6 +654,7 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   closed = true
+  clearFavoriteTrendExport()
   reset()
   release()
 })
@@ -584,9 +753,14 @@ onBeforeUnmount(() => {
         <small v-else>还没有收藏。预览精选纸条后，点「收藏」就能留在这里。</small>
         <section class="favorite-trend" :aria-labelledby="`${id}-favorite-trend`">
           <h3 :id="`${id}-favorite-trend`">收藏分组趋势</h3>
-          <p>从本次打开留言墙到现在，按全部收藏统计；仅比较开始与当前数量，不代表时间走势。</p>
+          <p>按全部收藏统计；本次打开起最多 24 份手动采样。可选一个已有留存样本作为比较起点；初始默认打开时样本，起点若移出留存范围则回到打开时样本。只表示数量差异，不代表时间走势。</p>
+          <label v-if="favoriteTrendSnapshots.length > 1" :for="`${id}-favorite-trend-baseline`">趋势比较起点</label>
+          <select v-if="favoriteTrendSnapshots.length > 1" :id="`${id}-favorite-trend-baseline`" data-favorite-trend-baseline :value="favoriteTrendBaselineIndex" :onChange="favoriteTrendBaselineChange(favoriteTrendSnapshots)">
+            <option v-for="(label, index) in favoriteTrendBaselineOptions" :key="index" :value="index">{{ label }}</option>
+          </select>
+          <p data-favorite-trend-baseline-label role="status" aria-live="polite" aria-atomic="true">比较起点：{{ favoriteGroupTrend.baselineLabel }}；当前为最新留存样本。</p>
           <p v-if="!favoriteGroupTrend.changed" class="empty">各组与总计均无净变化{{ favorites.length ? '。' : '，当前没有收藏。' }}</p>
-          <ul aria-label="从本次打开到现在的收藏数量净变化">
+          <ul aria-label="所选留存样本到当前的收藏数量净变化">
             <li v-for="({ group, from, to, delta }) in favoriteGroupTrend.groups" :key="group.id">
               {{ groupLabel(group) }}：{{ from }} → {{ to }} 张（净变化 {{ favoriteTrendDelta(delta) }}）
             </li>
@@ -595,7 +769,7 @@ onBeforeUnmount(() => {
           <div class="favorite-comparison-scroll" role="region" :aria-labelledby="`${id}-favorite-comparison-title`" tabindex="0">
             <table class="favorite-comparison" :aria-describedby="`${id}-favorite-share-note`" data-favorite-group-comparison>
               <caption :id="`${id}-favorite-comparison-title`">全部收藏的分组占比净比较</caption>
-              <thead><tr><th scope="col">分组</th><th scope="col">打开时（张）</th><th scope="col">当前（张）</th><th scope="col">当前占比（%）</th><th scope="col">占比变化（百分点）</th></tr></thead>
+              <thead><tr><th scope="col">分组</th><th scope="col">比较起点（张）</th><th scope="col">当前（张）</th><th scope="col">当前占比（%）</th><th scope="col">占比变化（百分点）</th></tr></thead>
               <tbody>
                 <tr v-for="row in favoriteGroupComparison" :key="row.group.id" :data-favorite-comparison-group="row.group.id">
                   <th scope="row">{{ groupLabel(row.group) }}</th><td>{{ row.from }}</td><td>{{ row.to }}</td><td>{{ row.share }}%</td><td>{{ row.points }}</td>
@@ -603,11 +777,28 @@ onBeforeUnmount(() => {
               </tbody>
             </table>
           </div>
-          <small :id="`${id}-favorite-share-note`">分母为打开时全部 {{ favoriteGroupTrend.total.from }} 张、当前全部 {{ favoriteGroupTrend.total.to }} 张收藏，不随筛选变化。总数为 0 时该侧占比按 0% 计；占比变化是当前减打开时的百分点差，按未舍入占比计算后保留一位小数。仅为两端净比较，不是实时活动或时间线。</small>
+          <small :id="`${id}-favorite-share-note`">分母为比较起点全部 {{ favoriteGroupTrend.total.from }} 张、当前全部 {{ favoriteGroupTrend.total.to }} 张收藏，不随筛选变化。总数为 0 时该侧占比按 0% 计；占比变化是当前减所选起点的百分点差，按未舍入占比计算后保留一位小数。仅为两端净比较，不是实时活动或时间线。</small>
+          <p :id="`${id}-favorite-trend-export-note`" data-favorite-trend-export-note>导出只含规范分组 ID、比较起点与当前数量以及净变化和占比，不含纸条内容、分组自定义名称、时间戳或收藏清单。</p>
+          <div class="form-row">
+            <button ref="favoriteTrendExportButton" type="button" data-favorite-trend-export-preview :aria-expanded="!!favoriteTrendExportPreview" :aria-describedby="`${id}-favorite-trend-export-note`" :onClick="favoriteTrendExportClick('preview')">预览数量比较 JSON</button>
+            <button v-if="favoriteTrendExportPreview" type="button" data-favorite-trend-export-cancel :onClick="favoriteTrendExportClick('cancel')">取消预览</button>
+          </div>
+          <div v-if="favoriteTrendExportPreview" data-favorite-trend-export-proposal>
+            <p>比较起点：{{ favoriteGroupTrend.baselineLabel }} · {{ favoriteTrendExportPreview.payload.baseline.total }} 张；当前 {{ favoriteTrendExportPreview.payload.current.total }} 张。确认后导出固定分组数量和占比净变化。</p>
+            <button type="button" data-favorite-trend-export-confirm :aria-describedby="`${id}-favorite-trend-export-note`" :onClick="favoriteTrendExportClick('confirm')">确认下载比较 JSON</button>
+          </div>
+          <p v-if="favoriteTrendExportStatus" data-favorite-trend-export-status role="status" aria-live="polite">{{ favoriteTrendExportStatus }}</p>
           <small>固定分组身份统计，筛选、改名或调整顺序不计变化。关闭、切到后台或离开即清空。</small>
+          <details v-if="favoriteComparisonHistory.length" data-favorite-comparison-history>
+            <summary>本次比较下载历史 · {{ favoriteComparisonHistory.length }}/{{ FAVORITE_COMPARISON_HISTORY_LIMIT }}</summary>
+            <p>仅保留本次弹窗成功发起的最近 {{ FAVORITE_COMPARISON_HISTORY_LIMIT }} 次聚合比较，不含下载时间、卡片、分组名称或纸条内容；不代表完整事件历史。</p>
+            <ol>
+              <li v-for="(entry, index) in favoriteComparisonHistory" :key="index">比较 {{ index + 1 }} · 基线 {{ entry.baseline.total }} 张 → 当前 {{ entry.current.total }} 张 · 净变化 {{ entry.delta.total >= 0 ? '+' : '' }}{{ entry.delta.total }}</li>
+            </ol>
+          </details>
           <details data-favorite-retained-trend>
             <summary>留存数量样本比较 · {{ favoriteRetainedTrend.count }}/{{ FAVORITE_TREND_SNAPSHOT_LIMIT }}</summary>
-            <p :id="`${id}-favorite-retained-note`">仅使用已有留存样本：最多 {{ FAVORITE_TREND_SNAPSHOT_LIMIT }} 份，保留打开时与最近 {{ FAVORITE_TREND_SNAPSHOT_LIMIT - 1 }} 份数量变化。最低/最高仅指留存范围，旧样本移出后可能变化，不是全程极值；最近两份不是时间区间，不推断频率、次数或累计增减。不足两份时前后相同，净变化按 0 计。</p>
+            <p :id="`${id}-favorite-retained-note`">仅使用已有留存样本：最多 {{ FAVORITE_TREND_SNAPSHOT_LIMIT }} 份，保留打开时与最近 {{ FAVORITE_TREND_SNAPSHOT_LIMIT - 1 }} 份数量变化。最低/最高仅指留存范围，旧样本移出后可能变化，不是全程极值；最近两份不是时间区间，不推断频率、次数或累计增减。不足两份时比较起点与最新样本相同，净变化按 0 计。</p>
             <div class="favorite-comparison-scroll" role="region" :aria-labelledby="`${id}-favorite-retained-title`" tabindex="0">
               <table class="favorite-comparison" :aria-describedby="`${id}-favorite-retained-note`" data-favorite-retained-comparison>
                 <caption :id="`${id}-favorite-retained-title`">全部收藏的留存数量范围与最近两份比较（张）</caption>
@@ -622,7 +813,22 @@ onBeforeUnmount(() => {
             </div>
           </details>
         </section>
-        <button type="button" data-favorite-groups-export :onClick="exportFavoriteGroups()">导出收藏分组 JSON</button>
+        <section class="favorite-trend" :aria-labelledby="`${id}-favorite-export-title`">
+          <h3 :id="`${id}-favorite-export-title`">收藏分组文件预览</h3>
+          <p>预览仅列出固定分组名称与各组收藏数量；只有再次确认才下载既有 v1 JSON 配置。</p>
+          <button ref="favoriteExportButton" type="button" data-favorite-groups-export :aria-expanded="!!favoriteExportPreview" :aria-controls="favoriteExportPreview ? `${id}-favorite-export-preview` : undefined" :onClick="exportFavoriteGroups()">预览分组 JSON</button>
+          <div v-if="favoriteExportPreview" :id="`${id}-favorite-export-preview`" data-favorite-groups-export-preview>
+            <p>导出预览 · {{ favoriteExportPreview.payload.groupOrder.length }} 个分组 · {{ favoriteExportPreview.payload.cards.length }} 张收藏</p>
+            <ul aria-label="待导出的分组收藏数量">
+              <li v-for="row in favoriteExportSummary" :key="row.id" :data-favorite-export-group="row.id">{{ row.name }} · {{ row.count }} 张</li>
+            </ul>
+            <small>文件只含版本、固定分组顺序、规范化分组名称及精选纸条 ID／分组 ID；不含纸条内容、身份、时间戳或趋势。</small>
+            <div class="form-row">
+              <button type="button" data-favorite-groups-export-cancel :onClick="favoriteExportClick(favoriteExportPreview, 'cancel')">取消预览</button>
+              <button type="button" data-favorite-groups-export-confirm :onClick="favoriteExportClick(favoriteExportPreview, 'download')">确认下载 JSON</button>
+            </div>
+          </div>
+        </section>
         <p v-if="favoriteExportStatus" data-favorite-groups-export-status role="status" aria-live="polite">{{ favoriteExportStatus }}</p>
         <div v-if="selected" class="preview">
           <p class="message">{{ selected.card.text }}</p>
