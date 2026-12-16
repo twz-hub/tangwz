@@ -47,6 +47,20 @@ export function compareQueueTagSnapshots(before: QueueTagSnapshot, after: QueueT
 export const queueTagTrendExportLimit = 24_000
 export type QueueTagTrendRow = { tag: string; previous: number; current: number; delta: number; state: string }
 export const queueTagTrendStates = ['新增标签', '已消失标签', '篇数增加', '篇数减少', '未变化'] as const
+export function summarizeQueueTagTrendRows(rows: readonly QueueTagTrendRow[]) {
+  const summary = { appeared: 0, disappeared: 0, increased: 0, decreased: 0, unchanged: 0, labels: 0 }
+  if (!Array.isArray(rows)) return summary
+  for (const row of rows) {
+    if (!row || !queueTagTrendStates.includes(row.state as typeof queueTagTrendStates[number])) continue
+    if (row.state === '新增标签') summary.appeared++
+    else if (row.state === '已消失标签') summary.disappeared++
+    else if (row.state === '篇数增加') summary.increased++
+    else if (row.state === '篇数减少') summary.decreased++
+    else summary.unchanged++
+    summary.labels++
+  }
+  return summary
+}
 export interface QueueTagTrendFilter {
   query: string
   state: 'all' | typeof queueTagTrendStates[number]

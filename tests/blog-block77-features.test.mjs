@@ -6,7 +6,7 @@ import { encodeQueueTagStatistics, encodeQueueTagStatisticsCsv, filterQueueTagSt
 import {
   appendQueueTagSnapshot, applyQueueTagSnapshotRemoval, captureQueueTagSnapshot, compareQueueTagSnapshots, queueTagSnapshotSteps,
   encodeQueueTagSnapshotSeries, encodeQueueTagTrend, encodeQueueTagTrendCsv,
-  planQueueTagSnapshotRemoval, queueTagSnapshotLimit, queueTagTrendExportLimit,
+  planQueueTagSnapshotRemoval, queueTagSnapshotLimit, queueTagTrendExportLimit, summarizeQueueTagTrendRows,
 } from '../src/lib/blog-queue-tag-trends.ts'
 import * as queueTrends from '../src/lib/blog-queue-tag-trends.ts'
 import { encodeBlogOfflineCleanupReportsCsv, summarizeBlogOfflineCleanupReports } from '../src/lib/blog-offline-storage.ts'
@@ -162,6 +162,12 @@ test('Block84 aggregate exports and retained-observation summaries use the same 
   assert.match(encodeQueueTagTrendCsv(one, two, false, filter), /beta/u)
   assert.doesNotMatch(encodeQueueTagTrendCsv(one, two, false, filter), /alpha/u)
   assert.deepEqual(queueTrends.filterQueueTagTrendRows(pair.rows, false, { ...filter, minDelta: 30 }), [])
+  const displayed = queueTrends.filterQueueTagTrendRows(pair.rows, false, filter)
+  assert.deepEqual(summarizeQueueTagTrendRows(displayed), { appeared: 1, disappeared: 0, increased: 0, decreased: 0, unchanged: 0, labels: 1 })
+  assert.deepEqual(summarizeQueueTagTrendRows([]), { appeared: 0, disappeared: 0, increased: 0, decreased: 0, unchanged: 0, labels: 0 })
+  assert.deepEqual(summarizeQueueTagTrendRows(undefined), { appeared: 0, disappeared: 0, increased: 0, decreased: 0, unchanged: 0, labels: 0 })
+  assert.equal(displayed.length, filteredJson.rows.length, 'the displayed statistics use exactly the exported row projection')
+  assert.deepEqual(JSON.parse(encodeQueueTagTrend(one, two, false, { ...filter, query: 'missing' })).rows, [])
 })
 
 test('Block78 batch actions only update selected safe drafts and block ambiguous or multiply claimed replacements', () => {

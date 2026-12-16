@@ -28,9 +28,14 @@ export const untaggedFilterKey = '未标记'
 export const queueTagFilterKey = (tag: string) => `#${tag}`
 
 /** Filter on personal labels; public article tags are deliberately not involved. */
-export function filterQueueItems<T extends QueueItem>(items: readonly T[], filters: readonly string[], match: QueueTagMatch): T[] {
-  if (!filters.length) return [...items]
+export function filterQueueItems<T extends QueueItem>(items: readonly T[], filters: readonly string[], match: QueueTagMatch,
+  titleQuery = ''): T[] {
+  if (!Array.isArray(items) || !Array.isArray(filters) || !['any', 'all'].includes(match) || typeof titleQuery !== 'string' ||
+    titleQuery.length > 80 || /[\p{Cc}\p{Cs}]/u.test(titleQuery)) return []
+  const query = titleQuery.trim().normalize('NFKC').toLowerCase()
   return items.filter(item => {
+    if (query && !item.title.normalize('NFKC').toLowerCase().includes(query)) return false
+    if (!filters.length) return true
     const keys = item.tags?.length ? item.tags.map(queueTagFilterKey) : [untaggedFilterKey]
     return match === 'all' ? filters.every(key => keys.includes(key)) : filters.some(key => keys.includes(key))
   })

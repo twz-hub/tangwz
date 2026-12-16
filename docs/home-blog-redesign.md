@@ -244,6 +244,23 @@ Ego 在当前 Linux 环境不可用；未启动系统 Edge 或重型 Playwright 
   - 本地范围脚本漏列简报允许的 `src/composables/blogBrowseCache.ts`。补入该精确路径后复查通过，10 个文件在授权范围内，62 个受保护文件未变，Pages 规则 100/100。9 个实现及测试文件指纹与 `git diff --check` 通过。验证日志位于 `output/home-redesign-20261213/{check,postbuild,budget,scope}-block32-final.log`。
   - Ego 不可用，未进行浏览器、真机和 Axe 验收。未合并 main、未部署、未操作生产数据或 Cloudflare。
 
+## Block86：阅读队列筛选、历史导出预检、趋势统计与分享替换（2026-12-16，本地工程验收通过，待提交双推）
+
+### 实现与边界
+
+- 阅读队列标题查询只在当前本机清单已保存标题内匹配，限制 80 字并规范化全／半角及大小写；与原分组和私人标签任一／全部条件组合。结果保持清单 canonical 序号，组合筛选时禁用按过滤数组索引移动的重排操作；筛选变化仍清空批量勾选，不加载文章正文、公开标签或扩展目录。
+- 博客与主页批量历史的导出预检和实际 data URL 共用现有 redacted JSON／CSV 编码器，展示同一当前过滤投影的显示／保留次数、状态和重复累计计数、字符数及原有 12,000 字符上限。空投影不回退到全量；显式点击反馈只表示发起，不表示浏览器成功保存。
+- 趋势比较分别显示完整端点汇总与行级过滤后的类别计数；后者与比较表和筛选导出共享 `trendRows`，不改变手动快照、端点、历史或采样行为。
+- 博客与主页历史筛选分享可选新建或替换特定现有预设。替换预览分开展示分享值与目标当前值；确认按原对象身份和预设数组快照守卫，保留目标名称与位置，不应用条件、不写 localStorage、搜索方案或主页视图。
+
+### 最终工程验收
+
+- 修正后 6 组聚焦回归 **100/100 通过**、0 失败／取消／跳过／todo：Block85 3、Block72 30、Block73 19、Block77 17、Home68 23、local history 8。首次 Block72 30 项运行中有两条旧下载状态文案断言失败（28/30）；按新 JSON 状态文案更新精确断言，重跑 30/30 通过，旧失败日志保留于 `output/block86-final/focused-block72.log`，接受日志 `focused-block72-rerun.log`。聚焦汇总 `focused-final.log`。
+- fresh 单 CPU 串行全量流水线退出 0，CPU0、Node 堆 1,536 MiB、`MALLOC_ARENA_MAX=2`、测试并发 1：Node **2,897 总／2,890 通过／7 项既有构建门控 skip／0 失败／0 取消／0 todo**；Worker／Functions／Vue 类型、fresh 生产构建、资源完整性及原性能预算全过。日志 `output/block86-final/check-fresh-block86-final.log`。本机构建保留 `%VITE_API_BASE%` 未设置提示。
+- 同一 fresh `site-dist` 的 Stage4／5／6、BlogList／Post／Home Stage10 六门控合计 **83/83** 通过，0 失败／取消／跳过／todo。门控前后源码 **678 项**与构建产物 **217 项**指纹逐项一致。Stage6 报告 `output/block86-final/stage6-final.json`；门控汇总 `gates-run-final.log`。冷闭包 gzip：入口 JS／CSS **54,231／3,793 B**，Home **74,772／10,645 B**，BlogList **73,569／6,989 B**，文章 **69,155／6,396 B**。BlogList JS 低于未变更 **74,500 B** 上限 **931 B**，未调预算。Node gzip 是本地构建测量，不代表网络传输或设备性能。
+- 不合 main、不部署、不操作 Worker／Functions／D1／生产数据／Cloudflare；没有真实浏览器、设备、Axe 或真实文件保存验收时不作相应声明。
+- 流程偏差：Block86 只读范围扫描启动 1 个代理；后续只读审查 workflow 启动审查代理，其 code-review skill 又触发嵌套 reviewer；嵌套 reviewer 违反范围运行 3 条 node:test shell 命令（末条含两个串行测试），均失败且不计验收，日志 `output/block86-final/reviewer-unplanned-validation.log`。workflow 最终返回空 findings，但 code-review 调用被中断，不视为独立复审完成，也不据此声称无问题。协调者另误启动替代只读代理并立即停止、未采用结果；已确认至少 4 次代理执行，超出硬限 2，嵌套后代总数不能核实，不声称合规且不再启动代理。已显式 fetch `origin/main` 并 ff-only 快进至 `b6980fbb9d680f334323d1e83ecba9c79eaf0edf`；13 个脏 B 路径逐一哈希确认未变。首轮 B 聚焦共 100 项：Block85／73／77／Home68／history 共 70/70 通过，Block72 为 28 通过、2 失败；按新 JSON 下载状态提示修正两项旧断言后，Block72 复跑 30/30 通过，旧日志保留。C 明确 release 并报告全量 2,906 项／2,899 通过／7 skip／0 fail。Nest 报告接管 CPU0/site-dist，B 全量通过后已将窗口明确交给 Nest；B fresh 全量、同构建六门控与最终审计均通过，结果见上；接受的六组聚焦结果共 100/100，`focused-final.log` 汇总的是分别通过的序列，不是一轮合并运行。全量后 B 按用户最新指令执行六门控，之后明确归还 CPU0/site-dist 窗口给 Nest。最终复核和单一提交/双推仍待完成。
+
 ## Block85：批量历史统计与细分分享、阅读队列导出记录和趋势管理（2026-12-16，本地工程验收通过，待单次双推）
 
 ### 实现与边界

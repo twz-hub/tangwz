@@ -122,6 +122,12 @@ function mount(t, initial = [], { results = [], denied = '' } = {}) {
     batchInput().props.onInput({ target: { value } })
     await vue.nextTick()
   }
+  async function titleQuery(value) {
+    const node = all(root, 'input').find(input => input.props['aria-label'] === '按清单标题筛选')
+    assert.ok(node, 'Expected title-query input')
+    node.props.onInput({ target: { value } })
+    await vue.nextTick()
+  }
   async function browse(value) {
     assert.ok(all(group(), 'option').some(node => node.props.value === value))
     group().props.onChange({ target: { value } })
@@ -132,7 +138,7 @@ function mount(t, initial = [], { results = [], denied = '' } = {}) {
     await vue.nextTick()
   }
   return { input, writes, listeners, values, links, exported, link, rows, list, check, button, select, click, toggle,
-    editor, group, browse, typeTags, filterTag, selectBatch, batchInput, typeBatch, choose, read, load, unmount,
+    editor, group, browse, titleQuery, typeTags, filterTag, selectBatch, batchInput, typeBatch, choose, read, load, unmount,
     text: () => text(root), stored: () => queue.decodeQueue(values.get(queue.queueKey)) }
 }
 
@@ -493,6 +499,38 @@ test('queue transfer keeps confirmed imports in memory and reports denied reads 
     assert.deepEqual(h.exported().items, denied === 'write' ? [article('persisted'), article('new')] : [article('new')])
     assert.deepEqual(h.writes, denied === 'write' ? [queue.queueKey] : [])
   }
+})
+
+test('queue title query composes with group and personal tags without reordering or storage effects', async t => {
+  const initial = [
+    { ...article('first', 'Café Notes'), tags: ['甲', '乙'] },
+    { ...article('second', 'CAFÉ Journal'), tags: ['甲'] },
+    { ...article('third', 'Other'), tags: ['乙'] },
+    article('fourth', 'Unlabelled café'),
+  ]
+  const h = mount(t, initial)
+  await h.titleQuery('ＣＡＦÉ')
+  assert.deepEqual(h.links().map(link => link.params.slug), ['first', 'second', 'fourth'], 'NFKC and case-insensitive matching compose on local titles')
+  assert.deepEqual(queue.filterQueueItems(initial, [], 'any', 'x'.repeat(81)), [], 'oversized local title queries fail closed')
+  assert.deepEqual(queue.filterQueueItems(initial, [], 'invalid', ''), [], 'unknown tag-match modes fail closed')
+  assert.deepEqual(all(h.list('阅读顺序'), 'li').map(node => node.props.value), [1, 2, 4], 'filtered display keeps canonical positions')
+  assert.equal(h.button('上移：Café Notes'), undefined, 'reorder controls are unavailable during title filters')
+  await h.selectBatch('Café Notes', true)
+  await h.titleQuery('unmatched')
+  assert.match(h.text(), /筛选变化会清空批量勾选/u)
+  assert.match(h.text(), /当前选中 0 \/ 4 篇/u)
+  assert.equal(h.button('移除：Café Notes'), undefined)
+  await h.titleQuery('caf')
+  await h.filterTag('#甲', true)
+  assert.deepEqual(h.links().map(link => link.params.slug), ['first', 'second'])
+  await h.click('全部标签')
+  await h.titleQuery('caf')
+  await h.browse('#甲')
+  assert.deepEqual(h.links().map(link => link.params.slug), ['first', 'second'])
+  await h.titleQuery('missing')
+  assert.equal(h.links().length, 0)
+  assert.match(h.text(), /不会自动显示全部/u)
+  assert.deepEqual(h.writes, [], 'title filters never write or fetch')
 })
 
 test('multi-tag filters support any/all, counts, reset and preserve global queue positions', async t => {

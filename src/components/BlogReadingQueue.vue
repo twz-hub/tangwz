@@ -17,7 +17,7 @@ import {
   queueTagObservationStatistics, queueTagSnapshotSteps, appendQueueTagExportRequest, queueTagExportHistoryLimit,
   applyQueueTagComparison, planQueueTagComparison, emptyQueueTagExportFilter, filterQueueTagExportRequests,
   summarizeQueueTagExportRequests, encodeQueueTagExportRequests,
-  emptyQueueTagTrendFilter, filterQueueTagTrendRows,
+  emptyQueueTagTrendFilter, filterQueueTagTrendRows, summarizeQueueTagTrendRows,
   type QueueTagSnapshot, type QueueTagSnapshotRemoval, type QueueTagExportRecord, type QueueTagExportRequest,
 } from '@/lib/blog-queue-tag-trends'
 
@@ -59,6 +59,7 @@ watch(groups, () => { if (!groups.value.has(group.value)) group.value = '' })
 
 const selectedTags = ref<string[]>([])
 const tagMatch = ref<QueueTagMatch>('any')
+const queueTitleQuery = ref('')
 const tagFilters = computed(() => {
   const counts = new Map<string, number>()
   for (const item of progress.value) {
@@ -67,7 +68,8 @@ const tagFilters = computed(() => {
   }
   return [...counts].map(([key, count]) => ({ key, count }))
 })
-const filtered = computed(() => filterQueueItems(visible.value, selectedTags.value, tagMatch.value))
+const filtered = computed(() => filterQueueItems(visible.value, selectedTags.value, tagMatch.value, queueTitleQuery.value))
+const queueFiltersActive = computed(() => !!group.value || selectedTags.value.length > 0 || !!queueTitleQuery.value.trim())
 const tagStatistics = computed(() => queueTagStatistics(queue.value, filtered.value))
 const statisticsScope = ref<'queue' | 'filtered'>('queue')
 const statisticsFilter = ref(emptyQueueTagStatisticsFilter())
@@ -167,6 +169,7 @@ const trend = computed(() => {
   return before && after ? compareQueueTagSnapshots(before, after) : null
 })
 const trendRows = computed(() => trend.value ? filterQueueTagTrendRows(trend.value.rows, trendChangedOnly.value, trendFilter.value) : [])
+const displayedTrendSummary = computed(() => summarizeQueueTagTrendRows(trendRows.value))
 const trendSummary = computed(() => trend.value ? summarizeQueueTagComparison(
   tagSnapshots.value.find(row => row.at === trendFrom.value)!, tagSnapshots.value.find(row => row.at === trendTo.value)!) : null)
 const selectedTagObservation = computed(() => trendTag.value ? queueTagObservationStatistics(tagSnapshots.value, trendTag.value) : null)
@@ -322,7 +325,7 @@ watch(tagFilters, filters => {
   selectedTags.value = selectedTags.value.filter(key => present.has(key))
 })
 const batchSelection = ref(new Set<string>())
-watch([group, selectedTags, tagMatch], () => clearBatch())
+watch([group, selectedTags, tagMatch, queueTitleQuery], () => clearBatch())
 watch(queue, () => {
   clearBatch()
   if (tagSnapshots.value.length > 1) trendNotice.value = '阅读清单已变化；历史快照仍是手动记录时的旧状态，可按需再记录一次。'
@@ -618,6 +621,10 @@ onBeforeUnmount(() => {
       <p>点标题打开文章，有记录时可在文章页选择「继续上次阅读」。移除只影响清单，保留收藏、阅读进度与离线副本。</p>
       <p v-if="temporary" role="status">存储受限或数据异常，清单修改仅在本次页面会话中保留。</p>
       <p v-if="progress.some(item => item.sessionOnly)">阅读位置仅保留在当前会话。</p>
+      <label v-if="queue.length">按清单标题查找
+        <input type="search" maxlength="80" aria-label="按清单标题筛选" placeholder="仅查找本机清单标题" :value="queueTitleQuery" @input="queueTitleQuery = ($event.target as HTMLInputElement).value" />
+      </label>
+      <button v-if="queueTitleQuery.trim() || selectedTags.length || group" type="button" @click="queueTitleQuery = ''; selectedTags = []; group = ''; tagMatch = 'any'">重置清单筛选</button>
       <label v-if="queue.length">按清单标签浏览
         <select :value="group" @change="group = ($event.target as HTMLSelectElement).value">
           <option value="">全部（{{ queue.length }} 篇）</option>
@@ -727,7 +734,8 @@ onBeforeUnmount(() => {
           </div>
           <template v-if="trend">
             <p>趋势行筛选只影响本表和本次比较导出，不改变快照序列范围或手动快照。当前筛选后 {{ trendRows.length }} / {{ trend.rows.length }} 行。所选起点 → 终点：清单篇数变化 {{ signedCount(trend.totalDelta) }}；未标记篇数变化 {{ signedCount(trend.untaggedDelta) }}；标签关联次数变化 {{ signedCount(trend.assignmentsDelta) }}。{{ trend.changed }} 种标签篇数改变。</p>
-            <p v-if="trendSummary" role="status">标签结果：新增 {{ trendSummary.appeared }}，消失 {{ trendSummary.disappeared }}，增加 {{ trendSummary.increased }}，减少 {{ trendSummary.decreased }}，未变化 {{ trendSummary.unchanged }}；共比较 {{ trendSummary.labels }} 种实际标签。</p>
+            <p v-if="trendSummary" role="status">完整端点比较：新增 {{ trendSummary.appeared }}，消失 {{ trendSummary.disappeared }}，增加 {{ trendSummary.increased }}，减少 {{ trendSummary.decreased }}，未变化 {{ trendSummary.unchanged }}；共比较 {{ trendSummary.labels }} 种实际标签。</p>
+            <p role="status">当前筛选显示 {{ displayedTrendSummary.labels }} 行：新增 {{ displayedTrendSummary.appeared }}，消失 {{ displayedTrendSummary.disappeared }}，增加 {{ displayedTrendSummary.increased }}，减少 {{ displayedTrendSummary.decreased }}，未变化 {{ displayedTrendSummary.unchanged }}。此摘要与下表及比较导出一致。</p>
             <p v-if="selectedTagObservation" role="status">「{{ trendTag }}」实际观察 {{ selectedTagObservation.observations }} 次：首 {{ selectedTagObservation.first }}、末 {{ selectedTagObservation.last }}、最小 {{ selectedTagObservation.minimum }}、最大 {{ selectedTagObservation.maximum }}、观测范围 {{ selectedTagObservation.range }}、净变化 {{ signedCount(selectedTagObservation.delta) }}。相邻保留观察的篇数差值：增加 {{ selectedTagObservation.increasing }} 次、减少 {{ selectedTagObservation.decreasing }} 次、未变 {{ selectedTagObservation.unchanged }} 次；正向差值合计 {{ selectedTagObservation.positiveDelta }}、负向差值绝对值合计 {{ selectedTagObservation.negativeDelta }}。这些仅是标签篇数差值，不代表文章增删事件或连续趋势。</p>
             <table v-if="trendSteps.length"><caption>相邻手动观察摘要（仅保留时点）</caption><thead><tr><th>时点</th><th>总篇数</th><th>相对前次</th><th>结果</th></tr></thead><tbody><tr v-for="step in trendSteps" :key="step.at"><th>{{ new Date(step.at).toLocaleString() }}</th><td>{{ step.total }}</td><td>{{ step.totalDelta === null ? '起点' : signedCount(step.totalDelta) }}</td><td>{{ step.outcomes ? `新增 ${step.outcomes.appeared}、消失 ${step.outcomes.disappeared}、增加 ${step.outcomes.increased}、减少 ${step.outcomes.decreased}、未变化 ${step.outcomes.unchanged}` : '无前一观察，不计算变化' }}</td></tr></tbody></table>
             <fieldset class="trend-tag-series">
@@ -797,13 +805,15 @@ onBeforeUnmount(() => {
         </p>
         <button type="button" :disabled="!batchPlan.canApply" @click="applyBatch">保存批量标签</button>
       </fieldset>
+      <p v-if="queueTitleQuery.trim() || selectedTags.length || group" role="status">当前组合筛选命中 {{ filtered.length }} / {{ visible.length }} 篇；标题只在本机清单中查找，不请求文章正文或扩展目录；筛选变化会清空批量勾选。</p>
+      <p v-if="queue.length && !filtered.length" role="status">没有符合当前清单筛选的文章；可调整条件或重置筛选，不会自动显示全部。</p>
       <ol aria-label="阅读顺序">
         <li v-for="(item, i) in filtered" :key="item.slug" :value="item.position">
           <RouterLink :to="target(item.slug)">{{ item.title }}</RouterLink>
           <span>{{ item.record ? `上次约 ${Math.round(item.record.ratio * 100)}%` : '暂无位置' }}</span>
           <p>{{ item.tags?.map(tag => `#${tag}`).join(' · ') ?? '未标记' }}</p>
           <div class="actions">
-            <template v-if="!group && !selectedTags.length">
+            <template v-if="!queueFiltersActive">
               <button type="button" :disabled="i === 0" :aria-label="`置顶：${item.title}`" @click="move(i, 0)">置顶</button>
               <button type="button" :disabled="i === 0" :aria-label="`上移：${item.title}`" @click="move(i, i - 1)">上移</button>
               <button type="button" :disabled="i === queue.length - 1" :aria-label="`下移：${item.title}`" @click="move(i, i + 1)">下移</button>

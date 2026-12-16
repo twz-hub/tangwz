@@ -4,6 +4,19 @@ Status checked: 2026-12-16 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
+## B lane Block86 — 阅读队列筛选、历史导出预检、趋势统计与分享替换（2026-12-16，本地工程验收通过，待提交双推）
+
+- [x] 阅读清单新增仅对本机保存标题执行的有界查询，并与分组、个人标签任一／全部过滤组合；保留全局序号，筛选时隐藏重排按钮，筛选变化按原规则清空批量勾选，不请求正文或扩展目录。
+- [x] 主页与博客批量历史导出由同一脱敏编码器生成预检及下载字节，显示过滤后／保留次数、状态与累计计数、字符数及原有字符上限；空结果不扩展为全部，点击仍只说明已发起，不声称文件已保存。
+- [x] 阅读队列趋势增加当前筛选行的分类统计，同时保留完整端点比较；摘要、表格与比较导出复用同一过滤投影，不改手动快照或自动采样边界。
+- [x] 博客与主页可将分享内容预览后明确接收至新预设或替换所选现有预设；替换保留本机名称和顺序，预览展示输入与本地目标条件并拒绝已移除目标的陈旧确认，不自动应用、不写 localStorage／搜索方案／主页视图。
+- [x] 同一 fresh `site-dist` 的 Stage4／5／6、BlogList／Post／Home Stage10 六门控共 **83/83** 通过，0 失败／取消／跳过／todo；门控前后源码 **678 项**与构建产物 **217 项** SHA-256 指纹逐项一致。报告 `output/block86-final/stage6-final.json`。冷闭包 gzip：入口 JS／CSS **54,231／3,793 B**，Home **74,772／10,645 B**，BlogList **73,569／6,989 B**，文章 **69,155／6,396 B**。BlogList JS 低于未变更 **74,500 B** 上限 **931 B**，性能预算未放宽；本地 gzip 不代表真实网络或设备性能。
+- [x] 最终范围审计通过：变更仅 13 个预期 B lane 文件（269 增／51 删），136 个受保护跟踪文件无变化，历史 TODO／设计文档主体与基线一致；无非忽略未跟踪项、无 forbidden `worker/migrations/0005_auth_rate_limit.sql`、新增行 secret pattern 命中 0、`git diff --check` 通过。报告 `output/block86-final/scope-audit-final.json`。
+- [x] 聚焦回归修正后 6 组共 **100/100** 通过，0 失败／取消／跳过／todo：Block85 3、Block72 30、Block73 19、Block77 17、Home68 23、local history 8；日志 `output/block86-final/focused-final.log` 及 `focused-block72-rerun.log`。第一轮 Block72 28/30 的两条旧下载提示断言失败保留于 `focused-block72.log`，按当前 JSON 格式提示修正断言后重跑 30/30。
+- [x] fresh 单 CPU 串行全量流水线退出 **0**，CPU0、Node 堆 1,536 MiB、`MALLOC_ARENA_MAX=2`、`--test-concurrency=1`：Node **2,897 总／2,890 pass／7 既有构建门控 skip／0 fail／0 cancelled／0 todo**；Worker／Functions／Vue 类型、fresh 生产构建、资源完整性及现有性能预算通过。日志 `output/block86-final/check-fresh-block86-final.log`。保留本机 `%VITE_API_BASE%` 未设置警告。
+- [x] 同一 fresh `site-dist` 的 Stage6 报告复测 BlogList 冷静态闭包 gzip **73,569 B JS／6,989 B CSS**，JS 比不变的 **74,500 B** 上限低 **931 B**；完整路由冷闭包结果见 `stage6-final.json`，未调整任何预算。
+- 流程偏差：Block86 只读范围扫描启动 1 个代理；后续只读审查 workflow 启动了审查代理，其 code-review skill 又触发嵌套 reviewer，后者违反范围执行 3 条 node:test shell 命令（末条含两个串行测试），均失败且不计验收；证据 `output/block86-final/reviewer-unplanned-validation.log`。审查 workflow 最终返回空 findings，但其 skill 调用被中断，不视为完成独立复审，也不据此声称无问题。协调者还误启动替代只读代理并立即停止、未采用结果。已确认至少 4 次代理执行（范围扫描、审查代理、嵌套 reviewer、替代代理），超出总限 2；嵌套后续代理数不能核实，不声称合规，不再启动代理。已显式 fetch `origin/main` 并 ff-only 快进至 `b6980fbb9d680f334323d1e83ecba9c79eaf0edf`；13 个脏 B 路径逐一哈希确认未变。首轮 B 聚焦运行共 100 项：Block85/73/77/Home68/历史共 70/70 通过，Block72 为 28 通过、2 失败；按 JSON 格式下载状态提示更新两项旧断言后，Block72 重跑 30/30。最终接受的六组总计 100/100，日志 `focused-final.log` 汇总独立通过的六次调用，不是单一合并执行；原失败日志 `focused-block72.log` 保留。C 明确释放后，Nest 会话因共享 CPU0 与 B 全量重叠暂停其定向／全量检查。B 按用户要求完成 fresh 全量；随后在确认 B/Nest 无验证进程后，按用户最新指令单核完成六组同构建门控，再明确归还 CPU0/site-dist 窗口给 Nest。审计和六门控均全绿；Nest 随后要求继续其自己的序列，B 未再启动测试/build。
+
 ## B lane Block85 — 历史统计、筛选分享深化、导出记录与趋势管理（2026-12-16，本地工程验收通过，待单次双推）
 
 - [x] 博客与主页批量历史统计、筛选及分享细分：从统一脱敏投影计算保留／显示、活动／撤销／失效与重复累计数；v2 分享含四项基础和四项细分条件，严格保留 v1 接收及中性默认；扩展的历史 JSON envelope 升至 v2，过滤不缩短完整回退后缀。

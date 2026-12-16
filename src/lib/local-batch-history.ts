@@ -138,6 +138,15 @@ export function decodeLocalBatchFilterBundle(raw: string): LocalBatchFilterBundl
 }
 
 export const localBatchHistoryExportLimit = 12_000
+export interface LocalBatchHistoryExportPlan {
+  payload: string
+  format: 'json' | 'csv'
+  retained: number
+  displayed: number
+  statistics: LocalBatchHistoryStatistics
+  characters: number
+  limit: number
+}
 /** Export the visible redacted decisions, never LocalBatchEntry itself. The caller
  * supplies a display filter, not an arbitrary selection of replayable snapshots. */
 export function encodeLocalBatchHistory(history: LocalBatchHistory, filter: LocalBatchHistoryFilter,
@@ -227,6 +236,14 @@ export function projectLocalBatchHistory(history: LocalBatchHistory, filter: Loc
     statistics.blocked += entry.blocked
   }
   return { retained, entries, statistics }
+}
+/** One exact redacted projection supplies the preview and eventual download bytes. */
+export function planLocalBatchHistoryExport(history: LocalBatchHistory, filter: LocalBatchHistoryFilter, format: 'json' | 'csv',
+  details: LocalBatchHistoryDetailFilter = emptyLocalBatchDetailFilter()): LocalBatchHistoryExportPlan {
+  const projection = projectLocalBatchHistory(history, filter, details)
+  const payload = encodeLocalBatchHistory(history, filter, format, details)
+  return { payload, format, retained: projection.retained, displayed: projection.entries.length,
+    statistics: projection.statistics, characters: payload.length, limit: localBatchHistoryExportLimit }
 }
 /** Presentation only: never searches reversible snapshots, names or filter payloads.
  * Filtering does not redefine the full active suffix used by rollback. */
