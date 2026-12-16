@@ -51,14 +51,16 @@ function component({ available = true, result = 'accepted', silentFailure = fals
   const cache = []
   function render() {
     const root = module.exports.render({}, cache, props, vue.proxyRefs(state))
-    const buttons = new Map(), named = new Map(), inputs = [], selects = [], listItems = [], tables = [], statistics = []
+    const buttons = new Map(), named = new Map(), inputs = [], selects = [], listItems = [], noteItems = [], tables = [], statistics = [], elements = []
     function collect(node) {
       if (typeof node === 'string') return node
       if (!node || node.type === vue.Comment) return ''
       const text = Array.isArray(node.children) ? node.children.map(collect).join('') : node.children ?? ''
+      if (typeof node.type === 'string') elements.push({ node, props: node.props ?? {}, text: text.trim() })
       if (node.type === 'input') inputs.push(node.props)
       if (node.type === 'select') selects.push(node.props)
       if (node.type === 'li') listItems.push(text.trim())
+      if (node.props?.['data-visitor-note'] !== undefined) noteItems.push({ id: node.props['data-visitor-note'], text: text.trim() })
       if (node.type === 'table') tables.push({ node, props: node.props, text: text.trim() })
       if (node.props?.['data-visitor-statistics'] !== undefined) statistics.push({ node, props: node.props, text: text.trim() })
       if (node.type === 'button') {
@@ -67,7 +69,7 @@ function component({ available = true, result = 'accepted', silentFailure = fals
       }
       return text
     }
-    return { text: collect(root), buttons, named, inputs, selects, listItems, tables, statistics }
+    return { text: collect(root), buttons, named, inputs, selects, listItems, noteItems, tables, statistics, elements }
   }
   doc.createElement = type => {
     assert.equal(type, 'a')
@@ -282,6 +284,51 @@ test('current visitor wall statistics count canonical note templates, capacity a
   assert.equal(state.visitorStats.value.total, 0, 'reset immediately clears dialog-local statistics')
   assert.deepEqual({ ...state.visitorStats.value.greetings }, { accepted: 0, cooldown: 0, unavailable: 0 })
   fixture.unmount()
+})
+
+test('visitor-note filters intersect by fixed template and explicit greeting outcome without changing canonical statistics or capacity', t => {
+  const fixture = component({ result: 'accepted' })
+  t.after(() => fixture.unmount())
+  const { state, choose, render } = fixture
+  choose(cards[0], true)(click)
+  fixture.setReactionResult('cooldown')
+  choose(cards[0], true)(click)
+  fixture.setReactionResult('unavailable')
+  choose(cards[1], true)(click)
+  choose(cards[2], false)(click)
+  const select = (attr, value, event = {}) => render().selects.find(item => item[attr] !== undefined).onChange({ type: 'change', isTrusted: true, target: { value }, ...event })
+  select('data-visitor-note-template', 'sun')
+  select('data-visitor-note-reaction', 'accepted')
+  assert.deepEqual(Array.from(state.visibleNotes.value, note => note.reaction), ['accepted'])
+  assert.equal(state.notes.value.length, 4)
+  assert.equal(state.full.value, false)
+  assert.equal(state.visitorStats.value.total, 4)
+  assert.equal(state.visitorStats.value.greetings.accepted, 1)
+  const view = render()
+  assert.match(view.text, /显示 1 \/ 4 张 · 晒太阳 · 已触发/)
+  assert.equal(view.noteItems.length, 1)
+  assert.ok(view.noteItems[0].text.includes('窗台最暖'))
+  assert.ok(view.listItems.length > view.noteItems.length, 'statistics and filtered wall rows remain separately rendered')
+  const stale = view.selects.find(item => item['data-visitor-note-template'] !== undefined).onChange
+  choose(cards[3])(click)
+  stale({ type: 'change', isTrusted: true, target: { value: 'moon' } })
+  assert.equal(state.noteFilter.value.template.id, 'sun', 'note additions retire earlier filter callbacks')
+  select('data-visitor-note-reaction', 'none')
+  assert.equal(state.visibleNotes.value.length, 0)
+  assert.match(render().text, /没有符合条件的纸条/)
+  const untrusted = render().selects.find(item => item['data-visitor-note-template'] !== undefined).onChange
+  untrusted({ type: 'change', isTrusted: false, target: { value: 'all' } })
+  assert.equal(state.noteFilter.value.template.id, 'sun')
+  const reset = render().buttons.get('重置纸条筛选').onClick
+  reset(click)
+  assert.equal(state.visibleNotes.value.length, 5)
+  assert.equal(state.visitorStats.value.total, 5)
+  assert.equal(state.full.value, false)
+  choose(cards[4])(click)
+  assert.equal(state.full.value, true, 'hidden notes continue to occupy canonical capacity')
+  state.reset()
+  assert.equal(state.visibleNotes.value.length, 0)
+  assert.equal(state.noteFilter.value.reaction, 'all')
 })
 
 test('local posting works without the scene and never implicitly greets or auto-retries', () => {
@@ -1811,6 +1858,305 @@ test('retained extrema explicitly cover only the kept start plus recent samples 
   assert.match(render().text, /旧样本移出或手动清理后可能变化，不是全程极值/)
   assert.match(render().text, /最近两份不是时间区间，不推断频率、次数或累计增减/)
   fixture.unmount()
+})
+
+function rangeControl(fixture, key) {
+  return fixture.render().selects.find(props => props[`data-favorite-range-${key}`] !== undefined)
+}
+function selectRange(fixture, key, value) {
+  rangeControl(fixture, key).onChange({ type: 'change', isTrusted: true, target: { value: String(value) } })
+}
+function rangeRows(state) {
+  return Array.from(state.favoriteTrendRange.value.rows, row => [row.index, row.count, row.delta, row.gap])
+}
+function rangeSummary(state) {
+  const row = state.favoriteTrendRange.value
+  return [row.observations, row.first, row.latest, row.net, row.min, row.max,
+    row.increases, row.decreases, row.unchanged, row.increaseTotal, row.decreaseTotal, row.skipped]
+}
+
+test('retained range exposes real total and per-group changes even when its endpoints net to zero', t => {
+  const storageAccess = []
+  const fixture = savedWall({ available: false, storageAccess })
+  t.after(() => fixture.unmount())
+  const { state, first, middle, assign, control, render, calls } = fixture
+  assign(first, '陪伴').onClick(click)
+  assign(middle, '玩耍').onClick(click)
+  control('移除', first).onClick(click)
+  assert.deepEqual(rangeRows(state), [[0, 0, undefined, false], [1, 1, 1, false], [2, 2, 1, false],
+    [3, 3, 1, false], [4, 3, 0, false], [5, 3, 0, false], [6, 2, -1, false]])
+  assert.deepEqual(rangeSummary(state), [7, 0, 2, 2, 0, 3, 3, 1, 2, 3, 1, 0])
+  const samples = state.favoriteTrendSnapshots.value, rows = state.favoriteRows.value
+  selectRange(fixture, 'start', 3)
+  selectRange(fixture, 'end', 6)
+  assert.deepEqual(rangeSummary(state), [4, 3, 2, -1, 2, 3, 0, 1, 2, 0, 1, 0])
+  selectRange(fixture, 'group', 'company')
+  assert.equal(state.favoriteTrendRangeSelection.value.group, wall.VISITOR_WALL_FAVORITE_GROUPS[1])
+  assert.deepEqual(rangeRows(state), [[3, 0, undefined, false], [4, 1, 1, false], [5, 1, 0, false], [6, 0, -1, false]])
+  assert.deepEqual(rangeSummary(state), [4, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 0])
+  assert.match(render().text, /陪伴 · 4 份实际样本.*端点净变化 0.*增加 1 次.*减少 1 次.*不变 1 次/)
+  assert.equal(state.favoriteTrendSnapshots.value, samples)
+  assert.equal(state.favoriteRows.value, rows)
+  assert.equal(state.notes.value.length, 0)
+  assert.deepEqual(calls, [])
+  assert.deepEqual(storageAccess, [])
+  assert.ok(Object.isFrozen(state.favoriteTrendRange.value) && Object.isFrozen(state.favoriteTrendRange.value.rows)
+    && state.favoriteTrendRange.value.rows.every(Object.isFrozen))
+})
+
+test('retained range pins real endpoints, normalizes reverse selections, and reset restores the following latest range', t => {
+  const fixture = component()
+  t.after(() => fixture.unmount())
+  const { state, render } = fixture
+  assert.deepEqual(rangeSummary(state), [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+  saveFeatured(fixture)
+  render().buttons.get('换一张').onClick(click)
+  saveFeatured(fixture)
+  selectRange(fixture, 'start', 1)
+  selectRange(fixture, 'end', 0)
+  assert.deepEqual([state.favoriteTrendRangeStartIndex.value, state.favoriteTrendRangeEndIndex.value], [0, 1])
+  selectRange(fixture, 'start', 1)
+  assert.deepEqual(rangeRows(state), [[1, 1, undefined, false]], 'a one-sample range has no invented prior difference')
+  const selection = state.favoriteTrendRangeSelection.value
+  render().buttons.get('换一张').onClick(click)
+  saveFeatured(fixture)
+  assert.equal(state.favoriteTrendRangeSelection.value, selection)
+  assert.deepEqual(rangeRows(state), [[1, 1, undefined, false]], 'new real samples do not expand a selected range')
+  render().buttons.get('重置范围').onClick(click)
+  assert.equal(state.favoriteTrendRange.value.observations, 4)
+  selectRange(fixture, 'group', 'none')
+  render().buttons.get('换一张').onClick(click)
+  saveFeatured(fixture)
+  assert.equal(state.favoriteTrendRange.value.observations, 5, 'a dimension-only choice retains the default following range')
+  assert.equal(state.favoriteTrendRange.value.latest, 4)
+  assert.equal(state.selectedFavoriteTrendBaseline.value, undefined)
+})
+
+test('range controls reject untrusted, malformed, hidden, IME and stale actions without changing snapshots', t => {
+  const fixture = savedWall()
+  t.after(() => fixture.unmount())
+  const { state, doc, render, press } = fixture
+  const invalid = [null, { type: 'input', isTrusted: true, target: { value: '1' } },
+    { type: 'change', isTrusted: false, target: { value: '1' } },
+    { type: 'change', isTrusted: 1, target: { value: '1' } },
+    { type: 'change', isTrusted: true, isComposing: true, target: { value: '1' } },
+    { type: 'change', isTrusted: true, keyCode: 229, target: { value: '1' } },
+    { type: 'change', isTrusted: true, defaultPrevented: true, target: { value: '1' } },
+    { type: 'change', isTrusted: true, target: null },
+    ...['-1', '1e0', '1.0', '24', '', 'NaN', {}, 1].map(value => ({ type: 'change', isTrusted: true, target: { value } }))]
+  const original = state.favoriteTrendRangeSelection.value, samples = state.favoriteTrendSnapshots.value
+  const start = rangeControl(fixture, 'start').onChange
+  for (const event of invalid) start(event)
+  const change = { type: 'change', isTrusted: true, target: { value: '1' } }
+  doc.hidden = true; start(change); doc.hidden = false
+  state.panel.value.open = false; start(change); state.panel.value.open = true
+  state.favoriteTrendRangeChange('unknown', samples)(change)
+  rangeControl(fixture, 'group').onChange({ ...change, target: { value: '__proto__' } })
+  assert.equal(state.favoriteTrendRangeSelection.value, original)
+  assert.equal(state.favoriteTrendSnapshots.value, samples)
+  selectRange(fixture, 'end', 2)
+  start(change)
+  assert.equal(state.favoriteTrendRangeStartIndex.value, 0, 'a later range selection retires every previous control')
+  press('未分组 3')
+  const edit = editGroup(fixture, '未分组')
+  const beforeIME = rangeControl(fixture, 'start').onChange
+  const resetBeforeIME = render().buttons.get('重置范围').onClick
+  edit.start(); beforeIME(change); resetBeforeIME(click); edit.end()
+  beforeIME(change); resetBeforeIME(click)
+  assert.equal(state.favoriteTrendRangeStartIndex.value, 0, 'composition also retires callbacks after it ends')
+  edit.type('本次私藏'); edit.save(click)
+  const beforeMove = rangeControl(fixture, 'start').onChange
+  press('下移分组')
+  beforeMove(change)
+  assert.equal(state.favoriteTrendRangeStartIndex.value, 0)
+  const beforeSample = rangeControl(fixture, 'start').onChange
+  press('全部 3')
+  fixture.control('移除', fixture.last).onClick(click)
+  beforeSample(change)
+  assert.equal(state.favoriteTrendRangeStartIndex.value, 0, 'changed real samples retire captured selectors')
+  assert.deepEqual(fixture.calls, [])
+})
+
+test('bounded range marks the evicted opening gap, excludes it from adjacent statistics and resets after clear', t => {
+  const fixture = component()
+  t.after(() => fixture.unmount())
+  const { state, render } = fixture
+  const first = saveFeatured(fixture)
+  selectRange(fixture, 'group', 'none')
+  selectRange(fixture, 'start', 1)
+  const old = rangeControl(fixture, 'end').onChange
+  render().buttons.get(`取消收藏「${first.label}」`).onClick(click)
+  for (let index = 0; index < 24; index++) {
+    saveFeatured(fixture)
+    render().buttons.get(`取消收藏「${first.label}」`).onClick(click)
+  }
+  assert.equal(state.favoriteTrendSnapshots.value.length, 24)
+  assert.equal(state.favoriteTrendRangeAutoReset.value, true)
+  assert.equal(state.favoriteTrendRangeSelection.value.group, wall.VISITOR_WALL_FAVORITE_GROUPS[0])
+  const samples = state.favoriteTrendSnapshots.value
+  assert.deepEqual(rangeRows(state), Array.from(samples, (sample, index) => [index, sample.total,
+    index <= 1 ? undefined : sample.total - samples[index - 1].total, index === 1]))
+  assert.deepEqual(rangeSummary(state), [24, 0, 0, 0, 0, 1, 11, 11, 0, 11, 11, 1])
+  assert.match(render().text, /所选样本已移出留存范围/)
+  assert.match(render().text, /前序样本已淘汰/)
+  assert.match(render().text, /1 处跨已淘汰样本边界，未计作相邻变化/)
+  old({ type: 'change', isTrusted: true, target: { value: '1' } })
+  assert.equal(state.favoriteTrendRangeEndIndex.value, 23)
+  selectRange(fixture, 'start', 1)
+  assert.equal(state.favoriteTrendRange.value.skipped, 0, 'a range starting after the gap never compares outside itself')
+  assert.equal(state.favoriteTrendRange.value.rows[0].delta, undefined)
+  const detached = rangeControl(fixture, 'group').onChange
+  render().buttons.get('清除旧样本，仅保留最新').onClick(click)
+  assert.deepEqual(rangeSummary(state), [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+  assert.deepEqual(Object.keys(state.favoriteTrendRangeSelection.value), [])
+  assert.equal(state.favoriteTrendRangeAutoReset.value, false)
+  detached({ type: 'change', isTrusted: true, target: { value: 'company' } })
+  assert.equal(state.favoriteTrendRangeSelection.value.group, undefined)
+  saveFeatured(fixture)
+  assert.deepEqual(rangeRows(state), [[0, 0, undefined, false], [1, 1, 1, false]], 'clear starts a continuous new range')
+})
+
+test('range labels follow canonical rename and order without altering a full wall, comparisons or private export schema', t => {
+  const storageAccess = []
+  const fixture = savedWall({ storageAccess })
+  t.after(() => fixture.unmount())
+  const { state, first, assign, press, render, calls } = fixture
+  assign(first, '陪伴').onClick(click)
+  selectRange(fixture, 'group', 'company')
+  selectRange(fixture, 'start', 1)
+  const summary = rangeSummary(state), samples = state.favoriteTrendSnapshots.value
+  press('陪伴 1')
+  const edit = editGroup(fixture, '陪伴')
+  edit.type('私人别名'); edit.save(click)
+  press('上移分组')
+  assert.equal(state.favoriteTrendRange.value.scope, '私人别名')
+  assert.deepEqual(rangeSummary(state), summary)
+  assert.equal(state.favoriteTrendSnapshots.value, samples)
+  const optionControl = rangeControl(fixture, 'group')
+  assert.equal(optionControl.value, 'company', 'group order and rename never replace canonical IDs')
+  for (const card of cards) fixture.choose(card)(click)
+  const before = { notes: state.notes.value, favorites: state.favoriteRows.value, samples,
+    selected: state.selected.value, feature: state.feature.value, baseline: state.selectedFavoriteTrendBaseline.value }
+  press('预览数量比较 JSON')
+  const preview = state.favoriteTrendExportPreview.value
+  const json = JSON.stringify(preview.payload)
+  selectRange(fixture, 'end', 2)
+  selectRange(fixture, 'group', 'play')
+  assert.equal(state.favoriteTrendExportPreview.value, preview)
+  assert.equal(JSON.stringify(preview.payload), json)
+  assert.deepEqual(Object.keys(preview.payload).sort(), ['baseline', 'current', 'delta', 'kind', 'version'])
+  assert.ok(!json.includes('私人别名'))
+  for (const card of [...cards, ...state.favorites.value]) assert.ok(!json.includes(card.id) && !json.includes(card.text))
+  assert.equal(fixture.blobs.length, 0)
+  render().buttons.get('确认下载比较 JSON').onClick({ ...click })
+  assert.equal(fixture.blobs[0].parts.join(''), json)
+  assert.equal(fixture.downloads.length, 1)
+  assert.equal(state.full.value, true)
+  assert.equal(state.notes.value, before.notes)
+  assert.equal(state.favoriteRows.value, before.favorites)
+  assert.equal(state.favoriteTrendSnapshots.value, before.samples)
+  assert.equal(state.selected.value, before.selected)
+  assert.equal(state.feature.value, before.feature)
+  assert.equal(state.selectedFavoriteTrendBaseline.value, before.baseline)
+  assert.deepEqual(calls, [])
+  assert.deepEqual(storageAccess, [])
+})
+
+test('range table renders only selected observations with instance-safe headers, labels and keyboard scrolling', () => {
+  for (const uid of ['wall-range-a', 'wall-range-b']) {
+    const fixture = component({ uid })
+    try {
+      const { state, render } = fixture
+      saveFeatured(fixture)
+      render().buttons.get('换一张').onClick(click)
+      saveFeatured(fixture)
+      selectRange(fixture, 'start', 1)
+      selectRange(fixture, 'end', 2)
+      const view = render()
+      const table = view.tables.find(({ props }) => props['data-favorite-retained-range-table'] !== undefined)
+      assert.ok(table)
+      assert.equal(table.props['aria-describedby'], `${uid}-retained-range-note`)
+      assert.match(table.text, /总收藏 · 所选留存样本计数（张）/)
+      const wrapper = view.elements.find(({ node, props }) => node.type === 'div' && props['aria-labelledby'] === `${uid}-retained-range-table-title`)
+      assert.equal(wrapper.props.role, 'region')
+      assert.equal(wrapper.props.tabindex, '0')
+      const findId = id => view.elements.filter(({ props }) => props.id === id)
+      assert.equal(findId(`${uid}-retained-range-table-title`).length, 1)
+      assert.equal(findId(`${uid}-retained-range-note`).length, 1)
+      for (const key of ['start', 'end', 'group']) {
+        const input = rangeControl(fixture, key)
+        assert.equal(input.id, `${uid}-retained-range-${key}`)
+        assert.equal(findId(input.id).length, 1)
+        assert.equal(view.elements.filter(({ node, props }) => node.type === 'label' && props.for === input.id).length, 1)
+      }
+      assert.ok(view.elements.filter(({ node }) => node.type === 'th').every(({ props }) => ['col', 'row'].includes(props.scope)))
+      const textOf = node => typeof node === 'string' ? node : !node ? '' : Array.isArray(node.children) ? node.children.map(textOf).join('') : node.children ?? ''
+      const tableRows = view.elements.filter(({ props }) => props['data-favorite-range-sample'] !== undefined)
+      assert.deepEqual(tableRows.map(({ node, props }) => [props['data-favorite-range-sample'], ...Array.from(node.children, textOf)]), [
+        [1, '留存样本 2', '1', '不可比较'], [2, '留存样本 3', '2', '+1'],
+      ])
+      assert.equal(state.favoriteTrendRange.value.rows.length, 2)
+      assert.doesNotMatch(table.text, /\d{4}-\d{2}-\d{2}|NaN|Infinity|undefined/)
+      assert.match(view.text, /不是日期或等间隔时间/)
+      assert.match(view.text, /不推断新增或移除收藏的操作次数/)
+      assert.match(view.text, /不导出分组自定义名称、纸条、身份、日期或样本时间/)
+    } finally { fixture.unmount() }
+  }
+})
+
+test('range reset requires a current trusted click and restores focus without overriding newer focus or lifecycle cleanup', async () => {
+  for (const reason of ['restore', 'focus-moved', 'sample', 'close', 'hide', 'unmount']) {
+    const fixture = savedWall()
+    const { state, doc, render } = fixture
+    try {
+      selectRange(fixture, 'start', 1)
+      const reset = render().buttons.get('重置范围').onClick
+      const original = state.favoriteTrendRangeSelection.value
+      for (const event of [null, { ...click, isTrusted: false }, { ...click, type: 'keydown' },
+        { ...click, isComposing: true }, { ...click, keyCode: 229 }]) reset(event)
+      assert.equal(state.favoriteTrendRangeSelection.value, original)
+      const focused = []
+      state.favoriteTrendRangeStartInput.value = { focus: () => focused.push('range-start') }
+      const button = { isConnected: true }
+      doc.activeElement = button
+      reset({ ...click, currentTarget: button })
+      doc.activeElement = doc.body
+      if (reason === 'focus-moved') doc.activeElement = { isConnected: true }
+      else if (reason === 'sample') fixture.control('移除', fixture.last).onClick(click)
+      else if (reason === 'close') state.close()
+      else if (reason === 'hide') { doc.hidden = true; fixture.listeners.get('visibilitychange')(); doc.hidden = false }
+      else if (reason === 'unmount') fixture.unmount()
+      await vue.nextTick()
+      assert.deepEqual(focused, reason === 'restore' ? ['range-start'] : [], reason)
+    } finally { fixture.unmount() }
+  }
+})
+
+test('range state and detached controls clear on close, hide, unmount and failed mount', () => {
+  for (const reason of ['close', 'hide', 'unmount', 'failed']) {
+    const fixture = component({ silentFailure: reason === 'failed' })
+    const { state, doc, render } = fixture
+    let actions = []
+    if (reason !== 'failed') {
+      saveFeatured(fixture)
+      selectRange(fixture, 'start', 1)
+      selectRange(fixture, 'group', 'company')
+      actions = [rangeControl(fixture, 'end').onChange, render().buttons.get('重置范围').onClick]
+      if (reason === 'hide') { doc.hidden = true; fixture.listeners.get('visibilitychange')(); doc.hidden = false }
+      else if (reason === 'unmount') fixture.unmount()
+      else state.close()
+      actions[0]({ type: 'change', isTrusted: true, target: { value: '0' } })
+      actions[1](click)
+    }
+    assert.deepEqual(Object.keys(state.favoriteTrendRangeSelection.value), [], reason)
+    assert.deepEqual(rangeSummary(state), [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], reason)
+    assert.deepEqual(rangeRows(state), [], reason)
+    assert.equal(state.favoriteTrendSamplesOmitted.value, false, reason)
+    assert.equal(state.favoriteTrendRangeAutoReset.value, false, reason)
+    assert.equal(state.favoriteRows.value.length, 0)
+    assert.deepEqual(fixture.calls, [])
+    if (reason !== 'unmount') fixture.unmount()
+  }
 })
 
 test('retained table uses scoped headers, per-instance labels, keyboard scroll and no chart or invented time axis', () => {
