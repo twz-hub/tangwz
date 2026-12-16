@@ -170,6 +170,43 @@ test('Block84 aggregate exports and retained-observation summaries use the same 
   assert.deepEqual(JSON.parse(encodeQueueTagTrend(one, two, false, { ...filter, query: 'missing' })).rows, [])
 })
 
+test('Block88 interval projections preserve actual adjacent windows and export groups reconcile filtered history', () => {
+  const one = captureQueueTagSnapshot([{ slug: 'a', title: 'private', tags: ['alpha'] }], 1_000)
+  const two = captureQueueTagSnapshot([{ slug: 'a', title: 'private', tags: ['alpha', 'beta'] }, { slug: 'b', title: 'secret', tags: ['beta'] }], 2_000)
+  const three = captureQueueTagSnapshot([{ slug: 'a', title: 'private', tags: ['beta'] }], 3_000)
+  const history = [one, two, three]
+  assert.deepEqual(queueTrends.filterQueueTagIntervals(history, { direction: 'increase', minDelta: 1 }).map(row => [row.from, row.to, row.delta]), [[1_000, 2_000, 1]])
+  assert.deepEqual(queueTrends.filterQueueTagIntervals(history, { direction: 'decrease', minDelta: 1 }).map(row => [row.from, row.to, row.delta]), [[2_000, 3_000, -1]])
+  assert.deepEqual(queueTrends.filterQueueTagIntervals(history, { direction: 'unchanged', minDelta: 0 }), [])
+  assert.deepEqual(queueTrends.filterQueueTagIntervals(history, { direction: 'all', minDelta: 0 }).map(row => row.delta), [1, -1])
+  assert.deepEqual(queueTrends.filterQueueTagIntervals(history.slice(1), { direction: 'all', minDelta: 0 }).map(row => [row.from, row.to]), [[2_000, 3_000]], 'removal makes the remaining first observation a baseline, not a zero-delta interval')
+  assert.deepEqual(queueTrends.filterQueueTagIntervals(history, { direction: 'wat', minDelta: 0 }), [])
+
+  const records = [
+    { id: 1, at: 1, kind: 'statistics', scope: 'queue', format: 'json', observations: 1, rows: 2, characters: 120 },
+    { id: 2, at: 2, kind: 'statistics', scope: 'queue', format: 'json', observations: 1, rows: 2, characters: 120 },
+    { id: 3, at: 3, kind: 'comparison', scope: 'changed', format: 'csv', observations: 2, rows: 0, characters: 50 },
+  ]
+  const groups = queueTrends.groupQueueTagExportRequests(records)
+  assert.deepEqual(groups, [
+    { kind: 'statistics', format: 'json', requests: 2, empty: 0, rows: 4, characters: 240, smallest: 120, largest: 120 },
+    { kind: 'comparison', format: 'csv', requests: 1, empty: 1, rows: 0, characters: 50, smallest: 50, largest: 50 },
+  ])
+  assert.deepEqual(queueTrends.groupQueueTagExportRequests([records[2]]), [groups[1]], 'groups consume the already selected safe projection')
+  const exportFilter = { kind: 'statistics', format: 'json', scope: 'whole', minRows: 2 }
+  const json = JSON.parse(queueTrends.encodeQueueTagExportRequests(records, exportFilter, 'json'))
+  assert.equal(json.version, 2, 'group summaries use an explicit export envelope version')
+  assert.equal(json.retained, 3, 'filtering changes the visible export projection but keeps the retained count')
+  assert.deepEqual(json.groups, [groups[0]])
+  assert.deepEqual(json.entries.map(row => row.id), [1, 2])
+  assert.equal(json.summary.requests, 2)
+  assert.equal(JSON.stringify(json).includes('private'), false, 'export history contains request metadata only')
+  const csv = queueTrends.encodeQueueTagExportRequests(records, exportFilter, 'csv')
+  assert.match(csv, /statistics,json,2,0,4,240,120,120/u, 'CSV includes the same filtered kind/format groups')
+  assert.doesNotMatch(csv, /comparison,csv,1,1/u)
+  assert.throws(() => queueTrends.groupQueueTagExportRequests([{ ...records[0], title: 'private' }]), /history/u)
+})
+
 test('Block78 batch actions only update selected safe drafts and block ambiguous or multiply claimed replacements', () => {
   const current = [
     { id: 'a', name: 'A', ...filters('a') },

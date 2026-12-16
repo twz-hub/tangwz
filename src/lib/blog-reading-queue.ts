@@ -41,6 +41,94 @@ export function filterQueueItems<T extends QueueItem>(items: readonly T[], filte
   })
 }
 
+export interface QueueFilterRefinement {
+  excluded: string[]
+  from: number
+  to: number
+}
+export function emptyQueueFilterRefinement(): QueueFilterRefinement {
+  return { excluded: [], from: 1, to: queueLimit }
+}
+function validQueueFilterKey(key: unknown): key is string {
+  if (key === untaggedFilterKey) return true
+  if (typeof key !== 'string' || !key.startsWith('#')) return false
+  try { return queueTags([key.slice(1)])[0] === key.slice(1) } catch { return false }
+}
+function validQueueFilterKeys(keys: unknown): keys is string[] {
+  return Array.isArray(keys) && keys.length <= queueLimit * queueTagLimit + 1 &&
+    new Set(keys).size === keys.length && keys.every(validQueueFilterKey)
+}
+export function validQueueFilterRefinement(filter: QueueFilterRefinement): boolean {
+  return !!filter && Object.keys(filter).length === 3 &&
+    Object.keys(filter).every(key => ['excluded', 'from', 'to'].includes(key)) &&
+    validQueueFilterKeys(filter.excluded) && Number.isSafeInteger(filter.from) &&
+    Number.isSafeInteger(filter.to) && filter.from >= 1 && filter.to <= queueLimit && filter.from <= filter.to
+}
+/** Positions belong to the full canonical queue, not the already filtered array.
+ * Exclusions are an OR veto, after title/group/inclusion matching; contradictory
+ * include/exclude conditions intentionally produce no results, never a fallback. */
+export function refineQueueItems<T extends QueueItem>(items: readonly T[], canonical: readonly QueueItem[],
+  filter: QueueFilterRefinement): T[] {
+  if (!validQueueFilterRefinement(filter)) return []
+  const positions = new Map(canonical.map((row, index) => [row.slug, index + 1]))
+  return items.filter(row => {
+    const position = positions.get(row.slug)
+    const keys = row.tags?.length ? row.tags.map(queueTagFilterKey) : [untaggedFilterKey]
+    return position !== undefined && position >= filter.from && position <= filter.to &&
+      !filter.excluded.some(key => keys.includes(key))
+  })
+}
+export interface QueueFilterProfile {
+  group: string
+  tags: string[]
+  match: QueueTagMatch
+  query: string
+  refinement: QueueFilterRefinement
+}
+export const queueFilterShareLimit = 16_000
+/** Fixed-field copies only: filter sharing never serializes a queue item, reading
+ * position, saved state or export selection. Labels and title-query text are public
+ * to a recipient, so sharing is always an explicit preview-and-copy action. */
+function copyQueueFilterProfile(profile: QueueFilterProfile): QueueFilterProfile | null {
+  if (!profile || Object.keys(profile).length !== 5 ||
+    Object.keys(profile).some(key => !['group', 'tags', 'match', 'query', 'refinement'].includes(key)) ||
+    (profile.group !== '' && !validQueueFilterKey(profile.group)) || !validQueueFilterKeys(profile.tags) ||
+    !['any', 'all'].includes(profile.match) || typeof profile.query !== 'string' || profile.query.length > 80 ||
+    /[\p{Cc}\p{Cs}]/u.test(profile.query) || !validQueueFilterRefinement(profile.refinement)) return null
+  return { group: profile.group, tags: [...profile.tags], match: profile.match, query: profile.query,
+    refinement: { excluded: [...profile.refinement.excluded], from: profile.refinement.from, to: profile.refinement.to } }
+}
+export function encodeQueueFilterProfile(profile: QueueFilterProfile): string {
+  const filter = copyQueueFilterProfile(profile)
+  if (!filter) throw new Error('filter')
+  const raw = JSON.stringify({ format: 'tangwz-reading-queue-filter', version: 1, filter })
+  if (raw.length > queueFilterShareLimit) throw new Error('size')
+  return raw
+}
+export function decodeQueueFilterProfile(raw: string): QueueFilterProfile {
+  if (typeof raw !== 'string' || raw.length > queueFilterShareLimit) throw new Error('size')
+  const envelope = JSON.parse(raw)
+  if (!envelope || Array.isArray(envelope) || Object.keys(envelope).length !== 3 ||
+    Object.keys(envelope).some(key => !['format', 'version', 'filter'].includes(key)) ||
+    envelope.format !== 'tangwz-reading-queue-filter' || envelope.version !== 1) throw new Error('format')
+  const filter = copyQueueFilterProfile(envelope.filter)
+  if (!filter) throw new Error('filter')
+  return filter
+}
+/** Unknown referenced labels block reception rather than being dropped and silently
+ * broadening a filter. A personal label named 未标记 is still distinct from no label. */
+export function missingQueueFilterKeys(items: readonly QueueItem[], profile: QueueFilterProfile): string[] {
+  if (!copyQueueFilterProfile(profile)) throw new Error('filter')
+  const present = new Set(items.flatMap(row => row.tags?.length ? row.tags.map(queueTagFilterKey) : [untaggedFilterKey]))
+  const requested = [profile.group, ...profile.tags, ...profile.refinement.excluded].filter(Boolean)
+  return [...new Set(requested)].filter(key => !present.has(key))
+}
+export function filterQueueByProfile<T extends QueueItem>(items: readonly T[], profile: QueueFilterProfile): T[] {
+  if (!copyQueueFilterProfile(profile) || missingQueueFilterKeys(items, profile).length) return []
+  const grouped = profile.group ? filterQueueItems(items, [profile.group], 'any') : items
+  return refineQueueItems(filterQueueItems(grouped, profile.tags, profile.match, profile.query), items, profile.refinement)
+}
+
 /** Counts describe this queue only, never public article tags or reading completion.
  * A multi-labelled article counts once per label, so rows are not additive shares. */
 export interface QueueTagStatisticsRow {

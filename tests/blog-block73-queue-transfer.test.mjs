@@ -82,7 +82,8 @@ function mount(t, initial = [], { results = [], denied = '', clipboardWrite, now
   const list = label => [...all(root, 'ul'), ...all(root, 'ol')].find(node => node.props['aria-label'] === label)
   const rows = label => all(list(label), 'li').map(node => text(node).trim())
   const check = (label, index) => all(list(label), 'input')[index]
-  const input = all(root, 'input').find(node => node.props.type === 'file')
+  const input = () => all(root, 'input').find(node => node.props.type === 'file' && !node.props['aria-label'])
+  const filterInput = () => all(root, 'input').find(node => node.props.type === 'file' && node.props['aria-label'] === '导入阅读清单筛选 JSON')
   const link = () => all(root, 'a').find(node => node.props.download === 'tangwz-reading-queue.json')
   const exported = () => JSON.parse(decodeURIComponent(link().props.href.split(',')[1]))
   const links = () => all(root, 'a').filter(node => node.props.to).map(node => node.props.to)
@@ -105,11 +106,23 @@ function mount(t, initial = [], { results = [], denied = '', clipboardWrite, now
   }
   async function choose(file) {
     const target = { value: 'queue.json', files: [file] }
-    await input.props.onChange({ target })
+    await input().props.onChange({ target })
     assert.equal(target.value, '', 'the same file can be re-selected')
     await vue.nextTick()
   }
   const read = raw => choose({ size: Buffer.byteLength(raw), text: async () => raw })
+  const startFilterRead = file => {
+    const target = { value: 'queue-filter.json', files: [file] }
+    assert.ok(filterInput(), 'filter file input remains mounted')
+    const pending = filterInput().props.onChange({ target })
+    assert.equal(target.value, '', 'filter files can be selected again')
+    return pending
+  }
+  const readFilter = async raw => {
+    await startFilterRead({ size: Buffer.byteLength(raw), text: async () => raw })
+    await vue.nextTick()
+  }
+  const cancelFilterRead = () => filterInput().props.onCancel()
   const load = items => read(queue.encodeQueue(items))
   const editor = () => all(list('阅读顺序'), 'input').find(node => node.props.maxlength === '240' || node.props.maxlength === 240)
   const group = () => all(root, 'select')[0]
@@ -141,13 +154,25 @@ function mount(t, initial = [], { results = [], denied = '', clipboardWrite, now
     group().props.onChange({ target: { value } })
     await vue.nextTick()
   }
+  async function refineNumber(label, value) {
+    const node = all(root, 'input').find(input => input.props['aria-label'] === label)
+    assert.ok(node, `Expected range input ${label}`)
+    node.props.onInput({ target: { value: String(value) } })
+    await vue.nextTick()
+  }
+  async function excludeTag(key, checked) {
+    const node = all(root, 'input').find(input => input.props['aria-label'] === `排除清单标签：${key}`)
+    assert.ok(node, `Expected exclusion checkbox ${key}`)
+    node.props.onChange({ target: { checked } })
+    await vue.nextTick()
+  }
   async function typeTags(value) {
     editor().props.onInput({ target: { value } })
     await vue.nextTick()
   }
   return { root, input, writes, listeners, values, links, exported, link, rows, list, check, button, select, click, toggle,
-    editor, group, browse, titleQuery, typeTags, filterTag, selectBatch, batchInput, typeBatch, choose, read, load, unmount,
-    text: () => text(root), stored: () => queue.decodeQueue(values.get(queue.queueKey)), clipboard }
+    editor, group, browse, titleQuery, typeTags, filterTag, excludeTag, refineNumber, selectBatch, batchInput, typeBatch, choose, read, load, unmount,
+    filterInput, startFilterRead, readFilter, cancelFilterRead, text: () => text(root), stored: () => queue.decodeQueue(values.get(queue.queueKey)), clipboard, storageWrites: writes }
 }
 
 test('queue labels round-trip v1, normalize and deduplicate, and reject malformed tag fields atomically', async t => {
@@ -453,7 +478,7 @@ test('queue transfer cancels pending reads on close, replacement, cancellation, 
     assert.match(h.text(), /正在读取文件/)
     return async () => { deferred.resolve(queue.encodeQueue([article('obsolete')])); await ready }
   }
-  for (const cancel of [() => h.click('取消导入'), () => h.toggle('迁移清单', false), () => h.input.props.onCancel(), () => h.click('加入 · local')]) {
+  for (const cancel of [() => h.click('取消导入'), () => h.toggle('迁移清单', false), () => h.input().props.onCancel(), () => h.click('加入 · local')]) {
     const release = await start()
     await cancel()
     await release()
@@ -704,6 +729,74 @@ test('queue title query composes with group and personal tags without reordering
   assert.deepEqual(h.writes, [], 'title filters never write or fetch')
 })
 
+test('queue filter sharing round-trips exact conditions and rejects missing-label widening', async t => {
+  const initial = [
+    { ...article('a', 'Alpha'), tags: ['甲', '乙'] },
+    { ...article('b', 'Beta'), tags: ['甲'] },
+    { ...article('c', 'Gamma'), tags: ['乙'] },
+    article('d', 'Delta'),
+  ]
+  const h = mount(t, initial)
+  await h.filterTag('#甲', true)
+  await h.excludeTag('#乙', true)
+  await h.refineNumber('清单筛选起始位置', 2)
+  await h.titleQuery('a')
+  await h.click('生成筛选分享预览')
+  const textarea = () => all(h.root, 'textarea').find(node => node.props['aria-label'] === '当前阅读清单筛选分享 JSON')
+  const payload = JSON.parse(textarea().props.value)
+  assert.deepEqual(payload.filter, { group: '', tags: ['#甲'], match: 'any', query: 'a', refinement: { excluded: ['#乙'], from: 2, to: 30 } })
+  assert.equal(JSON.stringify(payload).includes('slug'), false)
+  assert.deepEqual(h.clipboard, [], 'preview alone never accesses clipboard')
+  await h.click('复制筛选条件')
+  assert.equal(h.clipboard[0], textarea().props.value)
+  const profile = { group: '', tags: ['#甲'], match: 'any', query: 'a', refinement: { excluded: ['#乙'], from: 2, to: 30 } }
+  const missingFile = queue.encodeQueueFilterProfile({ ...profile, tags: ['#丙'] })
+  await h.readFilter(missingFile)
+  assert.match(h.text(), /不会移除未知标签后扩大筛选/u)
+  assert.equal(h.button('确认仅本页应用筛选').props.disabled, true)
+  await h.readFilter(queue.encodeQueueFilterProfile(profile))
+  assert.ok(h.button('确认仅本页应用筛选'))
+  await h.click('确认仅本页应用筛选')
+  assert.deepEqual(h.links().map(link => link.params.slug), ['b'], 'recipient projection reflects the exact imported conditions')
+  assert.deepEqual(h.storageWrites, [], 'sharing never writes the queue or saved search')
+  assert.throws(() => queue.decodeQueueFilterProfile(JSON.stringify({ format: 'tangwz-reading-queue-filter', version: 1,
+    filter: { ...profile, private: 'secret' } })), /filter/u)
+  await h.readFilter('x'.repeat(queue.queueFilterShareLimit + 1))
+  assert.match(h.text(), /无法读取筛选文件/u)
+})
+
+test('cancelled or stale queue-filter file reads never publish a preview', async t => {
+  const h = mount(t, [article('local')])
+  const raw = queue.encodeQueueFilterProfile({ group: '', tags: [], match: 'any', query: '',
+    refinement: queue.emptyQueueFilterRefinement() })
+  let resolveRead
+  const pending = h.startFilterRead({ size: Buffer.byteLength(raw), text: () => new Promise(resolve => { resolveRead = resolve }) })
+  assert.equal(typeof resolveRead, 'function', 'the browser read has started but has not resolved')
+  h.cancelFilterRead()
+  resolveRead(raw)
+  await pending
+  await vue.nextTick()
+  assert.equal(h.button('确认仅本页应用筛选'), undefined, 'a late cancelled read cannot appear as a new preview')
+  assert.equal(h.storageWrites.length, 0)
+
+  await h.readFilter(raw)
+  assert.ok(h.button('确认仅本页应用筛选'))
+  await h.titleQuery('changed')
+  assert.equal(h.button('确认仅本页应用筛选'), undefined, 'local filter changes invalidate the preview')
+  assert.match(h.text(), /接收预览已作废/u)
+  assert.equal(h.storageWrites.length, 0)
+
+  const panel = mount(t, [article('local')])
+  await panel.toggle('分享 / 接收当前清单筛选', true)
+  await panel.readFilter(raw)
+  await panel.click('生成筛选分享预览')
+  await panel.toggle('分享 / 接收当前清单筛选', false)
+  assert.equal(panel.button('确认仅本页应用筛选'), undefined, 'collapsing the manager clears received previews')
+  assert.equal(all(panel.root, 'textarea').find(node => node.props['aria-label'] === '当前阅读清单筛选分享 JSON'), undefined,
+    'collapsing the manager clears outgoing previews')
+  assert.match(panel.text(), /分享面板已收起/u)
+})
+
 test('multi-tag filters support any/all, counts, reset and preserve global queue positions', async t => {
   const initial = [
     { ...article('a'), tags: ['甲', '乙'] },
@@ -726,6 +819,35 @@ test('multi-tag filters support any/all, counts, reset and preserve global queue
   await h.click('重置多标签')
   assert.deepEqual(h.links().map(link => link.params.slug), ['a', 'b', 'c', 'd'])
   assert.deepEqual(h.writes, [])
+})
+
+test('queue exclusions and canonical position windows compose with filters and reset safely', async t => {
+  const initial = [
+    { ...article('a', 'Alpha'), tags: ['甲', '乙'] },
+    { ...article('b', 'Beta'), tags: ['甲'] },
+    { ...article('c', 'Gamma'), tags: ['乙'] },
+    article('d', 'Delta'),
+    { ...article('tagged-marker'), tags: ['未标记'] },
+  ]
+  const h = mount(t, initial)
+  assert.deepEqual(queue.refineQueueItems(initial, initial, queue.emptyQueueFilterRefinement()).map(row => row.slug), ['a', 'b', 'c', 'd', 'tagged-marker'])
+  assert.deepEqual(queue.refineQueueItems(initial, initial, { ...queue.emptyQueueFilterRefinement(), excluded: ['未标记'] }).map(row => row.slug), ['a', 'b', 'c', 'tagged-marker'], 'the no-tag pseudo group does not alias a literal label of the same text')
+  assert.deepEqual(queue.refineQueueItems(initial, initial, { ...queue.emptyQueueFilterRefinement(), excluded: ['#未标记'] }).map(row => row.slug), ['a', 'b', 'c', 'd'], 'a literal personal tag remains independently addressable')
+  await h.excludeTag('#甲', true)
+  assert.deepEqual(h.links().map(link => link.params.slug), ['c', 'd', 'tagged-marker'], 'excluding one label preserves rows with unrelated literal labels')
+  await h.refineNumber('清单筛选起始位置', 2)
+  await h.refineNumber('清单筛选结束位置', 3)
+  assert.deepEqual(h.links().map(link => link.params.slug), ['c'], 'position bounds refer to original full-queue positions')
+  assert.equal(all(h.list('阅读顺序'), 'li')[0].props.value, 3, 'filtered rows do not receive a new ordinal')
+  await h.titleQuery('gamma')
+  assert.deepEqual(h.links().map(link => link.params.slug), ['c'], 'title and position/exclusion filters compose')
+  assert.equal(h.button('上移：Gamma'), undefined)
+  await h.titleQuery('no match')
+  assert.equal(h.links().length, 0, 'empty result does not broaden')
+  await h.click('重置清单筛选')
+  assert.deepEqual(h.links().map(link => link.params.slug), ['a', 'b', 'c', 'd', 'tagged-marker'])
+  assert.deepEqual(h.storageWrites, [], 'local refinement and reset do not persist changes')
+  assert.deepEqual(queue.refineQueueItems(initial, initial, { ...queue.emptyQueueFilterRefinement(), from: 4, to: 2 }), [])
 })
 
 test('batch labels preview and atomically add/remove only selected visible rows', async t => {
