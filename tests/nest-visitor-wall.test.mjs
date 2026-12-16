@@ -1452,6 +1452,43 @@ test('favorite trend compares actual canonical count changes, ignores presentati
   assert.ok(state.favoriteTrendSnapshots.value.every(snapshot => Object.keys(snapshot).sort().join(',') === 'counts,total'
     && snapshot.counts.every(count => Number.isInteger(count)) && snapshot.counts.length === 4))
 
+  const trendButton = () => render().buttons.get('清除旧样本，仅保留最新')
+  assert.ok(trendButton(), 'history management is available only when more than one sample exists')
+  const staleClear = trendButton().onClick
+  const samplesBeforeTrim = state.favoriteTrendSnapshots.value
+  render().selects.find(props => props['data-favorite-trend-baseline'] !== undefined)
+    .onChange({ type: 'change', isTrusted: true, target: { value: '3' } })
+  assert.equal(state.favoriteGroupTrend.value.baselineIndex, 3)
+  trendButton().onClick(click)
+  const retainedStart = state.favoriteTrendSnapshots.value[0]
+  assert.equal(state.favoriteTrendSnapshots.value.length, 1)
+  assert.equal(state.favoriteTrendSnapshots.value[0], samplesBeforeTrim.at(-1))
+  assert.equal(state.selectedFavoriteTrendBaseline.value, undefined, 'clearing samples resets the selected baseline')
+  assert.equal(state.favoriteGroupTrend.value.baselineIndex, 0)
+  assert.equal(state.favoriteGroupTrend.value.baselineLabel, '清理后起点')
+  assert.equal(trendButton(), undefined, 'the clear action disappears when only the retained current sample remains')
+  assert.match(render().text, /已清除旧收藏数量样本，仅保留最新样本/)
+  assert.match(render().text, /清理时的最新样本作为新起点/)
+  assert.equal(state.favoriteTrendSnapshots.value[0], samplesBeforeTrim.at(-1))
+
+  render().buttons.get('换一张').onClick(click)
+  const afterTrim = saveFeatured(fixture)
+  assert.equal(state.favoriteGroupTrend.value.total.delta, 1, 'subsequent samples compare against the retained latest sample')
+  assert.equal(state.favoriteGroupTrend.value.baselineLabel, '清理后起点')
+  staleClear(click)
+  assert.equal(state.favoriteTrendSnapshots.value.length, 2, 'detached management actions cannot clear later samples')
+  assert.equal(state.favoriteTrendSnapshots.value[0], retainedStart)
+  render().named.get(`移除收藏「${afterTrim.label}」`).onClick(click)
+  for (let i = 0; i < 12; i++) {
+    render().buttons.get('换一张').onClick(click)
+    const candidate = saveFeatured(fixture)
+    render().named.get(`移除收藏「${candidate.label}」`).onClick(click)
+  }
+  assert.equal(state.favoriteTrendSnapshots.value.length, 24, 'managed ranges remain within the original 24-sample cap')
+  assert.equal(state.favoriteTrendSnapshots.value[0], retainedStart, 'new samples retain the managed opening sample at the cap')
+  assert.equal(state.favoriteTrendSnapshots.value.at(-1).total, 0)
+  assert.equal(state.favoriteGroupTrend.value.baselineLabel, '清理后起点')
+
   for (const reason of ['close', 'hide', 'unmount']) {
     const current = reason === 'close' ? fixture : component()
     if (reason !== 'close') {
@@ -1657,7 +1694,7 @@ test('retained extrema explicitly cover only the kept start plus recent samples 
   }
   assert.match(render().text, /保留打开时与最近 23 份/)
   assert.match(render().text, /起点若移出留存范围则回到打开时样本/)
-  assert.match(render().text, /旧样本移出后可能变化，不是全程极值/)
+  assert.match(render().text, /旧样本移出或手动清理后可能变化，不是全程极值/)
   assert.match(render().text, /最近两份不是时间区间，不推断频率、次数或累计增减/)
   fixture.unmount()
 })

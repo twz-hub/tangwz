@@ -56,8 +56,9 @@ const FAVORITE_COMPARISON_HISTORY_LIMIT = 8
 const favoriteComparisonHistory = shallowRef<readonly FavoriteTrendExport[]>(Object.freeze([]))
 const favoriteTrendSnapshots = shallowRef<readonly FavoriteCountSnapshot[]>(Object.freeze([]))
 const selectedFavoriteTrendBaseline = shallowRef<FavoriteCountSnapshot>()
+const favoriteTrendHistoryTrimmed = ref(false)
 const favoriteTrendBaselineOptions = computed(() => favoriteTrendSnapshots.value.map((_, index) =>
-  index === 0 ? '打开时样本' : `留存样本 ${index + 1}`))
+  index === 0 ? (favoriteTrendHistoryTrimmed.value ? '清理后起点' : '打开时样本') : `留存样本 ${index + 1}`))
 const favoriteTrendBaselineIndex = computed(() => {
   const samples = favoriteTrendSnapshots.value
   const selected = selectedFavoriteTrendBaseline.value
@@ -85,13 +86,19 @@ function favoriteCountSnapshot(): FavoriteCountSnapshot {
 }
 
 function beginFavoriteTrend(): void {
+  favoriteTrendManagementRevision++
   selectedFavoriteTrendBaseline.value = undefined
+  favoriteTrendHistoryTrimmed.value = false
+  favoriteTrendManagementStatus.value = ''
   favoriteTrendSnapshots.value = Object.freeze([favoriteCountSnapshot()])
 }
 
 function clearFavoriteTrend(): void {
+  favoriteTrendManagementRevision++
   favoriteTrendSnapshots.value = Object.freeze([])
   selectedFavoriteTrendBaseline.value = undefined
+  favoriteTrendHistoryTrimmed.value = false
+  favoriteTrendManagementStatus.value = ''
 }
 
 // Counts only, in canonical order: no card identity, text, names or invented time samples.
@@ -106,7 +113,23 @@ function recordFavoriteTrend(): void {
   if (selectedFavoriteTrendBaseline.value && !next.includes(selectedFavoriteTrendBaseline.value)) {
     selectedFavoriteTrendBaseline.value = undefined
   }
+  favoriteTrendManagementRevision++
   favoriteTrendSnapshots.value = Object.freeze(next)
+}
+
+function clearFavoriteTrendHistory() {
+  const samples = favoriteTrendSnapshots.value
+  const current = samples.at(-1)
+  const revision = favoriteTrendManagementRevision
+  return (event: MouseEvent): void => {
+    if (!usable(event) || samples !== favoriteTrendSnapshots.value || current !== favoriteTrendSnapshots.value.at(-1)
+      || revision !== favoriteTrendManagementRevision || samples.length <= 1 || !current) return
+    favoriteTrendManagementRevision++
+    favoriteTrendSnapshots.value = Object.freeze([current])
+    selectedFavoriteTrendBaseline.value = undefined
+    favoriteTrendHistoryTrimmed.value = true
+    favoriteTrendManagementStatus.value = '已清除旧收藏数量样本，仅保留最新样本。'
+  }
 }
 
 const favoriteGroupTrend = computed(() => {
@@ -142,9 +165,11 @@ const favoriteGroupComparison = computed(() => {
 const favoriteTrendExportPreview = shallowRef<FavoriteTrendExportPreview>()
 const favoriteTrendExportButton = ref<HTMLButtonElement>()
 const favoriteTrendExportStatus = ref('')
+const favoriteTrendManagementStatus = ref('')
 let favoriteTrendExportUrl = ''
 let favoriteTrendPreviewEvent: MouseEvent | null = null
 let favoriteTrendExportRevision = 0
+let favoriteTrendManagementRevision = 0
 function createFavoriteTrendExportPreview(): FavoriteTrendExportPreview | null {
   const samples = favoriteTrendSnapshots.value
   const baseline = samples[favoriteTrendBaselineIndex.value]
@@ -753,7 +778,7 @@ onBeforeUnmount(() => {
         <small v-else>还没有收藏。预览精选纸条后，点「收藏」就能留在这里。</small>
         <section class="favorite-trend" :aria-labelledby="`${id}-favorite-trend`">
           <h3 :id="`${id}-favorite-trend`">收藏分组趋势</h3>
-          <p>按全部收藏统计；本次打开起最多 24 份手动采样。可选一个已有留存样本作为比较起点；初始默认打开时样本，起点若移出留存范围则回到打开时样本。只表示数量差异，不代表时间走势。</p>
+          <p>按全部收藏统计；本次打开起最多 24 份手动采样。可选一个已有留存样本作为比较起点；默认以{{ favoriteTrendHistoryTrimmed ? '清理后的最新样本' : '打开时样本' }}为起点，所选起点若移出留存范围则回到{{ favoriteTrendHistoryTrimmed ? '清理后的起点' : '打开时样本' }}。只表示数量差异，不代表时间走势。</p>
           <label v-if="favoriteTrendSnapshots.length > 1" :for="`${id}-favorite-trend-baseline`">趋势比较起点</label>
           <select v-if="favoriteTrendSnapshots.length > 1" :id="`${id}-favorite-trend-baseline`" data-favorite-trend-baseline :value="favoriteTrendBaselineIndex" :onChange="favoriteTrendBaselineChange(favoriteTrendSnapshots)">
             <option v-for="(label, index) in favoriteTrendBaselineOptions" :key="index" :value="index">{{ label }}</option>
@@ -798,7 +823,11 @@ onBeforeUnmount(() => {
           </details>
           <details data-favorite-retained-trend>
             <summary>留存数量样本比较 · {{ favoriteRetainedTrend.count }}/{{ FAVORITE_TREND_SNAPSHOT_LIMIT }}</summary>
-            <p :id="`${id}-favorite-retained-note`">仅使用已有留存样本：最多 {{ FAVORITE_TREND_SNAPSHOT_LIMIT }} 份，保留打开时与最近 {{ FAVORITE_TREND_SNAPSHOT_LIMIT - 1 }} 份数量变化。最低/最高仅指留存范围，旧样本移出后可能变化，不是全程极值；最近两份不是时间区间，不推断频率、次数或累计增减。不足两份时比较起点与最新样本相同，净变化按 0 计。</p>
+            <p :id="`${id}-favorite-retained-note`">仅使用已有留存样本：最多 {{ FAVORITE_TREND_SNAPSHOT_LIMIT }} 份，保留{{ favoriteTrendHistoryTrimmed ? '清理时的最新样本作为新起点，及其后的' : '打开时与最近' }} {{ favoriteTrendHistoryTrimmed ? favoriteTrendSnapshots.length - 1 : FAVORITE_TREND_SNAPSHOT_LIMIT - 1 }} 份数量变化。最低/最高仅指留存范围，旧样本移出或手动清理后可能变化，不是全程极值；最近两份不是时间区间，不推断频率、次数或累计增减。不足两份时比较起点与最新样本相同，净变化按 0 计。</p>
+            <div class="form-row" v-if="favoriteTrendSnapshots.length > 1">
+              <button type="button" data-favorite-trend-clear-history :aria-describedby="`${id}-favorite-retained-note`" :onClick="clearFavoriteTrendHistory()">清除旧样本，仅保留最新</button>
+            </div>
+            <p v-if="favoriteTrendManagementStatus" data-favorite-trend-management-status role="status" aria-live="polite">{{ favoriteTrendManagementStatus }}</p>
             <div class="favorite-comparison-scroll" role="region" :aria-labelledby="`${id}-favorite-retained-title`" tabindex="0">
               <table class="favorite-comparison" :aria-describedby="`${id}-favorite-retained-note`" data-favorite-retained-comparison>
                 <caption :id="`${id}-favorite-retained-title`">全部收藏的留存数量范围与最近两份比较（张）</caption>

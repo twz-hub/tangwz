@@ -100,9 +100,11 @@ const wallGameChoices = Object.freeze([
 type WallFilter = typeof wallFilters[number]['key']
 type WallScopeFilter = typeof wallScopeChoices[number]['value']
 type WallGameFilter = typeof wallGameChoices[number]['value']
-type WallFilterKey = WallFilter | 'scope' | 'game'
+const wallAchievementStates = Object.freeze(['all', 'earned', 'pending'] as const)
+type WallAchievementState = typeof wallAchievementStates[number]
+type WallFilterKey = WallFilter | 'scope' | 'game' | 'state'
 type AchievementManagement = 'catalog' | 'earned-first' | 'pending-first'
-const wallFilter = ref<Record<WallFilter, boolean | null> & { scope: WallScopeFilter; game: WallGameFilter }>({ badge: null, best: null, scope: 'all', game: 'all' })
+const wallFilter = ref<Record<WallFilter, boolean | null> & { scope: WallScopeFilter; game: WallGameFilter; state: WallAchievementState }>({ badge: null, best: null, scope: 'all', game: 'all', state: 'all' })
 const achievementManagement = ref<AchievementManagement>('catalog')
 type AchievementExport = Readonly<{
   version: 1
@@ -176,11 +178,12 @@ function clearWallFilter(key: WallFilterKey): void {
   else wallFilter.value = { ...wallFilter.value, [key]: 'all' }
 }
 const activeWallFilterControls = computed<readonly Readonly<{ key: WallFilterKey; label: string }>[]>(() => {
-  const { badge, best, scope, game } = wallFilter.value
+  const { badge, best, scope, game, state } = wallFilter.value
   return [
     ...(badge === null ? [] : [{ key: 'badge' as const, label: `徽章：${badge ? '已获得' : '待获得'}` }]),
     ...(best === null ? [] : [{ key: 'best' as const, label: `纪录：${best ? '有纪录' : '无纪录'}` }]),
     ...(scope === 'all' ? [] : [{ key: 'scope' as const, label: `范围：${wallScopeChoices.find(choice => choice.value === scope)!.label}` }]),
+    ...(state === 'all' ? [] : [{ key: 'state' as const, label: `状态：${state === 'earned' ? '已获得' : '待获得'}` }]),
     ...(game === 'all' ? [] : [{ key: 'game' as const, label: `游戏：${catalog[game].label}` }]),
   ]
 })
@@ -188,11 +191,21 @@ type WallRow = (typeof wall.value.rows)[number]
 function recordScope(row: WallRow): Exclude<WallScopeFilter, 'all'> {
   return row.best === null ? 'none' : row.scope === '本机' ? 'local' : 'temporary'
 }
-const matchingAchievements = computed(() => {
+const matchingAchievementStates = computed(() => {
   const { badge, best, scope } = wallFilter.value
+  const rows = wall.value.rows.filter(row => (badge === null || row.earned === badge)
+    && (best === null || (row.best !== null) === best)
+    && (scope === 'all' || recordScope(row) === scope)
+    && (wallFilter.value.game === 'all' || row.id === wallFilter.value.game))
+  const earned = rows.filter(row => row.earned).length
+  return Object.freeze({ all: rows.length, earned, pending: rows.length - earned })
+})
+const matchingAchievements = computed(() => {
+  const { badge, best, scope, state } = wallFilter.value
   return wall.value.rows.filter(row => (badge === null || row.earned === badge)
     && (best === null || (row.best !== null) === best)
-    && (scope === 'all' || recordScope(row) === scope))
+    && (scope === 'all' || recordScope(row) === scope)
+    && (state === 'all' || (state === 'earned' ? row.earned : !row.earned)))
 })
 const visibleAchievements = computed(() => {
   const rows = matchingAchievements.value.filter(row => wallFilter.value.game === 'all' || row.id === wallFilter.value.game)
@@ -260,6 +273,10 @@ function filterWallScope(value: WallScopeFilter): void {
   if (!usable() || !props.isCurrentGame() || !wallScopeChoices.some(choice => choice.value === value)) return
   wallFilter.value = { ...wallFilter.value, scope: value }
 }
+function filterWallState(value: WallAchievementState): void {
+  if (!usable() || !props.isCurrentGame() || !wallAchievementStates.includes(value)) return
+  wallFilter.value = { ...wallFilter.value, state: value }
+}
 function filterWallGame(choice: typeof wallGameChoices[number]): void {
   if (!usable() || !props.isCurrentGame() || !wallGameChoices.includes(choice)) return
   wallFilter.value = { ...wallFilter.value, game: choice.value }
@@ -274,11 +291,12 @@ function wallFilterClick(action: () => void) {
   }
 }
 const activeWallFilterLabels = computed(() => {
-  const { badge, best, scope, game } = wallFilter.value
+  const { badge, best, scope, state, game } = wallFilter.value
   const labels: string[] = []
   if (badge !== null) labels.push(`徽章：${badge ? '已获得' : '待获得'}`)
   if (best !== null) labels.push(`纪录：${best ? '有纪录' : '无纪录'}`)
   if (scope !== 'all') labels.push(`范围：${wallScopeChoices.find(choice => choice.value === scope)!.label}`)
+  if (state !== 'all') labels.push(`状态：${state === 'earned' ? '已获得' : '待获得'}`)
   if (game !== 'all') labels.push(`游戏：${catalog[game].label}`)
   return labels
 })
@@ -288,7 +306,7 @@ const wallFilterFeedback = computed(() => visibleAchievements.value.length
   : `没有符合条件的游戏${hasWallFilters.value ? `（${activeWallFilterLabels.value.join(' · ')}）` : ''}，试试重置筛选。`)
 function resetWallFilters(): void {
   if (!usable() || !props.isCurrentGame()) return
-  wallFilter.value = { badge: null, best: null, scope: 'all', game: 'all' }
+  wallFilter.value = { badge: null, best: null, scope: 'all', game: 'all', state: 'all' }
 }
 const bestMoves = computed(() => wall.value.memory.best)
 function bestLabel(row: WallRow, showScope = false): string {
@@ -663,7 +681,7 @@ function clear(): void {
   ready.value = false
   priorLevels = []
   clearAchievementExport()
-  wallFilter.value = { badge: null, best: null, scope: 'all', game: 'all' }
+  wallFilter.value = { badge: null, best: null, scope: 'all', game: 'all', state: 'all' }
   achievementManagement.value = 'catalog'
   puzzleBests.value = {}
   unsaved.value.clear()
@@ -770,6 +788,11 @@ onBeforeUnmount(() => {
             <button v-for="choice in wallScopeChoices" :key="choice.value" type="button" :data-game-wall-scope="choice.value"
               :aria-pressed="wallFilter.scope === choice.value" :disabled="!ready || !available || composing"
               :onClick="wallFilterClick(() => filterWallScope(choice.value))">{{ choice.label }}</button>
+          </div>
+          <div class="wall-filter" role="group" aria-label="按成就状态筛选">
+            <button v-for="state in wallAchievementStates" :key="state" type="button" :data-game-wall-state="state"
+              :aria-pressed="wallFilter.state === state" :disabled="!ready || !available || composing"
+              :onClick="wallFilterClick(() => filterWallState(state))">{{ state === 'all' ? '全部状态' : state === 'earned' ? '已获得状态' : '待获得状态' }} {{ matchingAchievementStates[state] }}</button>
           </div>
           <div class="wall-filter" role="group" aria-label="按游戏筛选成就">
             <button v-for="choice in wallGameChoices" :key="choice.value" type="button" :data-game-wall-game="choice.value"
