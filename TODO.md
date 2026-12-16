@@ -4,6 +4,18 @@ Status checked: 2026-12-16 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
+## C lane — Yearbook 结构化私密导出深化（2026-12-17，最终工程验收通过，交付核验见外部 STATUS）
+
+- [x] 为手动选中并生成预览的最多 20 条记录实现 JSON／CSV 导出摘要、来源／作者／月份分布、文本／照片字节核算、最大单条提示、可配置 250 KB–1.5 MB 上限及 1.5 MB 硬封顶；JSON／CSV 均在分块序列化时限制输出，下载前以确切文本字节与 Blob 大小再次复核。
+- [x] JSON 默认只保留经过 MIME、base64 签名和 400,000 字符验证的离线图片；关闭照片后会同时省略 caption、图片 data URL，且绝不携带远程 URL。CSV 永远不带图片字节，可选择去掉说明列；以 BOM／CRLF、正确引号转义与公式前缀保护导入电子表格。
+- [x] 文件名清理路径、控制／双向覆盖字符，保护 Windows 保留设备名并按 Unicode 码点截断。导出仅引用预览快照，不扩大私密记录读取；下载状态只称“发起”，预览清除和卸载会清理 Blob URL。新增纯函数、预览／下载状态回归及专用 scoped CSS；旧 HTML 导出兼容性保持。
+- [x] 最终冻结树串行定向 Yearbook 回归 **34/34** 通过。随后单 CPU0、Node 堆 1,536 MiB、`MALLOC_ARENA_MAX=2`、Node 测试并发 1 的 fresh `npm run check` 退出 0：Node **2,924 项／2,917 通过／7 个既有构建门控 skip／0 失败／0 取消／0 todo**；Worker／Functions API 类型、Vue 类型、生产构建、资源完整性及既有 gzip 预算均通过。资源检查为 **205 个引用／115 个扫描文件／缺失与孤儿 0**。首包 gzip JS/CSS **54,241/3,793 B**、Nest **50,811 B**、Three **159,441 B**；Yearbook 冷路由闭包 **88,854/90,000 B JS**、**10,172/14,000 B CSS**，未放宽预算。
+- [x] 同一 fresh `site-dist` 补跑 Stage4、Stage5、Stage6、BlogList Stage10、BlogPost Stage10 与 Home Stage10 门控，**24/24** 通过，0 失败／取消／跳过／todo；BlogPost 冷闭包 gzip JS/CSS **69,163/6,396 B**，Home 冷 JS **74,773 B**，所有原门槛通过。两轮验证精确源码与产物指纹一致。构建仅保留本机 `%VITE_API_BASE%` 未设置警告及既有 `INEFFECTIVE_DYNAMIC_IMPORT`、`PLUGIN_TIMINGS` 提示。
+- [x] 证据位于 `output/agy-yearbook-final-20261216/`（定向／全量／补充门控日志、阶段预算、源码及产物指纹、范围审计）。本块仅 7 个 agy 路径，174 个受保护文件无更改，新增凭证模式命中 0，错误迁移 `0005_auth_rate_limit.sql` 不存在；pattern scan 不是完整 secret audit。`git diff --check` 最终复核通过。指定 key fetch 后确认 `origin/main` 已是当前 HEAD 的祖先；未合并 main。
+- **共享窗口顺序如实说明**：C 启动时 `ps` 快照未见其它 lane 的 check/build 进程；随后 B lane 同伴报告其 corrected fresh full check 尚未完成。因此不宣称 B→C 的明确释放顺序已满足。C 最终验证已成功退出；后续 lane 状态以实际进程与外部协调消息为准。
+- 流程偏差：累计至少 7 次代理执行（此前至少 3 次，本次续作误启动 4 个）；运行中的任务均已停止，完成的等待代理未提供可采用的审查结果，本次 4 个任务未采用。违反总子代理 ≤2 与串行限制，如实披露；本轮未再启动代理。
+- 未做 Ego／浏览器／真机／辅助技术／真实文件下载验收；纯函数和测试结果不代表真实下载保存。本地提交 SHA、origin／alt 双推与 `ls-remote` 核验、最终干净工作区状态记录于外部 STATUS。未部署、不合 main、不操作生产。
+
 ## C lane 代修 — Hub/About/Couple/Travel/Yearbook 与 Windows 路径回归（2026-12-16，本地验收通过，交付核验见外部 STATUS）
 
 - [x] Hub 数据卡用 `<article>` 容器和独立标题 `RouterLink` 导航，置顶／排序按钮是链接外的同级控件；卡片全区伪元素扩大点击面，动作按钮保持在链接覆盖层上方。通知筛选胶囊使用真实 button 与 `aria-pressed`，不再把可操作控件标成 status。

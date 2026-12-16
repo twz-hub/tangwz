@@ -930,7 +930,40 @@ export interface YearbookOptions {
   records: YearbookRecord[]
 }
 
+export interface YearbookExportSummary {
+  year: number
+  title: string
+  names: string[]
+  filename: string
+  recordCount: number
+  sourceCounts: Record<YearbookSource, number>
+  authorCounts: Array<{ author: string; count: number }>
+  monthCounts: Array<{ month: string; label: string; count: number; photoCount: number }>
+  totalPhotos: number
+  inlinePhotoCount: number
+  omittedPhotoCount: number
+  textBytes: number
+  inlinePhotoBytes: number
+  largestRecordBytes: number
+  csvPhotoPolicy: 'omitted-inline-image-data'
+}
+
 export const YEARBOOK_SELECTION_LIMIT = 20
+export const YEARBOOK_STRUCTURED_EXPORT_LIMIT_BYTES = 1_500_000
+
+export class YearbookExportTooLargeError extends Error {
+  readonly limitBytes: number
+  readonly observedBytes: number
+  readonly summary?: YearbookExportSummary
+
+  constructor(limitBytes: number, observedBytes: number, summary?: YearbookExportSummary) {
+    super(`导出内容至少为 ${observedBytes} 字节，超过 ${limitBytes} 字节上限`)
+    this.name = 'YearbookExportTooLargeError'
+    this.limitBytes = limitBytes
+    this.observedBytes = observedBytes
+    this.summary = summary
+  }
+}
 
 export function isInlineYearbookPhoto(value: string): boolean {
   if (value.length > 400_000) return false
@@ -956,9 +989,395 @@ function escapeHtml(value: string): string {
 }
 
 function isCalendarDate(value: string): boolean {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
+  if (!/^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/.test(value)) return false
   const date = new Date(`${value}T00:00:00.000Z`)
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value
+}
+
+export function countYearbookUtf8Bytes(value: string): number {
+  // Count without allocating a second, potentially oversized UTF-8 buffer.
+  let bytes = 0
+  for (let index = 0; index < value.length; index++) {
+    const code = value.charCodeAt(index)
+    if (code < 0x80) bytes++
+    else if (code < 0x800) bytes += 2
+    else if (code >= 0xd800 && code <= 0xdbff && index + 1 < value.length
+      && value.charCodeAt(index + 1) >= 0xdc00 && value.charCodeAt(index + 1) <= 0xdfff) {
+      bytes += 4
+      index++
+    } else bytes += 3 // Includes the replacement character for a lone surrogate.
+  }
+  return bytes
+}
+
+/** A filename component, never a path; truncate by code point, not UTF-16 unit. */
+export function sanitizeYearbookFilenamePart(value: string, maxLength = 60): string {
+  const limit = Number.isFinite(maxLength) ? Math.max(1, Math.min(80, Math.floor(maxLength))) : 60
+  const normalized = value.normalize('NFKC')
+    .replace(/[\u0000-\u001f\u007f-\u009f؜‎‏‪-‮⁦-⁩]/g, '')
+    .replace(/[\\/:*?"<>|]+/g, '-')
+    .replace(/\s+/g, ' ')
+    .replace(/\.{2,}/g, '.')
+    .replace(/^[. ]+|[. ]+$/g, '')
+  const safe = Array.from(normalized).slice(0, limit).join('').replace(/[. ]+$/g, '')
+  if (!safe) return '年度回忆册'
+  const deviceStem = safe.split('.')[0]!.replace(/[. ]+$/g, '')
+  const windowsDeviceName = /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])$/i.test(deviceStem)
+  return windowsDeviceName ? `_${safe}` : safe
+}
+
+function clampExportLimit(limitBytes: number): number {
+  return Number.isFinite(limitBytes) ? Math.max(1, Math.min(YEARBOOK_STRUCTURED_EXPORT_LIMIT_BYTES, Math.floor(limitBytes))) : YEARBOOK_STRUCTURED_EXPORT_LIMIT_BYTES
+}
+
+function createBoundedExportWriter(limitBytes: number, summary: YearbookExportSummary, collectText = true) {
+  const limit = clampExportLimit(limitBytes)
+  const chunks: string[] = []
+  let bytes = 0
+  const append = (value: string): void => {
+    const nextBytes = countYearbookUtf8Bytes(value)
+    if (bytes + nextBytes > limit) throw new YearbookExportTooLargeError(limit, bytes + nextBytes, summary)
+    bytes += nextBytes
+    if (collectText) chunks.push(value)
+  }
+  const appendJsonString = (value: string): void => {
+    append('"')
+    let escaped = '', chunkBytes = 0
+    const flush = (): void => {
+      if (!escaped) return
+      append(escaped)
+      escaped = ''
+      chunkBytes = 0
+    }
+    for (let index = 0; index < value.length; index++) {
+      const code = value.charCodeAt(index)
+      let chunk: string
+      if (code === 0x22) chunk = '\\"'
+      else if (code === 0x5c) chunk = '\\\\'
+      else if (code === 0x08) chunk = '\\b'
+      else if (code === 0x09) chunk = '\\t'
+      else if (code === 0x0a) chunk = '\\n'
+      else if (code === 0x0c) chunk = '\\f'
+      else if (code === 0x0d) chunk = '\\r'
+      else if (code < 0x20) chunk = `\\u${code.toString(16).padStart(4, '0')}`
+      else if (code >= 0xd800 && code <= 0xdbff) {
+        const next = value.charCodeAt(index + 1)
+        if (next >= 0xdc00 && next <= 0xdfff) {
+          chunk = value[index]! + value[++index]!
+        } else chunk = `\\u${code.toString(16)}`
+      } else if (code >= 0xdc00 && code <= 0xdfff) chunk = `\\u${code.toString(16)}`
+      else chunk = value[index]!
+      escaped += chunk
+      chunkBytes += countYearbookUtf8Bytes(chunk)
+      if (chunkBytes >= 256) flush()
+    }
+    flush()
+    append('"')
+  }
+  const appendJsonValue = (value: unknown, depth = 0): void => {
+    if (value === null) { append('null'); return }
+    if (typeof value === 'string') { appendJsonString(value); return }
+    if (typeof value === 'number' || typeof value === 'boolean') { append(String(value)); return }
+    if (Array.isArray(value)) {
+      append('[')
+      value.forEach((entry, index) => {
+        append(index ? ',\n' : '\n')
+        append('  '.repeat(depth + 1))
+        appendJsonValue(entry, depth + 1)
+      })
+      if (value.length) { append('\n'); append('  '.repeat(depth)) }
+      append(']')
+      return
+    }
+    if (typeof value === 'object') {
+      const entries = Object.entries(value)
+      append('{')
+      entries.forEach(([key, entry], index) => {
+        append(index ? ',\n' : '\n')
+        append('  '.repeat(depth + 1))
+        appendJsonString(key)
+        append(': ')
+        appendJsonValue(entry, depth + 1)
+      })
+      if (entries.length) { append('\n'); append('  '.repeat(depth)) }
+      append('}')
+      return
+    }
+    throw new Error('导出内容包含不支持的数据类型')
+  }
+  const appendCsvFragment = (value: string): void => {
+    let escaped = '', chunkBytes = 0
+    for (const character of value) {
+      const chunk = character === '"' ? '""' : character
+      escaped += chunk
+      chunkBytes += countYearbookUtf8Bytes(chunk)
+      if (chunkBytes >= 256) {
+        append(escaped)
+        escaped = ''
+        chunkBytes = 0
+      }
+    }
+    if (escaped) append(escaped)
+  }
+  const appendCsvCell = (value: string | number): void => {
+    const text = String(value)
+    append('"')
+    if (/^[\s﻿​-‏؜‪-‮⁦-⁩]*[=+@-]/.test(text)) append("'")
+    appendCsvFragment(text)
+    append('"')
+  }
+  const appendCsvJoinedCell = (values: readonly string[], separator: string): void => {
+    const first = values.find((value) => Boolean(value))
+    append('"')
+    if (first && /^[\s﻿​-‏؜‪-‮⁦-⁩]*[=+@-]/.test(first)) append("'")
+    let wroteValue = false
+    for (const value of values) {
+      if (!value) continue
+      if (wroteValue) appendCsvFragment(separator)
+      appendCsvFragment(value)
+      wroteValue = true
+    }
+    append('"')
+  }
+  return { append, appendJsonString, appendJsonValue, appendCsvCell, appendCsvJoinedCell, finish: () => chunks.join(''), get bytes() { return bytes } }
+}
+
+export function escapeYearbookCsvCell(value: string | number): string {
+  const text = String(value)
+  const safe = /^[\s﻿​-‏؜‪-‮⁦-⁩]*[=+@-]/.test(text) ? `'${text}` : text
+  return `"${safe.replace(/"/g, '""')}"`
+}
+
+
+export interface YearbookStructuredExportOptions {
+  includeInlinePhotos?: boolean
+  includePhotoCaptions?: boolean
+}
+
+export function buildYearbookExportSummary(
+  options: YearbookOptions,
+  exportOptions: YearbookStructuredExportOptions = {},
+): YearbookExportSummary {
+  const includeInlinePhotos = exportOptions.includeInlinePhotos !== false
+  const includePhotoCaptions = exportOptions.includePhotoCaptions !== false
+  if (!options || typeof options !== 'object') throw new Error('回忆册导出参数格式无效')
+  if (!Number.isInteger(options.year) || options.year < 1900 || options.year > 2199) throw new Error('请选择有效年份')
+  if (typeof options.title !== 'string') throw new Error('回忆册标题格式无效')
+  if (!Array.isArray(options.names) || options.names.some((name) => typeof name !== 'string')) throw new Error('回忆册署名格式无效')
+  if (!Array.isArray(options.records)) throw new Error('回忆记录格式无效')
+  if (!options.records.length || options.records.length > YEARBOOK_SELECTION_LIMIT) {
+    throw new Error(`请选择 1 至 ${YEARBOOK_SELECTION_LIMIT} 条回忆`)
+  }
+  const seenKeys = new Set<string>()
+  const sourceCounts: Record<YearbookSource, number> = { diary: 0, daily: 0, album: 0, moment: 0 }
+  const authorCounts = new Map<string, number>()
+  const monthCounts = new Map<string, { count: number; photoCount: number }>()
+  let totalPhotos = 0
+  let inlinePhotoCount = 0
+  let omittedPhotoCount = 0
+  let textBytes = 0
+  let inlinePhotoBytes = 0
+  let largestRecordBytes = 0
+
+  for (const record of options.records) {
+    if (!record || typeof record !== 'object') throw new Error('回忆记录格式无效')
+    const source = record.source
+    if (!['diary', 'daily', 'album', 'moment'].includes(source)) throw new Error('回忆来源无效')
+    if (typeof record.key !== 'string' || !record.key.trim() || seenKeys.has(record.key)) {
+      throw new Error('回忆标识无效或重复')
+    }
+    seenKeys.add(record.key)
+    if (record.key.length > 160) throw new Error('回忆标识格式无效')
+    if (typeof record.date !== 'string' || !isCalendarDate(record.date) || !record.date.startsWith(`${options.year}-`)) {
+      throw new Error('回忆日期不属于选定年份')
+    }
+    const expectedKeyPrefix = `${source}:`
+    const idText = record.key.startsWith(expectedKeyPrefix) ? record.key.slice(expectedKeyPrefix.length) : ''
+    const id = Number(idText)
+    if (!/^\d+$/.test(idText) || !Number.isSafeInteger(id) || id < 1 || String(id) !== idText) {
+      throw new Error('回忆标识与来源不匹配')
+    }
+    if (!Array.isArray(record.photos) || typeof record.title !== 'string' || typeof record.author !== 'string' || typeof record.content !== 'string') {
+      throw new Error('回忆内容格式无效')
+    }
+    sourceCounts[source] += 1
+    const author = record.author.trim() || '未署名'
+    authorCounts.set(author, (authorCounts.get(author) ?? 0) + 1)
+    const month = record.date.slice(5, 7)
+    const monthBucket = monthCounts.get(month) ?? { count: 0, photoCount: 0 }
+    monthBucket.count += 1
+    monthBucket.photoCount += record.photos.length
+    monthCounts.set(month, monthBucket)
+    const recordTextBytes = countYearbookUtf8Bytes(record.title)
+      + countYearbookUtf8Bytes(record.date) + countYearbookUtf8Bytes(record.author)
+      + countYearbookUtf8Bytes(record.content) + 3
+    let recordPhotoBytes = 0
+    const includedCaptions: string[] = []
+    totalPhotos += record.photos.length
+    for (const photo of record.photos) {
+      if (typeof photo?.caption !== 'string' || typeof photo?.dataUrl !== 'string') throw new Error('照片内容格式无效')
+      if (isInlineYearbookPhoto(photo.dataUrl)) {
+        if (includeInlinePhotos) {
+          inlinePhotoCount += 1
+          const bytes = countYearbookUtf8Bytes(photo.dataUrl)
+          inlinePhotoBytes += bytes
+          recordPhotoBytes += bytes
+        } else omittedPhotoCount += 1
+      } else omittedPhotoCount += 1
+      if (includePhotoCaptions) includedCaptions.push(photo.caption)
+    }
+    if (includePhotoCaptions) {
+      const joinedCaption = includedCaptions.filter(Boolean).join('；')
+      const captionBytes = countYearbookUtf8Bytes(joinedCaption)
+      textBytes += captionBytes
+      recordPhotoBytes += captionBytes
+    }
+    textBytes += recordTextBytes
+    largestRecordBytes = Math.max(largestRecordBytes, recordTextBytes + recordPhotoBytes)
+  }
+
+  const title = options.title || `${options.year} 年度回忆册`
+  const filenameTitle = sanitizeYearbookFilenamePart(title)
+  return {
+    year: options.year,
+    title,
+    names: [...options.names],
+    filename: `tangwz-yearbook-${options.year}-${filenameTitle}`,
+    recordCount: options.records.length,
+    sourceCounts,
+    authorCounts: [...authorCounts.entries()]
+      .map(([author, count]) => ({ author, count }))
+      .sort((a, b) => b.count - a.count || a.author.localeCompare(b.author, 'zh-CN')),
+    monthCounts: [...monthCounts.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([month, bucket]) => ({ month, label: `${Number(month)}月`, ...bucket })),
+    totalPhotos,
+    inlinePhotoCount,
+    omittedPhotoCount,
+    textBytes,
+    inlinePhotoBytes,
+    largestRecordBytes,
+    csvPhotoPolicy: 'omitted-inline-image-data',
+  }
+}
+
+export function buildYearbookCsvExport(
+  options: YearbookOptions,
+  includePhotoCaptions = true,
+  maxBytes = YEARBOOK_STRUCTURED_EXPORT_LIMIT_BYTES,
+): string {
+  const summary = buildYearbookExportSummary(options, { includeInlinePhotos: false, includePhotoCaptions })
+  const writer = createBoundedExportWriter(maxBytes, summary)
+  writeYearbookCsv(writer, options, includePhotoCaptions)
+  return writer.finish()
+}
+
+export function measureYearbookCsvExportBytes(
+  options: YearbookOptions,
+  includePhotoCaptions: boolean,
+  maxBytes = YEARBOOK_STRUCTURED_EXPORT_LIMIT_BYTES,
+): number {
+  const summary = buildYearbookExportSummary(options, { includeInlinePhotos: false, includePhotoCaptions })
+  const writer = createBoundedExportWriter(maxBytes, summary, false)
+  writeYearbookCsv(writer, options, includePhotoCaptions)
+  return writer.bytes
+}
+
+function joinedYearbookCaptions(photos: readonly YearbookPhoto[]): string[] {
+  return photos.map((photo) => photo.caption).filter(Boolean)
+}
+
+function writeYearbookCsv(
+  writer: ReturnType<typeof createBoundedExportWriter>,
+  options: YearbookOptions,
+  includePhotoCaptions: boolean,
+): void {
+  writer.append('﻿')
+  const headers = ['日期', '来源', '标题', '作者', '正文', '照片数', '可离线照片数', ...(includePhotoCaptions ? ['照片说明'] : [])]
+  headers.forEach((header, index) => { if (index) writer.append(','); writer.appendCsvCell(header) })
+  writer.append('\r\n')
+  const rows = sortYearbookRecords(options.records)
+  rows.forEach((record, rowIndex) => {
+    if (rowIndex) writer.append('\r\n')
+    const inlineCount = record.photos.reduce((count, photo) => count + Number(isInlineYearbookPhoto(photo.dataUrl)), 0)
+    const cells: Array<string | number> = [
+      record.date, yearbookSourceLabels[record.source], record.title, record.author, record.content,
+      record.photos.length, inlineCount,
+    ]
+    cells.forEach((cell, index) => { if (index) writer.append(','); writer.appendCsvCell(cell) })
+    if (includePhotoCaptions) {
+      writer.append(',')
+      writer.appendCsvJoinedCell(joinedYearbookCaptions(record.photos), '；')
+    }
+  })
+}
+
+export function buildYearbookJsonExport(
+  options: YearbookOptions,
+  includeInlinePhotos = true,
+  maxBytes = YEARBOOK_STRUCTURED_EXPORT_LIMIT_BYTES,
+): string {
+  const summary = buildYearbookExportSummary(options, { includeInlinePhotos, includePhotoCaptions: includeInlinePhotos })
+  const writer = createBoundedExportWriter(maxBytes, summary)
+  writeYearbookJson(writer, options, summary, includeInlinePhotos)
+  return writer.finish()
+}
+
+export function measureYearbookJsonExportBytes(
+  options: YearbookOptions,
+  includeInlinePhotos: boolean,
+  maxBytes = YEARBOOK_STRUCTURED_EXPORT_LIMIT_BYTES,
+): number {
+  const summary = buildYearbookExportSummary(options, { includeInlinePhotos, includePhotoCaptions: includeInlinePhotos })
+  const writer = createBoundedExportWriter(maxBytes, summary, false)
+  writeYearbookJson(writer, options, summary, includeInlinePhotos)
+  return writer.bytes
+}
+
+function writeYearbookJson(
+  writer: ReturnType<typeof createBoundedExportWriter>,
+  options: YearbookOptions,
+  summary: YearbookExportSummary,
+  includeInlinePhotos: boolean,
+): void {
+  const records = sortYearbookRecords(options.records)
+  writer.append('{\n  "format": ')
+  writer.appendJsonString('tangwz-yearbook-selection')
+  writer.append(',\n  "version": 1,\n  "summary": ')
+  writer.appendJsonValue(summary, 1)
+  writer.append(',\n  "records": [')
+  records.forEach((record, index) => {
+    writer.append(index ? ',\n' : '\n')
+    writer.append('    {\n      "key": ')
+    writer.appendJsonString(record.key)
+    writer.append(',\n      "source": ')
+    writer.appendJsonString(record.source)
+    writer.append(',\n      "title": ')
+    writer.appendJsonString(record.title)
+    writer.append(',\n      "date": ')
+    writer.appendJsonString(record.date)
+    writer.append(',\n      "author": ')
+    writer.appendJsonString(record.author)
+    writer.append(',\n      "content": ')
+    writer.appendJsonString(record.content)
+    writer.append(',\n      "photos": [')
+    record.photos.forEach((photo, photoIndex) => {
+      writer.append(photoIndex ? ',\n' : '\n')
+      writer.append('        {\n          "caption": ')
+      writer.appendJsonString(includeInlinePhotos ? photo.caption : '')
+      writer.append(',\n          "dataUrl": ')
+      const includedOffline = includeInlinePhotos && isInlineYearbookPhoto(photo.dataUrl)
+      if (includedOffline) writer.appendJsonString(photo.dataUrl)
+      else writer.append('null')
+      writer.append(',\n          "includedOffline": ')
+      writer.append(includedOffline ? 'true' : 'false')
+      writer.append('\n        }')
+    })
+    if (record.photos.length) writer.append('\n      ')
+    writer.append(']\n    }')
+  })
+  if (records.length) writer.append('\n  ')
+  writer.append(']\n}')
 }
 
 export function buildYearbookHtml(options: YearbookOptions): string {
