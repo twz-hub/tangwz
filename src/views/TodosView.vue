@@ -778,6 +778,8 @@ const allTodoTags = computed(() => {
   return [...counts.entries()].map(([tag, count]) => ({ tag, count }))
 })
 
+const untaggedTodoCount = computed(() => todos.value.filter((t) => getTodoTags(t).length === 0).length)
+
 const done = computed(() => todos.value.filter((t) => t.done))
 const filteredTodos = computed(() => {
   const byAuthor = filterAuthor.value === 'all'
@@ -785,7 +787,9 @@ const filteredTodos = computed(() => {
     : todos.value.filter((t) => getTodoAssignee(t) === filterAuthor.value)
   const byTag = selectedTag.value === 'all'
     ? byAuthor
-    : byAuthor.filter((t) => getTodoTags(t).includes(selectedTag.value))
+    : selectedTag.value === '__untagged__'
+      ? byAuthor.filter((t) => getTodoTags(t).length === 0)
+      : byAuthor.filter((t) => getTodoTags(t).includes(selectedTag.value))
   if (!onlyOverdue.value) return byTag
   return byTag.filter((t) => getDueBadge(t)?.tone === 'overdue')
 })
@@ -1219,7 +1223,7 @@ async function remove(id: number): Promise<void> {
       todoTags.value = next
       saveTodoTags()
     }
-    if (selectedTag.value !== 'all' && !allTodoTags.value.some((item) => item.tag === selectedTag.value)) {
+    if (selectedTag.value !== 'all' && selectedTag.value !== '__untagged__' && !allTodoTags.value.some((item) => item.tag === selectedTag.value)) {
       selectedTag.value = 'all'
     }
   } catch (error) {
@@ -1403,6 +1407,15 @@ function authorName(key: string): string {
                 @click="selectedTag = selectedTag === item.tag ? 'all' : item.tag"
               >
                 #{{ item.tag }} ({{ item.count }})
+              </button>
+              <button
+                v-if="untaggedTodoCount > 0"
+                class="filter-pill"
+                type="button"
+                :aria-pressed="selectedTag === '__untagged__'"
+                @click="selectedTag = selectedTag === '__untagged__' ? 'all' : '__untagged__'"
+              >
+                无标签 ({{ untaggedTodoCount }})
               </button>
               <button
                 v-if="selectedTag !== 'all'"

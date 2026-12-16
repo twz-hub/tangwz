@@ -4,6 +4,18 @@ Status checked: 2026-12-16 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
+## C lane 代修 — Hub/About/Couple/Travel/Yearbook 与 Windows 路径回归（2026-12-16，本地验收通过，交付核验见外部 STATUS）
+
+- [x] Hub 数据卡用 `<article>` 容器和独立标题 `RouterLink` 导航，置顶／排序按钮是链接外的同级控件；卡片全区伪元素扩大点击面，动作按钮保持在链接覆盖层上方。通知筛选胶囊使用真实 button 与 `aria-pressed`，不再把可操作控件标成 status。
+- [x] About 四个熟练度进度条均有技能名称构成的可访问标签；可交互拓扑 SVG 改为 `role="group"`，保留节点原生键盘／按钮行为和独立静态雷达图的 `role="img"`。Couple 里程碑用有序列表及 `li` 包裹按钮。
+- [x] Travel 跨页联动提示改为不透明浅底、深色文字及明确深色关闭按钮；`TravelView.css` 正式由页面 `<style scoped src>` 挂载。Yearbook 移除未解析 `YearbookPreviewStyles` 标签，两个样式表以页面 scoped style source 加载。对修改到的 Travel/Yearbook 页面样式恢复统一 12px 卡片圆角，测试直接检查内联组件样式，避免遗漏外置样式。
+- [x] Windows 文件 URL／子进程路径测试改用 `fileURLToPath`，覆盖 Windows drive、UNC、Unicode 与空格路径，并真实用 `execFile` 启动 Unicode 空格路径脚本。Travel 聚合首页提示使用 canonical `DestinationCluster.count` 字段，新增测试防止错用 `totalCount`。
+- [x] fetch 并 ff-only 合并最新 `origin/main`，基线与 main 均为 `b6980fbb9d680f334323d1e83ecba9c79eaf0edf`；同步前先备份并哈希核对 16 个原始 dirty 路径，合并后全部字节未变。最终范围为 19 个 agy 页面／专属组件／回归测试路径；未改 Home、Blog 页面源码、`src/style.css`、`App.vue`、Nest 源码、Worker、Admin、依赖或数据库迁移。
+- [x] 七个初始聚焦测试文件在样式 fixture 修正后 **39/39** 通过；其后另跑三个相关文件组成的 Travel cluster／样式子集 **11/11** 通过（两批有重复文件与测试，不相加声称 50 条独立用例）；加上 `travel-map-aggregation.test.mjs`，最终触及 8 个测试文件。`git diff --check` 通过。fresh `npm run check` 单 CPU、Node 堆 1,536 MiB、测试并发 1，最终退出 0：Node **2,906 项／2,899 通过／7 项既有构建门控 skip／0 失败／0 取消／0 todo**；Worker／Functions API 类型、Vue 类型、生产构建、资源完整性与现有性能预算全部通过。日志 `/tmp/claude-0/-home-hatch-workspace-projects-tangwz-c/bed9130f-ac69-4d1d-844c-0032bd366028/tasks/bgotiu2m4.output`。资源检查 **205 个引用／115 个扫描文件／缺失孤儿 0**。现有 gzip 预算未放宽：首包 JS/CSS **54,235／3,793 B**、Nest **50,815 B**、Three **159,441 B**；Travel 路由 JS/CSS **80,438／10,580 B**，Yearbook **83,830／9,692 B**，全路由预算通过。构建保留本机 `%VITE_API_BASE%` 未设置及既有 `INEFFECTIVE_DYNAMIC_IMPORT`／`PLUGIN_TIMINGS` 提示；这不是线上构建或部署验收。
+- [x] 失败重跑如实记录：第一次串行 Node 完整套件 2,887 项中有 1 项旧视觉一致性回归失败，因为测试只读取内联 CSS、未检查新外置 style source；测试读取范围修正后聚焦测试通过。第二轮完整测试 2,905 项全过，但 Vue 类型暴露旅行聚合字段名错误（`totalCount` → canonical `count`）；增加回归并再次 fresh 完整检查退出 0。两轮失败均不计绿色结果。未经授权启动的独立审查流程触发了额外 reviewer 子任务，总代理数超过最多 2 个限制；本块停止继续启动代理，未将 reviewer 结果冒充人工复审。
+- [ ] 创建单一署名提交；origin／alt 各显式使用专用 SSH key 与指定 known-hosts 推送一次并 `ls-remote` 核对完整 SHA。更新外部 STATUS、确认工作树干净后停等评审；不合 main、不部署、不操作生产。
+- 未进行 Ego／浏览器／真机／辅助技术手工验收；本地结构和单元测试不代表真实屏幕阅读器或触控端体验。
+
 ## B lane Block85 — 历史统计、筛选分享深化、导出记录与趋势管理（2026-12-16，本地工程验收通过，待单次双推）
 
 - [x] 博客与主页批量历史统计、筛选及分享细分：从统一脱敏投影计算保留／显示、活动／撤销／失效与重复累计数；v2 分享含四项基础和四项细分条件，严格保留 v1 接收及中性默认；扩展的历史 JSON envelope 升至 v2，过滤不缩短完整回退后缀。

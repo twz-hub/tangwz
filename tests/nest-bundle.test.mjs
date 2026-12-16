@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { test } from 'node:test'
 import { gzipSync } from 'node:zlib'
 import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
@@ -124,9 +125,30 @@ test('Nest must remain lazy and the application must have an initial entry', asy
   await assert.rejects(measure(f), /Expected an initial application entry/)
 })
 
+test('fileURLToPath decodes Windows Unicode drive paths without duplicating the drive', () => {
+  assert.equal(
+    fileURLToPath(new URL('file:///D:/测试%20项目/小窝%20空间/run%20me.mjs'), { windows: true }),
+    'D:\\测试 项目\\小窝 空间\\run me.mjs',
+  )
+  assert.equal(
+    fileURLToPath(new URL('file://server/share/中文%20目录/test.mjs'), { windows: true }),
+    '\\\\server\\share\\中文 目录\\test.mjs',
+  )
+})
+
+test('execFile launches a decoded file URL script in a Unicode and space path', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'windows path 测试 '))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const script = join(directory, '脚本 名称.mjs')
+  await writeFile(script, 'process.stdout.write(JSON.stringify({ cwd: process.cwd(), argv: process.argv[1] }))')
+  const scriptPath = fileURLToPath(pathToFileURL(script))
+  const { stdout } = await promisify(execFile)(process.execPath, [scriptPath], { cwd: directory, encoding: 'utf8' })
+  assert.deepEqual(JSON.parse(stdout), { cwd: directory, argv: scriptPath })
+})
+
 test('CLI writes repeatable JSON and rejects asset symlinks outside the build', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'nest-bundle-'))
-  const command = new URL('../scripts/measure-nest-bundle.mjs', import.meta.url).pathname
+  const root = await mkdtemp(join(tmpdir(), 'nest-bundle-中文 space-'))
+  const command = fileURLToPath(new URL('../scripts/measure-nest-bundle.mjs', import.meta.url))
   try {
     const f = fixture()
     const dist = join(root, 'dist')

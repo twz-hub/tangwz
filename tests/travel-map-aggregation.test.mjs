@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { aggregateTravelMap, inferRegion, resolveMapPoint } from '../src/lib/travel-map-aggregation.ts'
 
 test('inferRegion maps known cities, provinces, and fallback regions', () => {
@@ -20,6 +21,12 @@ test('resolveMapPoint returns stable coordinates within SVG viewport', () => {
   assert.deepEqual(unknownA, unknownB)
   assert.ok(unknownA.x >= 48 && unknownA.x <= 952)
   assert.ok(unknownA.y >= 48 && unknownA.y <= 525)
+})
+
+test('travel map top-destination button reads the canonical cluster count field', () => {
+  const component = readFileSync(new URL('../src/components/travel/TravelMapAggregation.vue', import.meta.url), 'utf8')
+  assert.match(component, /最常去：\{\{ filteredAggregation\.clusters\[0\]\.destination \}\} \(\{\{ filteredAggregation\.clusters\[0\]\.count \}\} 次\)/)
+  assert.doesNotMatch(component, /filteredAggregation\.clusters\[0\]\.totalCount/)
 })
 
 test('aggregateTravelMap returns empty stats for empty inputs', () => {

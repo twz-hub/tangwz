@@ -109,6 +109,7 @@ const onlyWithPhotos = ref(false)
 const searchQuery = ref('')
 const searchSortMode = ref<YearbookSortMode>('date-desc')
 const viewMode = ref<'timeline' | 'album' | 'report' | 'map'>('timeline')
+const timelineOrder = ref<'desc' | 'asc'>('desc')
 const lightbox = ref<{ images: string[]; index: number } | null>(null)
 const selection = ref(new Set<string>())
 const previewRecords = ref<YearbookRecord[]>([])
@@ -260,7 +261,7 @@ const filteredCandidates = computed(() => {
     month: monthFilter.value,
     onlyWithPhotos: onlyWithPhotos.value,
   })
-  return searchYearbookCandidates(
+  const searched = searchYearbookCandidates(
     shared.map((entry) => ({
       ...entry,
       content: entry.moment?.content ?? entry.excerpt,
@@ -269,6 +270,7 @@ const filteredCandidates = computed(() => {
     searchQuery.value,
     { sort: searchSortMode.value },
   )
+  return timelineOrder.value === 'asc' ? [...searched].reverse() : searched
 })
 
 function resetYearbookFilters(): void {
@@ -838,7 +840,6 @@ onBeforeUnmount(() => {
 <template>
   <div class="yearbook-page" data-private-surface>
     <main class="yearbook-container">
-      <YearbookPreviewStyles v-if="currentStep === 3" />
       <PageNav back-to="/love" back-label="返回情侣空间" />
       <header class="yearbook-header">
         <div><p class="yearbook-eyebrow">{{ names[0] }} &amp; {{ names[1] }}</p><h1>年度回忆册</h1></div>
@@ -934,6 +935,7 @@ onBeforeUnmount(() => {
               <button type="button" class="yb-chip" :class="{ active: monthFilter === 'all' }" :aria-pressed="monthFilter === 'all'" @click="monthFilter = 'all'">全部月份 {{ sourceCounts[sourceFilter] }}</button>
               <button v-for="m in monthTimeline" :key="m.month" type="button" class="yb-chip" :class="{ active: monthFilter === m.month }" :aria-pressed="monthFilter === m.month" @click="monthFilter = monthFilter === m.month ? 'all' : m.month">{{ m.label }} {{ m.count }}</button>
               <button type="button" class="yb-chip" :class="{ active: onlyWithPhotos }" :aria-pressed="onlyWithPhotos" @click="onlyWithPhotos = !onlyWithPhotos">仅看有图</button>
+              <button type="button" class="yb-chip" :class="{ active: timelineOrder === 'asc' }" :aria-pressed="timelineOrder === 'asc'" @click="timelineOrder = timelineOrder === 'desc' ? 'asc' : 'desc'">{{ timelineOrder === 'desc' ? '最新优先' : '最早优先' }}</button>
             </div>
             <button class="yb-text-button" type="button" :disabled="!filteredCandidates.length || previewLoading || loading" @click="selectVisible">一键全选当前（最多 {{ YEARBOOK_SELECTION_LIMIT }} 条）</button>
             <button class="yb-text-button" type="button" :disabled="!candidates.length || previewLoading || loading" @click="autoSelectHighlights">自动精选年度亮点</button>
@@ -1095,6 +1097,9 @@ onBeforeUnmount(() => {
     />
   </div>
 </template>
+
+<style scoped src="./YearbookStyles.css"></style>
+<style scoped src="./YearbookPreview.css"></style>
 
 <style scoped>
 .yb-linkage-banner {

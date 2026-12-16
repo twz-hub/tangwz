@@ -456,7 +456,7 @@ onBeforeUnmount(() => {
       <svg
         class="skill-svg"
         viewBox="0 0 640 285"
-        role="img"
+        role="group"
         aria-label="Tangwz 与 Lixq 的技能关联图谱"
       >
         <g class="skill-edges">

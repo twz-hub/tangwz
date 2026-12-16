@@ -813,20 +813,20 @@ function timeAgo(ts: number): string {
             </div>
           </div>
           <p class="story-mode-caption">{{ currentStoryFrame.caption }}</p>
-          <div class="story-timeline" role="list" aria-label="里程碑时间线">
-            <button
-              v-for="(node, idx) in storyMilestones"
-              :key="node.id"
-              type="button"
-              class="story-timeline-node"
-              :class="{ active: activeMilestoneIndex === idx }"
-              :aria-current="activeMilestoneIndex === idx ? 'step' : undefined"
-              @click="selectMilestoneNode(idx, node.countdownKey)"
-            >
-              <span class="story-timeline-label">{{ node.label }}</span>
-              <span class="story-timeline-date">{{ node.date }}</span>
-            </button>
-          </div>
+          <ol class="story-timeline" aria-label="里程碑时间线">
+            <li v-for="(node, idx) in storyMilestones" :key="node.id">
+              <button
+                type="button"
+                class="story-timeline-node"
+                :class="{ active: activeMilestoneIndex === idx }"
+                :aria-current="activeMilestoneIndex === idx ? 'step' : undefined"
+                @click="selectMilestoneNode(idx, node.countdownKey)"
+              >
+                <span class="story-timeline-label">{{ node.label }}</span>
+                <span class="story-timeline-date">{{ node.date }}</span>
+              </button>
+            </li>
+          </ol>
         </div>
 
         <p v-if="momentsLoading" class="empty" role="status">相册加载中…</p>
@@ -1297,10 +1297,18 @@ function timeAgo(ts: number): string {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.story-timeline > li {
+  flex: 1 1 140px;
+  min-width: 0;
 }
 
 .story-timeline-node {
-  flex: 1 1 140px;
+  width: 100%;
   padding: 8px 12px;
   border-radius: 10px;
   border: 1px solid rgba(255, 255, 255, 0.12);

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { RouterLink, useRouter } from 'vue-router'
 import {
   fetchCoupleWishes,
   fetchDeviceStatus,
@@ -377,15 +377,17 @@ async function copyPulseJson() {
         <span class="hub-health-pill" :data-attention="healthOverview.attentionCount > 0">
           {{ healthOverview.statusLabel }}
         </span>
-        <span
+        <button
           v-if="healthOverview.attentionCount > 0"
+          type="button"
           class="hub-health-pill"
           data-attention="true"
-          role="status"
-          :title="`当前有 ${healthOverview.attentionCount} 项待关注通知`"
+          :aria-pressed="quickFilterMode === 'attention'"
+          :title="`当前有 ${healthOverview.attentionCount} 项待关注通知，点击仅看需关注卡片`"
+          @click="quickFilterMode = quickFilterMode === 'attention' ? 'all' : 'attention'"
         >
           通知：需关注 {{ healthOverview.attentionCount }} 项
-        </span>
+        </button>
         <span v-else-if="!loading" class="hub-health-pill" title="当前无待处理通知">
           通知：一切正常
         </span>
@@ -566,11 +568,9 @@ async function copyPulseJson() {
       class="hub-data-grid"
       :class="{ 'is-compact': viewMode === 'compact', 'is-dense': densityMode === 'dense' }"
     >
-      <div
+      <article
         v-for="card in visibleCards"
         :key="card.id"
-        role="button"
-        tabindex="0"
         class="glass hub-metric-card spotlight"
         draggable="true"
         :class="{
@@ -581,18 +581,20 @@ async function copyPulseJson() {
         }"
         :data-tone="card.tone"
         :data-threshold="cardThresholds[card.id].level"
-        :aria-label="formatAccessibleCardSummary(card, { isPinned: pinnedIds.includes(card.id), actionCount: quickBadges.byCardId[card.id] })"
-        @click="router.push(card.to)"
-        @keydown.enter.prevent="router.push(card.to)"
-        @keydown.space.prevent="router.push(card.to)"
         @dragstart="onCardDragStart(card.id, $event)"
         @dragover.prevent="onCardDragOver(card.id, $event)"
         @drop.prevent="onCardDrop(card.id, $event)"
         @dragend="onCardDragEnd"
       >
         <div class="metric-top">
-          <span class="metric-title">{{ card.label }}</span>
-          <div class="metric-top-right">
+          <RouterLink
+            class="metric-card-link"
+            :to="card.to"
+            :aria-label="formatAccessibleCardSummary(card, { isPinned: pinnedIds.includes(card.id), actionCount: quickBadges.byCardId[card.id] })"
+          >
+            <span class="metric-title">{{ card.label }}</span>
+          </RouterLink>
+          <div class="metric-top-right" role="group" :aria-label="`${card.label}卡片操作`">
             <span v-if="cardComparisonDeltas[card.id]" class="metric-compare-delta">
               {{ cardComparisonDeltas[card.id] }}
             </span>
@@ -666,7 +668,7 @@ async function copyPulseJson() {
             {{ trendArrow(card) }} {{ card.trendDelta }}
           </span>
         </div>
-      </div>
+      </article>
     </div>
     <div class="hub-pulse-strip" role="status" aria-label="数据卡脉冲摘要">
       <span>当前展示 {{ visibleCards.length }} 张数据卡</span>
@@ -964,9 +966,9 @@ async function copyPulseJson() {
 }
 
 .hub-metric-card {
+  position: relative;
   padding: 13px 15px;
   text-align: left;
-  cursor: pointer;
   display: flex;
   flex-direction: column;
   gap: 5px;
@@ -982,8 +984,41 @@ async function copyPulseJson() {
   border-color: rgba(244, 114, 182, 0.34);
 }
 
-.hub-metric-card:hover {
+.hub-metric-card:hover,
+.hub-metric-card:focus-within {
   transform: translateY(-3px);
+}
+
+.metric-card-link {
+  color: inherit;
+  text-decoration: none;
+}
+
+.metric-card-link::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: var(--radius);
+}
+
+.metric-card-link:focus-visible {
+  outline: none;
+}
+
+.metric-card-link:focus-visible::after {
+  outline: 2px solid var(--accent-soft);
+  outline-offset: 2px;
+}
+
+.metric-top-right button {
+  position: relative;
+  z-index: 2;
+}
+
+.metric-top-right button:focus-visible {
+  outline: 2px solid var(--accent-soft);
+  outline-offset: 2px;
 }
 
 .metric-top {
