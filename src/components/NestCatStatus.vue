@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import { CAT_ROUTINE_WEEKDAYS, type CatStatusSnapshot } from '@/nest/cat-status'
 import { CAT_ROUTINE_SCHEDULE } from '@/nest/cat-routine'
 import {
@@ -356,6 +356,26 @@ function clearPresetShareHistory() {
     if (history === presetShareHistory.value) presetShareHistory.value = Object.freeze([])
   })
 }
+const presetSharePanel = ref<HTMLDetailsElement>()
+function removePresetShareHistory(index: number, preset: HistoryPreset) {
+  const history = presetShareHistory.value
+  return localHandler((current, event) => {
+    if (history !== presetShareHistory.value || history[index] !== preset) return
+    const button = event.currentTarget as HTMLButtonElement | null
+    const restoreFocus = !!button && button === document.activeElement
+    const next = Object.freeze(history.filter((_, row) => row !== index))
+    presetShareHistory.value = next
+    if (!restoreFocus) return
+    void nextTick(() => {
+      if (!current() || presetShareHistory.value !== next
+        || (document.activeElement !== button && document.activeElement !== document.body)) return
+      const buttons = presetSharePanel.value?.querySelectorAll<HTMLButtonElement>('[data-preset-share-history-remove]')
+      const target = buttons?.[Math.min(index, next.length - 1)]
+        ?? presetSharePanel.value?.querySelector<HTMLElement>('summary')
+      target?.focus({ preventScroll: true })
+    })
+  })
+}
 function presetCodeInput() {
   const generation = inputGeneration
   return (event: Event): void => {
@@ -640,7 +660,7 @@ function reminderHandler(action: RoutineReminderAction) {
       <button type="button" data-routine-history-export :disabled="!localControlsAvailable || !filteredHistory.length" :onClick="exportReminderHistory(filteredHistory)">导出当前筛选历史 CSV</button>
       <p v-if="historyStatus" role="status" aria-live="polite">{{ historyStatus }}</p>
     </details>
-    <details v-if="transferInputAvailable && (validHistory.length || historyPresets.length || presetShareHistory.length)" class="reminder-history" data-preset-transfer>
+    <details v-if="transferInputAvailable && (validHistory.length || historyPresets.length || presetShareHistory.length)" ref="presetSharePanel" class="reminder-history" data-preset-transfer>
       <summary>筛选预设分享与接收</summary>
       <p :id="`${id}-preset-transfer-note`" class="reminder-history-empty" role="note">分享码仅含 v1 固定筛选值，不含提醒、日期或下载记录。预览分享后须再次确认才生成可手动复制的代码；粘贴只供预览，另需独立确认保存，保存不应用筛选。预设仅本次面板可用，最多三组；排序和移除不改变当前筛选。</p>
       <p :id="`${id}-share-filter-note`" class="reminder-history-empty">以下筛选只控制待分享的已保存预设，不应用提醒筛选、不删除预设；切换会清空分享码和接收预览。</p>
@@ -666,9 +686,12 @@ function reminderHandler(action: RoutineReminderAction) {
         <summary>本次已生成分享码记录 · {{ presetShareHistory.length }}/{{ PRESET_SHARE_HISTORY_LIMIT }}</summary>
         <p>仅表示本次成功生成过分享码，不表示已复制、发送、接收或应用；记录只保留固定筛选组合，不含分享码、日期或收件人。</p>
         <ol>
-          <li v-for="(preset, index) in presetShareHistory" :key="`${index}-${preset.advance}-${preset.activity}`">已生成分享码 · {{ presetLabel(preset) }}</li>
+          <li v-for="(preset, index) in presetShareHistory" :key="`${index}-${preset.advance}-${preset.activity}`">
+            已生成分享码 · {{ presetLabel(preset) }}
+            <button type="button" data-preset-share-history-remove :aria-label="`移除第 ${index + 1} 条分享生成记录：${presetLabel(preset)}`" :disabled="!localControlsAvailable" :onClick="removePresetShareHistory(index, preset)">移除本条</button>
+          </li>
         </ol>
-        <button type="button" data-preset-share-history-clear :disabled="!localControlsAvailable" :onClick="clearPresetShareHistory()">清除生成记录</button>
+        <button type="button" data-preset-share-history-clear :disabled="!localControlsAvailable" :onClick="clearPresetShareHistory()">清除全部生成记录</button>
       </details>
       <template v-if="presetShareCode">
         <label :for="`${id}-preset-share`">可手动复制的预设分享码</label>

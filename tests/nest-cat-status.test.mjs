@@ -25,9 +25,22 @@ class Click {
 }
 
 function component(snapshot, reminder, history, uid = 'cat-status-test') {
-  const node = (type, text = '') => ({ type, text, children: [], props: {}, parent: null })
+  let document
+  const walk = value => [value, ...value.children.flatMap(walk)]
+  const node = (type, text = '') => vue.markRaw({ type, text, children: [], props: {}, parent: null,
+    focus() { document.activeElement = this },
+    querySelectorAll(selector) {
+      assert.equal(selector, '[data-preset-share-history-remove]')
+      return walk(this).filter(value => value.props['data-preset-share-history-remove'] !== undefined)
+    },
+    querySelector(selector) {
+      assert.equal(selector, 'summary')
+      return this.children.find(value => value.type === 'summary') ?? null
+    },
+  })
   const root = node('root')
-  const renderer = vue.createRenderer({
+  const body = node('body')
+  const rendererOptions = {
     createElement: type => node(type),
     createText: text => node('#text', text),
     createComment: text => node('#comment', text),
@@ -48,14 +61,16 @@ function component(snapshot, reminder, history, uid = 'cat-status-test') {
     },
     remove(value) {
       if (value.parent) value.parent.children.splice(value.parent.children.indexOf(value), 1)
+      if (walk(value).includes(document.activeElement)) document.activeElement = document.body
       value.parent = null
     },
-  })
+  }
+  const renderer = vue.createRenderer(rendererOptions)
   const module = { exports: {} }
   const downloads = [], revoked = []
   const controls = { failCreate: false, failClick: false, compositionstart() { documentListeners.get('compositionstart')?.() }, compositionend() { documentListeners.get('compositionend')?.() } }
   const documentListeners = new Map()
-  const document = { hidden: false, activeElement: null, addEventListener(name, callback) { documentListeners.set(name, callback) }, removeEventListener(name, callback) { if (documentListeners.get(name) === callback) documentListeners.delete(name) }, createElement(type) {
+  document = { body, hidden: false, activeElement: null, addEventListener(name, callback) { documentListeners.set(name, callback) }, removeEventListener(name, callback) { if (documentListeners.get(name) === callback) documentListeners.delete(name) }, createElement(type) {
     assert.equal(type, 'a')
     return { href: '', download: '', click() { if (controls.failClick) throw new Error('download failed'); downloads.push({ href: this.href, download: this.download }) } }
   } }
@@ -360,7 +375,8 @@ test('share-code history records only successful generation, is capped, clearabl
   const find = key => mounted.all().find(node => key in node.props)
   const click = async node => { node.props.onClick(new Click()); await vue.nextTick() }
   const panel = () => mounted.all().find(node => node.props['data-preset-transfer'] !== undefined)
-  const rows = () => mounted.all(panel()).filter(node => node.type === 'li').map(node => node.text)
+  const rows = () => mounted.all(panel()).filter(node => node.type === 'li').map(node => mounted.all(node)
+    .filter(child => child.type === '#text' && child.parent?.type !== 'button').map(child => child.text).join('').trim())
   const shareCount = () => mounted.all().find(node => node.props['data-preset-share-count'] !== undefined).text
   // Create three unique fixed tuples and confirm each via separate trusted activations.
   await click(find('data-history-preset-save'))
@@ -411,6 +427,63 @@ test('share-code history records only successful generation, is capped, clearabl
   await mounted.update(sampleCatStatus({ available: true, routineDate: new Date(2026, 11, 16, 14, 5) }), undefined, history)
   assert.equal(find('data-preset-share-history'), undefined, 'visit boundary clears the bounded generation history')
   assert.equal(mounted.all().some(node => node.props['data-export-kind'] !== undefined), false, 'visit end clears dispatch history too')
+})
+
+test('individual generated share entries can be removed without applying filters or reviving stale row handlers', async t => {
+  const at = () => sampleCatStatus({ available: true, routineDate: new Date(2026, 11, 15, 14, 5) })
+  const history = retainedReminders([new Date(2026, 11, 15, 7, 20)])
+  const mounted = component(at(), undefined, history)
+  t.after(() => mounted.app.unmount())
+  const find = key => mounted.all().find(node => key in node.props)
+  const click = async node => { const event = new Click(); event.currentTarget = node; node.props.onClick(event); await vue.nextTick() }
+  const panel = () => mounted.all().find(node => node.props['data-preset-transfer'] !== undefined)
+  const rowButtons = () => mounted.all(panel()).filter(node => node.type === 'button' && node.props['data-preset-share-history-remove'] !== undefined)
+  const focus = node => { mounted.document.activeElement = node; node.focus?.({ preventScroll: true }) }
+  const rows = () => mounted.all(panel()).filter(node => node.type === 'li').map(node => mounted.all(node)
+    .filter(child => child.type === '#text' && child.parent?.type !== 'button').map(child => child.text).join('').trim())
+  await click(mounted.all().find(node => node.props['data-history-activity'] === 'play'))
+  await click(mounted.all().find(node => node.type === 'button' && node.text === '提前 5 分钟'))
+  await click(find('data-history-preset-save'))
+  const generate = async () => {
+    const preset = mounted.all(panel()).find(node => node.props['data-history-preset-share'] !== undefined && node.text.includes('玩耍'))
+    assert.ok(preset)
+    await click(preset)
+    find('data-preset-share-confirm').props.onClick(new Click()); await vue.nextTick()
+  }
+  await generate()
+  await generate()
+  assert.deepEqual(rows(), ['已生成分享码 · 提前 5 分钟 · 玩耍', '已生成分享码 · 提前 5 分钟 · 玩耍'])
+  const staleFirst = rowButtons()[0].props.onClick
+  const rejected = rowButtons()[1].props.onClick
+  const rejectedEvent = new Click(false); rejectedEvent.currentTarget = rowButtons()[1]
+  rejected(rejectedEvent); await vue.nextTick()
+  assert.equal(rows().length, 2, 'untrusted removal does not change local history')
+  await generate()
+  const staleEvent = new Click(); staleEvent.currentTarget = rowButtons()[0]
+  staleFirst(staleEvent); await vue.nextTick()
+  assert.equal(rows().length, 3, 'old row handler cannot remove from a newer history snapshot')
+  assert.deepEqual(rowButtons().map(button => button.props['aria-label']), [
+    '移除第 1 条分享生成记录：提前 5 分钟 · 玩耍', '移除第 2 条分享生成记录：提前 5 分钟 · 玩耍',
+    '移除第 3 条分享生成记录：提前 5 分钟 · 玩耍',
+  ])
+  focus(rowButtons()[1])
+  await click(rowButtons()[1])
+  await vue.nextTick()
+  assert.deepEqual(rows(), ['已生成分享码 · 提前 5 分钟 · 玩耍', '已生成分享码 · 提前 5 分钟 · 玩耍'])
+  assert.equal(mounted.document.activeElement, rowButtons()[1], 'focus advances to the surviving row at the removed position')
+  assert.match(find('data-preset-share-count').text, /本次留存生成记录 2 \/ 2 次/)
+  focus(rowButtons()[0])
+  await click(rowButtons()[0]); await vue.nextTick()
+  assert.equal(rowButtons().length, 1)
+  assert.equal(mounted.document.activeElement, rowButtons()[0], 'removing the first row returns focus to the next entry')
+  focus(rowButtons()[0])
+  await click(rowButtons()[0]); await vue.nextTick()
+  assert.equal(rowButtons().length, 0)
+  assert.equal(mounted.document.activeElement, panel().children.find(node => node.type === 'summary'),
+    'removing the last entry returns focus to the stable sharing disclosure')
+  assert.deepEqual(mounted.events, [])
+  await mounted.update(sampleCatStatus({ available: false }), undefined, history)
+  assert.equal(rowButtons().length, 0, 'visit scope reset clears the individually managed history')
 })
 
 test('preset share previews, exports filters and confirmations are invalidated by edits and lifecycle boundaries', async t => {

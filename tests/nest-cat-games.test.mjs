@@ -1196,6 +1196,57 @@ test('achievement trend anchors to loaded wall totals and ignores filters while 
   assert.match(trend(), /已获徽章 0 → 0（净变化 \+0）；有最佳纪录 0 → 0（净变化 \+0）/)
 })
 
+test('achievement trend baseline selects only trusted retained aggregates and falls back when its sample rolls out', async t => {
+  const props = { record: records.createGameRecord(), memoryWon: false }
+  const c = component({ props })
+  t.after(() => c.unmount())
+  await vue.nextTick()
+  const baseline = () => c.find(node => node.props['data-game-achievement-trend-baseline'] !== undefined)
+  assert.equal(baseline(), undefined, 'one sample does not expose a meaningless selector')
+  props.memoryWon = true; c.render(); await vue.nextTick()
+  props.memoryWon = false; c.render(); await vue.nextTick()
+  assert.equal(baseline().props.value, 0)
+  const initialTrend = achievementTrend(c).text
+  assert.match(initialTrend, /比较起点：打开时样本（默认）/)
+  const select = baseline()
+  const choose = (index, overrides = {}) => select.props.onChange({ type: 'change', isTrusted: true, target: { value: String(index) }, ...overrides })
+  for (const event of [
+    { type: 'input', isTrusted: true, target: { value: '1' } }, { type: 'change', isTrusted: false, target: { value: '1' } },
+    { type: 'change', isTrusted: true, isComposing: true, target: { value: '1' } }, { type: 'change', isTrusted: true, keyCode: 229, target: { value: '1' } },
+    { type: 'change', isTrusted: true, target: { value: '1;alert(1)' } },
+    { type: 'change', isTrusted: true, target: { value: '999' } },
+  ]) select.props.onChange(event)
+  assert.equal(baseline().props.value, 0)
+  choose(1); await vue.nextTick()
+  assert.equal(baseline().props.value, 1)
+  assert.match(achievementTrend(c).text, /已获徽章 1 → 0（净变化 -1）/)
+  assert.match(achievementTrend(c).text, /比较起点：留存样本 2/)
+  assert.match(achievementTrend(c).props['aria-atomic'], /true/)
+  assert.deepEqual(retainedAchievementValues(c)[0], ['earnedCount', '0', '1', '1', '0', '-1'])
+  const stale = baseline().props.onChange
+  props.memoryWon = true; c.render(); await vue.nextTick()
+  assert.equal(baseline().props.value, 1, 'a selected retained snapshot remains selected as new aggregates arrive')
+  stale({ type: 'change', isTrusted: true, target: { value: '0' } })
+  await vue.nextTick()
+  assert.equal(baseline().props.value, 1, 'a handler bound to an older sample array cannot select against new options')
+  c.dialog().props.onCompositionstart(key('Process'))
+  const staleComposition = baseline().props.onChange
+  staleComposition({ type: 'change', isTrusted: true, target: { value: '0' } })
+  c.dialog().props.onCompositionend(key('Process'))
+  staleComposition({ type: 'change', isTrusted: true, target: { value: '0' } })
+  await vue.nextTick()
+  assert.equal(baseline().props.value, 1)
+  for (let i = 0; i < 23; i++) { props.memoryWon = !props.memoryWon; c.render(); await vue.nextTick() }
+  assert.equal(achievementTrend(c).text.includes('留存样本 2'), false)
+  assert.equal(baseline().props.value, 0, 'the selected sample falls back to the opening aggregate when evicted')
+  assert.equal(achievementTrend(c).text.includes('打开时样本'), true)
+  assert.equal(achievementTrend(c).text, initialTrend, 'the selected baseline falls back to the opening sample after eviction')
+  assert.deepEqual(c.writes, []); assert.deepEqual(c.events, [])
+  c.document.hidden = true; c.listeners.get('visibilitychange')(); c.document.hidden = false
+  await vue.nextTick()
+  assert.equal(baseline(), undefined, 'lifecycle cleanup removes the selected baseline and options')
+})
+
 test('retained achievement table compares aggregate counts separately and ignores filters, numeric scores and board play', async t => {
   const props = { record: records.recordGameWin(records.createGameRecord(), 'memory', 7), memoryWon: false, recordStorageAvailable: true }
   const c = component({ props, localValues: new Map([[games.puzzleBestKey('sequence'), '6']]) })

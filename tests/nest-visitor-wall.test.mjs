@@ -45,12 +45,13 @@ function component({ available = true, result = 'accepted', silentFailure = fals
     Blob: class TestBlob { constructor(parts, options) { this.parts = parts; this.type = options?.type } },
     require(id) { assert.ok(id in imports, `Unexpected visitor dependency: ${id}`); return imports[id] },
   })
-  const props = { available, react: (...args) => { calls.push(args); return result } }
+  let reactionResult = result
+  const props = { available, react: (...args) => { calls.push(args); return reactionResult } }
   const state = module.exports.default.setup(props, { expose() {}, emit: (...args) => events.push(args) })
   const cache = []
   function render() {
     const root = module.exports.render({}, cache, props, vue.proxyRefs(state))
-    const buttons = new Map(), named = new Map(), inputs = [], selects = [], listItems = [], tables = []
+    const buttons = new Map(), named = new Map(), inputs = [], selects = [], listItems = [], tables = [], statistics = []
     function collect(node) {
       if (typeof node === 'string') return node
       if (!node || node.type === vue.Comment) return ''
@@ -59,13 +60,14 @@ function component({ available = true, result = 'accepted', silentFailure = fals
       if (node.type === 'select') selects.push(node.props)
       if (node.type === 'li') listItems.push(text.trim())
       if (node.type === 'table') tables.push({ node, props: node.props, text: text.trim() })
+      if (node.props?.['data-visitor-statistics'] !== undefined) statistics.push({ node, props: node.props, text: text.trim() })
       if (node.type === 'button') {
         buttons.set(text.trim(), node.props)
         if (node.props['aria-label']) named.set(node.props['aria-label'], node.props)
       }
       return text
     }
-    return { text: collect(root), buttons, named, inputs, selects, listItems, tables }
+    return { text: collect(root), buttons, named, inputs, selects, listItems, tables, statistics }
   }
   doc.createElement = type => {
     assert.equal(type, 'a')
@@ -77,7 +79,7 @@ function component({ available = true, result = 'accepted', silentFailure = fals
     state.select(click, card)
     return state.postClick(state.selected.value, greet)
   }
-  return { state, calls, events, unmount, app, doc, opener, choose, listeners, render, blobs, downloads, revoked, get mountedPanel() { return state.panel.value } }
+  return { state, props, setReactionResult(value) { reactionResult = value }, calls, events, unmount, app, doc, opener, choose, listeners, render, blobs, downloads, revoked, get mountedPanel() { return state.panel.value } }
 }
 
 test('only frozen allowlisted template IDs resolve; untrusted text and lookalikes never reach the scene', () => {
@@ -235,6 +237,51 @@ test('list edits reject nonmembers, forged cards, malformed snapshots and unknow
     assert.equal(wall.manageVisitorWallFavorite(saved, card, action), null)
   }
   assert.deepEqual(saved, [card, other])
+})
+
+test('current visitor wall statistics count canonical note templates, capacity and explicit greeting outcomes', t => {
+  const fixture = component({ result: 'accepted' })
+  t.after(() => fixture.unmount())
+  const { state, choose, render } = fixture
+  const stats = () => render().statistics[0]
+  assert.ok(stats())
+  assert.match(stats().text, /已贴 0 \/ 6 张 · 还可贴 6 张/)
+  assert.match(stats().text, /不代表访客人数、访问次数或站点流量/)
+  assert.equal(stats().props['aria-labelledby'], 'wall-test-visitor-statistics-title')
+  assert.equal(stats().node.children.find(node => node.type === 'h3').props.id, 'wall-test-visitor-statistics-title')
+  choose(cards[0], true)(click)
+  fixture.setReactionResult('cooldown')
+  choose(cards[1], true)(click)
+  fixture.setReactionResult('unavailable')
+  choose(cards[2], true)(click)
+  choose(cards[3], false)(click)
+  const feature = state.feature.value
+  state.featureClick(feature, 'preview')(click)
+  state.postClick(state.selected.value, false)(click)
+  choose(cards[4], false)(click)
+  assert.equal(state.visitorStats.value.total, 6)
+  assert.deepEqual(Array.from(state.visitorStats.value.templates, row => [row.id, row.count]).filter(([, count]) => count),
+    [...cards.slice(0, 5).map(card => [card.id, 1]), [feature.card.id, 1]])
+  const list = stats().node.children.find(node => node.type === 'ul')
+  const textOf = node => typeof node === 'string' ? node : !node ? '' : Array.isArray(node.children)
+    ? node.children.map(textOf).join(' ') : node.children ?? node.text ?? ''
+  const listRows = node => node?.type === 'li' ? [node] : Array.isArray(node?.children) ? node.children.flatMap(listRows) : []
+  assert.deepEqual(Array.from(listRows(list), textOf), [
+    ...cards.map((card, index) => `${card.label} ${[0, 1, 2, 3, 4].includes(index) ? 1 : 0} 张`),
+    `${feature.card.label} 1 张`,
+  ])
+  assert.deepEqual({ ...state.visitorStats.value.greetings }, { accepted: 1, cooldown: 1, unavailable: 1 })
+  assert.match(stats().text, /已贴 6 \/ 6 张 · 还可贴 0 张/)
+  assert.match(stats().text, /未触发招呼的纸条不计入此项/)
+  assert.ok(state.notes.value.some(note => note.template === feature.card), 'daily or holiday picks share the six local slots and the featured aggregate')
+  const removed = state.notes.value[0]
+  state.remove(click, removed.id)
+  assert.equal(state.visitorStats.value.total, 5)
+  assert.equal(state.visitorStats.value.remaining, 1)
+  state.reset()
+  assert.equal(state.visitorStats.value.total, 0, 'reset immediately clears dialog-local statistics')
+  assert.deepEqual({ ...state.visitorStats.value.greetings }, { accepted: 0, cooldown: 0, unavailable: 0 })
+  fixture.unmount()
 })
 
 test('local posting works without the scene and never implicitly greets or auto-retries', () => {
@@ -1596,6 +1643,73 @@ test('group trend baseline uses only retained samples and recalculates fixed-gro
   fixture.unmount()
 })
 
+test('favorite trend direction filters project retained deltas only and leave totals, samples and exports canonical', () => {
+  const fixture = component()
+  const { state, render } = fixture
+  const first = saveFeatured(fixture)
+  render().buttons.get('换一张').onClick(click)
+  const second = saveFeatured(fixture)
+  const baseline = render().selects.find(props => props['data-favorite-trend-baseline'] !== undefined)
+  baseline.onChange({ type: 'change', isTrusted: true, target: { value: '2' } })
+  const company = wall.VISITOR_WALL_FAVORITE_GROUPS.find(group => group.id === 'company')
+  render().named.get(`将「${first.label}」移到「祝福」`).onClick(click)
+  render().named.get(`将「${second.label}」移到「陪伴」`).onClick(click)
+  const originalSamples = state.favoriteTrendSnapshots.value
+  const originalRows = state.favoriteRows.value
+  assert.equal(state.favoriteGroupTrend.value.total.delta, 0)
+  const filterBaseline = state.favoriteGroupTrend.value.baselineIndex
+  const filterButtons = () => [...render().buttons.values()].filter(props => props['data-favorite-trend-filter'] !== undefined)
+  const apply = filter => filterButtons().find(props => props['data-favorite-trend-filter'] === filter).onClick(click)
+  const comparison = () => render().tables.find(({ props }) => props['data-favorite-group-comparison'] !== undefined).node
+  const tableRows = () => {
+    const rows = []
+    const walk = node => {
+      if (!node || typeof node === 'string') return
+      if (node.type === 'tr' && node.props?.['data-favorite-comparison-group']) rows.push(node.props['data-favorite-comparison-group'])
+      else if (Array.isArray(node.children)) node.children.forEach(walk)
+    }
+    walk(comparison())
+    return rows
+  }
+  const totals = () => render().listItems.filter(text => text.startsWith('总计：'))
+  const exportClick = render().buttons.get('预览数量比较 JSON').onClick
+  exportClick(click)
+  const exportPayload = JSON.parse(state.favoriteTrendExportPreview.value.payload ? JSON.stringify(state.favoriteTrendExportPreview.value.payload) : 'null')
+  assert.ok(exportPayload)
+  for (const [filter, expected, totalShown] of [
+    ['up', ['company', 'wishes'], false], ['down', ['none'], false], ['same', ['play'], true],
+  ]) {
+    apply(filter)
+    assert.deepEqual(state.favoriteTrendFilter.value, filter)
+    assert.deepEqual(state.visibleFavoriteGroupTrend.value.map(row => row.group.id), expected)
+    assert.deepEqual(tableRows(), expected)
+    assert.equal(totals().length, totalShown ? 1 : 0)
+    assert.equal(filterButtons().find(props => props['data-favorite-trend-filter'] === filter)['aria-pressed'], true)
+    assert.equal(state.favoriteTrendSnapshots.value, originalSamples)
+    assert.equal(state.favoriteRows.value, originalRows)
+    assert.equal(state.favoriteGroupTrend.value.baselineIndex, filterBaseline)
+    assert.deepEqual(JSON.parse(JSON.stringify(state.favoriteTrendExportPreview.value.payload)), exportPayload,
+      'filtered presentation leaves the captured canonical export payload unchanged')
+  }
+  const all = () => apply('all')
+  const stale = filterButtons().find(props => props['data-favorite-trend-filter'] === 'down').onClick
+  all()
+  const rejected = state.favoriteTrendFilter.value
+  stale({ type: 'click', isTrusted: false })
+  assert.equal(state.favoriteTrendFilter.value, rejected)
+  const staleAfterMutation = filterButtons().find(props => props['data-favorite-trend-filter'] === 'same').onClick
+  state.groupFavoriteClick(first, company)(click)
+  const currentFilter = state.favoriteTrendFilter.value
+  staleAfterMutation(click)
+  assert.equal(state.favoriteTrendFilter.value, currentFilter, 'a previous trend revision cannot replace a later filter')
+  fixture.doc.hidden = true
+  fixture.listeners.get('visibilitychange')()
+  fixture.doc.hidden = false
+  assert.equal(state.favoriteTrendFilter.value, 'all', 'closing the private dialog resets its temporary filter')
+  assert.deepEqual(Array.from(state.favoriteTrendSnapshots.value), [])
+  fixture.unmount()
+})
+
 test('retained group comparison reads real bounded samples, separates local group changes from global net change, and is read-only', () => {
   const storageAccess = []
   const fixture = component({ storageAccess })
@@ -1842,6 +1956,8 @@ test('close, hiding and unmount clear notes and selection, restore scroll and fo
     assert.equal(app.inert, false)
     assert.equal(opener.focused, true)
     assert.equal(state.notes.value.length, 0)
+    assert.equal(state.visitorStats.value.total, 0)
+    assert.equal(state.visitorStats.value.remaining, wall.VISITOR_WALL_CAPACITY)
     assert.equal(state.selected.value, undefined)
     assert.equal(state.status.value, '')
     assert.deepEqual(calls, [])

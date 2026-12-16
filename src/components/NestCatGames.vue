@@ -45,10 +45,34 @@ const wall = computed(() => deriveGameAchievementWall(props, puzzleBests.value, 
 type AchievementAggregate = Readonly<{ earnedCount: number; bestCount: number }>
 const ACHIEVEMENT_TREND_LIMIT = 12
 const achievementTrend = ref<readonly AchievementAggregate[]>(Object.freeze([]))
+const selectedAchievementTrendBaseline = ref<AchievementAggregate>()
+const achievementTrendBaselineIndex = computed(() => {
+  const index = selectedAchievementTrendBaseline.value ? achievementTrend.value.indexOf(selectedAchievementTrendBaseline.value) : -1
+  return index >= 0 ? index : 0
+})
+const achievementTrendBaselineOptions = computed(() => achievementTrend.value.map((_, index) =>
+  index === 0 ? '打开时样本' : `留存样本 ${index + 1}`))
+const achievementTrendBaselineLabel = computed(() => selectedAchievementTrendBaseline.value
+  ? achievementTrendBaselineOptions.value[achievementTrendBaselineIndex.value] ?? '打开时样本'
+  : `打开时样本${achievementTrend.value.length > 1 ? '（默认）' : ''}`)
+let achievementTrendBaselineRevision = 0
+function achievementTrendBaselineChange(samples: readonly AchievementAggregate[]) {
+  const revision = achievementTrendBaselineRevision
+  return (event: Event & { isComposing?: boolean; keyCode?: number }) => {
+    const target = event.target as HTMLSelectElement | null
+    if (!ready.value || closed || document.hidden || !panel.value?.open || !props.isCurrentGame() || composing.value
+      || samples !== achievementTrend.value || revision !== achievementTrendBaselineRevision || event.defaultPrevented || event.isComposing || event.keyCode === 229
+      || event.type !== 'change' || event.isTrusted !== true || !target || typeof target.value !== 'string' || !/^\d+$/.test(target.value)) return
+    const index = Number(target.value)
+    if (!Number.isSafeInteger(index) || index < 0 || index >= samples.length) return
+    selectedAchievementTrendBaseline.value = samples[index]
+  }
+}
 function achievementAggregate(): AchievementAggregate {
   return Object.freeze({ earnedCount: wall.value.earnedCount, bestCount: wall.value.bestCount })
 }
 function beginAchievementTrend(): void {
+  selectedAchievementTrendBaseline.value = undefined
   achievementTrend.value = Object.freeze([achievementAggregate()])
 }
 function recordAchievementTrend(): void {
@@ -58,10 +82,13 @@ function recordAchievementTrend(): void {
   if (previous && previous.earnedCount === next.earnedCount && previous.bestCount === next.bestCount) return
   const snapshots = [...achievementTrend.value, next]
   if (snapshots.length > ACHIEVEMENT_TREND_LIMIT) snapshots.splice(1, snapshots.length - ACHIEVEMENT_TREND_LIMIT)
+  if (selectedAchievementTrendBaseline.value && !snapshots.includes(selectedAchievementTrendBaseline.value)) {
+    selectedAchievementTrendBaseline.value = undefined
+  }
   achievementTrend.value = Object.freeze(snapshots)
 }
 const achievementTrendSummary = computed(() => {
-  const start = achievementTrend.value[0] ?? { earnedCount: 0, bestCount: 0 }
+  const start = achievementTrend.value[achievementTrendBaselineIndex.value] ?? { earnedCount: 0, bestCount: 0 }
   const current = achievementTrend.value.at(-1) ?? start
   return Object.freeze({
     start, current,
@@ -373,6 +400,7 @@ const keepsakeOpen = ref(false)
 const roundGeneration = ref(0)
 const ready = ref(false)
 const composing = ref(false)
+watch([achievementTrend, selectedAchievementTrendBaseline, composing], () => { achievementTrendBaselineRevision++ }, { flush: 'sync' })
 watch(() => [wallFilter.value, achievementManagement.value, roundGeneration.value, ready.value, props.available, composing.value] as const,
   () => { wallFilterRevision++ }, { flush: 'sync' })
 watch(() => [wall.value.earnedCount, wall.value.bestCount] as const, recordAchievementTrend, { flush: 'sync' })
@@ -679,6 +707,7 @@ function release(): void {
 }
 function clear(): void {
   ready.value = false
+  selectedAchievementTrendBaseline.value = undefined
   priorLevels = []
   clearAchievementExport()
   wallFilter.value = { badge: null, best: null, scope: 'all', game: 'all', state: 'all' }
@@ -762,7 +791,11 @@ onBeforeUnmount(() => {
           <summary :id="`${id}-wall`">游戏成就墙 · 有纪录 {{ wall.bestCount }} / {{ wall.rows.length }} · 已获徽章 {{ wall.earnedCount }} / {{ wall.rows.length }}{{ unsaved.size ? '（含本弹窗成绩）' : '' }}</summary>
           <p data-game-badge-progress>{{ badgeProgress }}</p>
           <p :id="`${id}-wall-note`">筛选不打断游戏。游戏按钮数量按其余筛选统计，只查看成就，不切换或开始游戏。临时保留包括仅限本弹窗的成绩和本页尚未确认保存的成绩。记忆搭档沿用访客徽章，与四对最佳分别记录。其余徽章随最佳显示，不另存，也不计入访客成就。</p>
-          <p data-game-achievement-trend role="status" aria-live="polite" aria-atomic="true">本次打开游戏弹窗：已获徽章 {{ achievementTrendSummary.start.earnedCount }} → {{ achievementTrendSummary.current.earnedCount }}（净变化 {{ achievementTrendSummary.earnedDelta >= 0 ? '+' : '' }}{{ achievementTrendSummary.earnedDelta }}）；有最佳纪录 {{ achievementTrendSummary.start.bestCount }} → {{ achievementTrendSummary.current.bestCount }}（净变化 {{ achievementTrendSummary.bestDelta >= 0 ? '+' : '' }}{{ achievementTrendSummary.bestDelta }}）。仅当前弹窗聚合，不含时间戳或历史。</p>
+          <p data-game-achievement-trend role="status" aria-live="polite" aria-atomic="true">本次打开游戏弹窗：已获徽章 {{ achievementTrendSummary.start.earnedCount }} → {{ achievementTrendSummary.current.earnedCount }}（净变化 {{ achievementTrendSummary.earnedDelta >= 0 ? '+' : '' }}{{ achievementTrendSummary.earnedDelta }}）；有最佳纪录 {{ achievementTrendSummary.start.bestCount }} → {{ achievementTrendSummary.current.bestCount }}（净变化 {{ achievementTrendSummary.bestDelta >= 0 ? '+' : '' }}{{ achievementTrendSummary.bestDelta }}）。比较起点：{{ achievementTrendBaselineLabel }}。仅当前弹窗聚合，不含时间戳或历史。</p>
+          <label v-if="achievementTrend.length > 1" :for="`${id}-achievement-trend-baseline`">成就趋势比较起点</label>
+          <select v-if="achievementTrend.length > 1" :id="`${id}-achievement-trend-baseline`" data-game-achievement-trend-baseline :value="achievementTrendBaselineIndex" :onChange="achievementTrendBaselineChange(achievementTrend)">
+            <option v-for="(label, index) in achievementTrendBaselineOptions" :key="index" :value="index">{{ label }}</option>
+          </select>
           <details data-game-retained-trend>
             <summary>成就数量留存样本 · {{ achievementTrend.length }}/{{ ACHIEVEMENT_TREND_LIMIT }}</summary>
             <p :id="`${id}-retained-trend-note`">按全部七款游戏统计，不随筛选变化。最多保留打开时与最近 {{ ACHIEVEMENT_TREND_LIMIT - 1 }} 份聚合数量变化；最低/最高仅指留存范围，旧样本移出后可能变化，不是全程极值或完整历史。最近两份不是时间区间，不推断频率、累计增减或胜局数。徽章与最佳纪录独立，不混合各游戏分数或单位；关闭、切到后台或离开即清空。</p>
