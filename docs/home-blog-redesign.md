@@ -63,7 +63,24 @@
 - 本轮 CSS 验收目标是文章详情**完整静态依赖闭包 ≤13,500 B gzip**，相对现有 15,000 B 上限至少保留 10% 余量。不能放宽预算、漏计共享 CSS 或用延迟加载隐藏同一页面所需的样式。
 - 保持原有静态组件导入，体积核算仍包含入口、共享组件和文章样式。合并正文元素规则与重复声明，删除已有祖先变量的冗余 fallback 和未使用的主页变量；代码复制按钮统一 44px 并保留键盘操作。视觉取舍包括简化磁贴内部边框／阴影、头像高光、回顶按钮模糊／阴影／入退场过渡、表格条纹及相邻／关联文章的装饰位移；保留玻璃方形磁贴、悬停倾斜、主页双列、字体、图片比例、代码／表格内滚动、焦点和减少动态效果守卫。这些外观变化尚待 Ego 实际目检。
 
-## Block88：阅读队列筛选管理、手动区间趋势与导出分组（2026-12-17，本地工程验收完成，提交／双推待完成）
+## Block89：趋势筛选、队列管理、分享统计与历史导出深化（2026-12-17，本地工程验收通过，提交／双推待完成）
+
+- 从已评审且干净的 Block88 `347d0c557ce78b44e3e2fd4231071d3620800fd0` 开始，先使用 origin 专用 SSH key fetch 并 ff-only 核查 `origin/main`，结果 Already up to date。四项深化仍只使用 B lane 现有前端模型；趋势只解释真实手动快照，队列操作需要明确预览与独立确认，分享／导出不保留个人内容、不声称文件保存或接收成功。
+- 本块源实现实际净增 **312 行**。四项功能已写入纯前端 helper、BlogReadingQueue 与真实 SFC VM 回归；趋势只投影真实手动快照，队列移动在完整 canonical 清单中保序且需要独立预览／确认，统计分享只含数字，导出只作用于当前筛选与明确选择的安全请求元数据，拒绝空／陈旧选择且不递归记账。
+- Fresh 完整串行流水线在 CPU0 退出 **0**：Node **2,960 项／2,953 通过／7 个既有构建门控 skip／0 失败／0 取消／0 todo**，Worker／Functions 类型、Vue 类型、fresh 生产构建、资源完整性（205 引用／115 扫描文件，缺失／孤儿 0）和原有普通 gzip 预算通过。Vue 类型／构建堆上限为 1,536 MiB；用户指定的 800 MiB 内存门槛经过两次 30 秒无 validator 采样后才启动。日志 `output/block89-final/check-fresh-1536.log`；本机 `%VITE_API_BASE%` 未设置提示保留。
+- 同一 fresh `site-dist` 的 Stage4／5／6、BlogList／Post／Home Stage10 六门控 **83/83** 全通过，无失败／取消／跳过／todo；源码与构建产物 SHA-256 指纹门前门后相同。冷闭包 gzip JS／CSS：入口 **54,240／3,793 B**、Home **74,777／10,645 B**、BlogList **73,577／6,989 B**、文章 **69,164／6,396 B**。BlogList JS 低于不变的 **74,500 B** 上限 **923 B**，未放宽预算。报告 `output/block89-final/stage6-final.json`、日志 `gates-runner-1536.log`；本地 gzip 不代表实际网络或设备性能。
+- 首次 full run 2,932 项中 2,923 pass、7 skip、2 fail，成功提示 watcher 问题已修复；源码变更期间启动的第二轮停止且不计结果；其后 1,024 MiB Vue 堆 OOM 轮也不计验收。最终报告仅引用上述 fresh 通过轮次。最终范围审计仅 7 个预期路径，+637／−42；源实现 +349／−37，净 +312；139 个受保护跟踪文件、两条生产 TODO 和较早文档段落无变化；无意外非忽略文件、错误迁移或新增凭证模式命中，`git diff --check` 通过。审计 `output/block89-final/scope-audit-final.json`。此前子代理总数超硬限 4 次，额外代理结果未采用；后续不再启动代理或声称符合数量限制。P4 星空压文字留待下一块。
+- 不更改后端、依赖、路由、预算、Nest 或其他 lane；不触碰两条受保护生产 TODO、错误迁移、生产数据或 Cloudflare；不合 main、不部署。全部文档推前完成，验收全绿后才单一署名提交并双端各推一次、认证核 SHA，随后只更新外部 STATUS 并停等评审。
+
+## Block89：趋势筛选、队列管理、分享统计与历史导出深化（2026-12-17，本地工程验收通过，提交／双推待完成）
+
+- 从已评审的 Block88 `347d0c557ce78b44e3e2fd4231071d3620800fd0` 开始；续作发现 `origin/main` 已前进至 `de7dc7249b03006b25c3c08e672ca336019014c5`。原始未提交 B89 TODO 已先备份 patch 与哈希，ff-only 吸收 upstream 后只重写自身新增的 B89 节，其他 6 个 B dirty 源码／测试文件均保留；latest main 已成为当前 B HEAD 的祖先。无 B-to-main merge。验证完成后明确释放共享 CPU0／构建窗口给 A，C 已收到 B→A→C 顺序通知并继续等待 A 的明确交接。
+- 四项功能已实现于 BlogReadingQueue 与纯前端 helpers／测试。趋势只过滤真实相邻保留快照；队列操作显式预览与独立确认并沿用存储 CAS；分享仅数字汇总；历史导出仅从当前过滤安全元数据显式选择、JSON／CSV 精确预检且不递归记录。
+- 过往测试状态：初次全量 Node 2,932 项（2,923 通过、7 个既有门控 skip、2 失败）找到并修复队列成功提示被 watcher 覆盖的问题；第二次尝试因运行时源码改动而主动停止，不计结果。第三次 frozen full run Node **2,932／2,925 pass／7 skip／0 fail**，Worker/Functions 类型检查通过；但 Vue 类型检查在 **1,024 MiB** Node 堆上限 OOM，进程退出 134。日志 `output/block89-final/check-fresh.log`，故不宣称构建／全量验收通过。构建、资源完整性、普通性能预算及同构建六门控仍待 fresh 重跑；准备使用 CPU0、串行、Node 最大堆 1,536 MiB，并仅在两次连续 30 秒进程检查均无 npm/vue-tsc/vitest/test/build validator 且 MemAvailable >800 MiB 时运行，最长 120 分钟。
+- 实际源码净增 312 行；BlogList cold gzip 仍须验证 ≤74,500 B，不得调预算。子代理硬限此前超额 4 次，已如实记录；不再启动代理。完成验收前保持实现中状态。P4 星空压文字留待下一块。
+- 不改 Nest、Worker／Functions、路由、依赖或其他 lane；受保护 TODO 与错误迁移保持原样；不合并 main、不部署或操作生产。
+
+## Block88：阅读队列筛选管理、手动区间趋势与导出分组（2026-12-17，已双推核验并评审通过）
 
 - 阅读清单查询深化为个人标签包含（任一／全部）、任意排除标签和原始全清单位置范围组合；筛选保持 canonical 序号和全清单排序语义，不命中时不回退扩展、不写入存储或请求正文。
 - 筛选分享使用严格有界版本化 JSON，只投影分组、标签、标题查询和细分条件；生成预览后才可明确复制／下载，导入先解析并预览本机命中数，缺少引用标签时拒绝采用以防静默放宽。状态变化、取消／关闭、陈旧异步读取清除或作废预览；分享不含文章身份、正文或阅读进度，不自动保存／应用。
@@ -72,7 +89,7 @@
 - 本块相对已评审 Block87 `263621f96bbac32610fa25e416b355fb18199f28` 开始；已用 origin 专用 SSH key fetch `origin/main` 并 ff-only 检查，Already up to date，main 为 `b6980fbb9d680f334323d1e83ecba9c79eaf0edf`。最终范围仅 7 个 B lane 源码／测试／文档路径；源实现 +333／−8，净增 325 行。筛选包含条件可与任意排除个人标签及完整清单原序号区间组合；按有限白名单分享当前条件、拒绝缺失引用标签导致的静默放宽；以真实相邻手动快照做方向／最小变化区间筛选；导出发起历史按经验证过滤投影产生类型 × 格式分组，JSON v2 与 CSV 共用来源。筛选、历史、快照语义保持本机和手动边界，不请求文章正文、不新增网络／持久化格式或后端。
 - 修复后聚焦回归 **48/48**，0 失败／取消／跳过／todo，见 `output/block88-final/focused-final.log`。先前 fresh check 曾在 Vue 类型阶段失败，区间 reducer 与模板 handler 已修正；失败日志 `check-fresh.log` 保留且不计验收。最终 CPU0、Node 堆 1,536 MiB、线程池限 1、串行测试的 fresh `npm run check` 退出 0：Node **2,906 总／2,899 通过／7 项既有构建门控 skip／0 失败／0 取消／0 todo**；Worker／Functions／Vue 类型、生产构建、资源完整性（**205 引用／115 文件，缺失／孤儿均 0**）和未变更的原性能预算通过。日志 `output/block88-final/check-fresh-final.log`。本机 `%VITE_API_BASE%` 未设置提示和既有 `INEFFECTIVE_DYNAMIC_IMPORT`／`PLUGIN_TIMINGS` 构建警告保留。
 - 同一 fresh `site-dist` 的 Stage4／5／6、BlogList／Post／Home Stage10 六门控通过 **83/83**，0 失败／取消／跳过／todo；门控前后 **678 个源码与 217 个构建文件**的指纹相同并复核未漂移。入口／Home／BlogList／文章冷 gzip JS／CSS 为 **54,243／3,793、74,783／10,645、73,584／6,989、69,170／6,396 B**；BlogList 冷 JS 低于未调整的 **74,500 B** 上限 **916 B**。Stage6 manifest SHA-256 `fbe0501cbc70a2edbf0d1bfa23d794d64e7a8eba259bf31ec16952b5b59b6838`；证据 `output/block88-final/{stage6-final.json,gates-wrapper.log,source-before-gates.sha256,source-after-gates.sha256,artifacts-before-gates.sha256,artifacts-after-gates.sha256}`。本地 gzip 不代表实际线上传输、设备性能或真实浏览器交互。
-- 最终审计为 **7 路径、全 diff +522／−16、源实现净增 325 行**；136 个受保护跟踪文件不变、两条生产 TODO 原文不变、Block86 及更早既有记录保持不变；无越界／非忽略未跟踪文件、错误迁移 `worker/migrations/0005_auth_rate_limit.sql` 不存在、新增凭证模式命中 0、`git diff --check` 通过。证据 `output/block88-final/scope-audit-final.json`。此前已用两名只读 scout，收尾未增加代理／工作流代理。无 Ego／浏览器／设备／Axe／真实剪贴板验收；未合并 main、提交或推送尚待本地文档冻结后完成，未部署或操作生产数据／Cloudflare／Worker／Functions／迁移。
+- 最终审计为 **7 路径、全 diff +527／−18、源实现净增 325 行**；136 个受保护跟踪文件不变、两条生产 TODO 原文不变、Block86 及更早既有记录保持不变；无越界／非忽略未跟踪文件、错误迁移 `worker/migrations/0005_auth_rate_limit.sql` 不存在、新增凭证模式命中 0、`git diff --check` 通过。证据 `output/block88-final/scope-audit-final.json`。此前已用两名只读 scout，收尾未增加代理／工作流代理。无 Ego／浏览器／设备／Axe／真实剪贴板验收；单一署名提交 `347d0c557ce78b44e3e2fd4231071d3620800fd0` 已在 origin／alt 各推一次并认证核实完整 SHA，main 未变、工作树干净，用户已评审通过。未合并 main、部署或操作生产数据／Cloudflare／Worker／Functions／迁移。
 
 ## 验收记录
 

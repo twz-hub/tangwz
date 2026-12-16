@@ -28,6 +28,18 @@ Shared project backlog. Agents should update this file when an item is completed
 - [ ] 创建单一署名提交；origin／alt 各显式使用专用 SSH key 与指定 known-hosts 推送一次并 `ls-remote` 核对完整 SHA。更新外部 STATUS、确认工作树干净后停等评审；不合 main、不部署、不操作生产。
 - 未进行 Ego／浏览器／真机／辅助技术手工验收；本地结构和单元测试不代表真实屏幕阅读器或触控端体验。
 
+## B lane Block89 — 趋势筛选、队列管理、分享统计与历史导出深化（2026-12-17，本地工程验收通过，提交／双推待完成）
+
+- [x] 趋势筛选深化：只比较实际保留手动观察，增加绝对变化上限及起点／终点篇数闭区间；表格／摘要／JSON／CSV 复用同一投影，不造首点差值、不跨隐藏观察拼接或推断连续活动。
+- [x] 队列管理：沿用 canonical 完整队列、明确预览／独立确认与原存储 CAS，陈旧操作不得更改新清单，不自动扩大筛选范围。
+- [x] 分享统计：预览后才允许单独显式复制数字汇总；不保留标签名、查询、文章身份、载荷或剪贴板内容，不声称已送达或保存成功。
+- [x] 历史导出深化：只可从当前筛选命中的安全请求元数据中明确选择；JSON／CSV 先精确预检，空选集、陈旧数据和筛选／格式变化均不扩大为全部，自身导出不递归记账，载荷大小有界。
+- [x] 冻结源码后的 fresh 全量工程检查及同构建六门控通过。此前失败／中断／OOM 轮次均保留且不计通过；最终单 CPU0、测试并发 1，Vue 类型／生产构建使用 Node 最大堆 1,536 MiB，fresh 完整流水线退出 **0**。Node **2,960 项／2,953 通过／7 项既有构建门控 skip／0 失败／0 取消／0 todo**；Worker／Functions 类型、Vue 类型、fresh 生产构建、资源完整性（205 引用／115 扫描文件，缺失／孤儿 0）及未变更普通 gzip 预算均通过。日志 `output/block89-final/check-fresh-1536.log`；本机 `%VITE_API_BASE%` 未设置提示保留。
+- [x] 同一 fresh `site-dist` 的 Stage4、Stage5、Stage6、BlogList Stage10、Post Stage10、Home Stage10 全部通过 **83/83**（7／24／42／3／4／3），无失败／取消／跳过／todo；源码与构建产物 SHA-256 指纹门前门后相同。BlogList 冷闭包 gzip JS/CSS **73,577／6,989 B**，JS 在不变 74,500 B 上限下余 923 B；文章闭包 **69,164／6,396 B**。报告 `output/block89-final/stage6-final.json`，门控日志 `gates-runner-1536.log`。本地 gzip 不代表网络传输或设备性能。
+- [x] 最终范围／凭证／受保护文件与两条生产 TODO／历史文档审计通过：仅 7 个预期路径，全 diff +637／−42，源实现 +349／−37（净 +312）；139 个受保护跟踪文件无变化，较早文档段落和两条生产 TODO 原文不变，无意外／非忽略未跟踪路径，错误迁移不存在，新增凭证模式命中 0，`git diff --check` 通过。审计 `output/block89-final/scope-audit-final.json`。子代理总数曾超用户上限 4 次，已如实记录，不声称符合限制；不再启动代理。完整工程验收已通过，剩余单一署名提交、双端推送与 ls-remote 核验待完成。P4 星空压文字留到下一块。
+- 起点为已评审 Block88 `347d0c557ce78b44e3e2fd4231071d3620800fd0`。续作安全保留未提交 TODO 后，以 origin key fetch `origin/main` 并 ff-only 跟进至 `de7dc7249b03006b25c3c08e672ca336019014c5`；main 保持为其基线，不把 B 分支并入 main。上游唯一与 B 脏文件重叠的是 TODO：已保存原始 B89 TODO patch 与哈希后恢复上游完成行，再重写本 B89 节；其他 B dirty 文件哈希核实保持不变。审计基线已更新到 latest main。用户硬限总子代理 2，但之前实际 4 次（一个只读 scout workflow 加三额外代理）；额外结果未采用且不再启动代理。
+- 不改 Nest、Worker／Functions、管理／情侣／旅行／回忆册／待办页面、依赖、路由或配置；两条生产 TODO、错误 `0005_auth_rate_limit.sql` 不动不执行。不改生产数据、Cloudflare，不部署。
+
 ## B lane Block88 — 深化清单筛选分享、手动趋势区间与导出分组（2026-12-17，本地工程验收完成，提交／双推待完成）
 
 - [x] 阅读队列在包含标签／标题／分组条件之外增加任一排除标签及完整清单原始序号区间，按 canonical 原序号过滤并与已有条件组合；清空结果不扩展、筛选不重排或写存储。

@@ -93,11 +93,28 @@ export interface QueueTagTrendFilter {
   query: string
   state: 'all' | typeof queueTagTrendStates[number]
   minDelta: number
+  maxDelta?: number
+  minPrevious?: number
+  maxPrevious?: number
+  minCurrent?: number
+  maxCurrent?: number
 }
-export function emptyQueueTagTrendFilter(): QueueTagTrendFilter { return { query: '', state: 'all', minDelta: 0 } }
+export function emptyQueueTagTrendFilter(): QueueTagTrendFilter {
+  return { query: '', state: 'all', minDelta: 0, maxDelta: queueLimit,
+    minPrevious: 0, maxPrevious: queueLimit, minCurrent: 0, maxCurrent: queueLimit }
+}
 function validTrendFilter(filter: QueueTagTrendFilter): boolean {
-  return !!filter && typeof filter.query === 'string' && filter.query.length <= 80 && !/[\p{Cc}\p{Cs}]/u.test(filter.query) &&
-    ['all', ...queueTagTrendStates].includes(filter.state) && Number.isSafeInteger(filter.minDelta) && filter.minDelta >= 0 && filter.minDelta <= queueLimit
+  if (!filter || typeof filter !== 'object' || Array.isArray(filter) ||
+    Object.keys(filter).some(key => !['query', 'state', 'minDelta', 'maxDelta', 'minPrevious', 'maxPrevious', 'minCurrent', 'maxCurrent'].includes(key)) ||
+    typeof filter.query !== 'string' || filter.query.length > 80 || /[\p{Cc}\p{Cs}]/u.test(filter.query) ||
+    !['all', ...queueTagTrendStates].includes(filter.state)) return false
+  // Legacy three-field callers get neutral bounds, not rewritten or narrowed data.
+  const ranges = [[filter.minDelta, filter.maxDelta ?? queueLimit],
+    [filter.minPrevious ?? 0, filter.maxPrevious ?? queueLimit],
+    [filter.minCurrent ?? 0, filter.maxCurrent ?? queueLimit]]
+  return ranges.every(([minimum, maximum]) => Number.isSafeInteger(minimum) && Number.isSafeInteger(maximum) &&
+    minimum! >= 0 && maximum! <= queueLimit && minimum! <= maximum!) &&
+    Object.entries(filter).every(([key, value]) => key === 'query' || key === 'state' || Number.isSafeInteger(value))
 }
 /** The same aggregate projection supplies both the table and downloads; never
  * reconstruct article identities from label counts or silently broaden no matches. */
@@ -109,6 +126,9 @@ export function filterQueueTagTrendRows(rows: readonly QueueTagTrendRow[], chang
     !queueTagTrendStates.includes(row.state as typeof queueTagTrendStates[number]))) return []
   const query = filter.query.trim().normalize('NFKC').toLowerCase()
   return rows.filter(row => (!changedOnly || row.delta !== 0) && Math.abs(row.delta) >= filter.minDelta &&
+    Math.abs(row.delta) <= (filter.maxDelta ?? queueLimit) &&
+    row.previous >= (filter.minPrevious ?? 0) && row.previous <= (filter.maxPrevious ?? queueLimit) &&
+    row.current >= (filter.minCurrent ?? 0) && row.current <= (filter.maxCurrent ?? queueLimit) &&
     (filter.state === 'all' || row.state === filter.state) && row.tag.normalize('NFKC').toLowerCase().includes(query))
 }
 export interface QueueTagTrendExport {
@@ -335,15 +355,19 @@ function validateQueueTagExportHistory(history: readonly QueueTagExportRecord[])
     appendQueueTagExportRequest([], row)
   }
 }
+function validQueueTagExportFilter(filter: QueueTagExportFilter): boolean {
+  return !!filter && Object.keys(filter).length === 4 &&
+    Object.keys(filter).every(key => ['kind', 'format', 'scope', 'minRows'].includes(key)) &&
+    ['all', 'statistics', 'comparison', 'series'].includes(filter.kind) &&
+    ['all', 'json', 'csv'].includes(filter.format) && ['all', 'whole', 'limited'].includes(filter.scope) &&
+    Number.isSafeInteger(filter.minRows) && filter.minRows >= 0 && filter.minRows <= queueLimit * queueTagLimit * queueTagSnapshotLimit
+}
 /** Filter safe activation metadata only; a hidden record is still retained and no
  * record proves a file was saved. Scope describes base options, not row-level filters.
  * Return canonical rows for display/export parity. */
 export function filterQueueTagExportRequests(history: readonly QueueTagExportRecord[], filter: QueueTagExportFilter): QueueTagExportRecord[] {
   try { validateQueueTagExportHistory(history) } catch { return [] }
-  if (!filter || Object.keys(filter).some(key => !['kind', 'format', 'scope', 'minRows'].includes(key)) ||
-    !['all', 'statistics', 'comparison', 'series'].includes(filter.kind) ||
-    !['all', 'json', 'csv'].includes(filter.format) || !['all', 'whole', 'limited'].includes(filter.scope) ||
-    !Number.isSafeInteger(filter.minRows) || filter.minRows < 0 || filter.minRows > queueLimit * queueTagLimit * queueTagSnapshotLimit) return []
+  if (!validQueueTagExportFilter(filter)) return []
   return history.filter(row => (filter.kind === 'all' || row.kind === filter.kind) &&
     (filter.format === 'all' || row.format === filter.format) && row.rows >= filter.minRows &&
     (filter.scope === 'all' || (filter.scope === 'whole' ? ['queue', 'all'].includes(row.scope) : !['queue', 'all'].includes(row.scope))))
@@ -396,11 +420,18 @@ export function encodeQueueTagExportRequests(history: readonly QueueTagExportRec
   const safe = history.map(row => ({ id: row.id, at: row.at, kind: row.kind, scope: row.scope, format: row.format,
     observations: row.observations, rows: row.rows, characters: row.characters }))
   const entries = filterQueueTagExportRequests(safe, filter)
+  return encodeQueueTagExportProjection(entries, format, safe.length)
+}
+function encodeQueueTagExportProjection(entries: readonly QueueTagExportRecord[], format: 'json' | 'csv',
+  retained: number, matched?: number): string {
   const summary = summarizeQueueTagExportRequests(entries)
   const groups = groupQueueTagExportRequests(entries)
-  const raw = format === 'json' ? JSON.stringify({ format: 'tangwz-queue-export-requests', version: 2,
-    scopeMeaning: '基础范围，不记录额外行级筛选', retained: safe.length, summary, groups, entries }) : [
-    ['记录含义', '仅下载发起，不证明文件保存'], ['保留请求数', safe.length], ['显示请求数', summary.requests],
+  const version = matched === undefined ? 2 : 3
+  const raw = format === 'json' ? JSON.stringify(version === 2
+    ? { format: 'tangwz-queue-export-requests', version, scopeMeaning: '基础范围，不记录额外行级筛选', retained, summary, groups, entries }
+    : { format: 'tangwz-queue-export-requests', version, scopeMeaning: '基础范围，不记录额外行级筛选', retained, matched, selected: entries.length, summary, groups, entries }) : [
+    ['记录含义', '仅下载发起，不证明文件保存'], ['保留请求数', retained],
+    ...(matched === undefined ? [] : [['筛选命中请求数', matched], ['明确选中请求数', entries.length]]), ['显示请求数', summary.requests],
     ['标签统计', summary.statistics], ['趋势比较', summary.comparison], ['快照序列', summary.series],
     ['范围含义', '仅基础选项，不记录额外行级筛选'], ['基础全部请求', summary.whole], ['基础子集请求', summary.limited], ['观测次数合计（可重复）', summary.observations],
     ['累计行次（可重复）', summary.rows], ['累计字符数（可重复）', summary.characters],
@@ -411,6 +442,57 @@ export function encodeQueueTagExportRequests(history: readonly QueueTagExportRec
   ].map(row => row.map(trendCsvCell).join(',')).join('\n') + '\n'
   if (raw.length > queueTagTrendExportLimit) throw new Error('size')
   return raw
+}
+
+/** An independently selected metadata report never falls back to all matches.
+ * Plans capture identity and content: even an equal-looking replacement history
+ * needs a new preview, and in-place changes cannot reuse the old download. */
+export interface QueueTagSelectedExportPlan {
+  readonly format: 'json' | 'csv'
+  readonly retained: number
+  readonly matched: number
+  readonly selected: number
+  readonly ids: readonly number[]
+  readonly payload: string
+  readonly characters: number
+  readonly summary: Readonly<ReturnType<typeof summarizeQueueTagExportRequests>>
+  readonly groups: readonly Readonly<QueueTagExportGroup>[]
+}
+const selectedExportPlans = new WeakMap<QueueTagSelectedExportPlan, {
+  history: readonly QueueTagExportRecord[]; fingerprint: string; filter: string; planPayload: string
+}>()
+export function planQueueTagSelectedExport(history: readonly QueueTagExportRecord[], filter: QueueTagExportFilter,
+  ids: readonly number[], format: 'json' | 'csv'): QueueTagSelectedExportPlan | null {
+  try {
+    validateQueueTagExportHistory(history)
+    if (!validQueueTagExportFilter(filter) || !['json', 'csv'].includes(format) || !Array.isArray(ids) ||
+      !ids.length || ids.length > queueTagExportHistoryLimit || new Set(ids).size !== ids.length ||
+      ids.some(id => !Number.isSafeInteger(id) || id < 1)) return null
+    const matched = filterQueueTagExportRequests(history, filter)
+    if (ids.some(id => !matched.some(row => row.id === id))) return null
+    const entries = matched.filter(row => ids.includes(row.id))
+    // Explicit field projection; no caller extras or filter/query values travel.
+    const safe = entries.map(({ id, at, kind, scope, format, observations, rows, characters }) =>
+      ({ id, at, kind, scope, format, observations, rows, characters }))
+    const payload = encodeQueueTagExportProjection(safe, format, history.length, matched.length)
+    const plan = Object.freeze({ format, retained: history.length, matched: matched.length, selected: safe.length,
+      ids: Object.freeze(safe.map(row => row.id)), payload, characters: payload.length,
+      summary: Object.freeze(summarizeQueueTagExportRequests(safe)),
+      groups: Object.freeze(groupQueueTagExportRequests(safe).map(row => Object.freeze(row))) })
+    selectedExportPlans.set(plan, { history, fingerprint: JSON.stringify(history), filter: JSON.stringify(filter), planPayload: plan.payload })
+    return plan
+  } catch { return null }
+}
+export function currentQueueTagSelectedExport(history: readonly QueueTagExportRecord[], filter: QueueTagExportFilter,
+  ids: readonly number[], format: 'json' | 'csv', plan: QueueTagSelectedExportPlan): boolean {
+  const captured = plan && selectedExportPlans.get(plan)
+  if (!captured || captured.history !== history || format !== plan.format || captured.planPayload !== plan.payload || !Array.isArray(ids) ||
+    ids.length !== plan.ids.length || new Set(ids).size !== ids.length || ids.some(id => !plan.ids.includes(id))) return false
+  try {
+    validateQueueTagExportHistory(history)
+    return validQueueTagExportFilter(filter) && captured.fingerprint === JSON.stringify(history) &&
+      captured.filter === JSON.stringify(filter)
+  } catch { return false }
 }
 
 /** Selection changes only comparison endpoints; sorting never reorders canonical
