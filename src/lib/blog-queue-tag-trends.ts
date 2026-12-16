@@ -171,6 +171,20 @@ export function queueTagObservationStatistics(history: readonly QueueTagSnapshot
   return { observations: counts.length, first, last, minimum: Math.min(...counts), maximum: Math.max(...counts), delta: last - first }
 }
 
+/** Adjacent retained observations only: deletion/eviction redefines the visible
+ * baseline. Null deltas at the first point are not an invented zero observation. */
+export function queueTagSnapshotSteps(history: readonly QueueTagSnapshot[]) {
+  validateSnapshotSeries(history)
+  return history.map((snapshot, index) => {
+    const previous = history[index - 1]
+    const comparison = previous ? compareQueueTagSnapshots(previous, snapshot) : null
+    return { at: snapshot.at, previousAt: previous?.at ?? null, total: snapshot.total,
+      totalDelta: comparison?.totalDelta ?? null, untaggedDelta: comparison?.untaggedDelta ?? null,
+      assignmentsDelta: comparison?.assignmentsDelta ?? null,
+      outcomes: previous ? summarizeQueueTagComparison(previous, snapshot) : null }
+  })
+}
+
 export const queueTagExportHistoryLimit = 6
 export interface QueueTagExportRequest {
   at: number

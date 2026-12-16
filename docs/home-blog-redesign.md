@@ -244,6 +244,21 @@ Ego 在当前 Linux 环境不可用；未启动系统 Edge 或重型 Playwright 
   - 本地范围脚本漏列简报允许的 `src/composables/blogBrowseCache.ts`。补入该精确路径后复查通过，10 个文件在授权范围内，62 个受保护文件未变，Pages 规则 100/100。9 个实现及测试文件指纹与 `git diff --check` 通过。验证日志位于 `output/home-redesign-20261213/{check,postbuild,budget,scope}-block32-final.log`。
   - Ego 不可用，未进行浏览器、真机和 Axe 验收。未合并 main、未部署、未操作生产数据或 Cloudflare。
 
+## Block83：预设分享、统计筛选、历史导出与快照趋势（2026-12-16，本地工程验收完成，待双推后停等评审）
+
+### 实现与边界
+
+- 仅扩展现有 B lane 博客／主页本地工具；以评审通过的 `afebc42` 为起点，fetch／merge `origin/main` 已完成且无需新合并。不合 main、不部署，不操作 Worker／D1／生产内容／Cloudflare。
+- 两个批量历史面板的筛选预设可显式编码为版本化 JSON，仅携带四项固定条件。接收先解码预览，再用本地名称明确确认；不自动应用，不写搜索方案、主页视图或 localStorage，生命周期切换会清理预览。历史 JSON/CSV 只导出可读动作摘要和安全计数／转移，不序列化可逆 before/after、名称、筛选载荷、链接或文章内容。
+- 阅读队列统计行筛选按标签文字、篇数门槛和当前筛选可见性过滤，返回 `stats.rows` 的原始对象以保证表格与 JSON/CSV 完全同口径。快照相邻摘要只比较 canonical 最多六条真实手动观察；首点 delta 为空，移除／淘汰后不补造中间时点，不推断速率、轮询或连续活动。
+- 单 CPU 串行运行测试和构建，Node 堆 1,536 MiB；BlogList 冷静态 JS gzip 上限保持 74,500 B，任何预算均未放宽。没有新增网络、持久化、后端接口或生产操作。Ego／浏览器／真机／Axe／真实下载仍未验收。
+
+### 最终工程验收
+
+- 四个 Block83 相关回归套件最终合并重跑 **75/75**，0 失败／取消／跳过／todo，日志 `output/block83-final/focused-final.log`。CPU 0、`--test-concurrency=1` fresh 全量 Node **2,858 项／2,851 通过／7 项既有构建门控 skip／0 失败、取消或 todo**；Worker／Functions／Vue 类型、生产构建、**205 项资源引用／115 文件／缺失与孤儿 0**及普通性能预算通过。日志 `output/block83-final/check-fresh-final.log`。
+- 同一 fresh `site-dist` 的 Stage4／5／6、BlogList Stage10、Post Stage10、Home Stage10 门控 **83/83**，0 失败／取消／跳过／todo；门控前后源码 677 文件行指纹和 217 个构建文件指纹一致。冷静态闭包 gzip JS／CSS：入口 **54,236／3,793 B**、Home **74,768／10,645 B**、BlogList **73,565／6,989 B**、文章 **69,155／6,396 B**；BlogList JS 距 74,500 B 余 **935 B**，未改预算。证据 `output/block83-final/{gates-final.log,stage6-final.json,verification-final.json,source-before-gates.sha256,source-after-gates.sha256,artifacts-before-gates.sha256,artifacts-after-gates.sha256}`。
+- `git diff --check`、新增行凭证扫描、保护边界审计均通过：136 个保护文件无改动，Block82 及更早 TODO 正文逐字不变，错误迁移 `worker/migrations/0005_auth_rate_limit.sql` 未出现。没有 Ego／浏览器／真机／Axe／真实下载验收；未合 main、不部署、不操作 Worker／Functions／D1／生产数据／Cloudflare。提交、双远端推送和外部 STATUS 更新待最终一次性完成。
+
 ## Block82：历史筛选预设、快照筛选、导出发起记录与趋势统计（2026-12-16，本地全量验收通过，待双推后停等评审）
 
 ### 设计与边界

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  applyLocalBatchRollback, emptyLocalBatchFilter, emptyLocalBatchHistory, filterLocalBatchHistory, invalidateLocalBatches,
+  applyLocalBatchRollback, decodeLocalBatchFilter, emptyLocalBatchFilter, emptyLocalBatchHistory, encodeLocalBatchFilter,
+  encodeLocalBatchHistory, filterLocalBatchHistory, invalidateLocalBatches, localBatchHistoryExportLimit,
   localBatchHistoryLimit, planLocalBatchRollback, recordLocalBatch, saveLocalBatchFilterPreset,
 } from '../src/lib/local-batch-history.ts'
 
@@ -23,6 +24,23 @@ test('local bulk history bounds immutable redacted decisions and ignores no-op a
   assert.equal(JSON.stringify(history).includes('secret'), false)
   assert.throws(() => recordLocalBatch(history, 'x'.repeat(4097), 'safe', entry('skip', 'copy')), /invalid batch/u)
   assert.throws(() => recordLocalBatch(history, 'a', 'b', { ...entry('skip', 'copy'), changed: 2, selected: 1 }), /invalid batch/u)
+})
+
+test('Block83 history filters share through a versioned preview and export redacted decisions only', () => {
+  const filter = { query: '阻止', action: 'copy', state: 'active', blocked: 'blocked' }
+  const raw = encodeLocalBatchFilter(filter)
+  assert.deepEqual(decodeLocalBatchFilter(raw), filter)
+  assert.equal(raw.includes('secret'), false)
+  assert.throws(() => decodeLocalBatchFilter(JSON.stringify({ format: 'tangwz-batch-history-filter', version: 1, filter, extra: 1 })), /format/u)
+  assert.throws(() => decodeLocalBatchFilter(JSON.stringify({ format: 'wrong', version: 1, filter })), /format/u)
+  let history = emptyLocalBatchHistory()
+  history = recordLocalBatch(history, 'private-before', 'private-after', entry('skip', 'copy', 1, 1))
+  const json = encodeLocalBatchHistory(history, filter, 'json')
+  assert.deepEqual(JSON.parse(json).entries[0], { id: 1, action: 'copy', state: 'active', selected: 2, changed: 1, blocked: 1,
+    transitions: [{ from: 'skip', to: 'copy', count: 1 }] })
+  assert.equal(json.includes('private-before'), false)
+  assert.ok(encodeLocalBatchHistory(history, filter, 'csv').includes('决定变化'))
+  assert.ok(encodeLocalBatchHistory(history, filter, 'json').length <= localBatchHistoryExportLimit)
 })
 
 test('batch-history filter presets are copied, bounded and presentation-only', () => {

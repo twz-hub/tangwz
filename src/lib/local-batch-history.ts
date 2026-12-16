@@ -33,7 +33,7 @@ function copyLocalBatchFilter(filter: LocalBatchHistoryFilter): LocalBatchHistor
 export const localBatchFilterPresetLimit = 3
 export interface LocalBatchFilterPreset { name: string; filter: LocalBatchHistoryFilter }
 /** Explicit panel-memory copies only; never overwrite a duplicate or evict another preset.
- * These are history presentation filters, not portable search/view schemes. */
+ * These are history presentation filters, never article search/view schemes. */
 export function saveLocalBatchFilterPreset(presets: readonly LocalBatchFilterPreset[], name: string,
   filter: LocalBatchHistoryFilter): LocalBatchFilterPreset[] | null {
   if (typeof name !== 'string') return null
@@ -43,6 +43,57 @@ export function saveLocalBatchFilterPreset(presets: readonly LocalBatchFilterPre
     presets.length >= localBatchFilterPresetLimit || presets.some(row => typeof row?.name === 'string' && row.name.toLowerCase() === label.toLowerCase())) return null
   return [...presets, { name: label, filter: copy }].map(row => ({ name: row.name, filter: { ...row.filter } }))
 }
+export const localBatchFilterShareLimit = 1024
+/** Sharing requires explicit disclosure: query text is readable, but no preset name,
+ * import payload, reversible decision or profile identity belongs in this format. */
+export function encodeLocalBatchFilter(filter: LocalBatchHistoryFilter): string {
+  const copy = copyLocalBatchFilter(filter)
+  if (!copy) throw new Error('filter')
+  return JSON.stringify({ format: 'tangwz-batch-history-filter', version: 1, filter: copy })
+}
+export function decodeLocalBatchFilter(raw: string): LocalBatchHistoryFilter {
+  if (typeof raw !== 'string' || raw.length > localBatchFilterShareLimit) throw new Error('size')
+  const value = JSON.parse(raw)
+  if (!value || Array.isArray(value) || value.format !== 'tangwz-batch-history-filter' || value.version !== 1 ||
+    Object.keys(value).some(key => !['format', 'version', 'filter'].includes(key)) ||
+    !value.filter || Array.isArray(value.filter) || Object.keys(value.filter).length !== 4 ||
+    Object.keys(value.filter).some(key => !['query', 'action', 'state', 'blocked'].includes(key))) throw new Error('format')
+  const copy = copyLocalBatchFilter(value.filter)
+  if (!copy) throw new Error('filter')
+  return copy
+}
+
+export const localBatchHistoryExportLimit = 12_000
+/** Export the visible redacted decisions, never LocalBatchEntry itself. The caller
+ * supplies a display filter, not an arbitrary selection of replayable snapshots. */
+export function encodeLocalBatchHistory(history: LocalBatchHistory, filter: LocalBatchHistoryFilter,
+  format: 'json' | 'csv'): string {
+  if (!copyLocalBatchFilter(filter) || !['json', 'csv'].includes(format) || !Array.isArray(history.entries) ||
+    history.entries.length > localBatchHistoryLimit) throw new Error('history')
+  const entries = filterLocalBatchHistory(history, filter).map(entry => {
+    if (!Number.isSafeInteger(entry.id) || entry.id < 1 || !localBatchActions.includes(entry.action) ||
+      !['active', 'undone', 'invalid'].includes(entry.state) ||
+      ![entry.selected, entry.changed, entry.blocked].every(n => Number.isSafeInteger(n) && n >= 0 && n <= 8) ||
+      entry.changed + entry.blocked > entry.selected || !Array.isArray(entry.transitions) || entry.transitions.length > 18 ||
+      entry.transitions.some(row => ![...localBatchActions, '原状态'].includes(row.from) || !localBatchActions.includes(row.to) ||
+        !Number.isSafeInteger(row.count) || row.count < 1 || row.count > entry.changed) ||
+      entry.transitions.reduce((sum, row) => sum + row.count, 0) > entry.changed) throw new Error('history')
+    const { id, action, state, selected, changed, blocked } = entry
+    return { id, action, state, selected, changed, blocked,
+      transitions: entry.transitions.map(({ from, to, count }) => ({ from, to, count })) }
+  })
+  const raw = format === 'json' ? JSON.stringify({ format: 'tangwz-batch-decisions', version: 1,
+    scope: 'visible', retained: history.entries.length, entries }) : [
+    ['范围', '当前显示的批量决定'], ['保留批次数', history.entries.length], ['导出批次数', entries.length],
+    ['批次序号', '动作', '状态', '覆盖项数', '改变项数', '阻止项数', '决定变化'],
+    ...entries.map(entry => [entry.id, localBatchActionLabel(entry.action), localBatchStateLabel(entry.state),
+      entry.selected, entry.changed, entry.blocked, localBatchSummary(entry)]),
+  ].map(row => row.join(',')).join('\n') + '\n'
+  // CSV cells contain only validated fixed enums/counts, never caller text.
+  if (raw.length > localBatchHistoryExportLimit) throw new Error('size')
+  return raw
+}
+
 /** Presentation only: never searches reversible snapshots, names or filter payloads.
  * Filtering does not redefine the full active suffix used by rollback. */
 export function filterLocalBatchHistory(history: LocalBatchHistory, filter: LocalBatchHistoryFilter): readonly LocalBatchEntry[] {

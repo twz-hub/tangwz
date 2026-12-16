@@ -4,6 +4,17 @@ Status checked: 2026-12-16 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
+## B lane Block83 — 预设分享、统计筛选、历史导出与快照趋势（2026-12-16，本地工程验收完成，待双推后停等评审）
+
+- [x] 历史筛选预设在主页活动墙与博客预设导入中支持显式分享、接收和四字段预览；分享格式仅含版本化 query/action/state/blocked，接收须本会话命名确认，不自动应用，不写搜索方案、主页视图或 localStorage；取消、换文件、切换主页和卸载清理预览。
+- [x] 阅读队列聚合统计增加标签行查询、最低篇数和当前筛选可见性筛选；表格、JSON、CSV 和空态共用保留原始 row identity 的过滤投影，不读取文章正文、公开 tags、收藏或阅读位置。
+- [x] 主页与博客批量决定历史支持当前显示范围的 JSON/CSV 有界导出；仅投影动作、状态、计数和固定转移摘要，排除 before/after 可逆草稿、名称、筛选载荷、文件名、链接和文章数据；有效点击只提示发起，不声称浏览器已保存，旧回调和阻止点击不记录。
+- [x] 快照趋势新增相邻保留观察摘要；首个真实手动时点没有伪造 delta，后续仅比较 canonical 最多六条手动快照，移除或淘汰后以现存观察为基线，不插值、不采样、不推断速率或连续活动。
+- [x] 四套聚焦回归最终合并重跑 **75/75**，0 失败／取消／跳过／todo，日志 `output/block83-final/focused-final.log`；单 CPU／Node 堆 1,536 MiB／`--test-concurrency=1` fresh 全量退出 0：Node **2,858 项／2,851 通过／7 项既有构建门控 skip／0 失败、取消或 todo**；Worker／Functions／Vue 类型、生产构建、**205 项资源引用／115 文件／缺失与孤儿 0**及既有普通性能预算通过，日志 `output/block83-final/check-fresh-final.log`。
+- [x] 同一 fresh 构建六套 Stage4／5／6、BlogList Stage10、Post Stage10、Home Stage10 门控 **83/83**，0 失败／取消／跳过／todo；门控前后源码 677 文件行指纹与 site-dist 217 文件指纹一致。入口／Home／BlogList／文章冷静态闭包 gzip JS／CSS 为 **54,236／3,793、74,768／10,645、73,565／6,989、69,155／6,396 B**；BlogList JS 距 74,500 B 余 **935 B**，未调预算。证据 `output/block83-final/{gates-final.log,stage6-final.json,verification-final.json,source-before-gates.sha256,source-after-gates.sha256,artifacts-before-gates.sha256,artifacts-after-gates.sha256}`。
+- [x] `git diff --check`、凭证模式扫描及保护边界通过：136 个保护文件无改动，Block82 及更早 TODO 正文逐字不变，错误迁移 `worker/migrations/0005_auth_rate_limit.sql` 未出现；仅本地 B lane 11 个路径，未做 Ego／浏览器／真机／Axe／真实下载验收。未合 main、不部署、不操作 Worker／Functions／D1／生产数据／Cloudflare。
+- [ ] 仅在本地全绿后做一个署名提交，origin／alt 各显式使用专属 SSH key 推一次并以指定 known-hosts 做 `ls-remote` 核 SHA；更新外部 STATUS、确认干净工作树后停等评审。
+
 ## B lane Block82 — 历史筛选预设、快照筛选、导出发起记录与趋势统计（2026-12-16，本地全量验收通过，待双推后停等评审）
 
 - [x] 主页活动墙与博客预设导入的批量历史增加组件会话内存的最多三个命名筛选预设。预设只深拷贝固定摘要条件，显式保存／应用／移除，不写 localStorage、不自动应用，不改变草案、搜索、已保存方案或完整活动后缀回退；换文件、关闭导入、确认写入和清空历史会释放。

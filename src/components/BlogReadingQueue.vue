@@ -6,6 +6,7 @@ import {
   decodeQueue, encodeQueue, encodeQueueTagStatistics, encodeQueueTagStatisticsCsv,
   planQueueImport, queueItem, queueKey, queueLimit, queueStore, reminderKey,
   filterQueueItems, planQueueTagBatch, queueTagFilterKey, queueTagLength, queueTagLimit, queueTags, queueTagStatistics,
+  emptyQueueTagStatisticsFilter, filterQueueTagStatistics,
   type QueueItem, type QueueMergePolicy, type QueueTagMatch,
 } from '@/lib/blog-reading-queue'
 
@@ -13,7 +14,7 @@ import {
   appendQueueTagSnapshot, captureQueueTagSnapshot, compareQueueTagSnapshots, encodeQueueTagTrend, encodeQueueTagTrendCsv,
   applyQueueTagSnapshotRemoval, encodeQueueTagSnapshotSeries, planQueueTagSnapshotRemoval,
   queueTagSnapshotLimit, emptyQueueTagSnapshotFilter, filterQueueTagSnapshots, summarizeQueueTagComparison,
-  queueTagObservationStatistics, appendQueueTagExportRequest, queueTagExportHistoryLimit,
+  queueTagObservationStatistics, queueTagSnapshotSteps, appendQueueTagExportRequest, queueTagExportHistoryLimit,
   type QueueTagSnapshot, type QueueTagSnapshotRemoval, type QueueTagExportRecord, type QueueTagExportRequest,
 } from '@/lib/blog-queue-tag-trends'
 
@@ -66,7 +67,10 @@ const tagFilters = computed(() => {
 const filtered = computed(() => filterQueueItems(visible.value, selectedTags.value, tagMatch.value))
 const tagStatistics = computed(() => queueTagStatistics(queue.value, filtered.value))
 const statisticsScope = ref<'queue' | 'filtered'>('queue')
-const statisticsRows = computed(() => tagStatistics.value.rows.filter(row => statisticsScope.value === 'queue' || row.visibleCount > 0))
+const statisticsFilter = ref(emptyQueueTagStatisticsFilter())
+const statisticsRows = computed(() => filterQueueTagStatistics(tagStatistics.value, statisticsScope.value, statisticsFilter.value))
+const statisticsFilterNotice = computed(() => statisticsFilter.value.query || statisticsFilter.value.minCount || statisticsFilter.value.presence !== 'all'
+  ? '行级筛选只作用于统计标签，不改变清单、文章筛选或手动快照。' : '')
 const statisticsFormat = ref<'json' | 'csv'>('json')
 const statisticsNotice = ref('')
 const tagSnapshots = shallowRef<QueueTagSnapshot[]>([])
@@ -119,6 +123,7 @@ const trendTagSeries = computed(() => {
     return { index: index + 1, at: snapshot.at, count, delta: previous === null ? null : count - previous }
   })
 })
+const trendSteps = computed(() => queueTagSnapshotSteps(tagSnapshots.value))
 const trend = computed(() => {
   const before = tagSnapshots.value.find(row => row.at === trendFrom.value)
   const after = tagSnapshots.value.find(row => row.at === trendTo.value)
@@ -572,6 +577,8 @@ onBeforeUnmount(() => {
           <button type="button" :aria-pressed="statisticsScope === 'filtered'" @click="statisticsScope = 'filtered'">仅列筛选命中标签</button>
         </div>
         <p role="status">当前结果 {{ tagStatistics.visibleTotal }} / {{ tagStatistics.total }} 篇，其中未标记 {{ tagStatistics.visibleUntagged }} 篇。切换统计范围只改变表格，不改变清单、筛选或批量选择。</p>
+        <div class="statistics-filter" role="group" aria-label="个人标签统计行筛选"><label>查找标签<input type="search" maxlength="80" aria-label="查找统计标签" :value="statisticsFilter.query" @input="statisticsFilter.query = ($event.target as HTMLInputElement).value" /></label><label>最低篇数<input type="number" min="0" :max="queueLimit" aria-label="统计标签最低篇数" :value="statisticsFilter.minCount" @input="statisticsFilter.minCount = Math.max(0, Math.min(queueLimit, Number(($event.target as HTMLInputElement).value) || 0))" /></label><label>行级范围<select aria-label="统计标签行级范围" :value="statisticsFilter.presence" @change="statisticsFilter.presence = ($event.target as HTMLSelectElement).value as typeof statisticsFilter.presence"><option value="all">全部统计行</option><option value="visible">当前筛选有篇</option><option value="hidden">当前筛选无篇</option></select></label><button type="button" @click="statisticsFilter = emptyQueueTagStatisticsFilter()">重置统计行筛选</button></div>
+        <p v-if="statisticsFilterNotice" role="status">{{ statisticsFilterNotice }}当前显示 {{ statisticsRows.length }} / {{ statisticsScope === 'queue' ? tagStatistics.rows.length : tagStatistics.rows.filter(row => row.visibleCount > 0).length }} 个标签行；表格与下载保持一致。</p>
         <div class="statistics-export">
           <label>导出格式
             <select :value="statisticsFormat" aria-label="个人标签统计导出格式" @change="setStatisticsFormat">
@@ -638,6 +645,7 @@ onBeforeUnmount(() => {
             <p>所选起点 → 终点：清单篇数变化 {{ signedCount(trend.totalDelta) }}；未标记篇数变化 {{ signedCount(trend.untaggedDelta) }}；标签关联次数变化 {{ signedCount(trend.assignmentsDelta) }}。{{ trend.changed }} 种标签篇数改变。</p>
             <p v-if="trendSummary" role="status">标签结果：新增 {{ trendSummary.appeared }}，消失 {{ trendSummary.disappeared }}，增加 {{ trendSummary.increased }}，减少 {{ trendSummary.decreased }}，未变化 {{ trendSummary.unchanged }}；共比较 {{ trendSummary.labels }} 种实际标签。</p>
             <p v-if="selectedTagObservation" role="status">「{{ trendTag }}」实际观察 {{ selectedTagObservation.observations }} 次：首 {{ selectedTagObservation.first }}、末 {{ selectedTagObservation.last }}、最小 {{ selectedTagObservation.minimum }}、最大 {{ selectedTagObservation.maximum }}、净变化 {{ signedCount(selectedTagObservation.delta) }}。这些是保留快照中的观测，不推断连续趋势。</p>
+            <table v-if="trendSteps.length"><caption>相邻手动观察摘要（仅保留时点）</caption><thead><tr><th>时点</th><th>总篇数</th><th>相对前次</th><th>结果</th></tr></thead><tbody><tr v-for="step in trendSteps" :key="step.at"><th>{{ new Date(step.at).toLocaleString() }}</th><td>{{ step.total }}</td><td>{{ step.totalDelta === null ? '起点' : signedCount(step.totalDelta) }}</td><td>{{ step.outcomes ? `新增 ${step.outcomes.appeared}、消失 ${step.outcomes.disappeared}、增加 ${step.outcomes.increased}、减少 ${step.outcomes.decreased}、未变化 ${step.outcomes.unchanged}` : '无前一观察，不计算变化' }}</td></tr></tbody></table>
             <fieldset class="trend-tag-series">
               <legend>单个标签的手动时间序列</legend>
               <p>按记录顺序列出最多六次实际快照，不补造中间日期或零值来源之外的记录；新出现标签在前次未记录按 0 篇显示。</p>

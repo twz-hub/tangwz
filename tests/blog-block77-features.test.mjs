@@ -2,9 +2,9 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import * as batchHistory from '../src/lib/local-batch-history.ts'
 import { comparePresetFilters, planPresetImport } from '../src/lib/blog-search-filters.ts'
-import { encodeQueueTagStatistics, encodeQueueTagStatisticsCsv, queueTagStatistics } from '../src/lib/blog-reading-queue.ts'
+import { encodeQueueTagStatistics, encodeQueueTagStatisticsCsv, filterQueueTagStatistics, queueTagStatistics } from '../src/lib/blog-reading-queue.ts'
 import {
-  appendQueueTagSnapshot, applyQueueTagSnapshotRemoval, captureQueueTagSnapshot, compareQueueTagSnapshots,
+  appendQueueTagSnapshot, applyQueueTagSnapshotRemoval, captureQueueTagSnapshot, compareQueueTagSnapshots, queueTagSnapshotSteps,
   encodeQueueTagSnapshotSeries, encodeQueueTagTrend, encodeQueueTagTrendCsv,
   planQueueTagSnapshotRemoval, queueTagSnapshotLimit, queueTagTrendExportLimit,
 } from '../src/lib/blog-queue-tag-trends.ts'
@@ -107,6 +107,23 @@ test('Block77 queue tag JSON and CSV exports stay aggregate-only, scoped and bou
   assert.match(csv, /待读/u)
   assert.match(csv, /未标记（无标签）/u)
   assert.throws(() => encodeQueueTagStatistics(stats, 'bad'), /scope/)
+})
+
+test('Block83 statistics row filtering preserves canonical identity and adjacent trends keep first point without delta', () => {
+  const items = [{ slug: 'a', title: 'private', tags: ['alpha'] }, { slug: 'b', title: 'private', tags: ['beta'] }]
+  const stats = queueTagStatistics(items, items.slice(0, 1))
+  const rows = filterQueueTagStatistics(stats, 'queue', { query: 'AL', minCount: 1, presence: 'all' })
+  assert.equal(rows[0], stats.rows[0])
+  assert.deepEqual(filterQueueTagStatistics(stats, 'filtered', { query: '', minCount: 1, presence: 'visible' }), [stats.rows[0]])
+  assert.deepEqual(filterQueueTagStatistics(stats, 'queue', { query: '', minCount: 99, presence: 'all' }), [])
+  assert.equal(JSON.parse(encodeQueueTagStatistics(stats, 'queue', rows)).rows[0].tag, 'alpha')
+  const first = captureQueueTagSnapshot(items, 1000)
+  const second = captureQueueTagSnapshot([{ ...items[0], tags: ['beta'] }], 2000)
+  const steps = queueTagSnapshotSteps([first, second])
+  assert.equal(steps[0].totalDelta, null)
+  assert.equal(steps[0].outcomes, null)
+  assert.equal(steps[1].totalDelta, -1)
+  assert.equal(steps[1].outcomes.appeared, 0)
 })
 
 test('Block78 batch actions only update selected safe drafts and block ambiguous or multiply claimed replacements', () => {
