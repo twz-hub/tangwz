@@ -1,4 +1,4 @@
-import { decodeQueue, encodeQueue, queueTagStatistics, type QueueItem } from './blog-reading-queue.ts'
+import { decodeQueue, encodeQueue, queueLimit, queueTagLimit, queueTags, queueTagStatistics, type QueueItem } from './blog-reading-queue.ts'
 
 export const queueTagSnapshotLimit = 6
 export interface QueueTagSnapshot {
@@ -102,6 +102,161 @@ export function encodeQueueTagTrendCsv(before: QueueTagSnapshot, after: QueueTag
     ...payload.rows,
   ].map(row => row.map(cell => trendCsvCell(cell ?? '')).join(','))
   const raw = `${lines.join('\n')}\n`
+  if (raw.length > queueTagTrendExportLimit) throw new Error('size')
+  return raw
+}
+
+/** Validate aggregates without ever reading an article or loading stored history. */
+function validateSnapshotSeries(history: readonly QueueTagSnapshot[]): void {
+  if (!Array.isArray(history) || history.length > queueTagSnapshotLimit) throw new Error('snapshots')
+  for (let i = 0; i < history.length; i++) {
+    const row = history[i]!
+    if (!row || typeof row !== 'object' || !Number.isSafeInteger(row.at) || row.at < 0 || !Number.isFinite(new Date(row.at).getTime()) ||
+      (i > 0 && history[i - 1]!.at >= row.at) ||
+      ![row.total, row.untagged, row.tagged, row.multiple].every(n => Number.isSafeInteger(n) && n >= 0 && n <= queueLimit) ||
+      row.untagged + row.tagged !== row.total || row.multiple > row.tagged ||
+      !Number.isSafeInteger(row.assignments) || row.assignments < row.tagged + row.multiple ||
+      row.assignments > row.tagged + row.multiple * (queueTagLimit - 1) ||
+      !Array.isArray(row.rows) || row.rows.length > queueLimit * queueTagLimit ||
+      Object.keys(row).some(key => !['at', 'total', 'untagged', 'tagged', 'multiple', 'assignments', 'rows'].includes(key))) throw new Error('snapshots')
+    const tags = new Set<string>()
+    let assignments = 0
+    for (const tag of row.rows) {
+      if (!tag || typeof tag !== 'object' || Object.keys(tag).some(key => key !== 'tag' && key !== 'count') ||
+        queueTags([tag.tag])[0] !== tag.tag || tags.has(tag.tag) ||
+        !Number.isSafeInteger(tag.count) || tag.count < 1 || tag.count > row.tagged) throw new Error('snapshots')
+      tags.add(tag.tag)
+      assignments += tag.count
+    }
+    if (assignments !== row.assignments) throw new Error('snapshots')
+  }
+}
+
+export interface QueueTagSnapshotFilter {
+  tag: string
+  population: 'all' | 'tagged' | 'untagged'
+  minTotal: number
+}
+export function emptyQueueTagSnapshotFilter(): QueueTagSnapshotFilter { return { tag: '', population: 'all', minTotal: 0 } }
+/** Presentation only. Never substitutes the canonical history used by exports/removal. */
+export function filterQueueTagSnapshots(history: readonly QueueTagSnapshot[], filter: QueueTagSnapshotFilter): readonly QueueTagSnapshot[] {
+  if (!filter || typeof filter.tag !== 'string' || (filter.tag && queueTags([filter.tag])[0] !== filter.tag) ||
+    !['all', 'tagged', 'untagged'].includes(filter.population) || !Number.isSafeInteger(filter.minTotal) ||
+    filter.minTotal < 0 || filter.minTotal > queueLimit) return []
+  return history.filter(row => row.total >= filter.minTotal &&
+    (!filter.tag || row.rows.some(tag => tag.tag === filter.tag)) &&
+    (filter.population === 'all' || (filter.population === 'tagged' ? row.tagged > 0 : row.untagged > 0)))
+}
+
+/** Counts label outcomes, not articles gained/lost or a continuous activity history. */
+export function summarizeQueueTagComparison(before: QueueTagSnapshot, after: QueueTagSnapshot) {
+  const comparison = compareQueueTagSnapshots(before, after)
+  if (!comparison) return null
+  const counts = { appeared: 0, disappeared: 0, increased: 0, decreased: 0, unchanged: 0 }
+  for (const row of comparison.rows) {
+    if (!row.previous) counts.appeared++
+    else if (!row.current) counts.disappeared++
+    else if (row.delta > 0) counts.increased++
+    else if (row.delta < 0) counts.decreased++
+    else counts.unchanged++
+  }
+  return { ...counts, labels: comparison.rows.length }
+}
+/** Min/max are observed values only, including zero when absent in an actual snapshot. */
+export function queueTagObservationStatistics(history: readonly QueueTagSnapshot[], tag: string) {
+  validateSnapshotSeries(history)
+  if (!tag || !history.some(snapshot => snapshot.rows.some(row => row.tag === tag))) return null
+  const counts = history.map(snapshot => snapshot.rows.find(row => row.tag === tag)?.count ?? 0)
+  const first = counts[0]!, last = counts.at(-1)!
+  return { observations: counts.length, first, last, minimum: Math.min(...counts), maximum: Math.max(...counts), delta: last - first }
+}
+
+/** Adjacent retained observations only: deletion/eviction redefines the visible
+ * baseline. Null deltas at the first point are not an invented zero observation. */
+export function queueTagSnapshotSteps(history: readonly QueueTagSnapshot[]) {
+  validateSnapshotSeries(history)
+  return history.map((snapshot, index) => {
+    const previous = history[index - 1]
+    const comparison = previous ? compareQueueTagSnapshots(previous, snapshot) : null
+    return { at: snapshot.at, previousAt: previous?.at ?? null, total: snapshot.total,
+      totalDelta: comparison?.totalDelta ?? null, untaggedDelta: comparison?.untaggedDelta ?? null,
+      assignmentsDelta: comparison?.assignmentsDelta ?? null,
+      outcomes: previous ? summarizeQueueTagComparison(previous, snapshot) : null }
+  })
+}
+
+export const queueTagExportHistoryLimit = 6
+export interface QueueTagExportRequest {
+  at: number
+  kind: 'statistics' | 'comparison' | 'series'
+  scope: 'queue' | 'filtered' | 'all' | 'changed' | 'tag'
+  format: 'json' | 'csv'
+  observations: number
+  rows: number
+  characters: number
+}
+export interface QueueTagExportRecord extends QueueTagExportRequest { id: number }
+/** Safe request metadata only. Activation is not proof of browser save completion.
+ * Do not pass names, payloads, filenames, URLs or article data into panel history. */
+export function appendQueueTagExportRequest(history: readonly QueueTagExportRecord[], request: QueueTagExportRequest): QueueTagExportRecord[] {
+  if (!Array.isArray(history) || history.length > queueTagExportHistoryLimit || history.some(row => !row || !Number.isSafeInteger(row.id) || row.id < 1)) throw new Error('history')
+  const scopes = { statistics: ['queue', 'filtered'], comparison: ['all', 'changed'], series: ['all', 'tag'] }
+  if (!Object.hasOwn(scopes, request.kind) || !scopes[request.kind].includes(request.scope) ||
+    !['json', 'csv'].includes(request.format) || !Number.isSafeInteger(request.at) || request.at < 0 ||
+    !Number.isFinite(new Date(request.at).getTime()) || !Number.isSafeInteger(request.observations) ||
+    request.observations < 1 || request.observations > queueTagSnapshotLimit ||
+    (request.kind === 'comparison' && request.observations !== 2) || (request.kind === 'statistics' && request.observations !== 1) ||
+    !Number.isSafeInteger(request.rows) || request.rows < 0 || request.rows > queueLimit * queueTagLimit * queueTagSnapshotLimit ||
+    !Number.isSafeInteger(request.characters) || request.characters < 1 || request.characters > queueTagTrendExportLimit) throw new Error('request')
+  const { at, kind, scope, format, observations, rows, characters } = request
+  return [...history, { id: (history.at(-1)?.id ?? 0) + 1, at, kind, scope, format, observations, rows, characters }].slice(-queueTagExportHistoryLimit)
+}
+
+export interface QueueTagSnapshotRemoval {
+  history: readonly QueueTagSnapshot[]
+  removed: readonly number[]
+  remaining: readonly QueueTagSnapshot[]
+}
+const queueTagRemovalPlans = new WeakMap<object, readonly number[]>()
+/** An immutable history identity, not a row number which can change after eviction. */
+export function planQueueTagSnapshotRemoval(history: readonly QueueTagSnapshot[], times: readonly number[]): QueueTagSnapshotRemoval | null {
+  validateSnapshotSeries(history)
+  if (!times.length || times.length > queueTagSnapshotLimit || new Set(times).size !== times.length ||
+    times.some(at => !history.some(snapshot => snapshot.at === at))) return null
+  const removed = Object.freeze([...times])
+  const plan = Object.freeze({ history, removed, remaining: Object.freeze(history.filter(snapshot => !removed.includes(snapshot.at))) })
+  queueTagRemovalPlans.set(plan, removed)
+  return plan
+}
+export function applyQueueTagSnapshotRemoval(history: readonly QueueTagSnapshot[], plan: QueueTagSnapshotRemoval): QueueTagSnapshot[] | null {
+  if (plan.history !== history || queueTagRemovalPlans.get(plan) !== plan.removed) return null
+  const verified = planQueueTagSnapshotRemoval(history, plan.removed)
+  return verified ? [...verified.remaining] : null
+}
+
+/** All retained manual observations or one selected personal label, never interpolated.
+ * Projection is explicit so extra fields on a snapshot cannot become export data. */
+export function encodeQueueTagSnapshotSeries(history: readonly QueueTagSnapshot[], format: 'json' | 'csv', tag = ''): string {
+  validateSnapshotSeries(history)
+  if (!history.length || !['json', 'csv'].includes(format) || typeof tag !== 'string' ||
+    (tag && !history.some(snapshot => snapshot.rows.some(row => row.tag === tag)))) throw new Error('scope')
+  const snapshots = history.map(snapshot => ({
+    at: snapshot.at, total: snapshot.total, untagged: snapshot.untagged, tagged: snapshot.tagged,
+    multiple: snapshot.multiple, assignments: snapshot.assignments,
+    rows: tag ? [[tag, snapshot.rows.find(row => row.tag === tag)?.count ?? 0]]
+      : snapshot.rows.map(row => [row.tag, row.count]),
+  }))
+  const raw = format === 'json' ? JSON.stringify({
+    format: 'tangwz-reading-queue-tag-series', version: 1, scope: tag ? 'tag' : 'all', tag, snapshots,
+  }) : [
+    ['范围', tag ? '单个个人标签轨迹' : '全部保留的手动快照'],
+    ['个人标签范围', tag],
+    ['记录类型', '时点序号', '记录时间', '总篇数', '未标记', '已标记', '多标签', '标签关联次数', '个人标签', '标签篇数'],
+    ...snapshots.flatMap((snapshot, index) => [
+      ['汇总', index + 1, new Date(snapshot.at).toISOString(), snapshot.total, snapshot.untagged, snapshot.tagged, snapshot.multiple, snapshot.assignments, '', ''],
+      ...snapshot.rows.map(row => ['标签', index + 1, new Date(snapshot.at).toISOString(), '', '', '', '', '', row[0]!, row[1]!]),
+    ]),
+  ].map(row => row.map(trendCsvCell).join(',')).join('\n') + '\n'
   if (raw.length > queueTagTrendExportLimit) throw new Error('size')
   return raw
 }

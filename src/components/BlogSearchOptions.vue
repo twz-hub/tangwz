@@ -6,6 +6,13 @@ import {
   readSharedSearchPreset, scopeLabels, searchKey, titleSampleLimit,
   type BlogFilters, type PresetImportDraft, type SearchClause, type SearchPreset, type SearchScope,
 } from '@/lib/blog-search-filters'
+import {
+  applyLocalBatchRollback, emptyLocalBatchHistory, invalidateLocalBatches, localBatchActionLabel,
+  localBatchHistoryLimit, localBatchStateLabel, localBatchSummary, planLocalBatchRollback, recordLocalBatch,
+  emptyLocalBatchFilter, filterLocalBatchHistory, localBatchActions, localBatchFilterPresetLimit, saveLocalBatchFilterPreset,
+  decodeLocalBatchFilter, encodeLocalBatchFilter, encodeLocalBatchHistory, localBatchFilterShareLimit,
+  type LocalBatchAction, type LocalBatchRollback, type LocalBatchFilterPreset, type LocalBatchHistoryFilter,
+} from '@/lib/local-batch-history'
 
 const props = defineProps<{
   filters: BlogFilters
@@ -81,8 +88,225 @@ const batchImportNotice = ref('')
 let readGeneration = 0
 type BatchImportConfirmation = { selected: number[]; snapshot: string }
 const batchImportConfirmation = shallowRef<BatchImportConfirmation>()
+const batchHistory = shallowRef(emptyLocalBatchHistory())
+const rollbackPreview = shallowRef<LocalBatchRollback>()
+const batchHistoryOpen = ref(false)
+const batchHistoryFilter = ref(emptyLocalBatchFilter())
+const visibleBatchHistory = computed(() => filterLocalBatchHistory(batchHistory.value, batchHistoryFilter.value))
+function resetBatchHistoryFilter(): void { batchHistoryFilter.value = emptyLocalBatchFilter() }
+const batchFilterName = ref('')
+const batchFilterPresets = shallowRef<LocalBatchFilterPreset[]>([])
+const batchFilterNotice = ref('')
+const batchFilterShare = ref('')
+const batchFilterIncoming = ref('')
+const batchFilterPreview = shallowRef<{ raw: string; filter: LocalBatchHistoryFilter }>()
+const batchHistoryFormat = ref<'json' | 'csv'>('json')
+const batchExportNotice = ref('')
+let batchExportRevision = 0
+let historyDisposed = false
+watch(batchFilterIncoming, () => { batchFilterPreview.value = undefined }, { flush: 'sync' })
+watch(batchFilterPresets, () => { batchFilterShare.value = '' }, { flush: 'sync' })
+watch([batchHistory, batchHistoryFilter, batchHistoryFormat], () => {
+  batchExportRevision++
+  batchExportNotice.value = ''
+}, { deep: true, flush: 'sync' })
+function shareBatchFilter(preset: LocalBatchFilterPreset): void {
+  if (!batchFilterPresets.value.includes(preset)) return
+  try { batchFilterShare.value = encodeLocalBatchFilter(preset.filter) } catch { batchFilterShare.value = '' }
+}
+function previewBatchFilter(): void {
+  batchFilterPreview.value = undefined
+  try {
+    const raw = batchFilterIncoming.value
+    batchFilterPreview.value = { raw, filter: decodeLocalBatchFilter(raw) }
+    batchFilterNotice.value = '仅预览四项历史显示条件；请填写本地名称再确认接收，不自动应用。'
+  } catch { batchFilterNotice.value = `无效分享：仅接受 ${localBatchFilterShareLimit} 字符内的 v1 历史筛选 JSON。` }
+}
+const receiveBatchFilter = computed(() => {
+  const preview = batchFilterPreview.value
+  const nameAtCapture = batchFilterName.value
+  return () => {
+    if (historyDisposed || !preview || preview !== batchFilterPreview.value || preview.raw !== batchFilterIncoming.value || nameAtCapture !== batchFilterName.value) return
+    const next = saveLocalBatchFilterPreset(batchFilterPresets.value, batchFilterName.value, preview.filter)
+    if (!next) { batchFilterNotice.value = '接收未保存：请核对名称、重名和三个预设上限。'; return }
+    batchFilterPresets.value = next
+    batchFilterName.value = ''
+    batchFilterIncoming.value = ''
+    batchFilterPreview.value = undefined
+    batchFilterNotice.value = '已接收为本会话筛选预设；尚未应用，未写入本机搜索方案。'
+  }
+})
+const batchHistoryExport = computed(() => {
+  const history = batchHistory.value, format = batchHistoryFormat.value, revision = batchExportRevision
+  const filter = JSON.stringify(batchHistoryFilter.value)
+  try {
+    const raw = encodeLocalBatchHistory(history, batchHistoryFilter.value, format)
+    const href = `data:${format === 'json' ? 'application/json' : 'text/csv'};charset=utf-8,${encodeURIComponent(raw)}`
+    const filename = `tangwz-blog-batch-decisions.${format}`
+    return { href, filename, activate: (event: Event): void => {
+      const anchor = event.currentTarget as HTMLAnchorElement | null
+      if (event.defaultPrevented) return
+      if (historyDisposed || revision !== batchExportRevision || history !== batchHistory.value || filter !== JSON.stringify(batchHistoryFilter.value) ||
+        format !== batchHistoryFormat.value || !anchor || anchor.getAttribute('href') !== href || anchor.getAttribute('download') !== filename) {
+        event.preventDefault(); return
+      }
+      batchExportNotice.value = '已发起历史摘要下载；不代表浏览器已保存文件。'
+    } }
+  } catch { return null }
+})
+function saveBatchFilter(): void {
+  const next = saveLocalBatchFilterPreset(batchFilterPresets.value, batchFilterName.value, batchHistoryFilter.value)
+  if (!next) { batchFilterNotice.value = '名称须为 1–24 字且不重复，筛选须有效；最多保留三个，不自动覆盖。'; return }
+  batchFilterPresets.value = next
+  batchFilterName.value = ''
+  batchFilterNotice.value = '已暂存历史筛选；未改变导入草案、搜索或本机方案。'
+}
+function applyBatchFilter(preset: LocalBatchFilterPreset): void {
+  if (!batchFilterPresets.value.includes(preset)) return
+  batchHistoryFilter.value = { ...preset.filter }
+  batchFilterNotice.value = '已应用历史显示筛选；回退仍按完整活动后缀处理。'
+}
+function removeBatchFilter(preset: LocalBatchFilterPreset): void {
+  if (!batchFilterPresets.value.includes(preset)) return
+  batchFilterPresets.value = batchFilterPresets.value.filter(row => row !== preset)
+  batchFilterNotice.value = '已移除筛选预设，当前筛选和草案未变。'
+}
+type DraftDecision = Pick<PresetImportDraft, 'include' | 'replace'> & { action: NonNullable<PresetImportDraft['action']> | null }
+function importDraftSnapshot(): string {
+  return JSON.stringify({ rows: drafts.value.map(draft => ({ action: draft.action ?? null, include: draft.include, replace: draft.replace })),
+    selected: drafts.value.map((_draft, index) => importSelection.value.includes(index)) })
+}
+function decodeImportDraftSnapshot(raw: string): { rows: DraftDecision[]; selected: number[] } {
+  const value = JSON.parse(raw) as { rows: DraftDecision[]; selected: boolean[] }
+  if (!Array.isArray(value.rows) || value.rows.length !== drafts.value.length || !Array.isArray(value.selected) ||
+    value.selected.length !== drafts.value.length || value.rows.some(row => !row || typeof row.include !== 'boolean' ||
+      typeof row.replace !== 'boolean' || (row.action !== null && !['skip', 'copy', 'replace'].includes(row.action)) ||
+      (row.replace && row.action !== 'replace')) || value.selected.some(selected => typeof selected !== 'boolean')) {
+    throw new Error('invalid import draft snapshot')
+  }
+  return { rows: value.rows, selected: value.selected.flatMap((selected, index) => selected ? [index] : []) }
+}
+function applyImportDraftSnapshot(raw: string): void {
+  const decoded = decodeImportDraftSnapshot(raw)
+  drafts.value = drafts.value.map((draft, index) => {
+    const { action, include, replace } = decoded.rows[index]!
+    return { ...draft, ...(action === null ? { action: undefined } : { action }), include, replace }
+  })
+  importSelection.value = decoded.selected
+}
+function clearBatchHistory(): void {
+  batchFilterPreview.value = undefined
+  batchFilterIncoming.value = ''
+  batchFilterShare.value = ''
+  batchExportNotice.value = ''
+  batchHistory.value = emptyLocalBatchHistory()
+  rollbackPreview.value = undefined
+  batchImportConfirmation.value = undefined
+  batchHistoryOpen.value = false
+  resetBatchHistoryFilter()
+  batchFilterPresets.value = []
+  batchFilterName.value = ''
+  batchFilterNotice.value = ''
+}
+function invalidateBatchHistory(): void {
+  batchHistory.value = invalidateLocalBatches(batchHistory.value)
+  rollbackPreview.value = undefined
+  batchImportConfirmation.value = undefined
+}
+const decision = (row: DraftDecision): LocalBatchAction => !row.include ? 'skip' : row.replace ? 'replace' : row.action ?? 'copy'
+function recordPresetBatch(action: LocalBatchAction, before: string, selected: number, blocked = 0): void {
+  const after = importDraftSnapshot()
+  const previous = decodeImportDraftSnapshot(before)
+  const current = decodeImportDraftSnapshot(after)
+  const changedRows = new Set<number>()
+  const changedSelections = new Set([...previous.selected, ...current.selected].filter(index =>
+    previous.selected.includes(index) !== current.selected.includes(index)))
+  const transitions = new Map<string, number>()
+  for (let index = 0; index < previous.rows.length; index++) {
+    const from = previous.rows[index]!, to = current.rows[index]!
+    const rowChanged = from.include !== to.include || from.replace !== to.replace || from.action !== to.action
+    if (rowChanged) changedRows.add(index)
+    if (!rowChanged && !changedSelections.has(index)) continue
+    const key = rowChanged ? `${decision(from)}→${decision(to)}` : `原状态→${action}`
+    transitions.set(key, (transitions.get(key) ?? 0) + 1)
+  }
+  const changedSet = new Set([...changedRows, ...changedSelections])
+  const changed = changedSet.size
+  const rows = [...transitions].map(([pair, count]) => {
+    const [from, to] = pair.split('→')
+    return { from: (from ?? '原状态') as LocalBatchAction | '原状态', to: to as LocalBatchAction, count }
+  })
+  batchHistory.value = recordLocalBatch(batchHistory.value, before, after, {
+    action, selected: Math.max(selected, changed + blocked), changed, blocked, transitions: rows,
+  })
+}
+function importHistoryBaselineCurrent(): boolean {
+  try { return window.localStorage.getItem(presetKey) === lastRead } catch { return false }
+}
+function prepareHistoryRollback(id: number): void {
+  if (!importHistoryBaselineCurrent()) {
+    invalidateBatchHistory()
+    batchImportNotice.value = '本机方案在导入后发生变化，历史回退已取消；请重新读取预设。'
+    return
+  }
+  const plan = planLocalBatchRollback(batchHistory.value, id, importDraftSnapshot())
+  if (!plan) {
+    invalidateBatchHistory()
+    batchImportNotice.value = '导入草案已变化，批量历史回退失效。'
+    return
+  }
+  rollbackPreview.value = plan
+  batchImportConfirmation.value = undefined
+}
+const rollbackPlan = computed(() => {
+  if (!rollbackPreview.value) return null
+  const restored = decodeImportDraftSnapshot(rollbackPreview.value.before)
+  const draftsAfter = drafts.value.map((draft, index) => {
+    const { action, include, replace } = restored.rows[index]!
+    return { ...draft, action: action ?? undefined, include, replace }
+  })
+  return planPresetImport(presets.value, draftsAfter)
+})
+function confirmHistoryRollback(plan = rollbackPreview.value): void {
+  if (!plan || plan !== rollbackPreview.value) return
+  if (!importHistoryBaselineCurrent()) {
+    invalidateBatchHistory()
+    batchImportNotice.value = '本机方案在回退预览后发生变化，草案保持不变；请重新读取预设。'
+    return
+  }
+  const next = applyLocalBatchRollback(batchHistory.value, plan, importDraftSnapshot())
+  if (!next) {
+    rollbackPreview.value = undefined
+    invalidateBatchHistory()
+    batchImportNotice.value = '批量历史回退已失效，导入草案保持不变。'
+    return
+  }
+  applyImportDraftSnapshot(plan.before)
+  batchHistory.value = next
+  rollbackPreview.value = undefined
+  batchImportConfirmation.value = undefined
+  batchImportNotice.value = `已回退 ${plan.steps} 个批量动作，恢复 ${plan.changed} 项草案变化；尚未写入本机。`
+}
+const latestUndoHandler = computed(() => {
+  const history = batchHistory.value
+  return () => {
+    if (history !== batchHistory.value) return
+    const latest = history.entries.filter(entry => entry.state === 'active').at(-1)
+    if (!latest) return
+    const plan = planLocalBatchRollback(history, latest.id, importDraftSnapshot())
+    if (!plan) { invalidateBatchHistory(); batchImportNotice.value = '导入草案已变化，批量撤销失效。'; return }
+    rollbackPreview.value = plan
+    confirmHistoryRollback(plan)
+  }
+})
+const historyRollbackHandler = computed(() => {
+  const plan = rollbackPreview.value
+  return () => confirmHistoryRollback(plan)
+})
 function batchImportAction(action: 'skip' | 'copy' | 'replace'): void {
+  const before = importDraftSnapshot()
   const selected = new Set(importSelection.value)
+  const selectedCount = selected.size
   const plannedRows = merge.value.rows
   let changed = 0
   let blocked = 0
@@ -97,6 +321,8 @@ function batchImportAction(action: 'skip' | 'copy' | 'replace'): void {
     return next
   })
   if (action === 'skip') importSelection.value = importSelection.value.filter(index => !selected.has(index))
+  recordPresetBatch(action, before, selectedCount, blocked)
+  rollbackPreview.value = undefined
   batchImportConfirmation.value = undefined
   batchImportNotice.value = `已调整 ${changed} 项导入草案；${blocked} 项没有唯一冲突目标，保留原选择。尚未写入本机。`
 }
@@ -132,7 +358,7 @@ function cancelImport(): void {
   importLink.value = ''
   drafts.value = []
   importSelection.value = []
-  batchImportConfirmation.value = undefined
+  clearBatchHistory()
   batchImportNotice.value = ''
 }
 function toggleExport(name: string): void {
@@ -144,6 +370,7 @@ function resetTransfer(): void {
   cancelImport()
 }
 function prepareImport(filters: BlogFilters[]): void {
+  clearBatchHistory()
   editing.value = undefined
   deletion.value = undefined
   message.value = ''
@@ -154,6 +381,7 @@ function prepareImport(filters: BlogFilters[]): void {
 function toggleDraftIncluded(index: number, checked: boolean): void {
   const draft = drafts.value[index]
   if (!draft) return
+  invalidateBatchHistory()
   draft.include = checked
   draft.action = checked ? 'copy' : 'skip'
   draft.replace = false
@@ -163,6 +391,7 @@ function toggleDraftIncluded(index: number, checked: boolean): void {
   batchImportConfirmation.value = undefined
 }
 function renameDraft(draft: PresetImportDraft, event: Event): void {
+  invalidateBatchHistory()
   draft.name = (event.target as HTMLInputElement).value
   draft.include = true
   draft.replace = false
@@ -174,6 +403,7 @@ function renameDraft(draft: PresetImportDraft, event: Event): void {
 function chooseImportAction(draft: PresetImportDraft, event: Event): void {
   const action = (event.target as HTMLSelectElement).value
   if (action !== 'skip' && action !== 'copy' && action !== 'replace') return
+  invalidateBatchHistory()
   draft.action = action
   draft.include = action !== 'skip'
   draft.replace = action === 'replace'
@@ -191,12 +421,17 @@ const confirmImport = computed(() => {
   }
 })
 function selectAllImportDrafts(checked: boolean): void {
-  importSelection.value = checked ? drafts.value.map((_draft, index) => index) : []
+  const before = importDraftSnapshot()
+  const selectedCount = drafts.value.length
+  const action = checked ? 'copy' : 'skip'
   drafts.value.forEach(draft => {
     draft.include = checked
-    draft.action = checked ? 'copy' : 'skip'
+    draft.action = action
     draft.replace = false
   })
+  importSelection.value = checked ? drafts.value.map((_draft, index) => index) : []
+  recordPresetBatch(checked ? 'select-all' : 'clear-selection', before, selectedCount)
+  rollbackPreview.value = undefined
   batchImportConfirmation.value = undefined
   batchImportNotice.value = checked ? '已选择全部导入预览；请填写名称并核对每项冲突。' : '已清空批量确认选择；本机方案未变。'
 }
@@ -242,6 +477,7 @@ onMounted(() => {
   if (typeof window.addEventListener === 'function') window.addEventListener('storage', storageChanged)
 })
 onBeforeUnmount(() => {
+  historyDisposed = true
   disposed = true
   resetTransfer()
   undoDeletion.value = undefined
@@ -331,6 +567,7 @@ function loadPresets(): void {
   editing.value = undefined
   deletion.value = undefined
   undoDeletion.value = undefined
+  clearBatchHistory()
   readFailed.value = false
   try {
     lastRead = window.localStorage.getItem(presetKey)
@@ -597,8 +834,47 @@ function applyPreset(preset: SearchPreset): void {
             <button type="button" :disabled="!importSelection.length" @click="batchImportAction('skip')">所选全部跳过</button>
             <button type="button" :disabled="!importSelection.length" @click="batchImportAction('copy')">所选全部另存</button>
             <button type="button" :disabled="!importSelection.length" @click="batchImportAction('replace')">所选冲突替换</button>
+            <button type="button" :disabled="!batchHistory.entries.some(entry => entry.state === 'active')" :onClick="latestUndoHandler">撤销最近批量动作</button>
           </div>
+          <p class="history-scope">历史只保留本次文件内的最多六个动作与状态，不含方案名或筛选内容；逐项编辑、换文件、关闭导入、确认写入后失效。</p>
           <p role="status">已选 {{ importSelection.length }} / {{ drafts.length }} 项。{{ batchImportNotice }}</p>
+          <details v-if="batchHistory.entries.length" class="batch-history" :open="batchHistoryOpen" @toggle="batchHistoryOpen = ($event.currentTarget as HTMLDetailsElement).open">
+            <summary>本次批量决定历史 · {{ batchHistory.entries.length }} / {{ localBatchHistoryLimit }}</summary>
+            <div class="fields" role="group" aria-label="筛选批量决定历史">
+              <label>查找动作摘要<input type="search" maxlength="80" aria-label="查找批量历史摘要" placeholder="动作、状态或阻止数" :value="batchHistoryFilter.query" @input="batchHistoryFilter.query = ($event.target as HTMLInputElement).value" /></label>
+              <label>批量动作<select :value="batchHistoryFilter.action" aria-label="历史批量动作" @change="batchHistoryFilter.action = ($event.target as HTMLSelectElement).value as typeof batchHistoryFilter.action"><option value="all">全部动作</option><option v-for="action in localBatchActions" :key="action" :value="action">{{ localBatchActionLabel(action) }}</option></select></label>
+              <label>决定状态<select :value="batchHistoryFilter.state" aria-label="历史决定状态" @change="batchHistoryFilter.state = ($event.target as HTMLSelectElement).value as typeof batchHistoryFilter.state"><option value="all">全部状态</option><option value="active">可撤销草案</option><option value="undone">已撤销</option><option value="invalid">逐项编辑后已失效</option></select></label>
+              <label>阻止情况<select :value="batchHistoryFilter.blocked" aria-label="历史阻止情况" @change="batchHistoryFilter.blocked = ($event.target as HTMLSelectElement).value as typeof batchHistoryFilter.blocked"><option value="all">不限阻止数</option><option value="blocked">有被阻止项目</option><option value="unblocked">没有被阻止项目</option></select></label>
+              <button type="button" @click="resetBatchHistoryFilter">重置历史筛选</button>
+            </div>
+            <fieldset class="batch-filter-presets">
+              <legend>历史筛选预设 · {{ batchFilterPresets.length }} / {{ localBatchFilterPresetLimit }}</legend>
+              <p>仅暂存当前文件会话的显示条件，不保存方案或草案；关闭导入、换文件、确认写入或清空历史后释放。</p>
+              <label>筛选预设名称<input type="text" maxlength="48" aria-label="历史筛选预设名称" :value="batchFilterName" @input="batchFilterName = ($event.target as HTMLInputElement).value" /></label>
+              <button type="button" :disabled="batchFilterPresets.length >= localBatchFilterPresetLimit" @click="saveBatchFilter">保存当前历史筛选</button>
+              <ul aria-label="本次历史筛选预设"><li v-for="preset in batchFilterPresets" :key="preset.name"><span>{{ preset.name }}</span><button type="button" @click="applyBatchFilter(preset)">应用筛选「{{ preset.name }}」</button><button type="button" @click="shareBatchFilter(preset)">分享筛选「{{ preset.name }}」</button><button type="button" @click="removeBatchFilter(preset)">移除筛选「{{ preset.name }}」</button></li></ul>
+              <label v-if="batchFilterShare">分享数据（只含固定筛选字段）<textarea readonly aria-label="历史筛选分享数据" :value="batchFilterShare"></textarea></label>
+              <details class="batch-filter-transfer"><summary>接收历史筛选分享</summary><p>接收方只会看到四项显示条件；不会自动应用，不会写入本机搜索方案。预览后请用上方名称确认加入当前会话。</p><textarea maxlength="1024" aria-label="历史筛选分享数据输入" :value="batchFilterIncoming" @input="batchFilterIncoming = ($event.target as HTMLTextAreaElement).value"></textarea><button type="button" @click="previewBatchFilter">预览分享筛选</button><div v-if="batchFilterPreview" role="status"><p>预览：关键词「{{ batchFilterPreview.filter.query || '不限' }}」；动作 {{ batchFilterPreview.filter.action }}；状态 {{ batchFilterPreview.filter.state }}；阻止 {{ batchFilterPreview.filter.blocked }}。</p><button type="button" :disabled="!batchFilterName.trim()" v-bind="{ onClick: receiveBatchFilter }">确认接收为本地预设</button></div></details>
+              <p v-if="batchFilterNotice" role="status">{{ batchFilterNotice }}</p>
+            </fieldset>
+            <p role="status">匹配 {{ visibleBatchHistory.length }} / {{ batchHistory.entries.length }} 次；只查固定摘要，不查名称或筛选内容。回退仍包含被筛选隐藏的后续活动批次。</p>
+            <p v-if="!visibleBatchHistory.length">没有匹配的批量决定；重置筛选可查看全部保留记录。</p>
+            <ol v-if="visibleBatchHistory.length" aria-label="当前导入会话的批量决定历史">
+              <li v-for="entry in visibleBatchHistory" :key="entry.id">
+                <span>第 {{ entry.id }} 次 · {{ localBatchActionLabel(entry.action) }} · 覆盖 {{ entry.selected }} 项 · 改变 {{ entry.changed }} 项 · 阻止 {{ entry.blocked }} 项 · {{ localBatchSummary(entry) }} · {{ localBatchStateLabel(entry.state) }}</span>
+                <button v-if="entry.state === 'active'" type="button" @click="prepareHistoryRollback(entry.id)">预览回退此批及后续批次</button>
+              </li>
+            </ol>
+            <p>历史只保留本次文件的有界动作与决策状态；逐项编辑、换文件、关闭或确认保存后失效，不含筛选文本和方案名称。</p>
+            <div class="history-export"><label>历史导出格式<select v-model="batchHistoryFormat" aria-label="博客批量历史导出格式"><option value="json">JSON</option><option value="csv">CSV</option></select></label><a v-if="batchHistoryExport" :href="batchHistoryExport.href" :download="batchHistoryExport.filename" @click="batchHistoryExport.activate">下载当前历史摘要</a><span v-else role="status">当前筛选没有可导出的安全摘要。</span></div><p v-if="batchExportNotice" role="status">{{ batchExportNotice }}</p>
+            <button type="button" @click="clearBatchHistory(); batchImportNotice = '本次批量历史已清空，导入草案和本机方案未变。'">清空本次操作历史</button>
+          </details>
+          <section v-if="rollbackPreview" class="share-preset" role="group" aria-label="批量导入草案回退预览">
+            <p>回退会恢复 {{ rollbackPreview.steps }} 个后续动作的草案状态，共 {{ rollbackPreview.changed }} 项变化；尚未写入本机。</p>
+            <p v-if="rollbackPlan">回退后的整份计划：新增 {{ rollbackPlan.added }} 个、替换 {{ rollbackPlan.replaced }} 个、跳过 {{ rollbackPlan.skipped }} 个；{{ rollbackPlan.canApply ? '仍需单独确认整份导入。' : '当前计划尚不可保存，请核对逐项提示与容量。' }}</p>
+            <button type="button" @click="historyRollbackHandler">确认回退草案</button>
+            <button type="button" @click="rollbackPreview = undefined">取消回退预览</button>
+          </section>
         </fieldset>
         <p role="status" aria-atomic="true">预计新增 {{ mergeCounts.copy }} 个、替换 {{ mergeCounts.replace }} 个、跳过 {{ mergeCounts.skip }} 个；{{ mergeCounts.warnings ? `另有 ${mergeCounts.warnings} 项筛选重复警示。` : '' }}本机最多 {{ presetLimit }} 个。{{ merge.overBy ? `超出 ${merge.overBy} 个，请取消部分项目或替换同名项。` : '每项可单独跳过、另存或替换；确认前会再次检查本机存储版本。' }}</p>
         <details>
@@ -641,6 +917,10 @@ function applyPreset(preset: SearchPreset): void {
 .share-preset label { display: grid; min-width: 0; gap: 6px; overflow-wrap: anywhere; }
 .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .row + .row { margin-top: 6px; }
+.history-export, .batch-filter-transfer { display: grid; gap: 8px; }
+.history-export { grid-template-columns: minmax(120px, 180px) minmax(0, 1fr); align-items: end; }
+.history-export label { display: grid; gap: 5px; }
+.batch-filter-transfer textarea { min-height: 80px; resize: vertical; }
 p { line-height: 1.65; }
 ul { padding: 0; }
 label, input, select, button { min-width: 0; max-width: 100%; }

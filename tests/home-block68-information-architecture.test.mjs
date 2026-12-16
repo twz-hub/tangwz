@@ -32,8 +32,9 @@ const helper = evaluate(read('src/lib/home-activity-wall.ts'), {}, { TextEncoder
 const appearance = evaluate(read('src/lib/home-appearance.ts'))
 const profile = { resolveProfile: key => ({ name: key === 'lixq' ? 'Lixq' : 'Tangwz' }) }
 const storage = new Map()
+const batchHistory = evaluate(read('src/lib/local-batch-history.ts'))
 const Wall = component('src/components/HomeActivityWall.vue', {
-  vue, '@/lib/home-activity-wall': helper, '@/composables/useSiteConfig': profile,
+  vue, '@/lib/home-activity-wall': helper, '@/lib/local-batch-history': batchHistory, '@/composables/useSiteConfig': profile,
   '@/utils': { safeStorage: { get: key => storage.get(key) ?? null, set: (key, value) => { storage.set(key, value); return true } } },
 }, { window: { location: { origin: 'https://example.test' } } })
 const node = (tag, text = '') => ({ tag, text, props: {}, children: [], parent: null, style: {}, listeners: {},
@@ -368,6 +369,91 @@ test('Block79 batch view actions undo only the latest draft change without touch
   } finally { h.unmount(); storage.clear() }
 })
 
+test('Block81 Home batch-history filters only redacted decision summaries and leave full rollback available', async () => {
+  const key = viewsKey('tangwz')
+  const local = [savedView('winter', { name: 'Winter', isDefault: true })]
+  const incoming = [savedView('winter', { name: 'Winter' }), savedView('fresh', { name: 'Fresh' })]
+  const raw = helper.encodeActivityViews('tangwz', incoming)
+  storage.set(key, JSON.stringify(local))
+  const h = mount(Wall, { ...wallProps(), profileKey: 'tangwz' })
+  try {
+    await click(button(h, '导入与合并视图'))
+    await h.nodes().find(n => n.tag === 'input' && n.props.type === 'file').props.onChange({ target: { files: [{ size: raw.length, text: async () => raw }] } })
+    await flush()
+    await click(button(h, '选择全部导入项'))
+    await click(button(h, '所选全部另存'))
+    await click(button(h, '清空批量选择'))
+    await click(button(h, '选择全部导入项'))
+    await click(button(h, '所选全部跳过'))
+    await click(button(h, '清空批量选择'))
+    const details = h.nodes().find(n => n.tag === 'details' && text(n).includes('本次批量决定历史'))
+    details.props.onToggle({ currentTarget: { open: true } }); await vue.nextTick()
+    const query = h.nodes().find(n => n.tag === 'input' && n.props.type === 'search' && n.props['aria-label'] === '查找批量历史摘要')
+    assert.ok(query)
+    query.props.onInput({ target: { value: '跳过' } }); await vue.nextTick()
+    assert.match(text(h.root), /匹配 2 \/ 6 次/u)
+    assert.match(text(h.root), /回退仍包含被筛选隐藏的后续活动批次/u)
+    query.props.onInput({ target: { value: 'Winter' } }); await vue.nextTick()
+    assert.match(text(h.root), /匹配 0 \/ 6 次/u)
+    const presetName = h.nodes().find(n => n.tag === 'input' && n.props['aria-label'] === '历史筛选预设名称')
+    presetName.props.onInput({ target: { value: '仅看冬天' } }); await vue.nextTick()
+    h.nodes().find(n => n.tag === 'button' && text(n) === '保存当前历史筛选').props.onClick(); await vue.nextTick()
+    assert.match(text(h.root), /历史筛选预设 · 1 \/ 3/u)
+    query.props.onInput({ target: { value: '' } }); await vue.nextTick()
+    h.nodes().find(n => n.tag === 'button' && text(n).includes('应用筛选「仅看冬天」')).props.onClick(); await vue.nextTick()
+    assert.match(text(h.root), /匹配 0 \/ 6 次/u)
+    const action = h.nodes().find(n => n.tag === 'select' && n.props['aria-label'] === '历史批量动作')
+    action.props.onChange({ target: { value: 'select-all' } }); await vue.nextTick()
+    assert.match(text(h.root), /匹配 0 \/ 6 次/u)
+    h.nodes().find(n => n.tag === 'button' && text(n).includes('重置历史筛选')).props.onClick(); await vue.nextTick()
+    assert.match(text(h.root), /匹配 6 \/ 6 次/u)
+    const rollbacks = h.nodes().filter(n => n.tag === 'button' && text(n).startsWith('预览回退此批及后续批次'))
+    assert.equal(rollbacks.length, 6)
+    rollbacks[0].props.onClick(); await vue.nextTick()
+    assert.match(text(h.root), /回退会覆盖 6 次后续批量决定/u)
+    assert.equal(storage.get(key), JSON.stringify(local))
+  } finally { h.unmount(); storage.clear() }
+})
+
+test('Block80 an older Home bulk decision previews and rolls back its full suffix as a draft only', async () => {
+  const key = viewsKey('tangwz')
+  const local = [savedView('winter', { name: 'Winter', isDefault: true })]
+  const incoming = [savedView('winter', { name: 'Winter', kind: 'posts' }), savedView('fresh', { name: 'Fresh' })]
+  const raw = helper.encodeActivityViews('tangwz', incoming)
+  storage.set(key, JSON.stringify(local))
+  const h = mount(Wall, { ...wallProps(), profileKey: 'tangwz' })
+  try {
+    await click(button(h, '导入与合并视图'))
+    await h.nodes().find(n => n.tag === 'input' && n.props.type === 'file').props.onChange({ target: { files: [{ size: raw.length, text: async () => raw }] } })
+    await flush()
+    await click(button(h, '选择全部导入项'))
+    await click(button(h, '所选唯一目标替换'))
+    assert.match(text(h.root), /1 项因目标不唯一或重复占用/u)
+    await click(button(h, '所选全部跳过'))
+    await click(button(h, '选择全部导入项'))
+    const history = h.nodes().find(n => n.tag === 'details' && text(n).includes('本次批量决定历史'))
+    history.props.onToggle({ currentTarget: { open: true } }); await vue.nextTick()
+    const rollbackButtons = () => h.nodes().filter(n => n.tag === 'button' && text(n).startsWith('预览回退此批及后续批次'))
+    assert.equal(rollbackButtons().length, 3)
+    rollbackButtons()[0].props.onClick(); await vue.nextTick()
+    assert.match(text(h.root), /回退会覆盖 3 次后续批量决定/u)
+    assert.match(text(h.root), /回退后的整份计划/u)
+    const confirmation = button(h, '确认回退草案').props.onClick
+    await click(button(h, '取消回退预览'))
+    await confirmation(); await vue.nextTick()
+    assert.equal(h.nodes().find(n => n.tag === 'select' && n.props['aria-label'] === '合并方式：Winter').props.value, 'skip', 'cancelled callbacks cannot alter current row decisions')
+    assert.equal(h.nodes().find(n => n.tag === 'select' && n.props['aria-label'] === '合并方式：Fresh').props.value, 'skip')
+    assert.match(text(h.root), /已选 2 \/ 2 项/u, 'cancellation leaves current selection intact')
+    rollbackButtons()[0].props.onClick(); await vue.nextTick()
+    const current = button(h, '确认回退草案').props.onClick
+    await current(); await vue.nextTick()
+    assert.equal(h.nodes().find(n => n.tag === 'select' && n.props['aria-label'] === '合并方式：Winter').props.value, 'skip')
+    assert.equal(h.nodes().find(n => n.tag === 'select' && n.props['aria-label'] === '合并方式：Fresh').props.value, 'copy')
+    assert.match(text(h.root), /已选 0 \/ 2 项/u, 'the first snapshot restores its original empty selection')
+    assert.equal(storage.get(key), JSON.stringify(local), 'multi-step rollback is draft-only')
+  } finally { h.unmount(); storage.clear() }
+})
+
 test('cancelled home file reads cannot replace a newer preview or introduce a default', async () => {
   storage.clear()
   const h = mount(Wall, { ...wallProps(), profileKey: 'lixq' })
@@ -456,7 +542,7 @@ test('Block73 view sharing previews only controls and ignores a stale clipboard 
   const records = [savedView('first', { query: '中文 %20 + 🐈' }), savedView('second', { kind: 'moments' })]
   const pending = Promise.withResolvers(), copies = []
   const ShareWall = component('src/components/HomeActivityWall.vue', {
-    vue, '@/lib/home-activity-wall': helper, '@/composables/useSiteConfig': profile,
+    vue, '@/lib/home-activity-wall': helper, '@/lib/local-batch-history': batchHistory, '@/composables/useSiteConfig': profile,
     '@/utils': { safeStorage: { get: () => JSON.stringify(records), set: forbidden('write on share') } },
   }, { window: { location: { origin: 'https://example.test' } }, navigator: { clipboard: {
     writeText(url) { copies.push(url); return copies.length === 1 ? pending.promise : Promise.reject(Error('denied')) },
@@ -531,7 +617,7 @@ test('Block73 default writes re-read competing changes and disclose unavailable 
     assert.ok(byLabel(h, '设为默认视图：new'))
   } finally { h.unmount(); storage.clear() }
   const TemporaryWall = component('src/components/HomeActivityWall.vue', {
-    vue, '@/lib/home-activity-wall': helper, '@/composables/useSiteConfig': profile,
+    vue, '@/lib/home-activity-wall': helper, '@/lib/local-batch-history': batchHistory, '@/composables/useSiteConfig': profile,
     '@/utils': { safeStorage: { get: () => JSON.stringify([savedView('local')]), set: () => false } },
   })
   const denied = mount(TemporaryWall, { ...wallProps(), profileKey: 'tangwz' })

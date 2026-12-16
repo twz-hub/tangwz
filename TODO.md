@@ -1,8 +1,51 @@
 # Project TODO
 
-Status checked: 2026-12-15 (Asia/Shanghai)
+Status checked: 2026-12-16 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
+
+## B lane Block83 — 预设分享、统计筛选、历史导出与快照趋势（2026-12-16，本地工程验收完成，待双推后停等评审）
+
+- [x] 历史筛选预设在主页活动墙与博客预设导入中支持显式分享、接收和四字段预览；分享格式仅含版本化 query/action/state/blocked，接收须本会话命名确认，不自动应用，不写搜索方案、主页视图或 localStorage；取消、换文件、切换主页和卸载清理预览。
+- [x] 阅读队列聚合统计增加标签行查询、最低篇数和当前筛选可见性筛选；表格、JSON、CSV 和空态共用保留原始 row identity 的过滤投影，不读取文章正文、公开 tags、收藏或阅读位置。
+- [x] 主页与博客批量决定历史支持当前显示范围的 JSON/CSV 有界导出；仅投影动作、状态、计数和固定转移摘要，排除 before/after 可逆草稿、名称、筛选载荷、文件名、链接和文章数据；有效点击只提示发起，不声称浏览器已保存，旧回调和阻止点击不记录。
+- [x] 快照趋势新增相邻保留观察摘要；首个真实手动时点没有伪造 delta，后续仅比较 canonical 最多六条手动快照，移除或淘汰后以现存观察为基线，不插值、不采样、不推断速率或连续活动。
+- [x] 四套聚焦回归最终合并重跑 **75/75**，0 失败／取消／跳过／todo，日志 `output/block83-final/focused-final.log`；单 CPU／Node 堆 1,536 MiB／`--test-concurrency=1` fresh 全量退出 0：Node **2,858 项／2,851 通过／7 项既有构建门控 skip／0 失败、取消或 todo**；Worker／Functions／Vue 类型、生产构建、**205 项资源引用／115 文件／缺失与孤儿 0**及既有普通性能预算通过，日志 `output/block83-final/check-fresh-final.log`。
+- [x] 同一 fresh 构建六套 Stage4／5／6、BlogList Stage10、Post Stage10、Home Stage10 门控 **83/83**，0 失败／取消／跳过／todo；门控前后源码 677 文件行指纹与 site-dist 217 文件指纹一致。入口／Home／BlogList／文章冷静态闭包 gzip JS／CSS 为 **54,236／3,793、74,768／10,645、73,565／6,989、69,155／6,396 B**；BlogList JS 距 74,500 B 余 **935 B**，未调预算。证据 `output/block83-final/{gates-final.log,stage6-final.json,verification-final.json,source-before-gates.sha256,source-after-gates.sha256,artifacts-before-gates.sha256,artifacts-after-gates.sha256}`。
+- [x] `git diff --check`、凭证模式扫描及保护边界通过：136 个保护文件无改动，Block82 及更早 TODO 正文逐字不变，错误迁移 `worker/migrations/0005_auth_rate_limit.sql` 未出现；仅本地 B lane 11 个路径，未做 Ego／浏览器／真机／Axe／真实下载验收。未合 main、不部署、不操作 Worker／Functions／D1／生产数据／Cloudflare。
+- [ ] 仅在本地全绿后做一个署名提交，origin／alt 各显式使用专属 SSH key 推一次并以指定 known-hosts 做 `ls-remote` 核 SHA；更新外部 STATUS、确认干净工作树后停等评审。
+
+## B lane Block82 — 历史筛选预设、快照筛选、导出发起记录与趋势统计（2026-12-16，本地全量验收通过，待双推后停等评审）
+
+- [x] 主页活动墙与博客预设导入的批量历史增加组件会话内存的最多三个命名筛选预设。预设只深拷贝固定摘要条件，显式保存／应用／移除，不写 localStorage、不自动应用，不改变草案、搜索、已保存方案或完整活动后缀回退；换文件、关闭导入、确认写入和清空历史会释放。
+- [x] 阅读队列手动聚合快照增加标签、是否含已标记／未标记和最低总篇数筛选。筛选只改变管理列表，空结果不会回退到全部；隐藏的选择同步清除，旧移除预览同步失效，原始最多六条快照、比较端点和序列导出不被替换。
+- [x] 趋势面板增加真实观测的标签结果汇总（新增／消失／增加／减少／未变化）与单标签首末、观测最小／最大和净变化；只描述实际保留手动快照，不推断每日速率、连续活动或文章流失。
+- [x] 标签统计、两点趋势比较和快照序列的明确下载点击记录最多六条安全元数据（类型、范围、格式、观测数、聚合行数、字符数、发起时间）；默认阻止、无效／过期链接、渲染或格式切换不记录，不保存文件名、链接、标签名、载荷或“已成功保存”结论，卸载清空。
+- [x] 四个改动回归套件 **73/73**，0 失败／取消／跳过／todo；覆盖预设深拷贝与容量、快照空结果与规范历史身份、趋势统计、六点五标签合法序列、公式安全、显式有效下载及同刻失效／旧回调守卫。
+- [x] fetch `origin/main` 并检查合并，结果 Already up to date。源码冻结后 CPU 0、Node 堆 1,536 MiB、`--test-concurrency=1` 的 fresh 全量检查退出 0：Node **2,856 项／2,849 通过／7 项构建门控 skip／0 失败、取消或 todo**；Worker／Functions／Vue 类型、生产构建、**205 项资源引用／115 文件／缺失与孤儿 0**及既有性能预算通过。日志 `output/block82-final/check-fresh-postmerge.log`；保留本机 `%VITE_API_BASE%` 未设置和既有 `INEFFECTIVE_DYNAMIC_IMPORT`／`PLUGIN_TIMINGS` 警告。
+- [x] 同一 fresh 构建的六套 Stage4／5／6、BlogList Stage10、Post Stage10、Home Stage10 门控全部通过；实际运行 **83/83 测试**，各批次 7、24、42、3、4、3 项，0 失败／取消／跳过／todo。门控前后源码与 217 个构建文件指纹完全一致。初始／Home／BlogList／文章冷静态闭包 gzip JS／CSS 分别 **54,236／3,793、74,772／10,645、73,573／6,989、69,160／6,396 B**；BlogList JS 比 **74,500 B** 上限低 **927 B**，未改预算。证据 `output/block82-final/{gates-postmerge-all.log,stage6-final.json,source-before-postmerge-gates.sha256,source-after-postmerge-gates.sha256,artifacts-before-postmerge-gates.sha256,artifacts-after-postmerge-gates.sha256}`。
+- [x] `git diff --check`、新增内容凭证模式扫描通过；范围审计确认 **136 个保护文件无改动**、Block81 及历史 TODO 正文逐字不变，错误迁移 `worker/migrations/0005_auth_rate_limit.sql` 未出现。仅 B lane 前端／测试／文档 **11 个路径（9 个实现／测试 +342／−17 行，净增 325；含两份文档共 +371／−18 行）**；没有 Ego／浏览器／真机／Axe／真实下载验收。不合 main、不部署、不操作 Worker／D1／生产数据／Cloudflare。
+- [ ] 仅在本地全绿后做一个署名提交，origin／alt 各显式使用专属 SSH key 推一次并以指定 known-hosts 做 `ls-remote` SHA 核对；更新外部 STATUS、确认干净工作树后停等评审。
+
+## B lane Block81 — 历史筛选、趋势序列导出、快照管理与报告统计（2026-12-16，本地验收通过，待双推后停等评审）
+
+- [x] 主页视图与博客预设导入的有限批量历史新增摘要查询、动作、状态和阻止情况筛选。只检查固定摘要，不搜索名称或筛选载荷；过滤只改变显示，完整活动后缀仍是回退范围。
+- [x] 阅读队列支持把全部保留的手动聚合快照或一个个人标签的真实时点轨迹下载为 JSON／CSV；仍最多六条、24,000 字符，CSV 公式前缀安全化，不含文章标识、标题、正文或阅读状态，不插值或自动采样。快照可多选，先预览再明确确认移除；旧身份／计划失效、取消无删除，修改仅作用于当前面板内存，收起即释放。
+- [x] 离线清理筛选摘要深化为成功比例、成功零移除／正移除次数、确认删除／保留总数、单次最大值、成功平均值和逐清理门槛结果分布；失败和未知均不作为确认零值。
+- [x] 五套聚焦回归 **136/136**，0 失败／取消／跳过／todo；另复现并修复未选择标签时错误生成全量序列导出的边界，`git diff --check` 通过。
+- [x] 冻结源码后以 CPU 0、Node 堆上限 1,536 MiB、`--test-concurrency=1` 串行 fresh 全量检查完整退出 0：Node **2,852 项／2,845 通过／7 项构建门控 skip／0 失败、取消或 todo**；Worker／Functions／Vue 类型、生产构建、**205 项资源引用／115 文件／缺失与孤儿 0**及原性能预算全过。构建保留本机 `%VITE_API_BASE%` 未设置及既有 `INEFFECTIVE_DYNAMIC_IMPORT`／`PLUGIN_TIMINGS` 警告。
+- [x] 同一 fresh `site-dist` 的 Stage4／5／6、BlogList Stage10、Post Stage10、Home Stage10 门控 **24/24**，0 失败／跳过／todo。入口／Home／BlogList／文章冷静态闭包 gzip JS／CSS：**54,235／3,793、74,773／10,645、73,571／6,989、69,159／6,396 B**；BlogList JS 比 **74,500 B** 上限低 **929 B**，未改预算。Post 门控报告文章冷包 **69,159／6,396 B**。精确门控与冷包证据见 `output/block81-final/{gates-stage4.log,gates-stage5.log,gates-stage6.log,gates-bloglist-stage10.log,gates-post-stage10.log,gates-home-stage10.log,stage6-final.json,cold-gzip-final.json}`。
+- [x] 保护范围审计：14 个 B lane 路径、无依赖／路由／预算／Worker／Functions／Cloudflare 改动；origin/main 仍为祖先；错误 `worker/migrations/0005_auth_rate_limit.sql` 不存在、未创建／执行；新增内容凭证扫描为空；构建与源码指纹在六套门控前后保持一致。未做 Ego／浏览器／真机／Axe／真实下载验收；不合 main、不部署、不操作生产。
+
+## B lane Block80 — 批量草案历史、完整后缀回退、手动标签轨迹与清理报告筛选（2026-12-16，本地全量验收通过，待双推后停等评审）
+
+- [x] 主页活动视图与博客预设导入的批量草案动作拥有最多六步、组件会话内存历史；记录仅投影动作／选择布尔值及固定计数，不含名称、筛选内容或文章标识。无变化／阻塞独有操作不挤掉历史；逐项更改、身份／文件／生命周期切换、存储基线冲突使历史失效并释放可逆快照。
+- [x] 可从任一活动批次预览并整体回退该批和其后的活动后缀，显示将恢复的决定数及完整新计划；取消／陈旧回调不改草案，确认只改导入草案、不持久化或应用搜索。博客预设回退前后检查精确 localStorage 基线；主页沿用已有 profile／内存／存储守卫。
+- [x] 阅读队列可选单个个人标签查看最多六个手动快照的实际时间点、篇数和较前次差异；缺席标签按该时点未记录呈 0，明确不合成中间日期。离线清理报告各筛选可单独移除，原过滤、摘要、列表和导出统一保持。
+- [x] 起点为已评审 `572a1c4`；重启续作以 origin 专用 SSH key fetch 后，将 `origin/main` 快进合入 B 分支至 `78ea8f53a1210889f09ebc3da4455b3241a16a76`，随后复查 Already up to date；未向 main 合并。最终六套聚焦回归 **152/152**、0 失败／取消／跳过／todo，`git diff --check` 通过。相对合入基线仅 13 条本块路径，11 个实现／测试文件 **+639／−47，净增 592 行**；仅前端实现（四组件及新 helper）净增 **413 行**，另有两份仓库文档。
+- [x] 冻结后 fresh 等效 `npm run check` 的完整五阶段流水线以 **CPU 0、1,536 MiB Node 堆、`--test-concurrency=1`** 正常退出 0：Node **2,848 项／2,841 通过／7 构建门控跳过／0 失败、取消或 todo**；Worker／Functions／Vue 类型、生产构建、**205 项资源引用／115 文件／缺失与孤儿 0**及既有常规预算全过。保留本机 `%VITE_API_BASE%` 未设置及既有 `INEFFECTIVE_DYNAMIC_IMPORT`／`PLUGIN_TIMINGS` 警告。日志 `output/block80-final/check-fresh-resume4.log`；旧中断轮、1,024 MiB OOM（134）、之后暴露三处预设回退类型错误的轮次均不计通过，三处类型错误已修复。
+- [x] 同一 fresh 产物的 Stage4／5／6、BlogList／Post／Home Stage10 六套门控 **24/24、0 失败／跳过／todo**。冷 gzip JS／CSS：入口 **54,231／3,793 B**、Home **74,760／10,645 B**、BlogList **73,558／6,989 B**、文章 **69,156／6,396 B**；BlogList JS 比 **74,500 B** 上限低 **942 B**，未改预算。**218 个构建文件**门控前后字节指纹一致，manifest SHA-256 `03d625bd3113dc84610afb1e456aeb81c4e4dbb1726891e3aa0ab40e24535d58`；**679 个源码／配置文件**未变。证据 `output/block80-final/{focused-resume3.log,gates-resume4.log,stage6-resume4.json,verification-resume4.json}`。构建前误启动过一次 Stage4 门控，因 manifest 尚不存在而失败（2/3），不计验收；正式门控在完整 check 后执行。
+- [x] **144 个保护文件**与合入 HEAD 完全一致，无本地改动；相对旧指纹的 8 个 Nest 差异全来自 fetch／快进引入的上游提交。两条生产 TODO 逐字不变；错误 `worker/migrations/0005_auth_rate_limit.sql` 在本工作树不存在，未创建、修改或执行。流程偏差：此前误启动第 3 个只读代理并立即停止、未采用结果，超出总子代理 ≤2；本次续作未新增代理。另误在全量 Node 阶段提前启动一次 Stage4 构建门控，因尚无新 manifest 而 2/3 失败；立即记录为非验收，fresh check 后正式六套门控单核串行运行通过。未做 Ego／浏览器／真机／Axe／真实下载验收；不合 main、不部署、不操作 Worker／D1／生产数据／Cloudflare。全绿后仅单一署名提交、origin／alt 各显式 SSH key 推送一次并核 SHA，最终交付结果只写外部 STATUS，然后停止等评审。
 
 ## B lane Block79 — 批量操作撤销、趋势导出、清理报告筛选与预设批量确认（2026-12-15，本地全量验收通过，待双推后停等评审）
 

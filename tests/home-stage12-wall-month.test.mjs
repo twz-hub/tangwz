@@ -76,9 +76,11 @@ test('activity wall exposes an accessible month control and describes its bounde
 test('month options follow loaded-item changes without retaining an unavailable month selection', async () => {
   const { descriptor } = parse(read('src/components/HomeActivityWall.vue'))
   const code = transpile(compileScript(descriptor, { id: 'stage12-wall', inlineTemplate: true }).content)
+  const batchHistory = evaluate(transpile(read('src/lib/local-batch-history.ts')))
   const component = evaluate(code, {
     vue,
     '@/lib/home-activity-wall': helper,
+    '@/lib/local-batch-history': batchHistory,
     '@/composables/useSiteConfig': { resolveProfile: key => ({ name: key }) },
     '@/utils': { safeStorage: { get: () => null, set: () => true } },
   }).default
