@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import {
   applyLocalBatchRollback, decodeLocalBatchFilter, emptyLocalBatchFilter, emptyLocalBatchHistory, emptyLocalBatchDetailFilter, encodeLocalBatchFilter,
   encodeLocalBatchHistory, encodeLocalBatchFilterBundle, decodeLocalBatchFilterBundle, filterLocalBatchHistory,
-  projectLocalBatchHistory, invalidateLocalBatches, localBatchHistoryExportLimit,
+  projectLocalBatchHistory, invalidateLocalBatches, localBatchHistoryExportLimit, planLocalBatchHistoryExport,
   localBatchHistoryLimit, planLocalBatchRollback, recordLocalBatch, saveLocalBatchFilterPreset, updateLocalBatchFilterPreset,
 } from '../src/lib/local-batch-history.ts'
 
@@ -82,6 +82,17 @@ test('Block85 v2 shares and history statistics use strict bounded exact projecti
   assert.match(encodeLocalBatchHistory(history, { ...emptyLocalBatchFilter(), action: 'copy' }, 'csv', details), /重复改变项数合计（非唯一项目数）,2/u)
   assert.equal(filtered.includes('\"before\"'), false, 'export never includes reversible snapshots')
   assert.equal(filtered.includes('\"after\"'), false, 'export never includes reversible snapshots')
+  const plan = planLocalBatchHistoryExport(history, { ...emptyLocalBatchFilter(), action: 'copy' }, 'json', details)
+  assert.equal(plan.payload, filtered, 'preflight and exported bytes share the exact same serializer output')
+  assert.equal(plan.characters, filtered.length)
+  assert.equal(plan.limit, localBatchHistoryExportLimit)
+  assert.ok(plan.characters <= plan.limit)
+  assert.equal(plan.retained, 2)
+  assert.equal(plan.displayed, 1)
+  const emptyPlan = planLocalBatchHistoryExport(history, { ...emptyLocalBatchFilter(), query: 'missing' }, 'json')
+  assert.equal(emptyPlan.displayed, 0)
+  assert.equal(JSON.parse(emptyPlan.payload).entries.length, 0,
+    'empty export preflight cannot broaden to the retained history')
 })
 
 test('batch-history filter presets are copied, bounded and presentation-only', () => {

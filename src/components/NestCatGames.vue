@@ -42,19 +42,104 @@ for (const game of PUZZLE_GAMES) {
   if (score !== null) puzzleBests.value[game] = score
 }
 const wall = computed(() => deriveGameAchievementWall(props, puzzleBests.value, unsaved.value))
+const ready = ref(false)
+const composing = ref(false)
+const SHARE_GAME_FILTERS = Object.freeze([
+  Object.freeze({ value: 'all' as const, label: '全部游戏' }),
+  ...Object.entries(catalog).map(([value, { label }]) => Object.freeze({ value: value as PanelGameId, label })),
+])
+const SHARE_SCOPE_FILTERS = Object.freeze([
+  Object.freeze({ value: 'all' as const, label: '全部成绩范围' }),
+  Object.freeze({ value: 'local' as const, label: '本机保存' }),
+  Object.freeze({ value: 'temporary' as const, label: '临时保留' }),
+  Object.freeze({ value: 'none' as const, label: '无纪录' }),
+])
+type ShareGameFilter = WallGameFilter
+type ShareScopeFilter = typeof SHARE_SCOPE_FILTERS[number]['value']
+const shareFilter = ref<Readonly<{ game: ShareGameFilter; scope: ShareScopeFilter; query: string }>>({ game: 'all', scope: 'all', query: '' })
+function shareScopeMatches(row: WallRow, scope: ShareScopeFilter): boolean {
+  return scope === 'all' || recordScope(row) === scope
+}
+function shareNameMatches(row: WallRow): boolean {
+  // Search only authored names, never scores, board contents or parent input.
+  const name = `${catalog[row.id].label} ${catalog[row.id].badge}`.normalize('NFC').toLowerCase()
+  return shareFilter.value.query.normalize('NFC').trim().toLowerCase().split(/\s+/).every(term => name.includes(term))
+}
+const visibleShareRows = computed(() => wall.value.earnedRows.filter(row => (shareFilter.value.game === 'all' || row.id === shareFilter.value.game)
+  && shareScopeMatches(row, shareFilter.value.scope) && shareNameMatches(row)))
+const showShareMemoryNotes = computed(() => (shareFilter.value.game === 'all' || shareFilter.value.game === 'memory')
+  && shareScopeMatches(wall.value.memory, shareFilter.value.scope) && shareNameMatches(wall.value.memory))
+const activeShareFilters = computed(() => [
+  ...(shareFilter.value.game === 'all' ? [] : [{ key: 'game' as const, label: `游戏：${catalog[shareFilter.value.game].label}` }]),
+  ...(shareFilter.value.scope === 'all' ? [] : [{ key: 'scope' as const, label: `范围：${SHARE_SCOPE_FILTERS.find(option => option.value === shareFilter.value.scope)!.label}` }]),
+  ...(shareFilter.value.query ? [{ key: 'query' as const, label: '名称条件' }] : []),
+])
+function shareFilterCount(game: ShareGameFilter = shareFilter.value.game, scope: ShareScopeFilter = shareFilter.value.scope): number {
+  return wall.value.earnedRows.filter(row => (game === 'all' || row.id === game) && shareScopeMatches(row, scope) && shareNameMatches(row)).length
+}
+let shareFilterRevision = 0
+function shareFilterClick(key: 'game', value: ShareGameFilter): (event: MouseEvent & { isComposing?: boolean; keyCode?: number }) => void
+function shareFilterClick(key: 'scope', value: ShareScopeFilter): (event: MouseEvent & { isComposing?: boolean; keyCode?: number }) => void
+function shareFilterClick(key: 'query' | 'reset'): (event: MouseEvent & { isComposing?: boolean; keyCode?: number }) => void
+function shareFilterClick(key: 'game' | 'scope' | 'query' | 'reset', value?: ShareGameFilter | ShareScopeFilter) {
+  const filter = shareFilter.value, snapshot = wall.value, revision = shareFilterRevision
+  return (event: MouseEvent & { isComposing?: boolean; keyCode?: number }): void => {
+    if (!usable() || !props.isCurrentGame() || filter !== shareFilter.value || snapshot !== wall.value || revision !== shareFilterRevision
+      || event?.type !== 'click' || event.isTrusted !== true || event.defaultPrevented || event.isComposing || event.keyCode === 229) return
+    if (key === 'game' && SHARE_GAME_FILTERS.some(option => option.value === value)) shareFilter.value = Object.freeze({ ...filter, game: value as ShareGameFilter })
+    else if (key === 'scope' && SHARE_SCOPE_FILTERS.some(option => option.value === value)) shareFilter.value = Object.freeze({ ...filter, scope: value as ShareScopeFilter })
+    else if (key === 'query') shareFilter.value = Object.freeze({ ...filter, query: '' })
+    else if (key === 'reset') shareFilter.value = Object.freeze({ game: 'all', scope: 'all', query: '' })
+  }
+}
+function shareFilterClear(key: 'game' | 'scope' | 'query') {
+  const filter = shareFilter.value, snapshot = wall.value, revision = shareFilterRevision
+  return (event: MouseEvent & { isComposing?: boolean; keyCode?: number }): void => {
+    if (!usable() || !props.isCurrentGame() || filter !== shareFilter.value || snapshot !== wall.value || revision !== shareFilterRevision
+      || event?.type !== 'click' || event.isTrusted !== true || event.defaultPrevented || event.isComposing || event.keyCode === 229) return
+    if (key === 'game') shareFilter.value = Object.freeze({ ...filter, game: 'all' })
+    else if (key === 'scope') shareFilter.value = Object.freeze({ ...filter, scope: 'all' })
+    else shareFilter.value = Object.freeze({ ...filter, query: '' })
+  }
+}
+function shareQueryInput() {
+  const filter = shareFilter.value, snapshot = wall.value, revision = shareFilterRevision
+  return (event: Event & { isComposing?: boolean; keyCode?: number }): void => {
+    const target = event?.target as HTMLInputElement | null
+    if (!usable() || !props.isCurrentGame() || filter !== shareFilter.value || snapshot !== wall.value || revision !== shareFilterRevision
+      || event?.type !== 'input' || event.isTrusted !== true || event.defaultPrevented || event.isComposing || event.keyCode === 229
+      || !target || typeof target.value !== 'string' || target.value.length > 40) return
+    shareFilter.value = Object.freeze({ ...filter, query: target.value })
+  }
+}
+function shareQueryCompositionEnd() {
+  const filter = shareFilter.value, snapshot = wall.value, revision = shareFilterRevision
+  return (event: Event & { keyCode?: number }): void => {
+    const target = event?.target as HTMLInputElement | null
+    if (closed || !ready.value || !panel.value?.open || !props.available || document.hidden || !props.isCurrentGame()
+      || filter !== shareFilter.value || snapshot !== wall.value || revision !== shareFilterRevision
+      || event?.type !== 'compositionend' || event.isTrusted !== true || event.defaultPrevented || event.keyCode === 229
+      || !target || typeof target.value !== 'string' || target.value.length > 40) return
+    shareFilter.value = Object.freeze({ ...filter, query: target.value })
+  }
+}
+watch([wall, shareFilter, ready, composing, () => props.available], () => { shareFilterRevision++ }, { flush: 'sync' })
 type AchievementAggregate = Readonly<{ earnedCount: number; bestCount: number }>
 const ACHIEVEMENT_TREND_LIMIT = 12
 const achievementTrend = ref<readonly AchievementAggregate[]>(Object.freeze([]))
 const selectedAchievementTrendBaseline = ref<AchievementAggregate>()
+const achievementTrendHistoryTrimmed = ref(false)
 const achievementTrendBaselineIndex = computed(() => {
   const index = selectedAchievementTrendBaseline.value ? achievementTrend.value.indexOf(selectedAchievementTrendBaseline.value) : -1
   return index >= 0 ? index : 0
 })
 const achievementTrendBaselineOptions = computed(() => achievementTrend.value.map((_, index) =>
-  index === 0 ? '打开时样本' : `留存样本 ${index + 1}`))
+  index === 0 ? (achievementTrendHistoryTrimmed.value ? '清理后起点' : '打开时样本') : `留存样本 ${index + 1}`))
 const achievementTrendBaselineLabel = computed(() => selectedAchievementTrendBaseline.value
   ? achievementTrendBaselineOptions.value[achievementTrendBaselineIndex.value] ?? '打开时样本'
-  : `打开时样本${achievementTrend.value.length > 1 ? '（默认）' : ''}`)
+  : achievementTrendHistoryTrimmed.value
+    ? `清理后起点${achievementTrend.value.length > 1 ? '（默认）' : ''}`
+    : `打开时样本${achievementTrend.value.length > 1 ? '（默认）' : ''}`)
 let achievementTrendBaselineRevision = 0
 function achievementTrendBaselineChange(samples: readonly AchievementAggregate[]) {
   const revision = achievementTrendBaselineRevision
@@ -73,7 +158,21 @@ function achievementAggregate(): AchievementAggregate {
 }
 function beginAchievementTrend(): void {
   selectedAchievementTrendBaseline.value = undefined
+  achievementTrendHistoryTrimmed.value = false
   achievementTrend.value = Object.freeze([achievementAggregate()])
+}
+function clearAchievementTrendHistory() {
+  const samples = achievementTrend.value
+  const current = samples.at(-1)
+  const revision = achievementTrendBaselineRevision
+  return (event: MouseEvent & { isComposing?: boolean; keyCode?: number }): void => {
+    if (!usable() || !props.isCurrentGame() || event?.type !== 'click' || event.isTrusted !== true || event.isComposing || event.keyCode === 229
+      || samples !== achievementTrend.value || current !== achievementTrend.value.at(-1) || revision !== achievementTrendBaselineRevision
+      || samples.length <= 1 || !current) return
+    achievementTrendHistoryTrimmed.value = true
+    selectedAchievementTrendBaseline.value = undefined
+    achievementTrend.value = Object.freeze([current])
+  }
 }
 function recordAchievementTrend(): void {
   if (!ready.value || closed || document.hidden || !props.isCurrentGame()) return
@@ -133,13 +232,12 @@ type WallFilterKey = WallFilter | 'scope' | 'game' | 'state'
 type AchievementManagement = 'catalog' | 'earned-first' | 'pending-first'
 const wallFilter = ref<Record<WallFilter, boolean | null> & { scope: WallScopeFilter; game: WallGameFilter; state: WallAchievementState }>({ badge: null, best: null, scope: 'all', game: 'all', state: 'all' })
 const achievementManagement = ref<AchievementManagement>('catalog')
-type AchievementExport = Readonly<{
-  version: 1
-  kind: 'achievement-catalog'
-  rows: readonly Readonly<{ id: PanelGameId; earned: boolean; best: number | null; scope: string | null }>[]
-  summary: Readonly<{ games: number; earned: number; recorded: number }>
-}>
-const achievementExportPreview = ref<AchievementExport | null>(null)
+type AchievementExportRow = Readonly<{ id: PanelGameId; label: string; badge: string; goal: string; rule: string; earned: boolean; best: number | null; scope: string | null }>
+type AchievementExport =
+  | Readonly<{ version: 1; kind: 'achievement-catalog'; rows: readonly Readonly<{ id: PanelGameId; earned: boolean; best: number | null; scope: string | null }>[]; summary: Readonly<{ games: number; earned: number; recorded: number }> }>
+  | Readonly<{ version: 2; kind: 'achievement-catalog'; selection: 'visible'; rows: readonly AchievementExportRow[]; summary: Readonly<{ games: number; earned: number; pending: number; recorded: number }> }>
+type AchievementExportPreview = Readonly<{ selection: 'all' | 'visible'; rows: readonly AchievementExportRow[]; summary: Readonly<{ games: number; earned: number; pending: number; recorded: number }>; payload: AchievementExport }>
+const achievementExportPreview = ref<AchievementExportPreview | null>(null)
 const achievementExportStatus = ref('')
 let achievementExportUrl = ''
 let achievementExportRevision = 0
@@ -150,32 +248,39 @@ function clearAchievementExport(): void {
   achievementExportPreview.value = null
   achievementExportStatus.value = ''
 }
-watch(wall, () => { if (achievementExportPreview.value || achievementExportUrl) clearAchievementExport() }, { flush: 'sync' })
-function achievementExportClick(action: 'preview' | 'cancel' | 'confirm') {
+watch([wall, wallFilter, achievementManagement, ready, composing, () => props.available], () => { if (achievementExportPreview.value || achievementExportUrl) clearAchievementExport() }, { flush: 'sync' })
+function achievementExportClick(action: 'preview' | 'cancel' | 'confirm', selection: 'all' | 'visible' = 'all') {
   const captured = action === 'confirm' ? achievementExportPreview.value : null
-  const revision = achievementExportRevision, snapshot = wall.value
+  const revision = achievementExportRevision, snapshot = wall.value, rowsSnapshot = selection === 'visible' ? visibleAchievements.value : snapshot.rows
   return (event: MouseEvent & { isComposing?: boolean; keyCode?: number }): void => {
     if (!usable() || !props.isCurrentGame() || revision !== achievementExportRevision || snapshot !== wall.value
-      || event?.type !== 'click' || event.isTrusted !== true || event.isComposing || event.keyCode === 229) return
+      || rowsSnapshot !== (selection === 'visible' ? visibleAchievements.value : snapshot.rows)
+      || event?.type !== 'click' || event.isTrusted !== true || event.defaultPrevented || event.isComposing || event.keyCode === 229) return
     if (action === 'cancel') { clearAchievementExport(); return }
     if (action === 'preview') {
-      const rows = Object.freeze(snapshot.rows.map(row => Object.freeze({ id: row.id, earned: row.earned, best: row.best, scope: row.scope })))
-      achievementExportPreview.value = Object.freeze({ version: 1, kind: 'achievement-catalog', rows,
-        summary: Object.freeze({ games: rows.length, earned: rows.filter(row => row.earned).length, recorded: rows.filter(row => row.best !== null).length }) })
-      achievementExportStatus.value = '已准备七款游戏成就 JSON 预览；尚未下载。'
+      const rows = Object.freeze(rowsSnapshot.map(row => Object.freeze({ id: row.id, label: catalog[row.id].label, badge: catalog[row.id].badge,
+        goal: row.goal, rule: row.rule, earned: row.earned, best: row.best, scope: row.scope })))
+      const earned = rows.filter(row => row.earned).length
+      const summary = Object.freeze({ games: rows.length, earned, pending: rows.length - earned, recorded: rows.filter(row => row.best !== null).length })
+      const payload: AchievementExport = selection === 'all'
+        ? Object.freeze({ version: 1, kind: 'achievement-catalog', rows: Object.freeze(rowsSnapshot.map(row => Object.freeze({ id: row.id, earned: row.earned, best: row.best, scope: row.scope }))),
+          summary: Object.freeze({ games: summary.games, earned: summary.earned, recorded: summary.recorded }) })
+        : Object.freeze({ version: 2, kind: 'achievement-catalog', selection: 'visible', rows, summary })
+      achievementExportPreview.value = Object.freeze({ selection, rows, summary, payload })
+      achievementExportStatus.value = `已准备${selection === 'all' ? '全部七款' : '当前可见'}游戏成就 JSON 预览；尚未下载。`
       return
     }
-    if (action !== 'confirm' || !captured || captured !== achievementExportPreview.value) return
+    if (action !== 'confirm' || !captured || captured !== achievementExportPreview.value || captured.selection !== selection) return
     if (achievementExportUrl) URL.revokeObjectURL(achievementExportUrl)
     try {
-      achievementExportUrl = URL.createObjectURL(new Blob([JSON.stringify(captured)], { type: 'application/json;charset=utf-8' }))
+      achievementExportUrl = URL.createObjectURL(new Blob([JSON.stringify(captured.payload)], { type: 'application/json;charset=utf-8' }))
       const anchor = document.createElement('a')
       anchor.href = achievementExportUrl
-      anchor.download = 'maimai-achievements-v1.json'
+      anchor.download = captured.selection === 'all' ? 'maimai-achievements-v1.json' : 'maimai-achievements-v2-visible.json'
       anchor.click()
       if (!usable() || captured !== achievementExportPreview.value) { clearAchievementExport(); return }
       achievementExportPreview.value = null
-      achievementExportStatus.value = '已发起成就 JSON 下载；仅含现有成就聚合与成绩范围，不含牌局或身份。'
+      achievementExportStatus.value = `已发起${captured.selection === 'all' ? '完整图鉴' : '当前筛选'}成就 JSON 下载；仅含固定成就条件、最佳成绩与范围，不含牌局、身份或时间。`
     } catch {
       clearAchievementExport()
       if (usable()) achievementExportStatus.value = '未能导出成就，请重试。'
@@ -288,10 +393,85 @@ function wallStatsBreakdown(rows: readonly WallRow[]): readonly WallStatsRow[] {
     build('total', '合计', rows),
   ])
 }
-const wallStatistics = computed(() => Object.freeze([
-  Object.freeze({ key: 'all', title: '全部七款游戏统计', rows: wallStatsBreakdown(wall.value.rows) }),
-  ...(hasWallFilters.value ? [Object.freeze({ key: 'filtered', title: '当前筛选结果统计', rows: wallStatsBreakdown(visibleAchievements.value) })] : []),
-]))
+const STATISTICS_MANAGEMENT = Object.freeze([
+  { key: 'section', label: '统计表范围', choices: [
+    { value: 'both', label: '全部与筛选对照' }, { value: 'all', label: '仅全部游戏' }, { value: 'filtered', label: '仅当前筛选' },
+  ] },
+  { key: 'empty', label: '统计空范围', choices: [
+    { value: 'show', label: '保留零款范围' }, { value: 'hide', label: '隐藏零款范围' },
+  ] },
+  { key: 'order', label: '统计范围顺序', choices: [
+    { value: 'scope', label: '默认范围顺序' }, { value: 'games', label: '游戏数多的优先' },
+  ] },
+] as const)
+const statisticsManagement = ref({ section: 'both' as 'both' | 'all' | 'filtered', empty: 'show' as 'show' | 'hide', order: 'scope' as 'scope' | 'games' })
+let statisticsManagementRevision = 0
+const wallStatistics = computed(() => {
+  const management = statisticsManagement.value
+  const sections = [
+    { key: 'all' as const, title: '全部七款游戏统计', rows: wallStatsBreakdown(wall.value.rows) },
+    ...(hasWallFilters.value ? [{ key: 'filtered' as const, title: '当前筛选结果统计', rows: wallStatsBreakdown(visibleAchievements.value) }] : []),
+  ]
+  if (management.section === 'filtered' && !sections.some(section => section.key === 'filtered')) {
+    sections.push({ key: 'filtered', title: '当前筛选结果统计', rows: wallStatsBreakdown(visibleAchievements.value) })
+  }
+  return Object.freeze(sections.filter(section => management.section === 'both' || section.key === management.section).map(section => {
+    const rows = section.rows.filter(row => row.scope !== 'total' && (management.empty === 'show' || row.games > 0))
+    if (management.order === 'games') rows.sort((left, right) => right.games - left.games || wallStatsScopes.findIndex(row => row.scope === left.scope) - wallStatsScopes.findIndex(row => row.scope === right.scope))
+    // The total is always visible, including a real zero-result filter; never widen it to all games.
+    return Object.freeze({ ...section, rows: Object.freeze([...rows, section.rows.at(-1)!]) })
+  }))
+})
+function statisticsManagementClick(key: keyof typeof statisticsManagement.value, value: string) {
+  const management = statisticsManagement.value, snapshot = wallStatistics.value, revision = statisticsManagementRevision
+  return (event: MouseEvent & { isComposing?: boolean; keyCode?: number }): void => {
+    if (!usable() || !props.isCurrentGame() || management !== statisticsManagement.value || snapshot !== wallStatistics.value
+      || revision !== statisticsManagementRevision || event?.type !== 'click' || event.isTrusted !== true || event.defaultPrevented
+      || event.isComposing || event.keyCode === 229 || !STATISTICS_MANAGEMENT.find(group => group.key === key)?.choices.some(choice => choice.value === value)) return
+    statisticsManagement.value = Object.freeze({ ...management, [key]: value })
+  }
+}
+const wallStatisticsExportPreview = ref<Readonly<{ version: 1; kind: 'game-statistics'; rows: readonly (WallStatsRow & { section: 'all' | 'filtered' })[] }> | null>(null)
+const wallStatisticsExportStatus = ref('')
+let wallStatisticsExportUrl = ''
+let wallStatisticsExportRevision = 0
+function clearWallStatisticsExport(): void {
+  wallStatisticsExportRevision++
+  if (wallStatisticsExportUrl) URL.revokeObjectURL(wallStatisticsExportUrl)
+  wallStatisticsExportUrl = ''
+  wallStatisticsExportPreview.value = null
+  wallStatisticsExportStatus.value = ''
+}
+function wallStatisticsExportClick(action: 'preview' | 'cancel' | 'confirm') {
+  const captured = action === 'confirm' ? wallStatisticsExportPreview.value : null
+  const revision = wallStatisticsExportRevision, snapshot = wallStatistics.value
+  return (event: MouseEvent & { isComposing?: boolean; keyCode?: number }): void => {
+    if (!usable() || !props.isCurrentGame() || revision !== wallStatisticsExportRevision || snapshot !== wallStatistics.value
+      || event?.type !== 'click' || event.isTrusted !== true || event.defaultPrevented || event.isComposing || event.keyCode === 229) return
+    if (action === 'cancel') { clearWallStatisticsExport(); return }
+    if (action === 'preview') {
+      const rows = Object.freeze(snapshot.flatMap(stats => stats.rows.map(row => Object.freeze({ ...row, section: stats.key as 'all' | 'filtered' }))))
+      wallStatisticsExportPreview.value = Object.freeze({ version: 1, kind: 'game-statistics', rows })
+      wallStatisticsExportStatus.value = '已准备聚合统计 JSON 预览；尚未下载。'
+      return
+    }
+    if (action !== 'confirm' || !captured || captured !== wallStatisticsExportPreview.value) return
+    if (wallStatisticsExportUrl) URL.revokeObjectURL(wallStatisticsExportUrl)
+    try {
+      wallStatisticsExportUrl = URL.createObjectURL(new Blob([JSON.stringify(captured)], { type: 'application/json;charset=utf-8' }))
+      const anchor = document.createElement('a')
+      anchor.href = wallStatisticsExportUrl
+      anchor.download = 'maimai-game-statistics-v1.json'
+      anchor.click()
+      if (!usable() || captured !== wallStatisticsExportPreview.value) { clearWallStatisticsExport(); return }
+      wallStatisticsExportPreview.value = null
+      wallStatisticsExportStatus.value = '已发起统计 JSON 下载；仅含当前统计投影的聚合数量与固定范围，不含单局成绩或身份。'
+    } catch {
+      clearWallStatisticsExport()
+      if (usable()) wallStatisticsExportStatus.value = '未能导出统计，请重试。'
+    }
+  }
+}
 function filterWall(key: WallFilter, value: boolean | null): void {
   if (!usable() || !props.isCurrentGame() || !wallFilters.find(filter => filter.key === key)?.choices.some(choice => choice.value === value)) return
   wallFilter.value = { ...wallFilter.value, [key]: value }
@@ -335,6 +515,7 @@ function resetWallFilters(): void {
   if (!usable() || !props.isCurrentGame()) return
   wallFilter.value = { badge: null, best: null, scope: 'all', game: 'all', state: 'all' }
 }
+watch([wallStatistics, statisticsManagement, ready, composing, () => props.available], () => { if (wallStatisticsExportPreview.value || wallStatisticsExportUrl) clearWallStatisticsExport() }, { flush: 'sync' })
 const bestMoves = computed(() => wall.value.memory.best)
 function bestLabel(row: WallRow, showScope = false): string {
   if (row.best === null) return '暂无纪录'
@@ -398,11 +579,11 @@ const badgeProgress = computed(() => {
 const keepsake = computed(() => sequenceKeepsake(sequence.value))
 const keepsakeOpen = ref(false)
 const roundGeneration = ref(0)
-const ready = ref(false)
-const composing = ref(false)
 watch([achievementTrend, selectedAchievementTrendBaseline, composing], () => { achievementTrendBaselineRevision++ }, { flush: 'sync' })
-watch(() => [wallFilter.value, achievementManagement.value, roundGeneration.value, ready.value, props.available, composing.value] as const,
+watch([wallFilter, achievementManagement, roundGeneration, ready, () => props.available, composing],
   () => { wallFilterRevision++ }, { flush: 'sync' })
+watch(statisticsManagement, () => { statisticsManagementRevision++ }, { flush: 'sync' })
+watch([ready, composing, () => props.available], () => { statisticsManagementRevision++ }, { flush: 'sync' })
 watch(() => [wall.value.earnedCount, wall.value.bestCount] as const, recordAchievementTrend, { flush: 'sync' })
 // Present the choices out of order; the authored answer never sets button order.
 const sequenceChoices = [SEQUENCE_STEPS[2]!, SEQUENCE_STEPS[0]!, SEQUENCE_STEPS[3]!, SEQUENCE_STEPS[1]!]
@@ -716,7 +897,11 @@ function clear(): void {
   unsaved.value.clear()
   slidingScores.value = []
   composing.value = false
+  shareFilter.value = Object.freeze({ game: 'all', scope: 'all', query: '' })
+  statisticsManagement.value = { section: 'both', empty: 'show', order: 'scope' }
   achievementTrend.value = Object.freeze([])
+  achievementTrendHistoryTrimmed.value = false
+  clearWallStatisticsExport()
   invalidateRound()
   dailyScores.value = []
   dailyDay.value = null
@@ -798,7 +983,11 @@ onBeforeUnmount(() => {
           </select>
           <details data-game-retained-trend>
             <summary>成就数量留存样本 · {{ achievementTrend.length }}/{{ ACHIEVEMENT_TREND_LIMIT }}</summary>
-            <p :id="`${id}-retained-trend-note`">按全部七款游戏统计，不随筛选变化。最多保留打开时与最近 {{ ACHIEVEMENT_TREND_LIMIT - 1 }} 份聚合数量变化；最低/最高仅指留存范围，旧样本移出后可能变化，不是全程极值或完整历史。最近两份不是时间区间，不推断频率、累计增减或胜局数。徽章与最佳纪录独立，不混合各游戏分数或单位；关闭、切到后台或离开即清空。</p>
+            <p :id="`${id}-retained-trend-note`">按全部七款游戏统计，不随筛选变化。最多保留打开时与最近 {{ ACHIEVEMENT_TREND_LIMIT - 1 }} 份聚合数量变化；最低/最高仅指留存范围，旧样本移出或清理后可能变化，不是全程极值或完整历史。最近两份不是时间区间，不推断频率、累计增减或胜局数。徽章与最佳纪录独立，不混合各游戏分数或单位；关闭、切到后台或离开即清空。</p>
+            <div v-if="achievementTrend.length > 1" class="form-row">
+              <button type="button" data-game-trend-clear-history :aria-describedby="`${id}-retained-trend-note`" :disabled="!ready || !available || composing" :onClick="clearAchievementTrendHistory()">清除旧样本，仅保留最新</button>
+            </div>
+            <p v-if="achievementTrendHistoryTrimmed" data-game-trend-management-status role="status" aria-live="polite">旧样本已清除，仅保留最新样本作为新比较起点。</p>
             <p v-if="achievementTrend.length < 2" data-game-retained-empty>尚不足两份数量样本；前后相同，净变化按 0 计。</p>
             <div class="wall-stats-scroll" role="region" tabindex="0" :aria-labelledby="`${id}-retained-trend-caption`">
               <table data-game-retained-table :aria-describedby="`${id}-retained-trend-note`">
@@ -844,14 +1033,22 @@ onBeforeUnmount(() => {
             <button v-if="hasWallFilters" type="button" data-game-wall-reset :disabled="!ready || !available || composing" :onClick="wallFilterClick(resetWallFilters)">重置全部筛选</button>
           </div>
           <p data-game-wall-stats="all">成就统计 · 全部 {{ allStats }}</p>
-          <p data-game-achievement-export-note>导出仅投影当前本机成就墙的固定游戏 ID、徽章状态、最佳成绩及留存范围；不含牌局、筛选、分数明细、身份或时间。</p>
+          <div v-for="group in STATISTICS_MANAGEMENT" :key="group.key" class="wall-filter" role="group" :aria-label="group.label" data-game-statistics-management>
+            <button v-for="choice in group.choices" :key="choice.value" type="button" :data-game-statistics-management-key="group.key" :data-game-statistics-management="choice.value" :aria-pressed="statisticsManagement[group.key] === choice.value" :disabled="!ready || !available || composing" :onClick="statisticsManagementClick(group.key, choice.value)">{{ choice.label }}</button>
+          </div>
+          <p data-game-statistics-management-note>统计管理只改变表格展示和导出投影，不改变成就、筛选或游戏；空筛选仍明确显示合计 0 款，不会回退为全部游戏。</p>
+          <p :id="`${id}-achievement-export-note`" data-game-achievement-export-note>导出只使用既有七款游戏的固定成就规则、有效最佳成绩和保存范围；可选择全图鉴或当前可见项。只生成本地 JSON，不含牌局、身份、时间或筛选文字；预览不下载，确认只表示发起下载。</p>
           <div class="form-row">
-            <button type="button" data-game-achievement-export-preview :aria-expanded="!!achievementExportPreview" :onClick="achievementExportClick('preview')">预览成就 JSON</button>
+            <button type="button" data-game-achievement-export-preview="all" :aria-expanded="achievementExportPreview?.selection === 'all'" :aria-describedby="`${id}-achievement-export-note`" :onClick="achievementExportClick('preview', 'all')">预览完整图鉴 JSON</button>
+            <button type="button" data-game-achievement-export-preview="visible" :aria-expanded="achievementExportPreview?.selection === 'visible'" :aria-describedby="`${id}-achievement-export-note`" :onClick="achievementExportClick('preview', 'visible')">预览当前可见成就</button>
             <button v-if="achievementExportPreview" type="button" data-game-achievement-export-cancel :onClick="achievementExportClick('cancel')">取消预览</button>
           </div>
-          <div v-if="achievementExportPreview" data-game-achievement-export-proposal>
-            <p>导出预览 · {{ achievementExportPreview.summary.games }} 款游戏 · 已获 {{ achievementExportPreview.summary.earned }} · 有纪录 {{ achievementExportPreview.summary.recorded }}。</p>
-            <button type="button" data-game-achievement-export-confirm :onClick="achievementExportClick('confirm')">确认下载成就 JSON</button>
+          <div v-if="achievementExportPreview" data-game-achievement-export-proposal :data-game-achievement-export-selection="achievementExportPreview.selection">
+            <p>导出预览 · {{ achievementExportPreview.selection === 'all' ? '完整图鉴' : '当前可见项' }} · {{ achievementExportPreview.summary.games }} 款游戏 · 已获 {{ achievementExportPreview.summary.earned }} · 待获 {{ achievementExportPreview.summary.pending }} · 有纪录 {{ achievementExportPreview.summary.recorded }}。</p>
+            <ul class="achievement-export-rows" aria-label="将导出的成就项目">
+              <li v-for="row in achievementExportPreview.rows" :key="row.id" :data-game-achievement-export-row="row.id">{{ row.badge }} · {{ row.label }} · {{ row.earned ? '已获得' : `待获得：${row.goal}` }} · {{ row.best === null ? '暂无纪录' : `${row.scope} ${row.best} ${catalog[row.id].unit}` }}<small>{{ row.rule }}</small></li>
+            </ul>
+            <button type="button" data-game-achievement-export-confirm :onClick="achievementExportClick('confirm', achievementExportPreview.selection)">确认下载成就 JSON</button>
           </div>
           <p v-if="achievementExportStatus" data-game-achievement-export-status role="status" aria-live="polite">{{ achievementExportStatus }}</p>
           <p v-if="hasWallFilters" data-game-wall-stats="filtered">当前筛选 {{ filteredStats }}</p>
@@ -867,6 +1064,15 @@ onBeforeUnmount(() => {
             </table>
           </div>
           <p :id="`${id}-wall-stats-note`" data-game-wall-stats-note>已获比例以本行游戏数为分母，四舍五入至整数；0 款按 0% 计。最佳纪录覆盖仅指有纪录数与无纪录数。临时保留包括本页尚未确认保存和仅本弹窗的成绩。徽章独立于最佳纪录，记忆搭档可以在“无纪录”中已获；不汇总不同游戏的成绩单位。</p>
+          <div class="form-row">
+            <button type="button" data-game-statistics-export-preview :aria-expanded="!!wallStatisticsExportPreview" :onClick="wallStatisticsExportClick('preview')">预览聚合统计 JSON</button>
+            <button v-if="wallStatisticsExportPreview" type="button" data-game-statistics-export-cancel :onClick="wallStatisticsExportClick('cancel')">取消统计预览</button>
+          </div>
+          <div v-if="wallStatisticsExportPreview" data-game-statistics-export-proposal>
+            <p>导出预览 · {{ wallStatisticsExportPreview.rows.length }} 条聚合范围统计 · {{ wallStatistics.map(stats => stats.title).join('、') }}；与当前表格顺序和零款范围设置一致，不包含单局成绩明细。</p>
+            <button type="button" data-game-statistics-export-confirm :onClick="wallStatisticsExportClick('confirm')">确认下载聚合统计</button>
+          </div>
+          <p v-if="wallStatisticsExportStatus" data-game-statistics-export-status role="status" aria-live="polite">{{ wallStatisticsExportStatus }}</p>
           <p v-if="!visibleAchievements.length" data-game-wall-empty>没有符合条件的游戏；可以调整筛选，或重置全部条件。</p>
           <ul v-if="visibleAchievements.length" :aria-labelledby="`${id}-wall`" :aria-describedby="`${id}-wall-note`">
             <li v-for="row in visibleAchievements" :key="row.id" :data-game-achievement="row.id" :class="{ earned: row.earned }">
@@ -888,22 +1094,38 @@ onBeforeUnmount(() => {
         </details>
         <details v-if="ready" class="game-share" data-game-share>
           <summary>成就分享卡 · 可自行截图，不会上传</summary>
+          <div class="wall-filter" role="group" aria-label="分享卡筛选游戏" data-game-share-game-filter>
+            <button v-for="option in SHARE_GAME_FILTERS" :key="option.value" type="button" :data-game-share-game="option.value" :aria-pressed="shareFilter.game === option.value" :disabled="!ready || !available || composing" :onClick="shareFilterClick('game', option.value)">{{ option.label }} {{ shareFilterCount(option.value) }}</button>
+          </div>
+          <div class="wall-filter" role="group" aria-label="分享卡筛选成绩范围" data-game-share-scope-filter>
+            <button v-for="option in SHARE_SCOPE_FILTERS" :key="option.value" type="button" :data-game-share-scope="option.value" :aria-pressed="shareFilter.scope === option.value" :disabled="!ready || !available || composing" :onClick="shareFilterClick('scope', option.value)">{{ option.label }} {{ shareFilterCount(shareFilter.game, option.value) }}</button>
+          </div>
+          <label :for="`${id}-share-name-filter`">按游戏或徽章名称筛选分享卡</label>
+          <input :id="`${id}-share-name-filter`" class="share-name-filter" type="search" maxlength="40" autocomplete="off" :value="shareFilter.query" :disabled="!ready || !available" data-game-share-name-filter :onInput="shareQueryInput()" :onCompositionend="shareQueryCompositionEnd()">
+          <div v-if="activeShareFilters.length" class="wall-filter" role="group" aria-label="移除分享卡筛选" data-game-share-active-filters>
+            <button v-for="filter in activeShareFilters" :key="filter.key" type="button" :data-game-share-clear-filter="filter.key" :disabled="!ready || !available || composing" :onClick="shareFilterClear(filter.key)">{{ filter.label }} · 移除</button>
+            <button type="button" data-game-share-reset :disabled="!ready || !available || composing" :onClick="shareFilterClick('reset')">重置分享筛选</button>
+          </div>
+          <p data-game-share-filter-summary role="status" aria-live="polite" aria-atomic="true">分享卡显示 {{ visibleShareRows.length }} / {{ wall.earnedRows.length }} 枚已获徽章 · {{ SHARE_GAME_FILTERS.find(option => option.value === shareFilter.game)?.label }} · {{ SHARE_SCOPE_FILTERS.find(option => option.value === shareFilter.scope)?.label }} · {{ activeShareFilters.length ? `${activeShareFilters.length} 项筛选` : '未筛选' }}{{ shareFilter.query ? ` · 名称“${shareFilter.query.slice(0, 40)}”` : '' }}。上方徽章和纪录总数保持全局统计。</p>
           <article class="share-card" data-game-share-card :aria-labelledby="`${id}-share-title`">
             <svg viewBox="0 0 128 40" width="128" height="40" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M46 28q-3-5 0-12L45 5l11 6q8-3 16 0l11-6-1 11q3 7 0 12M53 19q2 3 5 0m12 0q2 3 5 0M60 24q2 3 4 0 2 3 4 0" />
               <path d="M4 31h40m12 0h16m12 0h40M44 31a6 5 0 1 1 12 0q0 4-6 4t-6-4Zm28 0a6 5 0 1 1 12 0q0 4-6 4t-6-4ZM24 11v8m-4-4h8m76-4v8m-4-4h8" />
             </svg>
             <h3 :id="`${id}-share-title`">麦麦小游戏 · {{ wall.earnedCount === wall.rows.length ? '徽章集齐' : '徽章册' }}</h3>
-            <p>已获 {{ wall.earnedCount }} / {{ wall.rows.length }} 枚徽章，{{ wall.bestCount }} 款游戏有最佳纪录。</p>
-            <ul v-if="wall.earnedCount" aria-label="已获游戏徽章">
-              <li v-for="row in wall.earnedRows" :key="row.id">
+            <p data-game-share-headline>已获 {{ wall.earnedCount }} / {{ wall.rows.length }} 枚徽章，{{ wall.bestCount }} 款游戏有最佳纪录。</p>
+            <ul v-if="visibleShareRows.length" aria-label="已获游戏徽章">
+              <li v-for="row in visibleShareRows" :key="row.id">
                 {{ catalog[row.id].badge }}<small v-if="row.scope === '本弹窗'">成绩仅限本弹窗</small>
               </li>
             </ul>
+            <small v-else-if="wall.earnedCount">当前条件没有已获徽章显示；总徽章数仍按全部七款游戏计算。</small>
             <small v-else-if="!wall.bestCount">第一枚徽章等你来收集。</small>
-            <small v-if="wall.memory.earned && wall.memory.best === null">四对记忆已获徽章，暂无最佳纪录。</small>
-            <small v-else-if="!wall.memory.earned && wall.memory.best !== null">四对记忆已有最佳纪录，尚未获得徽章。</small>
-            <small v-if="wall.memory.scope && wall.memory.scope !== '本机'">四对最佳成绩暂留本页，尚未确认保存。</small>
+            <template v-if="showShareMemoryNotes">
+              <small v-if="wall.memory.earned && wall.memory.best === null">四对记忆已获徽章，暂无最佳纪录。</small>
+              <small v-else-if="!wall.memory.earned && wall.memory.best !== null">四对记忆已有最佳纪录，尚未获得徽章。</small>
+              <small v-if="wall.memory.scope && wall.memory.scope !== '本机'">四对最佳成绩暂留本页，尚未确认保存。</small>
+            </template>
           </article>
         </details>
         <p class="score-note">本机最佳取最低分。排序和归筐按连续三关合计；重开本关会作废本次合计，可切换游戏后从第一关重试。每日熄灯跨日期比较。切换游戏会清空当前棋局。</p>
@@ -1082,6 +1304,9 @@ p { margin: 0 0 14px; overflow-wrap: anywhere; }
 .wall-feedback { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-bottom: 8px; }
 .wall-feedback p { flex: 1 1 12em; margin: 0; }
 .wall-feedback button { flex: 0 1 auto; min-height: 40px; font-size: 13px; }
+.share-name-filter { box-sizing: border-box; width: 100%; min-height: 44px; padding: 8px; margin-bottom: 8px; border: 1px solid #ffffff55; border-radius: 6px; background: #15221e; color: inherit; font: inherit; }
+.share-name-filter:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.game-wall .achievement-export-rows li { display: block; padding-block: 6px; font-size: 12px; }
 .wall-stats-scroll { max-width: 100%; overflow-x: auto; margin-bottom: 10px; }
 .wall-stats-scroll:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 .wall-stats-scroll table { width: 100%; min-width: 450px; border-collapse: collapse; font-size: 12px; text-align: end; }

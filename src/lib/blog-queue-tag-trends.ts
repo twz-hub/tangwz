@@ -47,6 +47,48 @@ export function compareQueueTagSnapshots(before: QueueTagSnapshot, after: QueueT
 export const queueTagTrendExportLimit = 24_000
 export type QueueTagTrendRow = { tag: string; previous: number; current: number; delta: number; state: string }
 export const queueTagTrendStates = ['新增标签', '已消失标签', '篇数增加', '篇数减少', '未变化'] as const
+export function summarizeQueueTagTrendRows(rows: readonly QueueTagTrendRow[]) {
+  const summary = { appeared: 0, disappeared: 0, increased: 0, decreased: 0, unchanged: 0, labels: 0 }
+  if (!Array.isArray(rows)) return summary
+  for (const row of rows) {
+    if (!row || !queueTagTrendStates.includes(row.state as typeof queueTagTrendStates[number])) continue
+    if (row.state === '新增标签') summary.appeared++
+    else if (row.state === '已消失标签') summary.disappeared++
+    else if (row.state === '篇数增加') summary.increased++
+    else if (row.state === '篇数减少') summary.decreased++
+    else summary.unchanged++
+    summary.labels++
+  }
+  return summary
+}
+/** Count-only handoff for one exact visible comparison. It intentionally omits tag
+ * labels, query text, endpoint times, snapshot rows and article identity. */
+export function encodeQueueTagTrendCountSummary(rows: readonly QueueTagTrendRow[]): string {
+  // Both endpoints can have entirely different labels: the union is twice one
+  // snapshot's maximum, even though neither snapshot exceeds its original cap.
+  if (!Array.isArray(rows) || rows.length > queueLimit * queueTagLimit * 2) throw new Error('rows')
+  const seen = new Set<string>()
+  const valid = rows.every(row => {
+    if (!row || Object.keys(row).length !== 5 || Object.keys(row).some(key => !['tag', 'previous', 'current', 'delta', 'state'].includes(key)) ||
+      typeof row.tag !== 'string' || queueTags([row.tag])[0] !== row.tag || seen.has(row.tag)) return false
+    seen.add(row.tag)
+    const state = row.previous === 0 ? '新增标签' : row.current === 0 ? '已消失标签' :
+      row.delta > 0 ? '篇数增加' : row.delta < 0 ? '篇数减少' : '未变化'
+    return Number.isSafeInteger(row.previous) && row.previous >= 0 && row.previous <= queueLimit &&
+      Number.isSafeInteger(row.current) && row.current >= 0 && row.current <= queueLimit &&
+      row.previous + row.current > 0 && row.delta === row.current - row.previous && row.state === state
+  })
+  if (!valid) throw new Error('rows')
+  const selected = filterQueueTagTrendRows(rows, false, emptyQueueTagTrendFilter())
+  if (selected.length !== rows.length) throw new Error('rows')
+  const counts = summarizeQueueTagTrendRows(selected)
+  return JSON.stringify({ format: 'tangwz-reading-queue-trend-counts', version: 1,
+    scope: 'visible-rows', rows: counts.labels, outcomes: {
+      appeared: counts.appeared, disappeared: counts.disappeared, increased: counts.increased,
+      decreased: counts.decreased, unchanged: counts.unchanged,
+    } })
+}
+
 export interface QueueTagTrendFilter {
   query: string
   state: 'all' | typeof queueTagTrendStates[number]
@@ -220,6 +262,32 @@ export function queueTagSnapshotSteps(history: readonly QueueTagSnapshot[]) {
   })
 }
 
+export type QueueTagIntervalDirection = 'increase' | 'decrease' | 'unchanged'
+export interface QueueTagIntervalFilter {
+  direction: 'all' | QueueTagIntervalDirection
+  minDelta: number
+}
+export function emptyQueueTagIntervalFilter(): QueueTagIntervalFilter {
+  return { direction: 'all', minDelta: 0 }
+}
+/** Only adjacent retained manual observations form intervals. Filtering this list
+ * never joins the surviving rows to invent new intervals or changes export scope. */
+export function filterQueueTagIntervals(history: readonly QueueTagSnapshot[], filter: QueueTagIntervalFilter) {
+  if (!filter || typeof filter !== 'object' || Object.keys(filter).length !== 2 ||
+    Object.keys(filter).some(key => !['direction', 'minDelta'].includes(key)) ||
+    !['all', 'increase', 'decrease', 'unchanged'].includes(filter.direction) ||
+    !Number.isSafeInteger(filter.minDelta) || filter.minDelta < 0 || filter.minDelta > queueLimit) return []
+  const steps = queueTagSnapshotSteps(history)
+  return steps.flatMap((step, index) => {
+    if (step.previousAt === null || step.totalDelta === null || !step.outcomes) return []
+    const delta = step.totalDelta
+    const direction: QueueTagIntervalFilter['direction'] = delta > 0 ? 'increase' : delta < 0 ? 'decrease' : 'unchanged'
+    if (Math.abs(delta) < filter.minDelta || (filter.direction !== 'all' && filter.direction !== direction)) return []
+    return [{ from: step.previousAt, to: step.at, beforeTotal: history[index - 1]!.total,
+      total: step.total, delta, direction, outcomes: step.outcomes }]
+  })
+}
+
 export const queueTagExportHistoryLimit = 6
 export interface QueueTagExportRequest {
   at: number
@@ -290,6 +358,35 @@ export function summarizeQueueTagExportRequests(rows: readonly QueueTagExportRec
     observations: rows.reduce((sum, row) => sum + row.observations, 0),
     rows: rows.reduce((sum, row) => sum + row.rows, 0), characters: rows.reduce((sum, row) => sum + row.characters, 0) }
 }
+export interface QueueTagExportGroup {
+  kind: QueueTagExportRequest['kind']
+  format: QueueTagExportRequest['format']
+  requests: number
+  empty: number
+  rows: number
+  characters: number
+  smallest: number
+  largest: number
+}
+/** Group only the currently filtered safe request records. Repeated activations
+ * remain repeated requests; character counts are payload characters, not bytes,
+ * network traffic, disk usage or proof that any file was saved. */
+export function groupQueueTagExportRequests(rows: readonly QueueTagExportRecord[]): QueueTagExportGroup[] {
+  validateQueueTagExportHistory(rows)
+  const groups: QueueTagExportGroup[] = []
+  for (const kind of ['statistics', 'comparison', 'series'] as const) {
+    for (const format of ['json', 'csv'] as const) {
+      const entries = rows.filter(row => row.kind === kind && row.format === format)
+      if (!entries.length) continue
+      groups.push({ kind, format, requests: entries.length, empty: entries.filter(row => row.rows === 0).length,
+        rows: entries.reduce((sum, row) => sum + row.rows, 0),
+        characters: entries.reduce((sum, row) => sum + row.characters, 0),
+        smallest: Math.min(...entries.map(row => row.characters)),
+        largest: Math.max(...entries.map(row => row.characters)) })
+    }
+  }
+  return groups
+}
 /** The log export is not another statistics/trend request and never recursively
  * records itself. Re-validate and project every field; caller extras cannot leak. */
 export function encodeQueueTagExportRequests(history: readonly QueueTagExportRecord[], filter: QueueTagExportFilter,
@@ -300,12 +397,15 @@ export function encodeQueueTagExportRequests(history: readonly QueueTagExportRec
     observations: row.observations, rows: row.rows, characters: row.characters }))
   const entries = filterQueueTagExportRequests(safe, filter)
   const summary = summarizeQueueTagExportRequests(entries)
-  const raw = format === 'json' ? JSON.stringify({ format: 'tangwz-queue-export-requests', version: 1,
-    scopeMeaning: '基础范围，不记录额外行级筛选', retained: safe.length, summary, entries }) : [
+  const groups = groupQueueTagExportRequests(entries)
+  const raw = format === 'json' ? JSON.stringify({ format: 'tangwz-queue-export-requests', version: 2,
+    scopeMeaning: '基础范围，不记录额外行级筛选', retained: safe.length, summary, groups, entries }) : [
     ['记录含义', '仅下载发起，不证明文件保存'], ['保留请求数', safe.length], ['显示请求数', summary.requests],
     ['标签统计', summary.statistics], ['趋势比较', summary.comparison], ['快照序列', summary.series],
     ['范围含义', '仅基础选项，不记录额外行级筛选'], ['基础全部请求', summary.whole], ['基础子集请求', summary.limited], ['观测次数合计（可重复）', summary.observations],
     ['累计行次（可重复）', summary.rows], ['累计字符数（可重复）', summary.characters],
+    ['分组类型', '格式', '发起次数', '零行请求', '累计行次', '累计字符', '最小载荷字符', '最大载荷字符'],
+    ...groups.map(row => [row.kind, row.format, row.requests, row.empty, row.rows, row.characters, row.smallest, row.largest]),
     ['序号', '发起时间', '类型', '范围', '格式', '观测数', '聚合行数', '字符数'],
     ...entries.map(row => [row.id, new Date(row.at).toISOString(), row.kind, row.scope, row.format, row.observations, row.rows, row.characters]),
   ].map(row => row.map(trendCsvCell).join(',')).join('\n') + '\n'

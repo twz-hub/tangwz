@@ -1,6 +1,6 @@
 # Project TODO
 
-Status checked: 2026-12-16 (Asia/Shanghai)
+Status checked: 2026-12-17 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
@@ -27,6 +27,45 @@ Shared project backlog. Agents should update this file when an item is completed
 - [x] 失败重跑如实记录：第一次串行 Node 完整套件 2,887 项中有 1 项旧视觉一致性回归失败，因为测试只读取内联 CSS、未检查新外置 style source；测试读取范围修正后聚焦测试通过。第二轮完整测试 2,905 项全过，但 Vue 类型暴露旅行聚合字段名错误（`totalCount` → canonical `count`）；增加回归并再次 fresh 完整检查退出 0。两轮失败均不计绿色结果。未经授权启动的独立审查流程触发了额外 reviewer 子任务，总代理数超过最多 2 个限制；本块停止继续启动代理，未将 reviewer 结果冒充人工复审。
 - [ ] 创建单一署名提交；origin／alt 各显式使用专用 SSH key 与指定 known-hosts 推送一次并 `ls-remote` 核对完整 SHA。更新外部 STATUS、确认工作树干净后停等评审；不合 main、不部署、不操作生产。
 - 未进行 Ego／浏览器／真机／辅助技术手工验收；本地结构和单元测试不代表真实屏幕阅读器或触控端体验。
+
+## B lane Block88 — 深化清单筛选分享、手动趋势区间与导出分组（2026-12-17，本地工程验收完成，提交／双推待完成）
+
+- [x] 阅读队列在包含标签／标题／分组条件之外增加任一排除标签及完整清单原始序号区间，按 canonical 原序号过滤并与已有条件组合；清空结果不扩展、筛选不重排或写存储。
+- [x] 当前筛选可显式预览、复制或下载有界版本化 JSON；接收端先校验并显示本机命中预览，引用缺失标签时禁用应用，避免静默放宽。筛选／清单变化会作废预览；取消、过期读取或收起面板不能留下陈旧预览。
+- [x] 手动标签趋势可按实际相邻快照区间的清单方向和最小绝对变化筛选；首点无伪造差值，历史移除后重算真实相邻区间，筛选不跨时点连接。
+- [x] 导出发起历史可按类型、格式、基础范围和行数筛选，并显示类型 × 格式分组的请求、零行、行次、字符及最小／最大载荷字符；JSON v2 与 CSV 使用相同过滤投影。只统计已校验的安全请求元数据，字符数不是字节数、保存成功或网络流量。
+- [x] 修复后聚焦回归 **48/48**，0 失败／取消／跳过／todo，日志 `output/block88-final/focused-final.log`。首轮 fresh check 在 Vue 类型阶段失败（区间 reducer 索引及模板事件 handler 类型）；已修正，失败证据保留于 `check-fresh.log` 且不计验收。
+- [x] 源码冻结后 CPU0、Node 堆上限 **1,536 MiB**、`MALLOC_ARENA_MAX=2`、线程池限 1、`--test-concurrency=1` 的 fresh 完整 `npm run check` 退出 **0**：Node **2,906 总／2,899 通过／7 项既有构建门控 skip／0 失败／0 取消／0 todo**；Worker／Functions／Vue 类型、fresh 生产构建、资源完整性（**205 引用／115 扫描文件，缺失／孤儿 0**）和现有性能预算通过。日志 `output/block88-final/check-fresh-final.log`；保留本机 `%VITE_API_BASE%` 未设置提示及既有 `INEFFECTIVE_DYNAMIC_IMPORT`／`PLUGIN_TIMINGS` 构建警告。
+- [x] 同一 fresh `site-dist` 的 Stage4／5／6、BlogList／Post／Home Stage10 六门控 **83/83**，0 失败／取消／跳过／todo；门控前后 **678 个源码、217 个构建文件** SHA-256 指纹逐项相同并与当前文件复核一致。入口／Home／BlogList／文章冷闭包 gzip JS／CSS 分别 **54,243／3,793、74,783／10,645、73,584／6,989、69,170／6,396 B**。BlogList JS 低于未变更 **74,500 B** 上限 **916 B**；未放宽任何预算。报告 `stage6-final.json`，门控日志 `gates-wrapper.log`；manifest SHA-256 `fbe0501cbc70a2edbf0d1bfa23d794d64e7a8eba259bf31ec16952b5b59b6838`。本地 gzip 不代表线上传输或设备性能。
+- [x] 最终审计：仅 **7 个预期 B lane 路径**；源实现 **+333／−8，净增 325 行**（超过至少 300 行要求），全 diff **+527／−18**。**136 个受保护跟踪文件无变化**，两条生产 TODO 原文不变，Block86 及更早记录未改（Block87 仅补记已核实的双推与评审状态）；无越界／非忽略未跟踪文件，错误迁移 `worker/migrations/0005_auth_rate_limit.sql` 不存在，新增凭证模式命中 0，`git diff --check` 通过。证据 `output/block88-final/scope-audit-final.json`。未做 Ego／浏览器／真机／Axe／真实剪贴板验收。
+- [ ] 本地文档与验收冻结后创建单一署名提交；origin／alt 用各自 key 和指定 known-hosts 各推一次，认证 `ls-remote` 核对完整 B SHA 及 main 未变；更新外部 STATUS、确认工作树干净并显式释放共享 CPU0／site-dist 窗口后停等评审。不合 main、不部署。
+- 已 fetch `origin/main` 并 `merge --ff-only`，Already up to date；本块期间无 B 测试／构建与其他验证并发。此前两名只读 scout 已达到本块子代理硬限，收尾未新增代理或工作流代理。其他 lane 曾在其后尝试 Nest 聚焦测试并遇 SIGKILL；B 不曾停止或干预对方进程，当前完成验收后将明确释放共享窗口。
+- 保护边界：只改 B lane BlogReadingQueue 与纯前端 helpers／测试／文档；未改 Worker、Functions、Nest、管理页、依赖、配置或两条生产 TODO，未执行 `0005_auth_rate_limit.sql`；未操作生产数据、Cloudflare、部署或 main。
+
+## B lane Block87 — 稳定批量队列排序、趋势计数分享与历史计数交接（2026-12-16，双推核验并评审通过）
+
+- [x] 阅读队列可从当前筛选结果勾选文章，预览后稳定置于完整清单队首／队尾；预览列出全部序号改变的条目（含筛选隐藏项），已选／未选项各自保持原顺序。空选择与无变化顺序不写；确认复核精确源数组和序列化快照，并继续通过现有队列存储 CAS。筛选、选择、跨标签页更新和卸载使旧预览失效。
+- [x] 趋势表可显式生成当前可见行的分类计数 JSON，按新增／消失／增／减／未变汇总，不带个人标签名、查询、快照时点、明细或文章身份。博客与主页批量历史均可预览后手动复制当前筛选计数；有效确认前不访问剪贴板，状态变化清除预览、过期异步回执不覆盖新状态。
+- [x] 六组聚焦回归 **105/105**，0 失败／取消／跳过／todo；日志 `output/block87-final/focused-accepted-attempt.log`。最后一次修复加入 VM renderer 的静态内容接口并移除吞错式卸载处理，同时补回 BlogReadingQueue 卸载时的排序选择和趋势分享清理；Home 回归在分享失效重置后显式恢复细分条件，再测预设更新。初期失败轮和修复前轮保留，均不计验收。
+- [x] fresh 单 CPU 串行全量流水线退出 **0**，CPU0、Node 堆 1,536 MiB、`MALLOC_ARENA_MAX=2`、测试并发 1：Node **2,902 总／2,895 通过／7 项既有构建门控 skip／0 失败／0 取消／0 todo**；Worker／Functions／Vue 类型、fresh 生产构建、资源完整性及现有性能预算通过。引用 **205** 个资源、扫描 **115** 个文件，缺失／孤儿均为 0。日志 `output/block87-final/check-fresh.log`；保留本机 `%VITE_API_BASE%` 未设置提示。
+- [x] 同一 fresh `site-dist` 的 Stage4／5／6、BlogList／Post／Home Stage10 六门控 **83/83** 通过，0 失败／取消／跳过／todo；门控前后源码和产物 SHA-256 指纹一致。报告 `output/block87-final/stage6-final.json`，门控日志 `gates-wrapper.log`。冷 gzip：入口 JS／CSS **54,230／3,793 B**，Home **74,769／10,645 B**，BlogList **73,567／6,989 B**，文章 **69,153／6,396 B**。BlogList JS 距不变的 **74,500 B** 上限余 **933 B**，未放宽预算；本地 gzip 不代表真实网络或设备性能。
+- [x] 最终范围审计通过：12 个预期 B lane 路径、实现净增 **319 行**，136 个受保护跟踪文件未改；两份文档在先前记录之后的旧内容保持不变，无非忽略未跟踪项／越界文件，错误迁移 `worker/migrations/0005_auth_rate_limit.sql` 不存在，新增凭证模式命中 0，`git diff --check` 通过。报告 `output/block87-final/scope-audit-final.json`。无浏览器／设备／Axe／真实剪贴板验收声明。
+- [x] 本地验收结果、实现范围和边界已同步到本节与 `docs/home-blog-redesign.md`；验收证据留在忽略目录 `output/block87-final/`。
+- [x] Block87 单一署名提交 `263621f96bbac32610fa25e416b355fb18199f28` 已在 origin／alt 的 B ref 双端核实一致；恢复续作时再次用各自 key 和指定 known-hosts 认证 `ls-remote`，SHA 仍一致，两个 main ref 均为未变的 `b6980fbb9d680f334323d1e83ecba9c79eaf0edf`。用户已评审通过。
+- 流程偏差／非验收尝试：最早在其他 lane 进程退出前启动 CPU3 四文件探索轮（94 项，91 通过、3 失败），违反等待时序，不计验收；随后两轮 Block87 聚焦失败也保留且不计验收，最终修复轮为 105/105。全量检查后 subhub-worker 又启动 `npm run check && npm test && npm run check:scripts`，两次门控启动前 `ps` 复核检测到该外部工作树进程，因此两次均未启动门控；等其进程确实退出并复核为零后，才完成六个门控。没有停止、干预任何其他 lane 进程或工作树。本块没有启动子代理。
+
+## B lane Block86 — 阅读队列筛选、历史导出预检、趋势统计与分享替换（2026-12-16，本地工程验收通过，待提交双推）
+
+- [x] 阅读清单新增仅对本机保存标题执行的有界查询，并与分组、个人标签任一／全部过滤组合；保留全局序号，筛选时隐藏重排按钮，筛选变化按原规则清空批量勾选，不请求正文或扩展目录。
+- [x] 主页与博客批量历史导出由同一脱敏编码器生成预检及下载字节，显示过滤后／保留次数、状态与累计计数、字符数及原有字符上限；空结果不扩展为全部，点击仍只说明已发起，不声称文件已保存。
+- [x] 阅读队列趋势增加当前筛选行的分类统计，同时保留完整端点比较；摘要、表格与比较导出复用同一过滤投影，不改手动快照或自动采样边界。
+- [x] 博客与主页可将分享内容预览后明确接收至新预设或替换所选现有预设；替换保留本机名称和顺序，预览展示输入与本地目标条件并拒绝已移除目标的陈旧确认，不自动应用、不写 localStorage／搜索方案／主页视图。
+- [x] 同一 fresh `site-dist` 的 Stage4／5／6、BlogList／Post／Home Stage10 六门控共 **83/83** 通过，0 失败／取消／跳过／todo；门控前后源码 **678 项**与构建产物 **217 项** SHA-256 指纹逐项一致。报告 `output/block86-final/stage6-final.json`。冷闭包 gzip：入口 JS／CSS **54,231／3,793 B**，Home **74,772／10,645 B**，BlogList **73,569／6,989 B**，文章 **69,155／6,396 B**。BlogList JS 低于未变更 **74,500 B** 上限 **931 B**，性能预算未放宽；本地 gzip 不代表真实网络或设备性能。
+- [x] 最终范围审计通过：变更仅 13 个预期 B lane 文件（269 增／51 删），136 个受保护跟踪文件无变化，历史 TODO／设计文档主体与基线一致；无非忽略未跟踪项、无 forbidden `worker/migrations/0005_auth_rate_limit.sql`、新增行 secret pattern 命中 0、`git diff --check` 通过。报告 `output/block86-final/scope-audit-final.json`。
+- [x] 聚焦回归修正后 6 组共 **100/100** 通过，0 失败／取消／跳过／todo：Block85 3、Block72 30、Block73 19、Block77 17、Home68 23、local history 8；日志 `output/block86-final/focused-final.log` 及 `focused-block72-rerun.log`。第一轮 Block72 28/30 的两条旧下载提示断言失败保留于 `focused-block72.log`，按当前 JSON 格式提示修正断言后重跑 30/30。
+- [x] fresh 单 CPU 串行全量流水线退出 **0**，CPU0、Node 堆 1,536 MiB、`MALLOC_ARENA_MAX=2`、`--test-concurrency=1`：Node **2,897 总／2,890 pass／7 既有构建门控 skip／0 fail／0 cancelled／0 todo**；Worker／Functions／Vue 类型、fresh 生产构建、资源完整性及现有性能预算通过。日志 `output/block86-final/check-fresh-block86-final.log`。保留本机 `%VITE_API_BASE%` 未设置警告。
+- [x] 同一 fresh `site-dist` 的 Stage6 报告复测 BlogList 冷静态闭包 gzip **73,569 B JS／6,989 B CSS**，JS 比不变的 **74,500 B** 上限低 **931 B**；完整路由冷闭包结果见 `stage6-final.json`，未调整任何预算。
+- 流程偏差：Block86 只读范围扫描启动 1 个代理；后续只读审查 workflow 启动了审查代理，其 code-review skill 又触发嵌套 reviewer，后者违反范围执行 3 条 node:test shell 命令（末条含两个串行测试），均失败且不计验收；证据 `output/block86-final/reviewer-unplanned-validation.log`。审查 workflow 最终返回空 findings，但其 skill 调用被中断，不视为完成独立复审，也不据此声称无问题。协调者还误启动替代只读代理并立即停止、未采用结果。已确认至少 4 次代理执行（范围扫描、审查代理、嵌套 reviewer、替代代理），超出总限 2；嵌套后续代理数不能核实，不声称合规，不再启动代理。已显式 fetch `origin/main` 并 ff-only 快进至 `b6980fbb9d680f334323d1e83ecba9c79eaf0edf`；13 个脏 B 路径逐一哈希确认未变。首轮 B 聚焦运行共 100 项：Block85/73/77/Home68/历史共 70/70 通过，Block72 为 28 通过、2 失败；按 JSON 格式下载状态提示更新两项旧断言后，Block72 重跑 30/30。最终接受的六组总计 100/100，日志 `focused-final.log` 汇总独立通过的六次调用，不是单一合并执行；原失败日志 `focused-block72.log` 保留。C 明确释放后，Nest 会话因共享 CPU0 与 B 全量重叠暂停其定向／全量检查。B 按用户要求完成 fresh 全量；随后在确认 B/Nest 无验证进程后，按用户最新指令单核完成六组同构建门控，再明确归还 CPU0/site-dist 窗口给 Nest。审计和六门控均全绿；Nest 随后要求继续其自己的序列，B 未再启动测试/build。
 
 ## B lane Block85 — 历史统计、筛选分享深化、导出记录与趋势管理（2026-12-16，本地工程验收通过，待单次双推）
 

@@ -138,6 +138,15 @@ export function decodeLocalBatchFilterBundle(raw: string): LocalBatchFilterBundl
 }
 
 export const localBatchHistoryExportLimit = 12_000
+export interface LocalBatchHistoryExportPlan {
+  payload: string
+  format: 'json' | 'csv'
+  retained: number
+  displayed: number
+  statistics: LocalBatchHistoryStatistics
+  characters: number
+  limit: number
+}
 /** Export the visible redacted decisions, never LocalBatchEntry itself. The caller
  * supplies a display filter, not an arbitrary selection of replayable snapshots. */
 export function encodeLocalBatchHistory(history: LocalBatchHistory, filter: LocalBatchHistoryFilter,
@@ -228,6 +237,24 @@ export function projectLocalBatchHistory(history: LocalBatchHistory, filter: Loc
   }
   return { retained, entries, statistics }
 }
+/** One exact redacted projection supplies the preview and eventual download bytes. */
+export function planLocalBatchHistoryExport(history: LocalBatchHistory, filter: LocalBatchHistoryFilter, format: 'json' | 'csv',
+  details: LocalBatchHistoryDetailFilter = emptyLocalBatchDetailFilter()): LocalBatchHistoryExportPlan {
+  const projection = projectLocalBatchHistory(history, filter, details)
+  const payload = encodeLocalBatchHistory(history, filter, format, details)
+  return { payload, format, retained: projection.retained, displayed: projection.entries.length,
+    statistics: projection.statistics, characters: payload.length, limit: localBatchHistoryExportLimit }
+}
+/** A count-only alternative to row-bearing exports and filter sharing. Query text,
+ * preset names, ids, transitions and reversible decisions never enter the payload.
+ * Invalid presentation filters retain the canonical retained count but display zero. */
+export function encodeLocalBatchCountSummary(history: LocalBatchHistory, filter: LocalBatchHistoryFilter,
+  details: LocalBatchHistoryDetailFilter = emptyLocalBatchDetailFilter()): string {
+  const { statistics } = projectLocalBatchHistory(history, filter, details)
+  return JSON.stringify({ format: 'tangwz-batch-count-summary', version: 1, scope: 'displayed',
+    counting: 'repeated-items-not-unique', statistics: { ...statistics } })
+}
+
 /** Presentation only: never searches reversible snapshots, names or filter payloads.
  * Filtering does not redefine the full active suffix used by rollback. */
 export function filterLocalBatchHistory(history: LocalBatchHistory, filter: LocalBatchHistoryFilter,
