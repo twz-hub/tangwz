@@ -492,6 +492,45 @@ const visitorStats = computed(() => {
     }),
   })
 })
+const NOTE_REACTIONS = Object.freeze({ all: '全部招呼结果', none: '未招呼', accepted: '已触发', cooldown: '冷却中', unavailable: '暂不可用' })
+type NoteReactionFilter = keyof typeof NOTE_REACTIONS
+const noteFilter = shallowRef<Readonly<{ template: VisitorWallTemplate | null; reaction: NoteReactionFilter }>>({ template: null, reaction: 'all' })
+const noteTemplates = computed(() => {
+  const cards: VisitorWallTemplate[] = [...VISITOR_WALL_TEMPLATES]
+  for (const note of notes.value) if (!cards.includes(note.template)) cards.push(note.template)
+  // A removed final match must not leave the select without its selected option.
+  if (noteFilter.value.template && !cards.includes(noteFilter.value.template)) cards.push(noteFilter.value.template)
+  return cards
+})
+const visibleNotes = computed(() => notes.value.filter(note => (!noteFilter.value.template || note.template === noteFilter.value.template)
+  && (noteFilter.value.reaction === 'all' || (note.reaction ?? 'none') === noteFilter.value.reaction)))
+let noteFilterRevision = 0
+watch(() => renameEdit.value?.composing, () => { noteFilterRevision++ }, { flush: 'sync' })
+watch(notes, () => { noteFilterRevision++ }, { flush: 'sync' })
+watch(noteFilter, () => { noteFilterRevision++ }, { flush: 'sync' })
+function noteFilterChange(key: 'template' | 'reaction') {
+  const filter = noteFilter.value, source = visitorStats.value, revision = noteFilterRevision
+  return (event: Event): void => {
+    const value = (event.target as HTMLSelectElement | null)?.value
+    if (!locked || closed || !panel.value?.open || document.hidden || composing(event) || event.defaultPrevented
+      || event.type !== 'change' || event.isTrusted !== true || filter !== noteFilter.value || source !== visitorStats.value
+      || revision !== noteFilterRevision || typeof value !== 'string') return
+    if (key === 'template') {
+      const template = value === 'all' ? null : noteTemplates.value.find(card => card.id === value)
+      if (template === undefined) return
+      noteFilter.value = Object.freeze({ ...filter, template })
+    } else if (Object.hasOwn(NOTE_REACTIONS, value)) {
+      noteFilter.value = Object.freeze({ ...filter, reaction: value as NoteReactionFilter })
+    }
+  }
+}
+function resetNoteFilters() {
+  const filter = noteFilter.value, source = visitorStats.value, revision = noteFilterRevision
+  return (event: MouseEvent): void => {
+    if (!usable(event) || filter !== noteFilter.value || source !== visitorStats.value || revision !== noteFilterRevision) return
+    noteFilter.value = Object.freeze({ template: null, reaction: 'all' })
+  }
+}
 const greeting = computed(() => visitorMoods.find(option => option.value === selected.value?.card.mood)?.label)
 let nextId = 0
 let closed = false
@@ -513,6 +552,8 @@ function showPreview(card?: VisitorWallTemplate): void {
 function reset(): void {
   showPreview()
   notes.value = []
+  noteFilter.value = Object.freeze({ template: null, reaction: 'all' })
+  noteFilterRevision++
 }
 
 function release(): void {
@@ -940,15 +981,29 @@ onBeforeUnmount(() => {
           <strong>纸条墙 · {{ visitorStats.total }} / {{ VISITOR_WALL_CAPACITY }}</strong>
           <button v-if="notes.length" type="button" @click="usable($event) && reset()">清空纸条</button>
         </div>
+        <div class="form-row" role="group" :aria-describedby="`${id}-note-filter-summary`" aria-label="筛选已贴纸条">
+          <label :for="`${id}-note-template`">纸条类型</label>
+          <select :id="`${id}-note-template`" data-visitor-note-template :value="noteFilter.template?.id ?? 'all'" :onChange="noteFilterChange('template')">
+            <option value="all">全部纸条</option>
+            <option v-for="card in noteTemplates" :key="card.id" :value="card.id">{{ card.label }}</option>
+          </select>
+          <label :for="`${id}-note-reaction`">招呼结果</label>
+          <select :id="`${id}-note-reaction`" data-visitor-note-reaction :value="noteFilter.reaction" :onChange="noteFilterChange('reaction')">
+            <option v-for="(label, value) in NOTE_REACTIONS" :key="value" :value="value">{{ label }}</option>
+          </select>
+          <button v-if="noteFilter.template || noteFilter.reaction !== 'all'" type="button" data-visitor-note-reset :onClick="resetNoteFilters()">重置纸条筛选</button>
+        </div>
+        <p :id="`${id}-note-filter-summary`" data-visitor-note-summary role="status" aria-live="polite" aria-atomic="true">显示 {{ visibleNotes.length }} / {{ notes.length }} 张 · {{ noteFilter.template?.label ?? '全部纸条' }} · {{ NOTE_REACTIONS[noteFilter.reaction] }}。筛选仅影响展示，不改变容量、统计或招呼结果。</p>
         <p v-if="full">墙已满，取下一张就能贴新的。</p>
-        <ol v-if="notes.length" class="notes" aria-label="仅你可见的本机留言">
-          <li v-for="(note, index) in notes" :key="note.id">
+        <ol v-if="visibleNotes.length" class="notes" aria-label="仅你可见的本机留言">
+          <li v-for="note in visibleNotes" :key="note.id" :data-visitor-note="note.id">
             <strong>{{ note.template.label }}</strong>
             <p class="message">{{ note.template.text }}</p>
             <small v-if="note.reaction">{{ visitorWallReactionText(note.reaction) }}</small>
-            <button type="button" :aria-label="`取下第 ${index + 1} 张纸条`" @click="remove($event, note.id)">取下</button>
+            <button type="button" :aria-label="`取下第 ${notes.indexOf(note) + 1} 张纸条`" @click="remove($event, note.id)">取下</button>
           </li>
         </ol>
+        <p v-else-if="notes.length" class="empty" data-visitor-note-empty>没有符合条件的纸条。可重置筛选查看全部，隐藏的纸条仍占用墙面容量。</p>
         <p v-else class="empty">这里还是空的。选好纸条后，点「只贴纸条」就能把它留在墙上。</p>
       </div>
     </dialog>

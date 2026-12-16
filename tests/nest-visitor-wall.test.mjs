@@ -51,7 +51,7 @@ function component({ available = true, result = 'accepted', silentFailure = fals
   const cache = []
   function render() {
     const root = module.exports.render({}, cache, props, vue.proxyRefs(state))
-    const buttons = new Map(), named = new Map(), inputs = [], selects = [], listItems = [], tables = [], statistics = []
+    const buttons = new Map(), named = new Map(), inputs = [], selects = [], listItems = [], noteItems = [], tables = [], statistics = []
     function collect(node) {
       if (typeof node === 'string') return node
       if (!node || node.type === vue.Comment) return ''
@@ -59,6 +59,7 @@ function component({ available = true, result = 'accepted', silentFailure = fals
       if (node.type === 'input') inputs.push(node.props)
       if (node.type === 'select') selects.push(node.props)
       if (node.type === 'li') listItems.push(text.trim())
+      if (node.props?.['data-visitor-note'] !== undefined) noteItems.push({ id: node.props['data-visitor-note'], text: text.trim() })
       if (node.type === 'table') tables.push({ node, props: node.props, text: text.trim() })
       if (node.props?.['data-visitor-statistics'] !== undefined) statistics.push({ node, props: node.props, text: text.trim() })
       if (node.type === 'button') {
@@ -67,7 +68,7 @@ function component({ available = true, result = 'accepted', silentFailure = fals
       }
       return text
     }
-    return { text: collect(root), buttons, named, inputs, selects, listItems, tables, statistics }
+    return { text: collect(root), buttons, named, inputs, selects, listItems, noteItems, tables, statistics }
   }
   doc.createElement = type => {
     assert.equal(type, 'a')
@@ -282,6 +283,51 @@ test('current visitor wall statistics count canonical note templates, capacity a
   assert.equal(state.visitorStats.value.total, 0, 'reset immediately clears dialog-local statistics')
   assert.deepEqual({ ...state.visitorStats.value.greetings }, { accepted: 0, cooldown: 0, unavailable: 0 })
   fixture.unmount()
+})
+
+test('visitor-note filters intersect by fixed template and explicit greeting outcome without changing canonical statistics or capacity', t => {
+  const fixture = component({ result: 'accepted' })
+  t.after(() => fixture.unmount())
+  const { state, choose, render } = fixture
+  choose(cards[0], true)(click)
+  fixture.setReactionResult('cooldown')
+  choose(cards[0], true)(click)
+  fixture.setReactionResult('unavailable')
+  choose(cards[1], true)(click)
+  choose(cards[2], false)(click)
+  const select = (attr, value, event = {}) => render().selects.find(item => item[attr] !== undefined).onChange({ type: 'change', isTrusted: true, target: { value }, ...event })
+  select('data-visitor-note-template', 'sun')
+  select('data-visitor-note-reaction', 'accepted')
+  assert.deepEqual(Array.from(state.visibleNotes.value, note => note.reaction), ['accepted'])
+  assert.equal(state.notes.value.length, 4)
+  assert.equal(state.full.value, false)
+  assert.equal(state.visitorStats.value.total, 4)
+  assert.equal(state.visitorStats.value.greetings.accepted, 1)
+  const view = render()
+  assert.match(view.text, /显示 1 \/ 4 张 · 晒太阳 · 已触发/)
+  assert.equal(view.noteItems.length, 1)
+  assert.ok(view.noteItems[0].text.includes('窗台最暖'))
+  assert.ok(view.listItems.length > view.noteItems.length, 'statistics and filtered wall rows remain separately rendered')
+  const stale = view.selects.find(item => item['data-visitor-note-template'] !== undefined).onChange
+  choose(cards[3])(click)
+  stale({ type: 'change', isTrusted: true, target: { value: 'moon' } })
+  assert.equal(state.noteFilter.value.template.id, 'sun', 'note additions retire earlier filter callbacks')
+  select('data-visitor-note-reaction', 'none')
+  assert.equal(state.visibleNotes.value.length, 0)
+  assert.match(render().text, /没有符合条件的纸条/)
+  const untrusted = render().selects.find(item => item['data-visitor-note-template'] !== undefined).onChange
+  untrusted({ type: 'change', isTrusted: false, target: { value: 'all' } })
+  assert.equal(state.noteFilter.value.template.id, 'sun')
+  const reset = render().buttons.get('重置纸条筛选').onClick
+  reset(click)
+  assert.equal(state.visibleNotes.value.length, 5)
+  assert.equal(state.visitorStats.value.total, 5)
+  assert.equal(state.full.value, false)
+  choose(cards[4])(click)
+  assert.equal(state.full.value, true, 'hidden notes continue to occupy canonical capacity')
+  state.reset()
+  assert.equal(state.visibleNotes.value.length, 0)
+  assert.equal(state.noteFilter.value.reaction, 'all')
 })
 
 test('local posting works without the scene and never implicitly greets or auto-retries', () => {
