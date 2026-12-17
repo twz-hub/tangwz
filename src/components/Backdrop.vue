@@ -6,6 +6,8 @@ import { backgroundConfig } from '@/config'
 import { isDaytime, millisecondsUntilNextMinute } from '@/nest/garden-time'
 
 const route = useRoute()
+// Ordinary pages share a contrast veil; Nest's original scene backdrop is excluded.
+const readable = computed(() => route.name !== 'nest')
 
 // 背景和小窝窗景共享昼夜时段，庭院在白天时段内保留晨昏光照。
 type Phase = 'day' | 'night'
@@ -262,6 +264,7 @@ onUnmounted(() => {
       'is-paused': paused,
       'is-static': hasMedia && route.name !== 'nest',
       'is-day': phase === 'day',
+      'is-readable': readable,
     }"
     aria-hidden="true"
   >
@@ -339,6 +342,18 @@ onUnmounted(() => {
   opacity: 1;
 }
 
+/* 星空在透明玻璃后仍可能透出亮点；置于视频之上、氛围层之下，只压普通页面夜景。 */
+.backdrop.is-readable:not(.is-day)::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  background: rgb(5 8 20 / .36);
+  opacity: 1;
+  pointer-events: none;
+  transition: opacity 1.4s ease;
+}
+
 .bg-video {
   position: absolute;
   inset: 0;
@@ -373,6 +388,7 @@ onUnmounted(() => {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .backdrop.is-readable:not(.is-day)::after,
   .backdrop.is-static::after,
   .bg-video {
     transition: none;

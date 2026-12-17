@@ -4,6 +4,17 @@ Status checked: 2026-12-17 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
+## B lane Block90 — 星空文字对比、标签 Markdown 导出与本机清理预设（2026-12-17，本地工程验收通过，交付核验见外部 STATUS）
+
+- [x] 普通页面夜景增加全屏暗纱以减弱穿过透明玻璃的亮星干扰；保留 `.backdrop` z-index 0、白天效果、Nest 原背景和透明玻璃基类。源码断言已补，真实浏览器目检仍待验。
+- [x] 阅读队列个人标签统计新增带 UTC 生成时间、明确范围／计数口径的版本化 JSON、Markdown 报告；Markdown 对表格标点、控制字符及双向格式字符转义／中和，且只输出聚合，不包含文章身份或内容。导出历史可生成固定字段的 Markdown 统计报告；清理规则最多四组、组件面板内存保存，预览只读且按本机库精确字节快照复核，确认只填入可编辑草稿，不自动保存／清理；预览期间到期任务只提醒，沿用现有存储 CAS 与清理撤销。
+- [x] 保留 dirty B 源后已吸收 `origin/main`；最终指定 key fetch 核实 main 与检查基线均为 `f32c153a446e94ae8ddebfdc3fd14b31fa575f0c`，无需再次 merge，未把 B 合入 main。仅 14 个预期 B 路径；源实现 378 增／51 删，净增 **327 行**。范围审计记录于 `output/block90-final/scope-audit-final.json`，141 个受保护文件、两条生产 TODO 与旧文档不变，无意外非忽略文件或新增凭证模式命中；pattern scan 不是完整 secret audit。
+- [x] 修正后的最终源码由同一个 runner 串行验收，CPU0、Node concurrency 1、堆上限 1,536 MiB；每次启动聚焦／全量前均经连续两次 30 秒无匹配 validator 且 MemAvailable >800 MiB。聚焦 **163/163**；fresh `npm run check` **2026-12-17 11:15:57 +08:00 退出 0**，Node **3,011 总／3,004 pass／7 个既有 build-gated skip／0 fail／0 cancelled／0 todo**，Worker／Functions 与 Vue 类型、fresh 构建、资源完整性 **205 引用／115 扫描文件／缺失与孤儿 0**、所有原性能预算通过。日志 `output/block90-final/{focused-final.log,check-fresh.log,serial-acceptance-result.json}`。
+- [x] 同一 fresh `site-dist` 的 Stage4／5／6、BlogList／Post／Home Stage10 六门控 **83/83**（7／24／42／3／4／3）通过，无失败／取消／跳过／todo，**11:16:21 +08:00** runner 退出 0；源与产物 SHA-256 门前门后一致。冷闭包 gzip JS/CSS：入口 **54,258/3,826 B**、Home **74,792/10,678 B**、BlogList **73,588/7,022 B**、文章 **69,182/6,429 B**；BlogList 低于原 **74,500 B** 上限 **912 B**，无预算调整。证据 `output/block90-final/{stage6-final.json,gates-final.log,source-*-gates.sha256,artifacts-*-gates.sha256}`。本机 gzip 不代表线上传输或设备性能；保留本机 `%VITE_API_BASE%` 未设置与既有构建提示。
+- 历史失败不计通过：前三次聚焦分别为 158/160、162/163、162/163，旧时间字段、v4 schema 与有效历史计数断言已修正，失败日志保留。第四次聚焦 163/163 后的首次全量在 Vue 类型阶段因只读快照适配器缺少 `StoragePort.setItem/removeItem` 退出 2；已补明确抛错的方法保持只读，证据 `check-fresh-attempt1-failed.log`、`serial-acceptance-attempt4-fresh-failure.json`。此前直接执行脚本 exit 126 未跑测试；误启动 Nest 两测试后立即停止，2 cancelled／0 pass，不计 B 验收且未改 Nest 文件。上两项成功结果仅对应修正后最新一轮。
+- 流程偏差：本块累计至少 5 次显式子代理启动（含只读），超过用户总数 ≤2 的硬限制；额外审查已停止且结果未采用，后续未再启动代理。重复资源等待器已停止，最终仅一个串行 runner；不将无有效结果的审查计为验收。Ego 不可用，浏览器／视觉／设备／Axe／真实下载仍待验。
+- 文档全部推前完成；仅在上述全绿及最终审计后单一署名提交、origin／alt 使用各自 key 与固定 known-hosts 各推一次并认证核 SHA，随后仅外部 STATUS 记录最终 SHA、确认工作区干净并停等评审。未部署、迁移、修改后端／Nest／依赖／路由或操作生产数据与 Cloudflare；错误迁移未执行。GitHub CLI 未登录，未重新读取仓库可见性，未修改私有设置。
+
 ## C lane — Travel 月账、Guestbook 组合筛选、Hub 公开趋势、Todos 管理与视觉修整（2026-12-17，本地验收完成，提交／双推待核验）
 
 - [x] Travel：新增已加载行程／足迹月账，按行程出发日与足迹到访日归月，沿用现有年份／作者／城市筛选并增加行程状态过滤；只用已加载摘要，不读照片或私密详情、不推断行程与足迹关联；锁定页收窄居中容器，将年度回忆册入口置于标题下且和解锁卡片左缘对齐。

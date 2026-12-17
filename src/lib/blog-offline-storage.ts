@@ -288,10 +288,75 @@ export const BLOG_OFFLINE_CLEANUP_KEY = 'tangwz:blog-offline-cleanup:v1'
 export const BLOG_OFFLINE_CLEANUP_REPORT_LIMIT = 6
 export const BLOG_OFFLINE_CLEANUP_REPORT_TTL = 90 * 86_400_000
 export const BLOG_OFFLINE_INTERVAL_DAYS = [1, 7] as const
+export const BLOG_OFFLINE_CLEANUP_PRESET_LIMIT = 4
+export const BLOG_OFFLINE_CLEANUP_PRESET_NAME_LIMIT = 24
 interface CleanupRule {
   minExpiredDays: BlogOfflineExpiryPolicy['minExpiredDays']
   intervalDays: typeof BLOG_OFFLINE_INTERVAL_DAYS[number]
 }
+export interface BlogOfflineCleanupPreset extends CleanupRule { name: string }
+export interface BlogOfflineCleanupRulePreview extends CleanupRule {
+  origin: string
+  at: number
+  eligibleCount: number
+  eligibleBytes: number
+  totalCount: number
+  firstCheckAfterSaveAt: number
+}
+const cleanupRulePreviews = new WeakMap<BlogOfflineCleanupRulePreview, { origin: string; raw: string | null; rule: CleanupRule }>()
+
+/** Compact panel-session policy, deliberately not saved with cleanup schedules. */
+export function copyBlogOfflineCleanupPreset(value: unknown): BlogOfflineCleanupPreset | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const row = value as Record<string, unknown>
+  if (Object.keys(row).length !== 3 || Object.keys(row).some(key => !['name', 'minExpiredDays', 'intervalDays'].includes(key)) ||
+    typeof row.name !== 'string' || ![...row.name].length || [...row.name].length > BLOG_OFFLINE_CLEANUP_PRESET_NAME_LIMIT ||
+    row.name !== row.name.trim().normalize('NFC') || /[\p{Cc}\p{Cs}\p{Bidi_Control}]/u.test(row.name) ||
+    !BLOG_OFFLINE_EXPIRY_DAYS.includes(row.minExpiredDays as BlogOfflineExpiryPolicy['minExpiredDays']) ||
+    !BLOG_OFFLINE_INTERVAL_DAYS.includes(row.intervalDays as CleanupRule['intervalDays'])) return null
+  return { name: row.name, minExpiredDays: row.minExpiredDays as CleanupRule['minExpiredDays'],
+    intervalDays: row.intervalDays as CleanupRule['intervalDays'] }
+}
+
+/** Apply a saved panel-session policy to a read-only projection, never to storage. */
+export function previewBlogOfflineCleanupRule(storage: StoragePort, origin: string, rule: CleanupRule,
+  now = Date.now()): BlogOfflineCleanupRulePreview {
+  checkContext(origin, now)
+  if (!rule || Object.keys(rule).length !== 2 || Object.keys(rule).some(key => !['minExpiredDays', 'intervalDays'].includes(key)) ||
+    !validRule(rule)) return fail('invalid')
+  const base = currentRaw(storage)
+  const snapshotStorage: StoragePort = {
+    getItem: () => base,
+    setItem() { throw new Error('read-only preview') },
+    removeItem() { throw new Error('read-only preview') },
+  }
+  const current = listBlogOfflineArticles(snapshotStorage, origin, now)
+  const cutoff = now - rule.minExpiredDays * 86_400_000
+  const eligible = current.entries.filter(entry => entry.expiresAt <= cutoff)
+  const interval = intervalMs(rule)
+  if (!Number.isSafeInteger(now + interval) || now + interval > MAX_DATE) return fail('invalid')
+  const preview: BlogOfflineCleanupRulePreview = { origin, at: now, minExpiredDays: rule.minExpiredDays,
+    intervalDays: rule.intervalDays, eligibleCount: eligible.length,
+    eligibleBytes: eligible.reduce((sum, entry) => sum + (current.details?.entryBytes.get(entry.slug) ?? 0), 0),
+    totalCount: current.entries.length, firstCheckAfterSaveAt: now + interval }
+  if (currentRaw(storage) !== base) return fail('unavailable')
+  cleanupRulePreviews.set(preview, { origin, raw: base, rule: { ...rule } })
+  return Object.freeze(preview)
+}
+
+/** Verify a panel-session preview against the exact current library snapshot. */
+export function confirmBlogOfflineCleanupRulePreview(storage: StoragePort, preview: BlogOfflineCleanupRulePreview,
+  now = Date.now()): boolean {
+  const saved = cleanupRulePreviews.get(preview)
+  if (!saved || saved.origin !== preview.origin || !Number.isSafeInteger(now) || now < preview.at || now > MAX_DATE) return false
+  try {
+    if (currentRaw(storage) !== saved.raw) return false
+    const next = previewBlogOfflineCleanupRule(storage, saved.origin, saved.rule, now)
+    return next.eligibleCount === preview.eligibleCount && next.eligibleBytes === preview.eligibleBytes &&
+      next.totalCount === preview.totalCount
+  } catch { return false }
+}
+
 export interface BlogOfflineCleanupReport {
   at: number
   minExpiredDays: CleanupRule['minExpiredDays']

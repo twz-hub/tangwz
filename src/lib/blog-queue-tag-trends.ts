@@ -1,5 +1,33 @@
 import { decodeQueue, encodeQueue, queueLimit, queueTagLimit, queueTags, queueTagStatistics, type QueueItem } from './blog-reading-queue.ts'
 
+function encodeQueueTagExportMarkdown(entries: readonly QueueTagExportRecord[], retained: number, matched: number | undefined,
+  summary: ReturnType<typeof summarizeQueueTagExportRequests>, groups: readonly QueueTagExportGroup[], generatedAt: number): string {
+  const rows = entries.map(row => `| ${row.id} | ${new Date(row.at).toISOString()} | ${row.kind} | ${row.scope} | ${row.format} | ${row.observations} | ${row.rows} | ${row.characters} |`)
+  const groupsTable = groups.map(row => `| ${row.kind} | ${row.format} | ${row.requests} | ${row.empty} | ${row.rows} | ${row.characters} | ${row.smallest} | ${row.largest} |`)
+  const lines = [
+    '# 阅读清单导出发起记录', '',
+    `- 报告生成时间（UTC）：${new Date(generatedAt).toISOString()}`,
+    `- 当前展示：${summary.requests} / 保留 ${retained} 次${matched === undefined ? '' : `，筛选命中 ${matched} 次`}`,
+    `- 趋势比较：${summary.comparison}`,
+    `- 快照序列：${summary.series}`,
+    `- 基础全部：${summary.whole}；基础子集：${summary.limited}`,
+    `- JSON：${summary.json}；CSV：${summary.csv}；Markdown：${summary.markdown}`,
+    `- 观测次数：${summary.observations}；累计行次：${summary.rows}；累计字符：${summary.characters}`,
+    '',
+    '| 类型 | 格式 | 请求数 | 零行 | 累计行次 | 字符数 | 最小字符 | 最大字符 |',
+    '| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |',
+    ...groupsTable,
+    '',
+    '| 序号 | 发起时间 | 类型 | 范围 | 格式 | 观测 | 行数 | 字符数 |',
+    '| ---: | --- | --- | --- | --- | ---: | ---: | ---: |',
+    ...rows,
+    '',
+    '> 记录仅表示本页曾允许发起下载，不证明浏览器保存成功；不含文件名、URL、查询文字、标签名、正文或文章身份。字符数不是字节数或流量。',
+    '',
+  ]
+  return lines.join('\n')
+}
+
 export const queueTagSnapshotLimit = 6
 export interface QueueTagSnapshot {
   at: number
@@ -313,7 +341,7 @@ export interface QueueTagExportRequest {
   at: number
   kind: 'statistics' | 'comparison' | 'series'
   scope: 'queue' | 'filtered' | 'all' | 'changed' | 'tag'
-  format: 'json' | 'csv'
+  format: 'json' | 'csv' | 'markdown'
   observations: number
   rows: number
   characters: number
@@ -325,7 +353,8 @@ export function appendQueueTagExportRequest(history: readonly QueueTagExportReco
   validateQueueTagExportHistory(history)
   const scopes = { statistics: ['queue', 'filtered'], comparison: ['all', 'changed'], series: ['all', 'tag'] }
   if (!Object.hasOwn(scopes, request.kind) || !scopes[request.kind].includes(request.scope) ||
-    !['json', 'csv'].includes(request.format) || !Number.isSafeInteger(request.at) || request.at < 0 ||
+    !['json', 'csv', 'markdown'].includes(request.format) || (request.format === 'markdown' && request.kind !== 'statistics') ||
+    !Number.isSafeInteger(request.at) || request.at < 0 ||
     !Number.isFinite(new Date(request.at).getTime()) || !Number.isSafeInteger(request.observations) ||
     request.observations < 1 || request.observations > queueTagSnapshotLimit ||
     (request.kind === 'comparison' && request.observations !== 2) || (request.kind === 'statistics' && request.observations !== 1) ||
@@ -359,7 +388,7 @@ function validQueueTagExportFilter(filter: QueueTagExportFilter): boolean {
   return !!filter && Object.keys(filter).length === 4 &&
     Object.keys(filter).every(key => ['kind', 'format', 'scope', 'minRows'].includes(key)) &&
     ['all', 'statistics', 'comparison', 'series'].includes(filter.kind) &&
-    ['all', 'json', 'csv'].includes(filter.format) && ['all', 'whole', 'limited'].includes(filter.scope) &&
+    ['all', 'json', 'csv', 'markdown'].includes(filter.format) && ['all', 'whole', 'limited'].includes(filter.scope) &&
     Number.isSafeInteger(filter.minRows) && filter.minRows >= 0 && filter.minRows <= queueLimit * queueTagLimit * queueTagSnapshotLimit
 }
 /** Filter safe activation metadata only; a hidden record is still retained and no
@@ -373,12 +402,13 @@ export function filterQueueTagExportRequests(history: readonly QueueTagExportRec
     (filter.scope === 'all' || (filter.scope === 'whole' ? ['queue', 'all'].includes(row.scope) : !['queue', 'all'].includes(row.scope))))
 }
 export function summarizeQueueTagExportRequests(rows: readonly QueueTagExportRecord[]) {
-  try { validateQueueTagExportHistory(rows) } catch { return { requests: 0, statistics: 0, comparison: 0, series: 0, whole: 0, limited: 0, json: 0, csv: 0, observations: 0, rows: 0, characters: 0 } }
+  try { validateQueueTagExportHistory(rows) } catch { return { requests: 0, statistics: 0, comparison: 0, series: 0, whole: 0, limited: 0, json: 0, csv: 0, markdown: 0, observations: 0, rows: 0, characters: 0 } }
   return { requests: rows.length, statistics: rows.filter(row => row.kind === 'statistics').length,
     comparison: rows.filter(row => row.kind === 'comparison').length, series: rows.filter(row => row.kind === 'series').length,
     whole: rows.filter(row => ['queue', 'all'].includes(row.scope)).length,
     limited: rows.filter(row => !['queue', 'all'].includes(row.scope)).length,
     json: rows.filter(row => row.format === 'json').length, csv: rows.filter(row => row.format === 'csv').length,
+    markdown: rows.filter(row => row.format === 'markdown').length,
     observations: rows.reduce((sum, row) => sum + row.observations, 0),
     rows: rows.reduce((sum, row) => sum + row.rows, 0), characters: rows.reduce((sum, row) => sum + row.characters, 0) }
 }
@@ -399,7 +429,7 @@ export function groupQueueTagExportRequests(rows: readonly QueueTagExportRecord[
   validateQueueTagExportHistory(rows)
   const groups: QueueTagExportGroup[] = []
   for (const kind of ['statistics', 'comparison', 'series'] as const) {
-    for (const format of ['json', 'csv'] as const) {
+    for (const format of (kind === 'statistics' ? ['json', 'csv', 'markdown'] as const : ['json', 'csv'] as const)) {
       const entries = rows.filter(row => row.kind === kind && row.format === format)
       if (!entries.length) continue
       groups.push({ kind, format, requests: entries.length, empty: entries.filter(row => row.rows === 0).length,
@@ -414,23 +444,25 @@ export function groupQueueTagExportRequests(rows: readonly QueueTagExportRecord[
 /** The log export is not another statistics/trend request and never recursively
  * records itself. Re-validate and project every field; caller extras cannot leak. */
 export function encodeQueueTagExportRequests(history: readonly QueueTagExportRecord[], filter: QueueTagExportFilter,
-  format: 'json' | 'csv'): string {
-  if (!Array.isArray(history) || history.length > queueTagExportHistoryLimit || !['json', 'csv'].includes(format)) throw new Error('history')
+  format: 'json' | 'csv' | 'markdown', generatedAt = Date.now()): string {
+  if (!Array.isArray(history) || history.length > queueTagExportHistoryLimit || !['json', 'csv', 'markdown'].includes(format) ||
+    !Number.isSafeInteger(generatedAt) || generatedAt < 0 || !Number.isFinite(new Date(generatedAt).getTime())) throw new Error('history')
   validateQueueTagExportHistory(history)
   const safe = history.map(row => ({ id: row.id, at: row.at, kind: row.kind, scope: row.scope, format: row.format,
     observations: row.observations, rows: row.rows, characters: row.characters }))
   const entries = filterQueueTagExportRequests(safe, filter)
-  return encodeQueueTagExportProjection(entries, format, safe.length)
+  return encodeQueueTagExportProjection(entries, format, safe.length, undefined, generatedAt)
 }
-function encodeQueueTagExportProjection(entries: readonly QueueTagExportRecord[], format: 'json' | 'csv',
-  retained: number, matched?: number): string {
+function encodeQueueTagExportProjection(entries: readonly QueueTagExportRecord[], format: 'json' | 'csv' | 'markdown',
+  retained: number, matched?: number, generatedAt = Date.now()): string {
   const summary = summarizeQueueTagExportRequests(entries)
   const groups = groupQueueTagExportRequests(entries)
-  const version = matched === undefined ? 2 : 3
-  const raw = format === 'json' ? JSON.stringify(version === 2
-    ? { format: 'tangwz-queue-export-requests', version, scopeMeaning: '基础范围，不记录额外行级筛选', retained, summary, groups, entries }
-    : { format: 'tangwz-queue-export-requests', version, scopeMeaning: '基础范围，不记录额外行级筛选', retained, matched, selected: entries.length, summary, groups, entries }) : [
-    ['记录含义', '仅下载发起，不证明文件保存'], ['保留请求数', retained],
+  const version = matched === undefined ? 3 : 4
+  const raw = format === 'json' ? JSON.stringify(version === 3
+    ? { format: 'tangwz-queue-export-requests', version, generatedAt: new Date(generatedAt).toISOString(), scopeMeaning: '基础范围，不记录额外行级筛选', retained, summary, groups, entries }
+    : { format: 'tangwz-queue-export-requests', version, generatedAt: new Date(generatedAt).toISOString(), scopeMeaning: '基础范围，不记录额外行级筛选', retained, matched, selected: entries.length, summary, groups, entries }) : format === 'csv' ? [
+    ['报告生成时间（UTC）', new Date(generatedAt).toISOString()],
+    ['记录含义', '仅下载发起，不证明文件保存'], ['保留请求数', retained], ['Markdown 标签统计请求数', summary.markdown],
     ...(matched === undefined ? [] : [['筛选命中请求数', matched], ['明确选中请求数', entries.length]]), ['显示请求数', summary.requests],
     ['标签统计', summary.statistics], ['趋势比较', summary.comparison], ['快照序列', summary.series],
     ['范围含义', '仅基础选项，不记录额外行级筛选'], ['基础全部请求', summary.whole], ['基础子集请求', summary.limited], ['观测次数合计（可重复）', summary.observations],
@@ -439,7 +471,7 @@ function encodeQueueTagExportProjection(entries: readonly QueueTagExportRecord[]
     ...groups.map(row => [row.kind, row.format, row.requests, row.empty, row.rows, row.characters, row.smallest, row.largest]),
     ['序号', '发起时间', '类型', '范围', '格式', '观测数', '聚合行数', '字符数'],
     ...entries.map(row => [row.id, new Date(row.at).toISOString(), row.kind, row.scope, row.format, row.observations, row.rows, row.characters]),
-  ].map(row => row.map(trendCsvCell).join(',')).join('\n') + '\n'
+  ].map(row => row.map(trendCsvCell).join(',')).join('\n') + '\n' : encodeQueueTagExportMarkdown(entries, retained, matched, summary, groups, generatedAt)
   if (raw.length > queueTagTrendExportLimit) throw new Error('size')
   return raw
 }
@@ -448,7 +480,8 @@ function encodeQueueTagExportProjection(entries: readonly QueueTagExportRecord[]
  * Plans capture identity and content: even an equal-looking replacement history
  * needs a new preview, and in-place changes cannot reuse the old download. */
 export interface QueueTagSelectedExportPlan {
-  readonly format: 'json' | 'csv'
+  readonly history: readonly QueueTagExportRecord[]
+  readonly format: 'json' | 'csv' | 'markdown'
   readonly retained: number
   readonly matched: number
   readonly selected: number
@@ -462,10 +495,10 @@ const selectedExportPlans = new WeakMap<QueueTagSelectedExportPlan, {
   history: readonly QueueTagExportRecord[]; fingerprint: string; filter: string; planPayload: string
 }>()
 export function planQueueTagSelectedExport(history: readonly QueueTagExportRecord[], filter: QueueTagExportFilter,
-  ids: readonly number[], format: 'json' | 'csv'): QueueTagSelectedExportPlan | null {
+  ids: readonly number[], format: 'json' | 'csv' | 'markdown'): QueueTagSelectedExportPlan | null {
   try {
     validateQueueTagExportHistory(history)
-    if (!validQueueTagExportFilter(filter) || !['json', 'csv'].includes(format) || !Array.isArray(ids) ||
+    if (!validQueueTagExportFilter(filter) || !['json', 'csv', 'markdown'].includes(format) || !Array.isArray(ids) ||
       !ids.length || ids.length > queueTagExportHistoryLimit || new Set(ids).size !== ids.length ||
       ids.some(id => !Number.isSafeInteger(id) || id < 1)) return null
     const matched = filterQueueTagExportRequests(history, filter)
@@ -474,8 +507,8 @@ export function planQueueTagSelectedExport(history: readonly QueueTagExportRecor
     // Explicit field projection; no caller extras or filter/query values travel.
     const safe = entries.map(({ id, at, kind, scope, format, observations, rows, characters }) =>
       ({ id, at, kind, scope, format, observations, rows, characters }))
-    const payload = encodeQueueTagExportProjection(safe, format, history.length, matched.length)
-    const plan = Object.freeze({ format, retained: history.length, matched: matched.length, selected: safe.length,
+    const payload = encodeQueueTagExportProjection(safe, format, history.length, matched.length, Date.now())
+    const plan = Object.freeze({ history, format, retained: history.length, matched: matched.length, selected: safe.length,
       ids: Object.freeze(safe.map(row => row.id)), payload, characters: payload.length,
       summary: Object.freeze(summarizeQueueTagExportRequests(safe)),
       groups: Object.freeze(groupQueueTagExportRequests(safe).map(row => Object.freeze(row))) })
@@ -484,7 +517,7 @@ export function planQueueTagSelectedExport(history: readonly QueueTagExportRecor
   } catch { return null }
 }
 export function currentQueueTagSelectedExport(history: readonly QueueTagExportRecord[], filter: QueueTagExportFilter,
-  ids: readonly number[], format: 'json' | 'csv', plan: QueueTagSelectedExportPlan): boolean {
+  ids: readonly number[], format: 'json' | 'csv' | 'markdown', plan: QueueTagSelectedExportPlan): boolean {
   const captured = plan && selectedExportPlans.get(plan)
   if (!captured || captured.history !== history || format !== plan.format || captured.planPayload !== plan.payload || !Array.isArray(ids) ||
     ids.length !== plan.ids.length || new Set(ids).size !== ids.length || ids.some(id => !plan.ids.includes(id))) return false

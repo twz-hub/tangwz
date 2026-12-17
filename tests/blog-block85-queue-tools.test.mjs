@@ -15,7 +15,7 @@ test('Block85 export-request statistics and filters share bounded canonical reda
   assert.deepEqual(rows.map(row => row.id), [3])
   assert.equal(rows[0], history[2], 'visible rows preserve canonical metadata identity')
   assert.deepEqual(trends.summarizeQueueTagExportRequests(rows), { requests: 1, statistics: 0, comparison: 0, series: 1,
-    whole: 0, limited: 1, json: 1, csv: 0, observations: 1, rows: 5, characters: 220 })
+    whole: 0, limited: 1, json: 1, csv: 0, markdown: 0, observations: 1, rows: 5, characters: 220 })
   const payload = JSON.parse(trends.encodeQueueTagExportRequests(history, filter, 'json'))
   assert.equal(payload.retained, 3)
   assert.equal(payload.summary.requests, 1)

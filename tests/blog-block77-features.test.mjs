@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import * as batchHistory from '../src/lib/local-batch-history.ts'
 import { comparePresetFilters, planPresetImport } from '../src/lib/blog-search-filters.ts'
-import { encodeQueueTagStatistics, encodeQueueTagStatisticsCsv, encodeQueueTagStatisticsCounts, filterQueueTagStatistics, queueTagStatistics } from '../src/lib/blog-reading-queue.ts'
+import { encodeQueueTagStatistics, encodeQueueTagStatisticsCsv, encodeQueueTagStatisticsMarkdown, encodeQueueTagStatisticsCounts, filterQueueTagStatistics, queueTagStatistics } from '../src/lib/blog-reading-queue.ts'
 import {
   appendQueueTagSnapshot, applyQueueTagSnapshotRemoval, captureQueueTagSnapshot, compareQueueTagSnapshots, queueTagSnapshotSteps,
   encodeQueueTagSnapshotSeries, encodeQueueTagTrend, encodeQueueTagTrendCsv,
@@ -10,6 +10,7 @@ import {
 } from '../src/lib/blog-queue-tag-trends.ts'
 import * as queueTrends from '../src/lib/blog-queue-tag-trends.ts'
 import { encodeBlogOfflineCleanupReportsCsv, summarizeBlogOfflineCleanupReports } from '../src/lib/blog-offline-storage.ts'
+import { BLOG_OFFLINE_CLEANUP_PRESET_LIMIT, BLOG_OFFLINE_CLEANUP_PRESET_NAME_LIMIT, confirmBlogOfflineCleanupRulePreview, copyBlogOfflineCleanupPreset, previewBlogOfflineCleanupRule } from '../src/lib/blog-offline-storage.ts'
 import { batchActivityViewActions } from '../src/lib/home-activity-wall.ts'
 import { filterViewResolutionRecords, readViewResolutions, resolutionRecordTTL } from '../src/lib/home-activity-wall.ts'
 import {
@@ -97,15 +98,37 @@ test('Block77 queue tag JSON and CSV exports stay aggregate-only, scoped and bou
     { slug: 'other', title: 'Other title' },
   ]
   const stats = queueTagStatistics(items, items.slice(0, 1))
-  const json = JSON.parse(encodeQueueTagStatistics(stats, 'filtered', stats.rows))
+  const generatedAt = 1_700_000_000_000
+  const json = JSON.parse(encodeQueueTagStatistics(stats, 'filtered', stats.rows, generatedAt))
+  assert.equal(json.version, 2)
+  assert.equal(json.generatedAt, '2023-11-14T22:13:20.000Z')
+  assert.match(json.scopeMeaning, /标签间可能重叠/u)
   assert.equal(json.scope, 'filtered')
   assert.equal(json.rows.length, 2)
   assert.equal('slug' in json, false)
   assert.equal(JSON.stringify(json).includes('private-slug'), false)
   assert.equal(JSON.stringify(json).includes('Private title'), false)
-  const csv = encodeQueueTagStatisticsCsv(stats, 'queue')
+  const csv = encodeQueueTagStatisticsCsv(stats, 'queue', stats.rows, generatedAt)
+  assert.match(csv, /生成时间（UTC）,2023-11-14T22:13:20\.000Z/u)
   assert.match(csv, /待读/u)
   assert.match(csv, /未标记（无标签）/u)
+  const markdown = encodeQueueTagStatisticsMarkdown(stats, 'filtered', stats.rows, generatedAt)
+  assert.match(markdown, /^# 阅读清单个人标签统计/u)
+  assert.match(markdown, /生成时间（UTC）：2023-11-14T22:13:20\.000Z/u)
+  assert.match(markdown, /口径：全清单篇数取当前队列/u)
+  assert.throws(() => encodeQueueTagStatisticsMarkdown(stats, 'queue', stats.rows, Number.NaN), /statistics/u)
+  assert.ok(markdown.includes('| 含逗号 |'))
+  assert.match(markdown, /未标记（无标签）/u)
+  const unsafeItems = [{ slug: 'secret', title: 'never export title', tags: ['[x](https://e.co)', '<script>', '`code`', 'pipe|row', 'line⁦break'] }]
+  const escaped = encodeQueueTagStatisticsMarkdown(queueTagStatistics(unsafeItems), 'queue')
+  assert.doesNotMatch(escaped, /<script>|\[x\]\(https:/u)
+  for (const label of unsafeItems[0].tags.slice(0, 4)) {
+    const literal = [...label].map(char => /[\p{P}\p{S}]/u.test(char) ? `\\${char}` : char).join('')
+    assert.ok(escaped.includes(literal), `Markdown escapes ${label} as literal table text`)
+  }
+  assert.match(escaped, /line�break/u)
+  assert.doesNotMatch(markdown, /private-slug|Private title|other/u)
+  assert.throws(() => encodeQueueTagStatisticsMarkdown(stats, 'bad'), /scope/)
   assert.throws(() => encodeQueueTagStatistics(stats, 'bad'), /scope/)
 })
 
@@ -187,26 +210,53 @@ test('Block88 interval projections preserve actual adjacent windows and export g
   assert.deepEqual(queueTrends.filterQueueTagIntervals(history.slice(1), { direction: 'all', minDelta: 0 }).map(row => [row.from, row.to]), [[2_000, 3_000]], 'removal makes the remaining first observation a baseline, not a zero-delta interval')
   assert.deepEqual(queueTrends.filterQueueTagIntervals(history, { direction: 'wat', minDelta: 0 }), [])
 
+  const markdownRecord = { id: 4, at: 4, kind: 'statistics', scope: 'queue', format: 'markdown', observations: 1, rows: 2, characters: 240 }
   const records = [
     { id: 1, at: 1, kind: 'statistics', scope: 'queue', format: 'json', observations: 1, rows: 2, characters: 120 },
     { id: 2, at: 2, kind: 'statistics', scope: 'queue', format: 'json', observations: 1, rows: 2, characters: 120 },
     { id: 3, at: 3, kind: 'comparison', scope: 'changed', format: 'csv', observations: 2, rows: 0, characters: 50 },
   ]
-  const groups = queueTrends.groupQueueTagExportRequests(records)
+  const comparisonRecord = { ...records[2], id: 5, at: 5 }
+  const groups = queueTrends.groupQueueTagExportRequests([...records, markdownRecord])
   assert.deepEqual(groups, [
     { kind: 'statistics', format: 'json', requests: 2, empty: 0, rows: 4, characters: 240, smallest: 120, largest: 120 },
+    { kind: 'statistics', format: 'markdown', requests: 1, empty: 0, rows: 2, characters: 240, smallest: 240, largest: 240 },
     { kind: 'comparison', format: 'csv', requests: 1, empty: 1, rows: 0, characters: 50, smallest: 50, largest: 50 },
   ])
-  assert.deepEqual(queueTrends.groupQueueTagExportRequests([records[2]]), [groups[1]], 'groups consume the already selected safe projection')
+  assert.deepEqual(queueTrends.groupQueueTagExportRequests([records[2]]), [groups[2]], 'groups consume the already selected safe projection')
   const exportFilter = { kind: 'statistics', format: 'json', scope: 'whole', minRows: 2 }
-  const json = JSON.parse(queueTrends.encodeQueueTagExportRequests(records, exportFilter, 'json'))
-  assert.equal(json.version, 2, 'group summaries use an explicit export envelope version')
+  const markdownFilter = { ...exportFilter, format: 'markdown' }
+  assert.deepEqual(queueTrends.filterQueueTagExportRequests([...records, markdownRecord], markdownFilter), [markdownRecord])
+  const markdownHistory = queueTrends.encodeQueueTagExportRequests([...records, markdownRecord], markdownFilter, 'markdown', 1_700_000_000_000)
+  assert.match(markdownHistory, /^# 阅读清单导出发起记录/u)
+  assert.match(markdownHistory, /报告生成时间（UTC）：2023-11-14T22:13:20\.000Z/u)
+  assert.match(markdownHistory, /statistics \| markdown/u)
+  assert.doesNotMatch(markdownHistory, /private|secret|title/u)
+  const mixedHistoryReport = queueTrends.encodeQueueTagExportRequests([...records, markdownRecord, comparisonRecord],
+    { ...queueTrends.emptyQueueTagExportFilter(), kind: 'all', format: 'all', scope: 'all' }, 'markdown')
+  assert.match(mixedHistoryReport, /comparison \| csv/u, 'Markdown can report every kind of safe request metadata')
+  const emptyMarkdownFilter = { ...queueTrends.emptyQueueTagExportFilter(), kind: 'all', format: 'markdown', scope: 'all' }
+  assert.match(queueTrends.encodeQueueTagExportRequests(records, emptyMarkdownFilter, 'markdown'), /^# 阅读清单导出发起记录/u,
+    'an empty result remains an explicit empty Markdown report instead of widening')
+  const markdownSelected = queueTrends.planQueueTagSelectedExport([...records, markdownRecord], markdownFilter, [4], 'markdown')
+  assert.ok(markdownSelected)
+  assert.equal(markdownSelected.format, 'markdown')
+  assert.match(markdownSelected.payload, /^# 阅读清单导出发起记录/u)
+  const markdownHistoryInput = [...records, markdownRecord]
+  const markdownExportPlan = queueTrends.planQueueTagSelectedExport(markdownHistoryInput, markdownFilter, [4], 'markdown')
+  assert.ok(markdownExportPlan)
+  assert.equal(queueTrends.currentQueueTagSelectedExport(markdownHistoryInput, markdownFilter, [4], 'markdown', markdownExportPlan), true)
+  assert.doesNotMatch(markdownSelected.payload, /private|secret|title|https?:\/\//iu)
+  const json = JSON.parse(queueTrends.encodeQueueTagExportRequests(records, exportFilter, 'json', 1_700_000_000_000))
+  assert.equal(json.version, 3, 'group summaries use an explicit export envelope version')
+  assert.equal(json.generatedAt, '2023-11-14T22:13:20.000Z')
   assert.equal(json.retained, 3, 'filtering changes the visible export projection but keeps the retained count')
   assert.deepEqual(json.groups, [groups[0]])
   assert.deepEqual(json.entries.map(row => row.id), [1, 2])
   assert.equal(json.summary.requests, 2)
   assert.equal(JSON.stringify(json).includes('private'), false, 'export history contains request metadata only')
-  const csv = queueTrends.encodeQueueTagExportRequests(records, exportFilter, 'csv')
+  const csv = queueTrends.encodeQueueTagExportRequests(records, exportFilter, 'csv', 1_700_000_000_000)
+  assert.match(csv, /报告生成时间（UTC）,2023-11-14T22:13:20\.000Z/u)
   assert.match(csv, /statistics,json,2,0,4,240,120,120/u, 'CSV includes the same filtered kind/format groups')
   assert.doesNotMatch(csv, /comparison,csv,1,1/u)
   assert.throws(() => queueTrends.groupQueueTagExportRequests([{ ...records[0], title: 'private' }]), /history/u)
@@ -218,7 +268,7 @@ test('Block88 interval projections preserve actual adjacent windows and export g
   assert.equal(plan.selected, 2)
   assert.equal(plan.characters, plan.payload.length)
   const selected = JSON.parse(plan.payload)
-  assert.equal(selected.version, 3)
+  assert.equal(selected.version, 4)
   assert.deepEqual(selected.entries.map(row => row.id), [1, 2])
   assert.deepEqual(selected.groups, [groups[0]])
   assert.equal(queueTrends.currentQueueTagSelectedExport(records, exportFilter, [1, 2], 'json', plan), true)
@@ -552,6 +602,39 @@ test('Block77 only reports can extend legacy schedules, an unknown scope cannot 
   assert.throws(() => runDueBlogOfflineCleanup(storage, origin, now), { code: 'corrupt' })
   assert.deepEqual(writes, [])
 })
+
+test('Block90 cleanup presets are strict, bounded, preview-only rules with an identity-bound current snapshot', () => {
+  assert.equal(BLOG_OFFLINE_CLEANUP_PRESET_LIMIT, 4)
+  assert.equal(BLOG_OFFLINE_CLEANUP_PRESET_NAME_LIMIT, 24)
+  const valid = { name: '周末整理', minExpiredDays: 3, intervalDays: 7 }
+  assert.deepEqual(copyBlogOfflineCleanupPreset(valid), valid)
+  assert.equal(copyBlogOfflineCleanupPreset({ ...valid, name: '😀'.repeat(24) })?.name, '😀'.repeat(24))
+  assert.equal(copyBlogOfflineCleanupPreset({ ...valid, name: '😀'.repeat(25) }), null)
+  for (const bad of [null, [], { ...valid, extra: 'body' }, { ...valid, name: 'x'.repeat(25) },
+    { ...valid, name: 'bad‮' }, { ...valid, minExpiredDays: 1 }, { ...valid, intervalDays: 30 }]) {
+    assert.equal(copyBlogOfflineCleanupPreset(bad), null)
+  }
+  const now = 1_700_000_000_000
+  const origin = 'https://example.test'
+  const values = new Map()
+  const storage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value), removeItem: key => values.delete(key) }
+  const snapshot = offlineSnapshotStorage(origin, now)
+  const preview = previewBlogOfflineCleanupRule(snapshot, origin, { minExpiredDays: 3, intervalDays: 7 }, now)
+  assert.equal(preview.eligibleCount, 0)
+  assert.equal(preview.totalCount, 0)
+  assert.equal(confirmBlogOfflineCleanupRulePreview(snapshot, preview, now + 1), true)
+  assert.equal(Object.isFrozen(preview), true, 'the visible preview values cannot be altered after capture')
+  assert.equal(confirmBlogOfflineCleanupRulePreview(snapshot, { ...preview }, now + 1), false, 'cloned/forged previews lack their weak identity')
+  assert.equal(values.size, 0, 'neither preview nor verification writes a schedule or library key')
+  const changed = { getItem(key) { return key === 'tangwz:blog-offline-library:v1' ? '{' : null }, setItem() { throw Error('must not write') }, removeItem() {} }
+  assert.equal(confirmBlogOfflineCleanupRulePreview(changed, preview, now + 1), false, 'exact source bytes invalidate a preview')
+  assert.equal(confirmBlogOfflineCleanupRulePreview(snapshot, preview, now - 1), false, 'clock rollback invalidates a preview')
+})
+
+function offlineSnapshotStorage(_origin, _now) {
+  const values = new Map()
+  return { getItem: key => values.get(key) ?? null, setItem(key, value) { values.set(key, value) }, removeItem(key) { values.delete(key) } }
+}
 
 test('Block77 six retained cleanup reports fit within the persisted v1 schedule bound', () => {
   const now = Date.now()

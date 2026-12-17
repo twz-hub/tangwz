@@ -63,6 +63,18 @@
 - 本轮 CSS 验收目标是文章详情**完整静态依赖闭包 ≤13,500 B gzip**，相对现有 15,000 B 上限至少保留 10% 余量。不能放宽预算、漏计共享 CSS 或用延迟加载隐藏同一页面所需的样式。
 - 保持原有静态组件导入，体积核算仍包含入口、共享组件和文章样式。合并正文元素规则与重复声明，删除已有祖先变量的冗余 fallback 和未使用的主页变量；代码复制按钮统一 44px 并保留键盘操作。视觉取舍包括简化磁贴内部边框／阴影、头像高光、回顶按钮模糊／阴影／入退场过渡、表格条纹及相邻／关联文章的装饰位移；保留玻璃方形磁贴、悬停倾斜、主页双列、字体、图片比例、代码／表格内滚动、焦点和减少动态效果守卫。这些外观变化尚待 Ego 实际目检。
 
+## Block90：星空文字对比、标签 Markdown 导出与本机清理预设（2026-12-17，本地工程验收通过，交付核验见外部 STATUS）
+
+- 普通页面夜间 backdrop 增加不接收指针的局部暗纱，压低透过透明玻璃的亮星对按钮与文字的干扰；不改变全局层级、玻璃透明基类、白天壁纸或 Nest 背景。源码回归已补，实际 Ego／浏览器视觉仍待验证。
+- 阅读队列统计 JSON 以显式 v2 schema 增加 UTC 生成时间，并保留有界的聚合字段；CSV 同步包含时间，Markdown 说明生成时间、全清单／筛选范围、未标记、多标签重叠和标签计数口径。个人标签 Markdown 对 ASCII 标点、换行／控制及双向覆盖字符作中和，禁止文章身份／正文等字段进入输出。安全导出历史另可下载只包含固定枚举、时间和计数的 Markdown 报告。
+- 本机清理预设每次面板最多四组、只保留短名与清理门槛／周期，绝不持久化。规则应用先生成与阅读库精确原始字节绑定的只读预览，访客确认后仅填入编辑草稿，仍须另行保存；预览进行时自动到期任务延后，不自动删除。旧面板状态、旧预览和替换后旧按钮按对象身份作废。
+- 仅十四个预期 B 路径，实现源码 **378 增／51 删，净增 327 行**。指定 key 最终 fetch 核实 `origin/main` 与检查基线均为 `f32c153a446e94ae8ddebfdc3fd14b31fa575f0c`，main 已吸收于 B，未把 B 合入 main；141 个受保护跟踪文件、两条生产 TODO 与本节外旧文档保持不变，无意外非忽略文件、错误迁移或新增凭证 pattern 命中，`git diff --check` 通过；pattern scan 不是完整 secret audit。审计 `output/block90-final/scope-audit-final.json`。
+- 修正后最终同一串行 runner 在 CPU0、Node concurrency 1、1,536 MiB 堆上限下完成聚焦 **163/163**、fresh `npm run check` 退出 **0**（**2026-12-17 11:15:57 +08:00**）：Node **3,011 总／3,004 pass／7 个既有 build-gated skip／0 fail／0 cancelled／0 todo**；Worker／Functions／Vue 类型、fresh 生产构建、资源 **205 引用／115 扫描文件／缺失与孤儿 0** 与原预算通过。聚焦及全量每次启动均经两次间隔 30 秒无匹配 validator 且 MemAvailable >800 MiB 采样。日志 `output/block90-final/{focused-final.log,check-fresh.log,serial-acceptance-result.json}`。
+- 同构建 Stage4／5／6、BlogList／Post／Home Stage10 六门控 **83/83**（7／24／42／3／4／3），无失败／取消／跳过／todo，runner 于 **11:16:21 +08:00** 退出 0；源和产物 SHA-256 指纹均一致。冷闭包 gzip JS/CSS：入口 **54,258/3,826 B**、Home **74,792/10,678 B**、BlogList **73,588/7,022 B**、文章 **69,182/6,429 B**；BlogList 低于不变的 **74,500 B** 上限 **912 B**。证据 `output/block90-final/{stage6-final.json,gates-final.log,source-*-gates.sha256,artifacts-*-gates.sha256}`；本机 gzip 非线上／设备性能，保留本机 `%VITE_API_BASE%` 未设置与既有构建提示。
+- 失败尝试不计通过：前三次聚焦 158/160、162/163、162/163，分别修正新增时间字段、v4 schema 与有效历史计数旧断言，失败日志保留。第四次聚焦 163/163 后首次全量在 Vue 类型阶段因只读适配器缺 `StoragePort.setItem/removeItem` 退出 2；补齐抛错方法以保持只读，日志 `check-fresh-attempt1-failed.log`、`serial-acceptance-attempt4-fresh-failure.json`。直接运行脚本 exit 126 未启动测试；误启动 Nest 两测试立即停止，2 cancelled／0 pass，不计 B 验收且未改 Nest 文件。成功结论仅对应修正后最新完整一轮。
+- 流程偏差：本块累计至少 5 次显式子代理启动，超过用户总数 ≤2 的硬限制；额外审查已停止、不采用其结果，后续未再追加代理。重复资源等待器已停止，最终仅一个串行 runner；没有新的独立源码审查通过结论。Ego 不可用，浏览器／视觉／设备／Axe／真实下载待验。
+- 文档推前完成；上述全绿与最终审计后才单一署名提交，指定两把 key 与 known-hosts 各推一次、认证核 SHA，推后仅更新外部 STATUS 并停等评审。不部署、迁移、操作生产数据／Cloudflare，不改后端、Nest、依赖、路由或预算；GitHub CLI 未登录，未重新读取可见性、未改私有设置。
+
 ## Block89：趋势筛选、队列管理、分享统计与历史导出深化（2026-12-17，本地工程验收通过，提交／双推待完成）
 
 - 从已评审且干净的 Block88 `347d0c557ce78b44e3e2fd4231071d3620800fd0` 开始，先使用 origin 专用 SSH key fetch 并 ff-only 核查 `origin/main`，结果 Already up to date。四项深化仍只使用 B lane 现有前端模型；趋势只解释真实手动快照，队列操作需要明确预览与独立确认，分享／导出不保留个人内容、不声称文件保存或接收成功。
