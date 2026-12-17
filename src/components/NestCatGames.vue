@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import {
   MEMORY_PAIRS, MEMORY_PAIR_COUNT, MEMORY_CHALLENGE_PAIRS, MEMORY_CHALLENGE_MAX_MOVES,
   concealMemoryMismatch, createMemoryRound, createMemoryChallengeRound, flipMemoryCard,
@@ -16,6 +16,11 @@ import {
 } from '@/nest/cat-games'
 import { safeStorage } from '@/utils'
 import { createGameRecord, type GameRecord } from '@/nest/game-record'
+const NestYarnPush = defineAsyncComponent({
+  loader: () => import('@/components/NestYarnPush.vue'),
+  loadingComponent: { render: () => '毛线推箱加载中…' },
+  errorComponent: { render: () => '毛线推箱暂时无法打开，请关闭后重试' },
+})
 
 // The owner guards the scene session and owns four-pair history and achievements.
 const props = withDefaults(defineProps<{ available?: boolean; isCurrentGame: () => boolean; record?: GameRecord; recordStorageAvailable?: boolean; memoryWon?: boolean; challengeBestMoves?: number | null }>(), {
@@ -903,6 +908,16 @@ const badgeProgress = computed(() => {
 const keepsake = computed(() => sequenceKeepsake(sequence.value))
 const keepsakeOpen = ref(false)
 const roundGeneration = ref(0)
+const yarnPushOpen = ref(false)
+const yarnPushEntryId = `${id}-yarn-push-entry`
+function toggleYarnPush(event: MouseEvent & { isComposing?: boolean; keyCode?: number }): void {
+  if (!usable() || !props.isCurrentGame() || event?.isTrusted !== true || event.defaultPrevented || event.isComposing || event.keyCode === 229) return
+  yarnPushOpen.value = !yarnPushOpen.value
+}
+function yarnPushDisclosure(event: Event): void {
+  const details = event.target as HTMLDetailsElement
+  if (!details?.open) yarnPushOpen.value = false
+}
 watch([
   achievementTrend, selectedAchievementTrendBaseline, selectedAchievementTrendEnd,
   achievementTrendRange, achievementTrendMetric, achievementTrendRelation, composing,
@@ -988,13 +1003,16 @@ function invalidateRound(): void {
   completed = false
 }
 function selectGame(next: PanelGameId): void {
-  if (!usable() || gameId.value === next) return
+  if (!usable()) return
+  yarnPushOpen.value = false
+  if (gameId.value === next) return
   priorLevels = []
   gameId.value = next
   invalidateRound()
 }
 function start(expectedGeneration = roundGeneration.value): void {
   if (!usable() || expectedGeneration !== roundGeneration.value) return
+  yarnPushOpen.value = false
   const level = sequence.value?.level ?? 0
   const yarnLevel = yarnSort.value?.level ?? 0
   priorLevels = []
@@ -1215,6 +1233,7 @@ function release(): void {
 }
 function clear(): void {
   ready.value = false
+  yarnPushOpen.value = false
   clearShareReport()
   clearAchievementTrendControls()
   priorLevels = []
@@ -1301,6 +1320,12 @@ onBeforeUnmount(() => {
             <small :data-game-best="row.id">{{ bestLabel(row) }}</small>
           </button>
         </div>
+        <details class="yarn-push-entry" data-yarn-push-entry @toggle="yarnPushDisclosure">
+          <summary>独立离线玩法 · 毛线推箱（不计徽章）</summary>
+          <p>按本地日期选择固定题目，最多 100 步。棋局、撤回历史和匿名成绩只在本次弹窗内存；不会写入本机存储、访问网络或记入成长、访客记忆、游戏徽章。</p>
+          <button type="button" data-yarn-push-open :aria-expanded="yarnPushOpen" :aria-controls="yarnPushEntryId" :disabled="!ready || !available || composing" @click="toggleYarnPush">{{ yarnPushOpen ? '收起并清空本轮' : '打开毛线推箱' }}</button>
+          <NestYarnPush v-if="yarnPushOpen" :id="yarnPushEntryId" :is-current="isCurrentGame" :available="available && !composing" :ready="ready" />
+        </details>
         <details :key="ready ? 'active' : 'inactive'" class="game-wall" data-game-achievement-wall>
           <summary :id="`${id}-wall`">游戏成就墙 · 有纪录 {{ wall.bestCount }} / {{ wall.rows.length }} · 已获徽章 {{ wall.earnedCount }} / {{ wall.rows.length }}{{ unsaved.size ? '（含本弹窗成绩）' : '' }}</summary>
           <p data-game-badge-progress>{{ badgeProgress }}</p>

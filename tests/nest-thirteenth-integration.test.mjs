@@ -49,7 +49,7 @@ const componentCode = {
   NestDecorationPlanner: compileComponent('NestDecorationPlanner'),
 }
 
-const viewFilename = new URL('../src/views/NestView.vue', import.meta.url)
+const viewFilename = new URL('../src/components/NestExperience.vue', import.meta.url)
 const viewSource = readFileSync(viewFilename, 'utf8')
 const { descriptor: viewDescriptor, errors: viewErrors } = parse(viewSource)
 assert.deepEqual(viewErrors, [])

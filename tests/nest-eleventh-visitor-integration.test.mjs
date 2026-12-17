@@ -30,7 +30,7 @@ import * as ambienceFavorites from '../src/nest/room-ambience-favorites.ts'
 import * as routineReminder from '../src/nest/routine-reminder.ts'
 import * as ambienceRotation from '../src/nest/room-ambience-rotation.ts'
 
-const viewFilename = new URL('../src/views/NestView.vue', import.meta.url)
+const viewFilename = new URL('../src/components/NestExperience.vue', import.meta.url)
 const viewSource = readFileSync(viewFilename, 'utf8')
 const { descriptor: viewDescriptor, errors: viewErrors } = parse(viewSource)
 assert.deepEqual(viewErrors, [])
