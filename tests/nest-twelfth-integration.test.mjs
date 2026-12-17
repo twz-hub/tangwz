@@ -40,7 +40,7 @@ const transpile = source => ts.transpileModule(source.replaceAll('import.meta.en
 }).outputText
 
 function compile(name, isView = false) {
-  const filename = new URL(`../src/${isView ? 'views' : 'components'}/${name}.vue`, import.meta.url)
+  const filename = new URL(`../src/components/${name}.vue`, import.meta.url)
   const { descriptor, errors } = parse(readFileSync(filename, 'utf8'))
   assert.deepEqual(errors, [])
   const script = compileScript(descriptor, { id: `twelfth-${name}`, inlineTemplate: !isView })
@@ -51,7 +51,7 @@ function compile(name, isView = false) {
   return { script: transpile(script.content), template: transpile(template.code) }
 }
 const code = Object.fromEntries(['NestDecorationShop', 'NestAchievementWall', 'NestCatStatus', 'NestCatGames'].map(name => [name, compile(name)]))
-const viewCode = compile('NestView', true)
+const viewCode = compile('NestExperience', true)
 
 class TrustedMouseEvent {
   constructor(trusted = true) { this.type = 'click'; this.isTrusted = trusted }

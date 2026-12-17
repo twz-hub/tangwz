@@ -315,6 +315,12 @@ Shared project backlog. Agents should update this file when an item is completed
 
 ## Nest Cartoon Redesign (2026-12-12, Branch Only)
 
+### 第一百零二块 Nest：本次访问足迹贴纸册（2026-12-17，本地工程验收完成，交付待评审）
+- 从 `848133eb878155a2413a80332fa113f8cdc9feab` 的保留工作树继续；基线 `origin/main=0166744fbec050885d99318ba3a5355059cf8300` 是当前 HEAD 祖先，未合并 main。改动严格限 `src/nest/visitor-activity-album.ts`、`src/components/NestVisitorActivity.vue`、两份既有 Nest 测试、一个 Nest 集成测试与本 TODO 条目；源码冻结新增 403、删除 30、净增 373 个实现非空行，满足 300 行门槛。只读验证了 origin/alt 功能分支均停在 `848133e…`、两端 main 均为 `0166744…`。
+- 将既有四类、最多 12 条的 visit-local 足迹呈现为只读贴纸册：固定筛选及类别计数、固定绘图/说明、当前筛选内上一张/下一张；投影仅接受真实 ID/category 并以 authored 数据渲染。浏览不产生记录或 canonical 完成/成长/成就变化；无自由文字、网络、持久化、照片、新路由或 Three.js 资源。保留隐藏/关闭/父级收起/log 替换/卸载清理、可信点击及旧处理器失效、键盘与读屏说明、44px 控件、窄屏和 forced-colors 样式。
+- 最终聚焦 28/28；fresh 全量 Node 3,059 项，3,052 通过、0 失败、0 取消、7 个既有构建前跳过、0 todo。API/Functions 类型、clean-dist、Vue 类型（1536 MiB heap）、fresh Vite build、私有 manifest、资源完整性与原性能预算全部通过；资源 212 引用／119 扫描文件，缺失／孤儿 0/0。随后同一 fresh build 的显式门控 24/24、0 失败／取消／跳过／todo；门控前后 225 个构建文件哈希一致。完整整链在每阶段独立满足无其他验证进程且 MemAvailable >800 MiB 后串行运行，最终 `FINAL_SERIAL_EXIT=0`。
+- 同次构建 Nest route 壳 gzip 1,685 B，延迟体验 47,972 B，壳与体验合计 49,657 B（≤54,000 B 目标，<57,000 B 硬上限）；原 Nest 静态闭包 JS/CSS gzip 55,898/4,534 B，首包 54,213/3,826 B，Three 159,441 B，既有预算未放宽。Node zlib 为本地 gzip 估算，不代表真实传输/GPU/FPS。751 个保护文件 SHA256、6 个授权文件哈希、旧 TODO 边界和 `git diff --check` 均通过；新增凭据模式命中 0（非完整 secret 审计）。Ego 不可用，未做浏览器/Axe/WebGL/视觉/实体设备验收；未部署或执行生产操作。验证日志和 JSON 证据位于忽略目录 `output/nest-hundredsecond/fresh-final/`，串行日志为 `/home/hatch/workspace/agent-runs/nest-album-fresh-final-rerun4.log`。
+
 ### 第八十六块 Nest（2026-12-15，本地工程验收完成，交付核验见外部 STATUS）
 - 基于当前分支基线 `719b47b`，按要求 fetch/merge `origin/main`；远端 `origin/main` 同为 `719b47b399f4a5bc51fd3d2b1f1a917807676980`，merge 为 Already up to date，未合回 main。严格使用本块既有两名实现子代理，续验未新增；仅改 4 个 Nest 源码文件和 3 个 Nest 回归文件，另有本块 TODO 与 4 份精简证据，未改共享依赖/配置/预算、Worker/Functions、B lane、生产 TODO、subhub-worker 或错误 `0005_auth_rate_limit.sql`。
 - [x] 作息提醒历史增加本地筛选：全部、准点、提前 5 分钟、提前 10 分钟。筛选只读当前访问已有历史，复用 canonical advance 值，不改变真实场景帧、提醒记录、持久化或请求边界。
