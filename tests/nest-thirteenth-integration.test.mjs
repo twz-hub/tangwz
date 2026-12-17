@@ -7,6 +7,7 @@ import ts from 'typescript'
 import * as vue from 'vue'
 import * as diary13 from '../src/nest/cat-diary-lane13.ts'
 import * as activity from '../src/nest/visitor-activity.ts'
+import * as activityAlbum from '../src/nest/visitor-activity-album.ts'
 import * as planner from '../src/nest/decoration-planner.ts'
 import * as growth from '../src/nest/room-growth.ts'
 import * as furniture from '../src/nest/furniture-editor.ts'
@@ -141,6 +142,7 @@ function mountComponent(name, props, overrides = {}) {
     vue,
     '@/nest/cat-diary-lane13': diary13,
     '@/nest/visitor-activity': activity,
+    '@/nest/visitor-activity-album': activityAlbum,
     '@/nest/decoration-planner': planner,
     '@/nest/furniture-editor': furniture,
     '@/nest/room-growth': growth,
@@ -173,6 +175,7 @@ function parentFixture({ scene = {} } = {}) {
     '@/nest/visitor-greetings': greetings,
     '@/nest/visitor-reaction': visitorReaction,
     '@/nest/visitor-activity': activity,
+    '@/nest/visitor-activity-album': activityAlbum,
     '@/nest/offline-weather-preview': weatherPreview,
     '@/nest/room-festival-guide': roomFestivalGuide,
     '@/nest/decoration-planner': planner,

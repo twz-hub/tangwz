@@ -6,6 +6,7 @@ import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
 import * as vue from 'vue'
 import * as activity from '../src/nest/visitor-activity.ts'
+import * as album from '../src/nest/visitor-activity-album.ts'
 
 const filename = new URL('../src/components/NestVisitorActivity.vue', import.meta.url)
 const source = readFileSync(filename, 'utf8')
@@ -29,6 +30,7 @@ function setup(props, { hidden = false } = {}) {
   const imports = {
     vue: { ...vue, useId: () => 'activity-test', onMounted: callback => mounted.push(callback), onBeforeUnmount: callback => cleanup.push(callback) },
     '@/nest/visitor-activity': activity,
+    '@/nest/visitor-activity-album': album,
   }
   const events = []
   vm.runInNewContext(compiled, {
