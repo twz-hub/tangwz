@@ -6,7 +6,9 @@ import {
   listBlogOfflineArticles, removeBlogOfflineArticle, retrieveBlogOfflineArticleWithInventory, undoBlogOfflineCleanup,
   saveBlogOfflineArticle, inspectBlogOfflineSave, planBlogOfflineRemoval, applyBlogOfflineRemoval,
   type BlogOfflineCleanupReceipt,
-  BLOG_OFFLINE_CLEANUP_KEY, BLOG_OFFLINE_INTERVAL_DAYS, readBlogOfflineCleanup, scheduleBlogOfflineCleanup,
+  BLOG_OFFLINE_CLEANUP_KEY, BLOG_OFFLINE_INTERVAL_DAYS, BLOG_OFFLINE_CLEANUP_PRESET_LIMIT, BLOG_OFFLINE_CLEANUP_PRESET_NAME_LIMIT,
+  copyBlogOfflineCleanupPreset, previewBlogOfflineCleanupRule, confirmBlogOfflineCleanupRulePreview,
+  readBlogOfflineCleanup, scheduleBlogOfflineCleanup,
   disableBlogOfflineCleanup, runDueBlogOfflineCleanup, previewBlogOfflineCleanup, filterBlogOfflineCleanupReports,
   encodeBlogOfflineCleanupReports, encodeBlogOfflineCleanupReportsCsv, summarizeBlogOfflineCleanupReports,
   type BlogOfflineCleanupSchedule, type BlogOfflineCleanupPreview, type BlogOfflineCleanupReport,
@@ -178,6 +180,7 @@ watch([() => props.slug, () => props.title, () => props.content, () => props.aut
   invalidatePlan()
   dismissImport()
   confirmation.value = false
+  clearCleanupPresets('文章已更换，旧清理预设已清除。')
 }, { flush: 'sync' })
 const confirmation = ref(false)
 const confirmationElement = ref<HTMLElement>()
@@ -518,6 +521,25 @@ async function clear(): Promise<void> {
 const schedule = shallowRef<BlogOfflineCleanupSchedule | null>(null)
 const autoAge = ref<BlogOfflineCleanupSchedule['minExpiredDays']>(7)
 const intervalDays = ref<BlogOfflineCleanupSchedule['intervalDays']>(1)
+const cleanupPresets = shallowRef<ReturnType<typeof copyBlogOfflineCleanupPreset>[]>([])
+const cleanupPresetName = ref('')
+const cleanupPresetNotice = ref('')
+const cleanupPresetPreview = shallowRef<{ preset: NonNullable<ReturnType<typeof copyBlogOfflineCleanupPreset>>; result: ReturnType<typeof previewBlogOfflineCleanupRule> } | null>(null)
+const cleanupPresetDifferences = computed(() => {
+  const preview = cleanupPresetPreview.value
+  if (!preview) return []
+  return [
+    { label: '过期门槛', before: policyLabel(autoAge.value), after: policyLabel(preview.result.minExpiredDays),
+      changed: autoAge.value !== preview.result.minExpiredDays },
+    { label: '检查周期', before: `每 ${intervalDays.value} 天`, after: `每 ${preview.result.intervalDays} 天`,
+      changed: intervalDays.value !== preview.result.intervalDays },
+  ]
+})
+// Each visible confirmation belongs to its own preview; detached old buttons cannot apply a newer rule.
+const cleanupPresetApply = computed(() => {
+  const preview = cleanupPresetPreview.value
+  return () => { if (preview) applyCleanupPresetDraft(preview) }
+})
 const scheduleIssue = ref('')
 const scheduleNotice = ref('')
 const localReport = shallowRef<BlogOfflineCleanupSchedule['last']>(null)
@@ -581,7 +603,7 @@ const schedulePreview = shallowRef<BlogOfflineCleanupPreview | null>(null)
 const previewOpen = ref(false)
 const reminderEnabled = ref(true)
 const pendingAction = computed(() => !!(reader.value || confirmation.value || removalPlan.value || selected.value.length ||
-  importReading.value || incoming.value.length || importPlan.value || inspection.value))
+  importReading.value || incoming.value.length || importPlan.value || inspection.value || cleanupPresetPreview.value))
 const editingSchedule = computed(() => !!schedule.value && (autoAge.value !== schedule.value.minExpiredDays ||
   intervalDays.value !== schedule.value.intervalDays))
 let cleanupTimer: ReturnType<typeof setTimeout> | undefined
@@ -592,6 +614,76 @@ function stopTimer(): void {
 function resetScheduleDraft(next: BlogOfflineCleanupSchedule | null): void {
   autoAge.value = next?.minExpiredDays ?? 7
   intervalDays.value = next?.intervalDays ?? 1
+  clearCleanupPresetPreview()
+}
+function clearCleanupPresetPreview(message = ''): void {
+  cleanupPresetPreview.value = null
+  if (message) cleanupPresetNotice.value = message
+}
+function clearCleanupPresets(message = ''): void {
+  cleanupPresets.value = []
+  cleanupPresetName.value = ''
+  clearCleanupPresetPreview()
+  cleanupPresetNotice.value = message
+}
+function cleanupPresetToggle(event: Event): void {
+  const details = event.currentTarget as HTMLDetailsElement
+  if (!details.open) clearCleanupPresets()
+}
+function setCleanupPresetName(event: Event): void {
+  const input = event.target as HTMLInputElement
+  const name = [...input.value].slice(0, BLOG_OFFLINE_CLEANUP_PRESET_NAME_LIMIT).join('')
+  if (name !== input.value) input.value = name
+  cleanupPresetName.value = name
+}
+function cleanupPresetRule(): Pick<BlogOfflineCleanupSchedule, 'minExpiredDays' | 'intervalDays'> {
+  return { minExpiredDays: autoAge.value, intervalDays: intervalDays.value }
+}
+function useCleanupPreset(preset: NonNullable<ReturnType<typeof copyBlogOfflineCleanupPreset>>): void {
+  if (disposed || document.hidden || !loaded.value || scheduleIssue.value || !cleanupPresets.value.includes(preset)) return
+  const checked = copyBlogOfflineCleanupPreset(preset)
+  if (!checked) return
+  try {
+    const rule = { minExpiredDays: checked.minExpiredDays, intervalDays: checked.intervalDays }
+    const result = previewBlogOfflineCleanupRule(window.localStorage, window.location.origin, rule, Date.now())
+    cleanupPresetPreview.value = { preset: checked, result }
+    cleanupPresetNotice.value = `已读取“${checked.name}”的规则并生成只读预览；计划未保存，也未清理。请检查后再填入编辑条件。`
+  } catch (error) { clearCleanupPresetPreview('无法读取本机阅读库，未应用该规则。'); scheduleFailure(error) }
+}
+function applyCleanupPresetDraft(preview: NonNullable<typeof cleanupPresetPreview.value>): void {
+  if (disposed || document.hidden || preview !== cleanupPresetPreview.value || !loaded.value || scheduleIssue.value) return
+  if (!confirmBlogOfflineCleanupRulePreview(window.localStorage, preview.result, Date.now())) {
+    clearCleanupPresetPreview('预览期间阅读库或时间已变化；规则未填入，请重新预览。')
+    return
+  }
+  autoAge.value = preview.result.minExpiredDays
+  intervalDays.value = preview.result.intervalDays
+  clearCleanupPresetPreview('已填入编辑条件；仍需手动确认“保存计划更改”，此操作未保存或执行清理。')
+}
+function saveCleanupPreset(): void {
+  if (disposed || !loaded.value || scheduleIssue.value) return
+  const name = cleanupPresetName.value.trim().normalize('NFC')
+  const candidate = copyBlogOfflineCleanupPreset({ name, ...cleanupPresetRule() })
+  if (!candidate) { cleanupPresetNotice.value = '名称无效；最多保存四组简短规则，仅保留名称和两个条件。'; return }
+  const current = cleanupPresets.value.filter((row): row is NonNullable<typeof row> => Boolean(row))
+  const existing = current.findIndex(row => row.name.normalize('NFKC').toLowerCase() === name.normalize('NFKC').toLowerCase())
+  if (existing < 0 && current.length >= BLOG_OFFLINE_CLEANUP_PRESET_LIMIT) {
+    cleanupPresetNotice.value = `已达到 ${BLOG_OFFLINE_CLEANUP_PRESET_LIMIT} 组上限；请先移除一组。`
+    return
+  }
+  if (existing >= 0) current[existing] = candidate
+  else current.push(candidate)
+  cleanupPresets.value = current
+  cleanupPresetName.value = ''
+  clearCleanupPresetPreview('规则已更新；保存预设只保留本面板内存，不会保存或运行清理计划。')
+  cleanupPresetNotice.value = existing >= 0 ? '已替换同名预设（仅本面板内存）。' : '已保存规则预设（仅本面板内存）。'
+  cleanupPresetNotice.value += ` 当前共 ${current.length} / ${BLOG_OFFLINE_CLEANUP_PRESET_LIMIT} 组。`
+}
+function removeCleanupPreset(preset: NonNullable<ReturnType<typeof copyBlogOfflineCleanupPreset>>): void {
+  if (!cleanupPresets.value.includes(preset)) return
+  cleanupPresets.value = cleanupPresets.value.filter(row => row !== preset)
+  if (cleanupPresetPreview.value?.preset.name === preset.name) clearCleanupPresetPreview('所选预设已移除，旧预览已清除。')
+  cleanupPresetNotice.value = `已移除“${preset.name}”预设；计划保持不变。`
 }
 function undoCleanup(): void {
   const receipt = lastCleanupReceipt.value
@@ -710,7 +802,10 @@ function reloadSchedule(): void {
 async function storageChanged(event: StorageEvent): Promise<void> {
   if (disposed) return
   try { if (event.storageArea !== window.localStorage) return } catch (error) { scheduleFailure(error); return }
-  if (event.key === null || event.key === BLOG_OFFLINE_STORAGE_KEY) forgetCleanupReceipt()
+  if (event.key === null || event.key === BLOG_OFFLINE_STORAGE_KEY) {
+    forgetCleanupReceipt()
+    if (cleanupPresetPreview.value) clearCleanupPresetPreview('本机阅读库已变化，旧规则预览已失效。')
+  }
   if (event.key === null || event.key === BLOG_OFFLINE_CLEANUP_KEY) reloadSchedule()
   if (event.key !== null && event.key !== BLOG_OFFLINE_STORAGE_KEY) return
   const restoreFocus = readerElement.value?.contains(document.activeElement) ?? false
@@ -817,6 +912,7 @@ onBeforeUnmount(() => {
       <h4 :id="`${id}-auto-title`">自动清理过期副本</h4>
       <p :id="`${id}-auto-scope`">开启后按计划删除全库中符合条件的副本，忽略筛选和勾选，无需再次确认；实际移除后仅本面板可在 10 分钟内尝试撤销。保存或更改计划后满一个周期才首次执行。保存文章时仍会清理所有过期副本。</p>
       <p>仅在打开阅读库、页面恢复可见和可见期间每分钟检查。错过多个周期只补跑一次。关闭面板或切到后台即暂停，不联网。计划报告只保留最近 6 条、90 天内的状态和汇总数量，不保存文章正文、标题或撤销票据。</p>
+      <p>规则预设只存在当前面板内存，不是持久备份；关闭面板、切换文章或离页后会清空。预设预览不保存计划，也不执行删除。</p>
       <p role="status">
         <template v-if="scheduleIssue">{{ scheduleIssue }}</template>
         <template v-else-if="schedule">已开启 · {{ policyLabel(schedule.minExpiredDays) }} · 每 {{ schedule.intervalDays }} 天 · 下次计划时间 {{ date(schedule.dueAt) }}。{{ pendingAction || editingSchedule ? '本面板正阅读、勾选、比较、导入、等待确认或编辑计划，暂缓执行。' : '' }}</template>
@@ -874,6 +970,43 @@ onBeforeUnmount(() => {
           </li>
         </ol>
         <p v-else>没有符合条件的计划执行报告。</p>
+      </details>
+      <details class="library-preview cleanup-presets" @toggle="cleanupPresetToggle">
+        <summary>本机清理规则预设（{{ cleanupPresets.length }} / {{ BLOG_OFFLINE_CLEANUP_PRESET_LIMIT }}）</summary>
+        <p>最多 {{ BLOG_OFFLINE_CLEANUP_PRESET_LIMIT }} 组，只保留短名称、门槛和周期；整个预设集合仅在本阅读库面板存活期间保存在内存，不读取或写入 localStorage，不会跨文章或页面保留。</p>
+        <div class="library-actions">
+          <label>预设名称<input :value="cleanupPresetName" :maxlength="BLOG_OFFLINE_CLEANUP_PRESET_NAME_LIMIT * 2" autocomplete="off" placeholder="例如：周末检查"
+            @input="setCleanupPresetName" /></label>
+          <button type="button" :disabled="!loaded || !!scheduleIssue" @click="saveCleanupPreset">保存当前规则预设</button>
+        </div>
+        <p>先设置下方门槛与周期，再保存为预设。同名会替换当前面板里的规则，不改变现有清理计划。</p>
+        <ul v-if="cleanupPresets.length" class="cleanup-preset-list">
+          <li v-for="preset in cleanupPresets" :key="preset?.name">
+            <template v-if="preset">{{ preset.name }} · {{ policyLabel(preset.minExpiredDays) }} · 每 {{ preset.intervalDays }} 天</template>
+            <template v-else>无效规则已忽略</template>
+            <div v-if="preset" class="library-actions">
+              <button type="button" :disabled="!loaded || !!scheduleIssue" @click="useCleanupPreset(preset)">预览此规则</button>
+              <button type="button" :aria-label="`移除清理预设：${preset.name}`" @click="removeCleanupPreset(preset)">移除预设</button>
+            </div>
+          </li>
+        </ul>
+        <p v-else>尚无规则预设；选择下方条件后可保存。预设不会自动应用。</p>
+        <section v-if="cleanupPresetPreview" class="library-preview" aria-label="清理规则预设只读预览">
+          <h5>{{ cleanupPresetPreview.preset.name }} · 只读预览</h5>
+          <p>条件为 {{ policyLabel(cleanupPresetPreview.result.minExpiredDays) }}、每 {{ cleanupPresetPreview.result.intervalDays }} 天。当前阅读库 {{ cleanupPresetPreview.result.totalCount }} 篇，其中约 {{ cleanupPresetPreview.result.eligibleCount }} 篇符合条件，UTF-16 估算 {{ size(cleanupPresetPreview.result.eligibleBytes) }}。若以生成预览时刻另行保存，首次检查不早于 {{ date(cleanupPresetPreview.result.firstCheckAfterSaveAt) }}。</p>
+          <p>此处仅检查并显示，不删除副本、不保存计划，也不填入下方编辑控件。有效期与实际浏览器存储配额仍以执行时为准。此预览待确认期间，本面板只提醒到期计划，不自动清理。</p>
+          <ul aria-label="预设与当前编辑条件比较">
+            <li v-for="difference in cleanupPresetDifferences" :key="difference.label">
+              {{ difference.label }}：当前编辑 {{ difference.before }} → 预设 {{ difference.after }}（{{ difference.changed ? '填入后会更改' : '保持一致' }}）。
+            </li>
+          </ul>
+          <p>比较仅针对下方尚未保存的编辑条件，不代表存储里的计划已改变；确认填入后仍须单独保存计划。</p>
+          <div class="library-actions">
+            <button type="button" @click="cleanupPresetApply">确认填入计划编辑条件</button>
+            <button type="button" @click="clearCleanupPresetPreview('已取消规则预览。')">取消规则预览</button>
+          </div>
+        </section>
+        <p v-if="cleanupPresetNotice" role="status">{{ cleanupPresetNotice }}</p>
       </details>
       <div class="library-actions" role="group" aria-label="自动清理条件">
         <button v-for="age in BLOG_OFFLINE_EXPIRY_DAYS" :key="age" type="button" :aria-pressed="age === autoAge" @click="autoAge = age">自动清理 · {{ policyLabel(age) }}</button>
