@@ -249,6 +249,45 @@ export function encodeQueueTagStatistics(stats: QueueTagStatistics, scope: Queue
   return raw
 }
 
+/** Count-only handoff, separate from the label-bearing statistics download.
+ * A row is an assignment count, not a distinct article or evidence of reading.
+ * Empty extrema remain null: no absent observation is invented as a zero. */
+export function encodeQueueTagStatisticsCounts(stats: QueueTagStatistics, scope: QueueTagStatisticsScope,
+  rows: readonly QueueTagStatisticsRow[]): string {
+  const fields = ['total', 'visibleTotal', 'tagged', 'untagged', 'multiple', 'assignments', 'visibleUntagged', 'rows']
+  const count = (value: number, maximum = queueLimit) => Number.isSafeInteger(value) && value >= 0 && value <= maximum
+  if (!stats || Object.keys(stats).length !== fields.length || Object.keys(stats).some(key => !fields.includes(key)) ||
+    !['queue', 'filtered'].includes(scope) || !count(stats.total) || !count(stats.visibleTotal, stats.total) ||
+    !count(stats.tagged, stats.total) || !count(stats.untagged, stats.total) || stats.tagged + stats.untagged !== stats.total ||
+    !count(stats.multiple, stats.tagged) || !count(stats.visibleUntagged, Math.min(stats.untagged, stats.visibleTotal)) ||
+    stats.visibleTotal - stats.visibleUntagged > stats.tagged ||
+    !count(stats.assignments, queueLimit * queueTagLimit) || stats.assignments < stats.tagged + stats.multiple ||
+    stats.assignments > stats.tagged + stats.multiple * (queueTagLimit - 1) ||
+    !Array.isArray(stats.rows) || stats.rows.length > queueLimit * queueTagLimit || !Array.isArray(rows) ||
+    rows.length > stats.rows.length || new Set(rows).size !== rows.length) throw new Error('statistics')
+  const labels = new Set<string>()
+  let totalAssignments = 0
+  for (const row of stats.rows) {
+    if (!row || Object.keys(row).length !== 4 || Object.keys(row).some(key => !['tag', 'key', 'count', 'visibleCount'].includes(key)) ||
+      typeof row.tag !== 'string' || queueTags([row.tag])[0] !== row.tag || labels.has(row.tag) ||
+      row.key !== queueTagFilterKey(row.tag) || !count(row.count, stats.tagged) || row.count === 0 ||
+      !count(row.visibleCount, Math.min(row.count, stats.visibleTotal - stats.visibleUntagged))) throw new Error('statistics')
+    labels.add(row.tag)
+    totalAssignments += row.count
+  }
+  if (totalAssignments !== stats.assignments || rows.some(row => !stats.rows.includes(row))) throw new Error('statistics')
+  const expectedVisible = stats.visibleTotal - stats.visibleUntagged
+  const visibleAssignments = stats.rows.reduce((sum, row) => sum + row.visibleCount, 0)
+  if (visibleAssignments < expectedVisible || visibleAssignments > expectedVisible * queueTagLimit) throw new Error('statistics')
+  const displayed = scope === 'filtered' ? rows.filter(row => row.visibleCount > 0) : rows
+  const counts = displayed.map(row => scope === 'queue' ? row.count : row.visibleCount)
+  return JSON.stringify({ format: 'tangwz-reading-queue-statistics-counts', version: 1, scope,
+    queue: { total: stats.total, visible: stats.visibleTotal, tagged: stats.tagged, untagged: stats.untagged,
+      multiple: stats.multiple, assignments: stats.assignments, visibleUntagged: stats.visibleUntagged },
+    displayed: { labels: displayed.length, assignments: counts.reduce((sum, value) => sum + value, 0),
+      minimum: counts.length ? Math.min(...counts) : null, maximum: counts.length ? Math.max(...counts) : null } })
+}
+
 function csvCell(value: string | number): string {
   const raw = String(value)
   // Prefix spreadsheet formula starters so personal tag labels remain inert on open.
@@ -320,31 +359,42 @@ export function planQueueTagBatch(
     canApply: changed && !overLimitCount && !tooLarge }
 }
 
-export type QueueBatchDestination = 'front' | 'back'
+export type QueueBatchDestination = 'front' | 'back' | 'before' | 'after'
 export interface QueueBatchMovePlan {
   readonly source: readonly QueueItem[]
   readonly fingerprint: string
   readonly selected: readonly string[]
   readonly destination: QueueBatchDestination
+  readonly anchor: string
+  readonly anchorTitle: string
+  readonly anchorPosition: number | null
   readonly selectedCount: number
   readonly shiftedOthers: number
   readonly changed: boolean
   readonly positions: readonly Readonly<{ slug: string; title: string; from: number; to: number }>[]
   readonly affectedPositions: readonly Readonly<{ slug: string; title: string; from: number; to: number; selected: boolean }>[]
 }
-/** Stable partition only: selected and unselected entries each retain canonical
- * relative order, including unselected entries hidden by the panel's filters. */
+const queueMovePlans = new WeakSet<QueueBatchMovePlan>()
+/** Stable partition/insertion only: selected and unselected entries each retain
+ * canonical relative order. An anchor may be hidden by the current UI filters,
+ * but must still be a real, unselected member of the complete queue. */
 export function planQueueBatchMove(current: readonly QueueItem[], selected: readonly string[],
-  destination: QueueBatchDestination): QueueBatchMovePlan | null {
+  destination: QueueBatchDestination, anchor = ''): QueueBatchMovePlan | null {
   if (!Array.isArray(current) || !Array.isArray(selected) || !selected.length ||
-    !['front', 'back'].includes(destination) || new Set(selected).size !== selected.length) return null
+    !['front', 'back', 'before', 'after'].includes(destination) || new Set(selected).size !== selected.length ||
+    typeof anchor !== 'string') return null
   let fingerprint: string
   try { fingerprint = encodeQueue(current); decodeQueue(fingerprint) } catch { return null }
+  const anchored = destination === 'before' || destination === 'after'
+  const anchorRow = anchored ? current.find(row => row.slug === anchor) : undefined
+  if (anchored ? !anchorRow || selected.includes(anchor) : anchor !== '') return null
   if (selected.some(slug => !current.some(row => row.slug === slug))) return null
   const chosen = new Set(selected)
   const picked = current.filter(row => chosen.has(row.slug))
   const others = current.filter(row => !chosen.has(row.slug))
-  const ordered = destination === 'front' ? [...picked, ...others] : [...others, ...picked]
+  const insertAt = anchored ? others.findIndex(row => row.slug === anchor) + (destination === 'after' ? 1 : 0)
+    : destination === 'front' ? 0 : others.length
+  const ordered = [...others.slice(0, insertAt), ...picked, ...others.slice(insertAt)]
   const positions = new Map(ordered.map((row, index) => [row.slug, index + 1]))
   const affectedPositions = current.flatMap((row, index) => {
     const to = positions.get(row.slug)!
@@ -354,22 +404,29 @@ export function planQueueBatchMove(current: readonly QueueItem[], selected: read
   const selectedPositions = Object.freeze(current.flatMap((row, index) => chosen.has(row.slug)
     ? [Object.freeze({ slug: row.slug, title: row.title, from: index + 1, to: positions.get(row.slug)! })] : []))
   const affected = Object.freeze(affectedPositions.map(row => Object.freeze(row)))
-  return Object.freeze({ source: current, fingerprint, selected: selectedOrder, destination,
+  const plan = Object.freeze({ source: current, fingerprint, selected: selectedOrder, destination,
+    anchor: anchored ? anchor : '', anchorTitle: anchorRow?.title ?? '',
+    anchorPosition: anchorRow ? current.indexOf(anchorRow) + 1 : null,
     selectedCount: picked.length,
     shiftedOthers: affected.filter(row => !row.selected).length,
     changed: ordered.some((row, index) => row !== current[index]),
     positions: selectedPositions, affectedPositions: affected })
+  queueMovePlans.add(plan)
+  return plan
 }
 /** Revalidate the exact source at confirmation, then derive the order again rather
  * than trusting a mutable preview array. The store still performs its own CAS. */
 export function applyQueueBatchMove(current: readonly QueueItem[], plan: QueueBatchMovePlan): QueueItem[] | null {
-  if (!plan || plan.source !== current) return null
-  const fresh = planQueueBatchMove(current, plan.selected, plan.destination)
+  if (!plan || plan.source !== current || !queueMovePlans.has(plan)) return null
+  const fresh = planQueueBatchMove(current, plan.selected, plan.destination, plan.anchor)
   if (!fresh?.changed || fresh.fingerprint !== plan.fingerprint) return null
   const chosen = new Set(fresh.selected)
   const picked = current.filter(row => chosen.has(row.slug))
   const others = current.filter(row => !chosen.has(row.slug))
-  return fresh.destination === 'front' ? [...picked, ...others] : [...others, ...picked]
+  const insertAt = fresh.destination === 'before' || fresh.destination === 'after'
+    ? others.findIndex(row => row.slug === fresh.anchor) + (fresh.destination === 'after' ? 1 : 0)
+    : fresh.destination === 'front' ? 0 : others.length
+  return [...others.slice(0, insertAt), ...picked, ...others.slice(insertAt)]
 }
 
 export function queueItem(post: QueueItem): QueueItem {
