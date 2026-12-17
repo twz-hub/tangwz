@@ -7,12 +7,12 @@ import { renderToString } from '@vue/server-renderer'
 import ts from 'typescript'
 import * as vue from 'vue'
 
-const source = readFileSync(new URL('../src/views/HomeView.vue', import.meta.url), 'utf8')
+const source = readFileSync(new URL('../src/components/HomeManagementPanel.vue', import.meta.url), 'utf8')
 const descriptor = parse(source).descriptor
 
 // Render the real card markup without mounting Home or triggering its requests.
 const cards = descriptor.template.content.match(/<ol v-else class="latest-list"[^>]*>[\s\S]*?<\/ol>/)[0].replace(' v-else', '')
-const compiledCards = compileTemplate({ source: cards, filename: 'HomeView.vue', id: 'home-card-label' })
+const compiledCards = compileTemplate({ source: cards, filename: 'HomeManagementPanel.vue', id: 'home-card-label' })
 assert.deepEqual(compiledCards.errors, [])
 const module = { exports: {} }
 vm.runInNewContext(ts.transpileModule(compiledCards.code, {
@@ -271,7 +271,7 @@ test('two card lists for the same profile do not share description IDs', async (
 })
 
 test('marker-free recent cards retain explicit list semantics and native ordered items', async () => {
-  const style = compileStyle({ source: descriptor.styles[0].content, filename: 'HomeView.vue', id: 'home-card-list', scoped: true })
+  const style = compileStyle({ source: descriptor.styles[0].content, filename: 'HomeManagementPanel.vue', id: 'home-card-list', scoped: true })
   assert.deepEqual(style.errors, [])
   assert.match(style.code, /\.latest-list\[data-v-home-card-list\]\s*\{[^}]*list-style:\s*none;/)
 
@@ -291,7 +291,7 @@ test('marker-free recent cards retain explicit list semantics and native ordered
 })
 
 test('keyboard-visible card focus reveals the full title while idle previews stay bounded', async () => {
-  const style = compileStyle({ source: descriptor.styles[0].content, filename: 'HomeView.vue', id: 'home-stage16-cards', scoped: true })
+  const style = compileStyle({ source: descriptor.styles[0].content, filename: 'HomeManagementPanel.vue', id: 'home-stage16-cards', scoped: true })
   assert.deepEqual(style.errors, [])
   assert.match(style.code, /\.article-copy h3[^}]*-webkit-line-clamp:\s*2;/)
   assert.match(style.code, /\.latest-article:focus-visible h3\[data-v-home-stage16-cards\]\s*\{\s*-webkit-line-clamp:\s*unset;\s*\}/)
@@ -329,7 +329,7 @@ test('keyboard-visible card focus reveals the full summary without expanding idl
 })
 
 test('recent article cards identify authors matching the active profile without changing article links', () => {
-  const template = compileTemplate({ source: descriptor.template.content, filename: 'HomeView.vue', id: 'home-stage16-cards' })
+  const template = compileTemplate({ source: descriptor.template.content, filename: 'HomeManagementPanel.vue', id: 'home-stage16-cards' })
   assert.deepEqual(template.errors, [])
   assert.match(template.code, /post\.author === _ctx\.profileKey/)
   assert.match(template.code, /class: "article-current-profile"/)
@@ -340,7 +340,7 @@ test('recent article cards identify authors matching the active profile without 
 })
 
 test('the profile badge remains noninteractive and article cards retain keyboard focus and reduced motion', () => {
-  const style = compileStyle({ source: descriptor.styles[0].content, filename: 'HomeView.vue', id: 'home-stage16-cards', scoped: true })
+  const style = compileStyle({ source: descriptor.styles[0].content, filename: 'HomeManagementPanel.vue', id: 'home-stage16-cards', scoped: true })
   assert.deepEqual(style.errors, [])
   assert.match(style.code, /\.article-meta \.article-current-profile[^}]*border-radius:\s*999px/)
   assert.match(style.code, /\.latest-article\[data-v-home-stage16-cards\]:focus-visible/)

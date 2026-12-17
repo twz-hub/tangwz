@@ -8,6 +8,7 @@ const read = path => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8'
 const shared = postcss.parse(read('src/style.css'))
 const components = Object.fromEntries([
   ['home', 'src/views/HomeView.vue'],
+  ['manager', 'src/components/HomeManagementPanel.vue'],
   ['hero', 'src/components/HeroCard.vue'],
   ['sites', 'src/components/SiteList.vue'],
 ].map(([name, filename]) => {
@@ -100,7 +101,7 @@ test('shared glass remains transparent and the floating Hero and site list gain 
 })
 
 test('latest summaries use readable two-line wrapping and long author names can break inside the flexible byline', () => {
-  const css = components.home.css
+  const css = components.manager.css
   const summary = declarations(base(css, '.article-summary'))
   assert.equal(summary['-webkit-line-clamp'], '2')
   assert.equal(summary['-webkit-box-orient'], 'vertical')
@@ -147,8 +148,8 @@ test('homepage keeps equal desktop columns, the 96px gutter and independent conf
 
 test('home article, avatar and tile focus and reduced-motion safeguards remain available', () => {
   for (const [name, selector] of [
-    ['home', '.latest-article:focus-visible'],
-    ['home', '.latest-more:focus-visible'],
+    ['manager', '.latest-article:focus-visible'],
+    ['manager', '.latest-more:focus-visible'],
     ['hero', '.hero-avatar:focus-visible'],
     ['sites', '.site-tile:not(.is-disabled):focus-visible'],
   ]) {

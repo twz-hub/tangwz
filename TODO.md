@@ -4,6 +4,18 @@ Status checked: 2026-12-17 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
+## B lane Block93 — 主页访客页精简与管理功能迁移（2026-12-17，本地工程验收通过，交付核验见外部 STATUS）
+
+- [x] /tangwz、/lixq 仅保留已核对的线上结构：顶部工具栏、人物信息与各自已配置社交（Tangwz 6 个，Lixq 当前无社交配置）、设备卡、时间天气卡、各自配置的 6 个站点入口及一行页脚。访客页无最新文章、时间线、外观／排序设置、可选工具、足迹或额外分区；人物名字本身链接既有 /admin，保留原展示及轻量 hover／键盘焦点提示，无新显眼管理按钮。
+- [x] 附加功能保留在既有鉴权 Admin 的显式按需管理面板：最多三篇公开摘要及本地排序、另行点击加载的有限公开时间线、外观／入口顺序偏好、可选媒体／小组件及本机足迹。作者身份只使用本人的配置，管理令牌可选择本机上下文；profile/view 路由提示不授予权限，不向公共读取组件传凭证。旅行／回忆入口仍留在既有 Hub 与情侣空间。
+- [x] 修复迁移边界：足迹在明确同意后以校验过的个人主页路径起步，不把 /admin 记为公开足迹；只在工具挂载期间记录后续公开导航，不监控离开后的浏览。管理音乐独立于全局极简外观，不修改该偏好；隐藏页面释放音频、返回不自动恢复。隐藏／关闭／身份或配置变化／卸载作废迟到加载及请求，重新打开仍需显式操作。
+- [x] 最终冻结源聚焦 **131 总／130 pass／1 个既有 build-gated skip／0 fail／0 cancelled／0 todo**，无 Vue warning。CPU0、Node 测试并发 1、堆上限 1,536 MiB、受限线程池的唯一串行 runner，在各启动点轮询确认无匹配验证进程且 MemAvailable >700 MiB；fresh `npm run check` 于 **2026-12-17T19:33:09Z 退出 0**：Node **3,085 总／3,078 pass／7 个既有 build-gated skip／0 fail／0 cancelled／0 todo**，Worker／Functions／Vue 类型、fresh 生产构建、**216 项资源引用／122 个扫描文件／缺失与孤儿 0**及原普通预算通过。全量测试仍有 143 条 Vue fixture warning，不声称零告警；本机 `%VITE_API_BASE%` 未设置及既有 Vite 提示保留。
+- [x] 同一 fresh `site-dist` 的六门控 **83/83**（Stage4／5／6、BlogList／Post／Home Stage10：7／24／42／3／4／3），0 失败／取消／跳过／todo，runner 于 **2026-12-17T19:35:01Z 退出 0**。**718** 个源码／配置／测试与 **229** 个构建产物指纹各阶段一致且复核匹配磁盘。冷闭包 gzip JS／CSS：入口 **54,239／3,826 B**、Home **69,811／8,845 B**、BlogList **73,580／7,022 B**、文章 **69,163／6,429 B**；BlogList 距不变 **74,500 B** 上限余 **920 B**，未放宽预算。本机 gzip 不是网络／设备性能证据；详见 `output/block93-final/{evidence-summary.json,serial-acceptance-result.json,check-fresh.log,gate-*.log,stage6-final.json}`。
+- [x] 范围审计仅 **24 个预期路径**，实现源码 **763 增／696 删，净 +67 行、合计 1,459 变更行**：本块为迁移精简，不为凑净增行数补功能。**243** 个受保护跟踪文件、两条生产 TODO、旧 TODO 及设计文档第二块起的历史正文保持原样；无意外非忽略文件，错误迁移不存在／未执行，新增凭证 pattern 命中 0，diff 检查通过。Pattern scan 不是完整 secret audit。最终审计 `output/block93-final/scope-audit-final.json`。
+- [x] 预停机的访客摘录附言编辑不采用，patch 保全于 `output/block93-final/pre-pivot-abandoned-notes-edit.patch`，SHA-256 `9718fb92b537243cb0fdde455ffb08c6a9e3c462b2a3ad17e8903d6a7a1139ab`，对应源码无本块改动。较早后台时限 exit -15、首轮 Home 门控清单路径错误、迁移修复前的绿色轮次，以及未使用 computed 导致的 Vue TS6133 失败均不计最终验收；失败与旧轮证据见 `output/block93-final/attempt*/` 和外部 STATUS。
+- 流程偏差：本块启动 3 次只读代理执行（1 workflow reviewer、2 direct reviewer），超过总数 ≤2 且出现重叠；两个 direct reviewer 停止、不采用其未完成结果，此后未再追加。原 workflow 找到的两项迁移问题已修复并纳入最终 fresh 验证，但没有另一次独立最终源码审查。Ego／浏览器／视觉／辅助技术／设备／Axe 验收未做。
+- 指定 key fetch 与 `merge --ff-only origin/main` 最终核实 Already up to date，基线为 `802a15971e083b5e72401a4256a9b894bd95d2ae`；上游 Nest 仅随 main 进入，不是本块编辑。不合 B 到 main、不部署、不改 Worker／Functions／Nest／依赖／路由／配置，不操作生产数据或 Cloudflare。仓库文档推前完成；仅在全绿及最终审计后单一署名提交、每端各显式使用专用 key 和指定 known-hosts 推一次，`ls-remote` 核完整 SHA，最终交付结果只回填外部 STATUS，然后停等评审。
+
 ## B lane Block92 — 文章编辑后的摘录锚点精确修复（2026-12-17，本地工程验收通过，交付核验见外部 STATUS）
 
 - [x] 在原按需加载的段落摘录面板中，为失效定位提供显式精确修复：仅扫描当前渲染文章安全段落的精确原文，不做模糊匹配、自动迁移或首个候选默认。搜索字符／段落／候选及上下文均有界；排除代码、图片、说明文字、控件、隐藏区域及文章正文之外的内容；重复项由访客核对上下文并选择。
