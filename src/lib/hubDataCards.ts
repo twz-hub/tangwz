@@ -130,15 +130,25 @@ function calcDaysSince(isoDate: string | undefined, nowMs: number, fallbackIso =
   return Math.max(1, Math.floor((todayUtc - sinceUtc) / 86_400_000) + 1)
 }
 
-function buildDailyBuckets(timestamps: readonly number[], nowMs: number, days = 7): number[] {
+function isValidObservedTimestamp(timestamp: number, nowMs: number): boolean {
+  return Number.isFinite(timestamp) && timestamp >= 0 && timestamp <= nowMs
+}
+
+function buildDailyBuckets(timestamps: readonly number[], nowMs: number, days = 7): number[] | undefined {
+  const validTimestamps = timestamps.filter((timestamp) => isValidObservedTimestamp(timestamp, nowMs))
+  if (validTimestamps.length === 0) return undefined
+  const now = new Date(nowMs)
+  if (!Number.isFinite(now.getTime())) return undefined
+  const starts = Array.from({ length: days }, (_, offset) =>
+    new Date(now.getFullYear(), now.getMonth(), now.getDate() - (days - 1 - offset)).getTime(),
+  )
   const buckets = new Array<number>(days).fill(0)
-  const dayMs = 86_400_000
-  for (const ts of timestamps) {
-    if (!Number.isFinite(ts)) continue
-    const diffDays = Math.floor((nowMs - ts) / dayMs)
-    if (diffDays >= 0 && diffDays < days) {
-      buckets[days - 1 - diffDays] = (buckets[days - 1 - diffDays] ?? 0) + 1
-    }
+  for (const timestamp of validTimestamps) {
+    const created = new Date(timestamp)
+    if (!Number.isFinite(created.getTime())) continue
+    const localMidnight = new Date(created.getFullYear(), created.getMonth(), created.getDate()).getTime()
+    const index = starts.indexOf(localMidnight)
+    if (index !== -1) buckets[index] = (buckets[index] ?? 0) + 1
   }
   return buckets
 }
@@ -152,12 +162,12 @@ export function buildHubDataSummary(input: HubDataSnapshotInput = {}): HubDataSu
   const postCount = posts.length
   const latestPostTitle = posts[0]?.title?.trim() || '记录生活与技术笔记'
   const cutoff30d = nowMs - 30 * 86_400_000
-  const recentPosts30d = posts.filter((p) => p.created_at >= cutoff30d).length
+  const recentPosts30d = posts.filter((p) => isValidObservedTimestamp(p.created_at, nowMs) && p.created_at >= cutoff30d).length
 
   const guestbook = input.guestbook ?? []
   const guestbookCount = guestbook.length
   const cutoff7d = nowMs - 7 * 86_400_000
-  const recentGuestbook7d = guestbook.filter((m) => m.created_at >= cutoff7d).length
+  const recentGuestbook7d = guestbook.filter((m) => isValidObservedTimestamp(m.created_at, nowMs) && m.created_at >= cutoff7d).length
 
   const wishes = input.wishes ?? []
   const wishTotal = wishes.length
@@ -185,8 +195,7 @@ export function buildHubDataSummary(input: HubDataSnapshotInput = {}): HubDataSu
       tone: 'pink',
       badge: '纪念日',
       category: 'love',
-      trendDelta: '+1d',
-      sparkline: [1, 2, 3, 4, 5, 6, 7],
+      sparkline: undefined,
     },
     {
       id: 'posts',
@@ -197,8 +206,8 @@ export function buildHubDataSummary(input: HubDataSnapshotInput = {}): HubDataSu
       tone: 'indigo',
       badge: postCount > 0 ? '已同步' : '文章',
       category: 'content',
-      trendDelta: recentPosts30d > 0 ? `近30天 +${recentPosts30d}` : '稳定沉淀',
-      sparkline: postSpark.some((v) => v > 0) ? postSpark : [0, 1, 1, 2, 1, 2, Math.min(3, postCount)],
+      trendDelta: recentPosts30d > 0 ? `近30天新增 ${recentPosts30d} 篇（当前已载入样本）` : '近30天载入样本无新增',
+      sparkline: postSpark,
     },
     {
       id: 'guestbook',
@@ -209,8 +218,8 @@ export function buildHubDataSummary(input: HubDataSnapshotInput = {}): HubDataSu
       tone: 'emerald',
       badge: recentGuestbook7d > 0 ? `+${recentGuestbook7d}` : '公开墙',
       category: 'content',
-      trendDelta: recentGuestbook7d > 0 ? `7d +${recentGuestbook7d}` : '等你留声',
-      sparkline: gbSpark.some((v) => v > 0) ? gbSpark : [0, 0, 1, 0, 1, 1, Math.min(2, guestbookCount)],
+      trendDelta: recentGuestbook7d > 0 ? `近7天载入样本新增 ${recentGuestbook7d} 条` : '近7天载入样本无新增',
+      sparkline: gbSpark,
     },
     {
       id: 'couple',
@@ -222,7 +231,7 @@ export function buildHubDataSummary(input: HubDataSnapshotInput = {}): HubDataSu
       badge: wishTotal > 0 ? `${wishCompletionPct}%` : '情侣空间',
       category: 'love',
       trendDelta: wishTotal > 0 ? `达成 ${wishDone} 项` : '共创清单',
-      sparkline: [20, 35, 45, 50, 65, 75, Math.max(15, wishCompletionPct)],
+      sparkline: undefined,
     },
     {
       id: 'devices',
@@ -234,7 +243,7 @@ export function buildHubDataSummary(input: HubDataSnapshotInput = {}): HubDataSu
       badge: onlineDeviceCount > 0 ? '在线' : '待机',
       category: 'system',
       trendDelta: totalDeviceCount > 0 ? `在线率 ${Math.round((onlineDeviceCount / totalDeviceCount) * 100)}%` : '心跳就绪',
-      sparkline: [1, 1, 2, 1, 2, 2, Math.max(1, onlineDeviceCount)],
+      sparkline: undefined,
     },
     {
       id: 'habits',
@@ -246,7 +255,7 @@ export function buildHubDataSummary(input: HubDataSnapshotInput = {}): HubDataSu
       badge: '清单',
       category: 'system',
       trendDelta: habitTotal > 0 ? `今日 ${habitPct}%` : '日常推进',
-      sparkline: [30, 40, 55, 50, 70, 80, Math.max(20, habitPct)],
+      sparkline: undefined,
     },
   ]
 

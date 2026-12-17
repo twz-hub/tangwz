@@ -746,7 +746,7 @@ onBeforeUnmount(() => { alive = false; clearPrivate(); window.removeEventListene
 </script>
 
 <template>
-  <div class="travel-page" data-private-surface>
+  <div class="travel-page" :class="{ 'is-locked': !author }" data-private-surface>
     <main class="travel-container">
       <TravelEditorStyles v-if="!author || tripEditor || placeEditor || archiveOpen || deleteTarget" />
       <PageNav back-to="/love" back-label="情侣空间" />

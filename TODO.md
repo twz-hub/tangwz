@@ -4,6 +4,19 @@ Status checked: 2026-12-17 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
+## C lane — Travel 月账、Guestbook 组合筛选、Hub 公开趋势、Todos 管理与视觉修整（2026-12-17，本地验收完成，提交／双推待核验）
+
+- [x] Travel：新增已加载行程／足迹月账，按行程出发日与足迹到访日归月，沿用现有年份／作者／城市筛选并增加行程状态过滤；只用已加载摘要，不读照片或私密详情、不推断行程与足迹关联；锁定页收窄居中容器，将年度回忆册入口置于标题下且和解锁卡片左缘对齐。
+- [x] Guestbook：增加访客本地日期区间、可见回复筛选、搜索范围、可移除条件与完整重置；审核隐藏的根留言及其后代不会被重新提升、搜索或计入回复和未读数。加载中明确显示公开留言读取提示与骨架占位。
+- [x] Hub：趋势仅基于最近一次成功公开文章／留言样本的真实时间戳，使用相邻等长本地日历窗口；区分来源失败、样本不完整和零值，不插值、不伪造历史序列。设备／心愿卡也区分首次加载失败、真实空样本和带有旧样本的 stale 状态。
+- [x] Todos：本地查询／状态／作者归属／优先级／到期筛选；编辑和批量写操作依赖服务端 `author`，批处理逐条执行、汇报部分失败、保留失败项并在锁定或会话变化后中止后续写入；锁定时重置包括作者筛选在内的本地条件。
+- [x] 最终定向回归 **67/67**，0 失败／取消／跳过／todo，日志 `output/c-lane-final-20261217/focused-final.log`。最初 full-check 失败轮暴露过 Guestbook/Todos 旧断言和 VM fixture 不匹配，相关测试／样式断言已修正；随后一轮为 **2,981 项／2,977 pass／1 fail／7 skip**，剩余 Guestbook CSS 空格及可见回复 alias 断言已更正。
+- [x] 冻结源码后按稳定门槛串行 fresh `npm run check`：启动前连续 60 秒无匹配验证进程且 MemAvailable 861,328–990,612 KiB（满足本块 >800 MiB 门槛）；CPU 0、Node heap 1,536 MiB、`MALLOC_ARENA_MAX=2`、`UV_THREADPOOL_SIZE=1`、Node test concurrency 1、最长 120 分钟。最终 **2026-12-17 08:33:22 +08:00 退出 0**；Node **2,985 总／2,978 pass／7 个既有 build-gated skip／0 fail／0 cancelled／0 todo**，Worker／Functions API 类型、Vue 类型、生产构建、资源完整性及既有性能预算均通过。日志 `output/c-lane-final-20261217/check-final4.log`。
+- [x] Fresh 产物资源检查为 **205 个引用／115 个扫描文件／缺失与孤儿均 0**。未放宽预算：首包 gzip JS/CSS **54,245/3,793 B**、Nest **50,808 B**、Three **159,441 B**；Guestbook **83,487/8,124 B**、Todos **77,338/7,771 B**、Travel **80,459/10,710 B**，均在原预算内。构建仅报告本机 `%VITE_API_BASE%` 未设置及既有 `INEFFECTIVE_DYNAMIC_IMPORT`、`PLUGIN_TIMINGS` 提示；本机 gzip 不代表线上传输或设备性能。
+- [x] 最终审计证据 `output/c-lane-final-20261217/scope-audit-final.json`：严格 **23 个预期路径**，实现源码 **1,180 增／211 删**（全范围 1,859 增／221 删）；**174 个受保护文件**无更改、707 个源码／配置／测试／public 指纹自检查前未变、历史 TODO 原文不变、无冲突、错误迁移 `worker/migrations/0005_auth_rate_limit.sql` 不存在、新增凭证 pattern 命中 0，`git diff --check` 通过。Pattern scan 不是完整 secret audit。
+- 失败／中断验收尝试均不计成功：之前 1,024 MiB 堆 full-check 的 Vue OOM（exit 134）；另一次在发现 Nest／SubHub 并发验证后主动中止，未计结果。最终 1,536 MiB 全量轮成功。此前 reviewer/agent 执行次数已超过用户总子代理 ≤2 限制，作为流程偏差披露；本次未再启动代理。
+- 未做 Ego／浏览器／真机／辅助技术的 P2/P3 视觉手验；工程测试不冒充视觉／设备验收。仅在本地全绿后创建单一署名提交，origin／alt 各使用指定 SSH key 与 `/home/hatch/workspace/agent-runs/github-known-hosts` 推送一次并以 `ls-remote` 核实完整 SHA；然后更新外部 STATUS、确认工作区干净并停等评审。不合并 main、不部署、不删除留言数据、不操作生产。
+
 ## C lane — Yearbook 结构化私密导出深化（2026-12-17，最终工程验收通过，交付核验见外部 STATUS）
 
 - [x] 为手动选中并生成预览的最多 20 条记录实现 JSON／CSV 导出摘要、来源／作者／月份分布、文本／照片字节核算、最大单条提示、可配置 250 KB–1.5 MB 上限及 1.5 MB 硬封顶；JSON／CSV 均在分块序列化时限制输出，下载前以确切文本字节与 Blob 大小再次复核。

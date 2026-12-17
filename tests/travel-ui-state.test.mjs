@@ -55,6 +55,18 @@ const trip = (id) => ({
   status: 'completed', itinerary: [], checklist: [], author: 'tangwz', journal_id: null, version: 1,
 })
 
+test('locked Trips view constrains the shell and aligns the Memories shortcut with its lock card', () => {
+  const template = descriptor.template.content
+  const style = `${descriptor.styles.map((item) => item.content).join('\n')}\n${readFileSync(new URL('../src/views/TravelView.css', import.meta.url), 'utf8')}`
+  assert.match(template, /class="travel-page" :class="\{ 'is-locked': !author \}"/)
+  assert.match(template, /class="travel-heading"/)
+  assert.match(style, /\.travel-page\.is-locked \.travel-container\s*\{[^}]*max-width:\s*440px/)
+  assert.match(style, /\.travel-page\.is-locked \.travel-heading\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/)
+  assert.match(style, /\.travel-page\.is-locked \.travel-heading > div:first-child\s*\{[^}]*display:\s*none/)
+  assert.match(style, /\.travel-page\.is-locked \.travel-header-actions\s*\{[^}]*justify-content:\s*flex-start/)
+  assert.match(style, /\.travel-page\.is-locked \.travel-header-actions a\s*\{[^}]*border:\s*1px solid/)
+})
+
 test('locking while login waits for the first trip page permits a new login and ignores the old page', async () => {
   let resolveFirst
   let calls = 0

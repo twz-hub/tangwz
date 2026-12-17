@@ -1,6 +1,14 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onMounted, onUnmounted, ref } from 'vue'
 import { safeStorage } from '@/utils'
+import {
+  filterTodoManagementQueue,
+  replaceOwnedTodoMetadata,
+  type TodoManagementDue,
+  type TodoManagementOwner,
+  type TodoManagementPriority,
+  type TodoManagementStatus,
+} from '@/lib/todo-management-queue'
 
 import PageFooter from '@/components/PageFooter.vue'
 import EmptyState from '@/components/EmptyState.vue'
@@ -173,6 +181,8 @@ function getTodoRecurrence(id: number): TodoRecurrenceRule {
 }
 
 function setTodoRecurrence(id: number, rule: TodoRecurrenceRule): void {
+  const todo = todos.value.find((item) => item.id === id)
+  if (!loggedIn.value || !todo || !isMine(todo)) return
   const next = { ...todoRecurrences.value }
   if (rule === 'none') {
     delete next[id]
@@ -315,6 +325,11 @@ const toggling = ref<Set<number>>(new Set())
 const actionError = ref('')
 const filterAuthor = ref<'all' | 'tangwz' | 'lixq' | 'shared'>('all')
 const onlyOverdue = ref(false)
+const managementQuery = ref('')
+const managementStatus = ref<TodoManagementStatus>('all')
+const managementOwner = ref<TodoManagementOwner>('all')
+const managementPriority = ref<TodoManagementPriority>('all')
+const managementDue = ref<TodoManagementDue>('all')
 const ASSIGNEES_KEY = 'tangwz:todo-assignees'
 type TodoAssignee = 'tangwz' | 'lixq' | 'shared'
 
@@ -342,17 +357,20 @@ const collabMap = ref<TodoCollabMap>((() => {
     return p && typeof p === 'object' && !Array.isArray(p) ? (p as TodoCollabMap) : {}
   } catch { return {} }
 })())
-function updateAssignees(next: Record<string, TodoAssignee>): void {
-  todoAssignees.value = next
-  safeStorage.set(ASSIGNEES_KEY, JSON.stringify(next))
-}
-function updateCollabMap(next: TodoCollabMap): void {
-  collabMap.value = next
-  safeStorage.set(COLLAB_KEY, JSON.stringify(next))
-}
-
 function getTodoAssignee(todo: Pick<CoupleTodo, 'id' | 'author'>): TodoAssignee {
   return collabMap.value[String(todo.id)]?.assignee ?? todoAssignees.value[String(todo.id)] ?? todo.author
+}
+
+function updateAssignees(next: Record<string, TodoAssignee>): void {
+  if (!loggedIn.value) return
+  todoAssignees.value = replaceOwnedTodoMetadata(todoAssignees.value, next, todos.value, author.value)
+  safeStorage.set(ASSIGNEES_KEY, JSON.stringify(todoAssignees.value))
+}
+
+function updateCollabMap(next: TodoCollabMap): void {
+  if (!loggedIn.value) return
+  collabMap.value = replaceOwnedTodoMetadata(collabMap.value, next, todos.value, author.value)
+  safeStorage.set(COLLAB_KEY, JSON.stringify(collabMap.value))
 }
 
 function assigneeLabel(assignee: TodoAssignee): string {
@@ -361,6 +379,7 @@ function assigneeLabel(assignee: TodoAssignee): string {
 }
 
 function cycleAssignee(todo: CoupleTodo): void {
+  if (!loggedIn.value || !isMine(todo)) return
   const order: TodoAssignee[] = ['tangwz', 'lixq', 'shared']
   const current = getTodoAssignee(todo)
   const next = order[(order.indexOf(current) + 1) % order.length]!
@@ -422,6 +441,7 @@ function toggleCommentDrawer(todoId: number): void {
 }
 
 function submitTodoComment(todo: CoupleTodo): void {
+  if (!loggedIn.value || !isMine(todo)) return
   const text = (commentDrafts.value[todo.id] ?? '').trim()
   if (!text) return
   const actor: TodoCollabActor = commentAuthors.value[todo.id] ?? (author.value === 'lixq' ? 'lixq' : 'tangwz')
@@ -434,6 +454,7 @@ function submitTodoComment(todo: CoupleTodo): void {
 }
 
 function removeTodoComment(todo: CoupleTodo, commentId: string): void {
+  if (!loggedIn.value || !isMine(todo)) return
   const next = deleteTodoComment(todoComments.value, todo.id, commentId)
   if (next === todoComments.value) return
   todoComments.value = next
@@ -442,6 +463,7 @@ function removeTodoComment(todo: CoupleTodo, commentId: string): void {
 }
 
 function clearTodoActivityLog(): void {
+  if (!loggedIn.value) return
   todoActivityLog.value = []
   safeStorage.set(TODO_ACTIVITY_STORAGE_KEY, JSON.stringify([]))
 }
@@ -472,19 +494,29 @@ let weeklyCopyTimer: ReturnType<typeof setTimeout> | null = null
 const batchMode = ref(false)
 const selectedTodoIds = ref<number[]>([])
 const batchBusy = ref(false)
+const visibleMinePendingIds = computed(() => visiblePending.value.filter((todo) => isMine(todo)).map((todo) => todo.id))
+const selectedVisibleMineCount = computed(() => visibleMinePendingIds.value.filter((id) => selectedTodoIds.value.includes(id)).length)
+const selectionSummary = computed(() => `${selectedTodoIds.value.length} 项已选；当前筛选可批量管理 ${visibleMinePendingIds.value.length} 项，已选中其中 ${selectedVisibleMineCount.value} 项`)
+const canRunSelectedBatch = computed(() => loggedIn.value && !batchBusy.value && selectedTodoIds.value.some((id) => {
+  const todo = todos.value.find((item) => item.id === id)
+  return Boolean(todo && isMine(todo) && !todo.done)
+}))
+const selectableVisibleCount = computed(() => filteredTodos.value.filter((todo) => isMine(todo) && !todo.done).length)
 const showRulePanel = ref(false)
 const quickRecurrenceRule = ref<TodoRecurrenceRule>('weekly')
 const quickAdvanceMinutes = ref<number>(15)
 const defaultAdvanceMinutes = ref<number>(0)
 
 function toggleBatchMode(): void {
+  if (!loggedIn.value || batchBusy.value) return
   batchMode.value = !batchMode.value
-  if (!batchMode.value) {
-    selectedTodoIds.value = []
-  }
+  if (!batchMode.value) selectedTodoIds.value = []
 }
 
 function toggleSelectTodo(id: number): void {
+  if (!loggedIn.value || !batchMode.value || batchBusy.value) return
+  const target = todos.value.find((item) => item.id === id)
+  if (!target || !isMine(target)) return
   if (selectedTodoIds.value.includes(id)) {
     selectedTodoIds.value = selectedTodoIds.value.filter((item) => item !== id)
   } else {
@@ -493,81 +525,125 @@ function toggleSelectTodo(id: number): void {
 }
 
 function selectAllVisibleTodos(): void {
-  const mineIds = visiblePending.value.filter((t) => isMine(t)).map((t) => t.id)
+  if (!loggedIn.value || !batchMode.value || batchBusy.value) return
+  const mineIds = visibleMinePendingIds.value
   if (mineIds.length > 0 && mineIds.every((id) => selectedTodoIds.value.includes(id))) {
-    selectedTodoIds.value = []
+    selectedTodoIds.value = selectedTodoIds.value.filter((id) => !mineIds.includes(id))
   } else {
-    selectedTodoIds.value = mineIds
+    const current = new Map(todos.value.map((todo) => [todo.id, todo]))
+    const retained = selectedTodoIds.value.filter((id) => {
+      const todo = current.get(id)
+      return Boolean(todo && isMine(todo) && !mineIds.includes(id) && !todo.done)
+    })
+    selectedTodoIds.value = [...new Set([...retained, ...mineIds])]
   }
 }
 
 function clearSelectedTodos(): void {
+  if (!loggedIn.value || batchBusy.value) return
   selectedTodoIds.value = []
 }
 
+function reconcileSelectedTodos(): void {
+  const current = new Map(todos.value.map((todo) => [todo.id, todo]))
+  selectedTodoIds.value = selectedTodoIds.value.filter((id) => {
+    const todo = current.get(id)
+    return Boolean(todo && isMine(todo) && !todo.done)
+  })
+}
+
+function settleSelectedTodo(id: number, operation: 'complete' | 'delete', succeeded: boolean): void {
+  if (!succeeded) return
+  if (operation === 'complete' || operation === 'delete') {
+    selectedTodoIds.value = selectedTodoIds.value.filter((selected) => selected !== id)
+  }
+}
+
 async function batchCompleteTodos(): Promise<void> {
-  if (batchBusy.value || selectedTodoIds.value.length === 0) return
+  if (!loggedIn.value || batchBusy.value || selectedTodoIds.value.length === 0) return
   batchBusy.value = true
   actionError.value = ''
+  const currentSession = sessionId
+  const targets = [...selectedTodoIds.value]
+  const failures: string[] = []
   try {
-    const targets = [...selectedTodoIds.value]
     for (const id of targets) {
-      const todo = todos.value.find((t) => t.id === id && !t.done && isMine(t))
-      if (todo) {
-        await toggle(id)
-      }
+      if (currentSession !== sessionId || !loggedIn.value) return
+      const todo = todos.value.find((item) => item.id === id && !item.done && isMine(item))
+      if (!todo) { selectedTodoIds.value = selectedTodoIds.value.filter((selected) => selected !== id); continue }
+      const succeeded = await toggle(id, true)
+      if (currentSession !== sessionId || !loggedIn.value) return
+      settleSelectedTodo(id, 'complete', succeeded)
+      if (!succeeded) failures.push(actionError.value || '条目正在处理中')
     }
-    selectedTodoIds.value = []
+    if (failures.length) actionError.value = `${failures.length} 项完成失败，失败项保留选择：${failures[0]}`
   } finally {
-    batchBusy.value = false
+    if (currentSession === sessionId) {
+      batchBusy.value = false
+      reconcileSelectedTodos()
+    }
   }
 }
 
 async function batchDeleteTodos(): Promise<void> {
-  if (batchBusy.value || selectedTodoIds.value.length === 0) return
+  if (!loggedIn.value || batchBusy.value || selectedTodoIds.value.length === 0) return
+  const targets = [...selectedTodoIds.value].filter((id) => {
+    const todo = todos.value.find((item) => item.id === id)
+    return Boolean(todo && isMine(todo) && !todo.done)
+  })
+  if (targets.length === 0) { reconcileSelectedTodos(); return }
+  if (!window.confirm(`确定删除选中的 ${targets.length} 项吗？此操作逐条执行，失败项会保留以便重试。`)) return
   batchBusy.value = true
   actionError.value = ''
+  const currentSession = sessionId
+  const failures: string[] = []
   try {
-    const targets = [...selectedTodoIds.value]
     for (const id of targets) {
-      const todo = todos.value.find((t) => t.id === id && isMine(t))
-      if (todo) {
-        await remove(id)
-      }
+      if (currentSession !== sessionId || !loggedIn.value) return
+      const todo = todos.value.find((item) => item.id === id && isMine(item) && !item.done)
+      if (!todo) { selectedTodoIds.value = selectedTodoIds.value.filter((selected) => selected !== id); continue }
+      const deleted = await remove(id, false)
+      if (currentSession !== sessionId || !loggedIn.value) return
+      settleSelectedTodo(id, 'delete', deleted)
+      if (!deleted) failures.push(actionError.value || '条目正在处理中')
     }
-    selectedTodoIds.value = []
+    if (failures.length) actionError.value = `${failures.length} 项删除失败，失败项保留选择：${failures[0]}`
   } finally {
-    batchBusy.value = false
+    if (currentSession === sessionId) {
+      batchBusy.value = false
+      reconcileSelectedTodos()
+    }
   }
 }
 
 function applyQuickRuleToSelected(): void {
-  if (selectedTodoIds.value.length === 0) {
-    recurrenceNotice.value = '请先在批量操作中勾选至少一项待办'
+  if (!loggedIn.value || !batchMode.value || batchBusy.value) return
+  reconcileSelectedTodos()
+  const ids = selectedTodoIds.value.filter((id) => {
+    const todo = todos.value.find((item) => item.id === id)
+    return Boolean(todo && isMine(todo) && !todo.done)
+  })
+  if (ids.length === 0) {
+    recurrenceNotice.value = '请先选择自己尚未完成的待办'
     return
   }
   const nextRec = { ...todoRecurrences.value }
   const nextRem = { ...reminders.value }
-  for (const id of selectedTodoIds.value) {
-    if (quickRecurrenceRule.value === 'none') {
-      delete nextRec[id]
-    } else {
-      nextRec[id] = quickRecurrenceRule.value
-    }
+  for (const id of ids) {
+    if (quickRecurrenceRule.value === 'none') delete nextRec[id]
+    else nextRec[id] = quickRecurrenceRule.value
     const existing = nextRem[String(id)] ?? { priority: 'normal' as const }
-    nextRem[String(id)] = {
-      ...existing,
-      leadMinutes: quickAdvanceMinutes.value,
-    }
+    nextRem[String(id)] = { ...existing, leadMinutes: quickAdvanceMinutes.value }
   }
   todoRecurrences.value = nextRec
   saveTodoRecurrences(nextRec)
   reminders.value = nextRem
   saveReminders()
-  recurrenceNotice.value = `已为 ${selectedTodoIds.value.length} 项待办应用规则：${RECURRENCE_LABELS[quickRecurrenceRule.value]}，提前 ${quickAdvanceMinutes.value} 分钟提醒`
+  recurrenceNotice.value = `已为 ${ids.length} 项自己的待办应用规则：${RECURRENCE_LABELS[quickRecurrenceRule.value]}，提前 ${quickAdvanceMinutes.value} 分钟提醒`
 }
 
 function applyQuickRuleAsDefault(): void {
+  if (!loggedIn.value) return
   newTodoRecurrence.value = quickRecurrenceRule.value
   defaultAdvanceMinutes.value = quickAdvanceMinutes.value
   recurrenceNotice.value = `已设为新建默认规则：${RECURRENCE_LABELS[quickRecurrenceRule.value]}，提前 ${quickAdvanceMinutes.value} 分钟提醒`
@@ -630,6 +706,8 @@ function getTodoQuadrant(todo: CoupleTodo): TodoQuadrantKey {
 }
 
 function setTodoQuadrant(id: number, quadrant: TodoQuadrantKey): void {
+  const todo = todos.value.find((item) => item.id === id)
+  if (!loggedIn.value || !todo || !isMine(todo)) return
   quadrantMap.value = {
     ...quadrantMap.value,
     [String(id)]: quadrant,
@@ -727,6 +805,8 @@ function getStoredTodoTags(todoId: number): string[] {
 }
 
 function openTagEditor(todoId: number): void {
+  const todo = todos.value.find((item) => item.id === todoId)
+  if (!loggedIn.value || !todo || !isMine(todo)) return
   if (editingTagId.value === todoId) {
     editingTagId.value = null
     draftTag.value = ''
@@ -737,6 +817,8 @@ function openTagEditor(todoId: number): void {
 }
 
 function addTodoTag(todoId: number): void {
+  const todo = todos.value.find((item) => item.id === todoId)
+  if (!loggedIn.value || !todo || !isMine(todo)) return
   const cleaned = draftTag.value.trim().replace(/^#+/, '').slice(0, 16)
   if (!cleaned) return
   const key = String(todoId)
@@ -752,6 +834,8 @@ function addTodoTag(todoId: number): void {
 }
 
 function removeTodoTag(todoId: number, tag: string): void {
+  const todo = todos.value.find((item) => item.id === todoId)
+  if (!loggedIn.value || !todo || !isMine(todo)) return
   const key = String(todoId)
   const current = todoTags.value[key] ?? []
   const next = current.filter((t) => t !== tag)
@@ -782,16 +866,28 @@ const untaggedTodoCount = computed(() => todos.value.filter((t) => getTodoTags(t
 
 const done = computed(() => todos.value.filter((t) => t.done))
 const filteredTodos = computed(() => {
+  const managed = filterTodoManagementQueue(todos.value, {
+    query: managementQuery.value,
+    status: managementStatus.value,
+    owner: managementOwner.value,
+    priority: managementPriority.value,
+    due: managementDue.value,
+    currentAuthor: author.value,
+    nowMs: nowMs.value,
+    reminders: reminders.value,
+    tags: Object.fromEntries(todos.value.map((todo) => [String(todo.id), getTodoTags(todo)])),
+    assignees: Object.fromEntries(todos.value.map((todo) => [String(todo.id), getTodoAssignee(todo)])),
+    comments: Object.fromEntries(todos.value.map((todo) => [String(todo.id), getTodoComments(todo.id)])),
+  })
   const byAuthor = filterAuthor.value === 'all'
-    ? todos.value
-    : todos.value.filter((t) => getTodoAssignee(t) === filterAuthor.value)
+    ? managed
+    : managed.filter((todo) => getTodoAssignee(todo) === filterAuthor.value)
   const byTag = selectedTag.value === 'all'
     ? byAuthor
     : selectedTag.value === '__untagged__'
-      ? byAuthor.filter((t) => getTodoTags(t).length === 0)
-      : byAuthor.filter((t) => getTodoTags(t).includes(selectedTag.value))
-  if (!onlyOverdue.value) return byTag
-  return byTag.filter((t) => getDueBadge(t)?.tone === 'overdue')
+      ? byAuthor.filter((todo) => getTodoTags(todo).length === 0)
+      : byAuthor.filter((todo) => getTodoTags(todo).includes(selectedTag.value))
+  return onlyOverdue.value ? byTag.filter((todo) => getDueBadge(todo)?.tone === 'overdue') : byTag
 })
 const visiblePending = computed(() => {
   const list = filteredTodos.value.filter((t) => !t.done)
@@ -868,6 +964,8 @@ function getReminder(id: number): TodoReminder | undefined {
 }
 
 function openReminderEditor(id: number): void {
+  const todo = todos.value.find((item) => item.id === id)
+  if (!loggedIn.value || !todo || !isMine(todo)) return
   if (editingReminderId.value === id) {
     editingReminderId.value = null
     return
@@ -879,6 +977,8 @@ function openReminderEditor(id: number): void {
 }
 
 function saveReminderFor(id: number): void {
+  const todo = todos.value.find((item) => item.id === id)
+  if (!loggedIn.value || !todo || !isMine(todo)) return
   const key = String(id)
   const dueAt = draftDueAt.value.trim()
   const priority = draftPriority.value
@@ -902,6 +1002,8 @@ function saveReminderFor(id: number): void {
 }
 
 function clearReminderFor(id: number): void {
+  const todo = todos.value.find((item) => item.id === id)
+  if (!loggedIn.value || !todo || !isMine(todo)) return
   const next = { ...reminders.value }
   delete next[String(id)]
   reminders.value = next
@@ -910,6 +1012,8 @@ function clearReminderFor(id: number): void {
 }
 
 function updateReminderConfig(id: number, config: TodoReminder | null): void {
+  const todo = todos.value.find((item) => item.id === id)
+  if (!loggedIn.value || !todo || !isMine(todo)) return
   const key = String(id)
   if (!config) {
     const next = { ...reminders.value }
@@ -1008,6 +1112,10 @@ onMounted(async () => {
 })
 onUnmounted(() => {
   sessionId++
+  refreshId++
+  batchBusy.value = false
+  batchMode.value = false
+  selectedTodoIds.value = []
   if (reminderTimer !== undefined) window.clearInterval(reminderTimer)
   if (pomoTimer !== undefined) window.clearInterval(pomoTimer)
 })
@@ -1082,6 +1190,8 @@ async function login(preset?: string): Promise<void> {
     if (currentSession !== sessionId) return
     todos.value = nextTodos
     loggedIn.value = true
+    selectedTodoIds.value = []
+    batchMode.value = false
     tokenInput.value = ''
     authError.value = ''
     checkDueNotifications()
@@ -1095,6 +1205,19 @@ async function login(preset?: string): Promise<void> {
 function lock(): void {
   sessionId++
   refreshId++
+  batchMode.value = false
+  batchBusy.value = false
+  selectedTodoIds.value = []
+  managementQuery.value = ''
+  managementStatus.value = 'all'
+  managementOwner.value = 'all'
+  managementPriority.value = 'all'
+  managementDue.value = 'all'
+  onlyOverdue.value = false
+  filterAuthor.value = 'all'
+  if (weeklyCopyTimer) { clearTimeout(weeklyCopyTimer); weeklyCopyTimer = null }
+  weeklyCopied.value = false
+  showRulePanel.value = false
   authenticating.value = false
   adding.value = false
   toggling.value.clear()
@@ -1105,13 +1228,17 @@ function lock(): void {
   safeStorage.remove(AUTHOR_KEY)
   loggedIn.value = false
   todos.value = []
+  editingReminderId.value = null
+  expandedCommentTodoId.value = null
+  commentDrafts.value = {}
+  commentAuthors.value = {}
+  editingTagId.value = null
+  draftTag.value = ''
   tokenInput.value = ''
   content.value = ''
   composerError.value = ''
   selectedTag.value = 'all'
-  editingTagId.value = null
   actionError.value = ''
-  filterAuthor.value = 'all'
 }
 
 async function refreshTodos(currentSession: number): Promise<void> {
@@ -1127,7 +1254,7 @@ async function refreshTodos(currentSession: number): Promise<void> {
 }
 
 async function add(): Promise<void> {
-  if (adding.value || !content.value.trim()) return
+  if (!loggedIn.value || adding.value || !content.value.trim()) return
   const currentSession = sessionId
   const submitted = content.value
   adding.value = true
@@ -1169,18 +1296,19 @@ function isMine(todo: CoupleTodo): boolean {
   return todo.author === author.value
 }
 
-async function toggle(id: number): Promise<void> {
-  if (toggling.value.has(id)) return
+async function toggle(id: number, preserveSelectionOnFailure = false): Promise<boolean> {
+  if (!loggedIn.value || toggling.value.has(id)) return false
   const currentSession = sessionId
   const todo = todos.value.find((item) => item.id === id)
-  if (!todo) return
+  if (!todo || !isMine(todo)) return false
   toggling.value.add(id)
   actionError.value = ''
   try {
     await coupleToggleTodo(token.value, id)
-    if (currentSession !== sessionId) return
+    if (currentSession !== sessionId) return false
     ++listRevision
     todos.value = todos.value.map((item) => item.id === id ? { ...item, done: !todo.done } : item)
+    if (!todo.done) selectedTodoIds.value = selectedTodoIds.value.filter((selected) => selected !== id)
     recordTodoActivity(id, todo.content, 'status', !todo.done ? '标记为已完成' : '恢复为待办')
     const rule = getTodoRecurrence(id)
     if (!todo.done && rule !== 'none') {
@@ -1196,8 +1324,13 @@ async function toggle(id: number): Promise<void> {
       safeStorage.set(REMINDERS_KEY, JSON.stringify(reminders.value))
       recurrenceNotice.value = `已完成重复任务「${todo.content}」（${RECURRENCE_LABELS[rule]}），下次到期：${nextDue}`
     }
+    return true
   } catch (error) {
-    if (currentSession === sessionId) actionError.value = error instanceof Error ? error.message : '更新失败，请稍后再试'
+    if (currentSession === sessionId) {
+      actionError.value = error instanceof Error ? error.message : '更新失败，请稍后再试'
+      if (preserveSelectionOnFailure && !selectedTodoIds.value.includes(id)) selectedTodoIds.value = [...selectedTodoIds.value, id]
+    }
+    return false
   } finally {
     if (currentSession === sessionId) toggling.value.delete(id)
   }
@@ -1206,17 +1339,19 @@ async function toggle(id: number): Promise<void> {
 /** 删除中的条目：防连点导致第二条 DELETE 404 误报"删除失败" */
 const removing = ref<Set<number>>(new Set())
 
-async function remove(id: number): Promise<void> {
-  if (removing.value.has(id)) return
-  if (!window.confirm('删掉这一条？')) return
+async function remove(id: number, confirmDelete = true): Promise<boolean> {
+  const todo = todos.value.find((item) => item.id === id)
+  if (!loggedIn.value || !todo || !isMine(todo) || removing.value.has(id)) return false
+  if (confirmDelete && !window.confirm('删掉这一条？')) return false
   const currentSession = sessionId
   removing.value.add(id)
   actionError.value = ''
   try {
     await coupleDeleteTodo(token.value, id)
-    if (currentSession !== sessionId) return
+    if (currentSession !== sessionId) return false
     ++listRevision
     todos.value = todos.value.filter((todo) => todo.id !== id)
+    selectedTodoIds.value = selectedTodoIds.value.filter((selected) => selected !== id)
     if (todoTags.value[id]) {
       const next = { ...todoTags.value }
       delete next[id]
@@ -1226,8 +1361,10 @@ async function remove(id: number): Promise<void> {
     if (selectedTag.value !== 'all' && selectedTag.value !== '__untagged__' && !allTodoTags.value.some((item) => item.tag === selectedTag.value)) {
       selectedTag.value = 'all'
     }
+    return true
   } catch (error) {
     if (currentSession === sessionId) actionError.value = error instanceof Error ? error.message : '删除失败，请稍后再试'
+    return false
   } finally {
     if (currentSession === sessionId) removing.value.delete(id)
   }
@@ -1651,18 +1788,46 @@ function authorName(key: string): string {
                 重复/提醒规则
               </button>
             </div>
+            <div class="management-filters" role="group" aria-label="待办管理筛选">
+              <label class="management-search">
+                <span>查找事项</span>
+                <input v-model="managementQuery" class="field" type="search" maxlength="100" placeholder="标题、标签、负责人或评论" />
+              </label>
+              <label><span>状态</span>
+                <select v-model="managementStatus" class="field">
+                  <option value="all">全部状态</option><option value="pending">待完成</option><option value="done">已完成</option>
+                </select>
+              </label>
+              <label><span>所有权</span>
+                <select v-model="managementOwner" class="field">
+                  <option value="all">全部可见项</option><option value="mine">我创建的（可管理）</option><option value="others">对方创建的（只读）</option>
+                </select>
+              </label>
+              <label><span>优先级</span>
+                <select v-model="managementPriority" class="field">
+                  <option value="all">全部优先级</option><option value="high">紧急</option><option value="medium">重要</option><option value="normal">普通 / 未设置</option>
+                </select>
+              </label>
+              <label><span>日期安排</span>
+                <select v-model="managementDue" class="field">
+                  <option value="all">全部安排</option><option value="overdue">已逾期</option><option value="today">今日到期</option><option value="scheduled">已设置日期</option><option value="unscheduled">未设置日期</option>
+                </select>
+              </label>
+              <span class="management-count" role="status">当前筛中 {{ filteredTodos.length }} 项 · 待完成 {{ visiblePending.length }} · 已完成 {{ visibleDone.length }} · 当前可选 {{ selectableVisibleCount }} 项</span>
+              <button type="button" class="mini" @click="managementQuery = ''; managementStatus = 'all'; managementOwner = 'all'; managementPriority = 'all'; managementDue = 'all'; onlyOverdue = false; filterAuthor = 'all'; selectedTag = 'all'">重置筛选</button>
+            </div>
             <div v-if="batchMode" class="batch-bar" role="region" aria-label="批量操作栏">
-              <span class="batch-count">已选 {{ selectedTodoIds.length }} 项</span>
-              <button type="button" class="mini" @click="selectAllVisibleTodos">
-                {{ visiblePending.filter((t) => isMine(t)).length > 0 && visiblePending.filter((t) => isMine(t)).every((t) => selectedTodoIds.includes(t.id)) ? '取消全选' : '全选' }}
+              <span class="batch-count">{{ selectionSummary }}（仅可批量处理服务端 author 与当前登录身份一致的未完成项；失败项保留）</span>
+              <button type="button" class="mini" :disabled="batchBusy" @click="selectAllVisibleTodos">
+                {{ visibleMinePendingIds.length > 0 && visibleMinePendingIds.every((id) => selectedTodoIds.includes(id)) ? '取消当前可见' : '全选当前可见' }}
               </button>
-              <button type="button" class="mini" :disabled="selectedTodoIds.length === 0" @click="clearSelectedTodos">
+              <button type="button" class="mini" :disabled="selectedTodoIds.length === 0 || batchBusy" @click="clearSelectedTodos">
                 清空选择
               </button>
-              <button type="button" class="mini is-primary" :disabled="selectedTodoIds.length === 0 || batchBusy" @click="batchCompleteTodos">
+              <button type="button" class="mini is-primary" :disabled="!canRunSelectedBatch" @click="batchCompleteTodos">
                 批量完成 ({{ selectedTodoIds.length }})
               </button>
-              <button type="button" class="mini is-danger" :disabled="selectedTodoIds.length === 0 || batchBusy" @click="batchDeleteTodos">
+              <button type="button" class="mini is-danger" :disabled="!canRunSelectedBatch" @click="batchDeleteTodos">
                 批量删除 ({{ selectedTodoIds.length }})
               </button>
             </div>
@@ -2226,6 +2391,27 @@ function authorName(key: string): string {
   flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem;
+}
+
+.management-filters {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) repeat(3, minmax(112px, 1fr));
+  align-items: end;
+  gap: 0.65rem;
+  padding-top: 0.7rem;
+  border-top: 1px solid rgba(255,255,255,.1);
+}
+
+.management-filters label { display: grid; min-width: 0; gap: 0.35rem; font-size: 0.78rem; }
+.management-filters .field { width: 100%; min-width: 0; }
+.management-search { grid-column: span 2; }
+.management-count { grid-column: span 2; font-size: 0.8rem; opacity: .9; }
+.management-filters > button { justify-self: end; }
+@media (max-width: 620px) {
+  .management-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .management-search { grid-column: 1 / -1; }
+  .management-count { grid-column: 1 / -1; }
+  .management-filters > button { justify-self: stretch; }
 }
 
 .batch-count {
