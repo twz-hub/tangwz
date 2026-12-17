@@ -4,7 +4,17 @@ Status checked: 2026-12-17 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
-## B lane Block91 — 段落摘录安全备份与预览合并（2026-12-17，本地工程验收通过，交付发布受仓库可见性冲突阻塞）
+## B lane Block92 — 文章编辑后的摘录锚点精确修复（2026-12-17，本地工程验收通过，交付核验见外部 STATUS）
+
+- [x] 在原按需加载的段落摘录面板中，为失效定位提供显式精确修复：仅扫描当前渲染文章安全段落的精确原文，不做模糊匹配、自动迁移或首个候选默认。搜索字符／段落／候选及上下文均有界；排除代码、图片、说明文字、控件、隐藏区域及文章正文之外的内容；重复项由访客核对上下文并选择。
+- [x] 候选选择先生成不可变只读预览，另需可信确认；确认只更新段落 ID 与 UTF-16 字符偏移，保持摘录、附言、ID、时间不变。取消、无匹配、陈旧 DOM／记录、删除、页面／文章／面板生命周期变化和重复使用计划均不写入；容量不足不得清理旧记录。localStorage 不提供跨标签页原子 CAS，不作该保证。
+- [x] 最新冻结源纯 Node DOM/helper 与编译组件聚焦 **46/46**（0 失败／取消／跳过／todo）。覆盖移动摘录、重复及重叠文本、嵌套 inline、排除区域／CSS 隐藏／折叠隐藏、UTF-16、扫描上限、只读预览、存储／DOM 陈旧守卫、一次可信确认与字段保持；超 256 层祖先检查只对当前未知路径失败关闭，不把不完整结论缓存到祖先而误屏蔽可见兄弟正文。旧 mock／中间修复失败与被中止的检查不计通过，详情及保留证据见外部 STATUS。未做 Ego／浏览器／辅助技术／真机／Axe 验收。
+- [x] 唯一 CPU0 串行 runner、Node 测试并发 1、堆上限 1,536 MiB 及受限线程池完成 fresh `npm run check` **退出 0**：Node **3,046 总／3,039 pass／7 个既有 build-gated skip／0 fail／0 cancelled／0 todo**，Worker／Functions／Vue 类型、fresh 生产构建、**205 资源引用／115 扫描文件／缺失与孤儿 0**及原性能预算通过。各阶段启动前单次轮询均无匹配验证进程且 MemAvailable >700 MiB，不等待 handoff 或连续门槛；全量构建期间其他工作区验证进入，可用内存最低观察到 **472 MiB**，未停止其他 lane 进程，不声称全程独占。
+- [x] 同一 fresh 构建 Stage4／5／6 与 BlogList／Post／Home Stage10 六门控 **83/83**（7／24／42／3／4／3），0 失败／取消／跳过／todo；runner 于 **2026-12-17 20:38:37 +08:00** 总体退出 0。708 个源码／配置／测试与 218 个产物指纹门前／门后相同且复核匹配磁盘。冷闭包 gzip JS／CSS：入口 **54,256／3,826 B**、Home **74,799／10,678 B**、BlogList **73,596／7,022 B**、文章 **69,179／6,429 B**；BlogList 距不变 **74,500 B** 上限余 **904 B**，未调预算。保留本机 `%VITE_API_BASE%` 未设置及既有 Vite 告警；gzip 不代表线上传输或设备性能。证据 `output/block92-final/{focused-final.log,check-fresh.log,gates-final.log,stage6-final.json,serial-acceptance-result.json}`。
+- [x] 五个预期路径范围复核通过：两份文档、段落摘录组件／helper 及新增 670 行测试；实现源码 **+507／−21，净 +486 行**。141 个受保护跟踪文件、两条生产 TODO 不变；旧文档除既有 Block91 标题状态更正外保持原样。无意外非忽略文件、错误迁移或新增凭证 pattern 命中，`git diff --check` 通过；pattern scan 不是完整 secret audit。最终提交前审计 `output/block92-final/scope-audit-final.json`。
+- 流程偏差：本块此前累计至少 4 次代理执行尝试（含 workflow 与恢复），已超过总子代理 ≤2 硬限；未再新增代理／工作流代理，不宣称独立最终审查通过。仓库公开已有授权，不作为阻塞，未改可见性。全绿及最终审计后仅一个署名提交、origin／alt 各显式指定 key 与 known-hosts 推一次并用 `ls-remote` 核实，结果与最终 SHA 仅写外部 STATUS，然后停等评审。不合 main、不部署、不改后端／Nest／依赖／路由／配置、不操作生产数据或 Cloudflare，不执行错误迁移。
+
+## B lane Block91 — 段落摘录安全备份与预览合并（2026-12-17，已提交双推，停等评审）
 
 - [x] 仅在文章按需打开的段落摘录工具内增加版本化 JSON 本机备份／导入：可选单篇或全部导出、手动保存预览和显式下载；严格有界读取、完整字段／长度／时间戳验证、逐项重复／冲突／容量预览；确认时使用不覆盖、不淘汰旧摘录的快照计划；关闭、离页、标签变化、可见性及存储变化均清理临时预览与 Blob URL。导出为明文，不上传、不加密；不声称 localStorage 提供跨标签原子 CAS，也不把下载发起说成已保存。
 - [x] 最新冻结源的聚焦 `tests/blog-stage7-annotations.test.mjs` **25/25** 通过（0 失败／取消／跳过／todo），日志 `output/block91-final/focused-final.log`。早期实现的 19/19 是旧源码，初轮 fixture／断言失败也保留且不计最终通过。真实浏览器文件下载、真机、Axe、视觉及辅助技术验收未做。

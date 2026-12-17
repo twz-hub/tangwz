@@ -285,6 +285,397 @@ export function commitParagraphNotesImport(preview: ParagraphImportPreview): { o
   return { ok: true, added: plan.added, sessionOnly }
 }
 
+export const PARAGRAPH_REPAIR_MAX_SCAN_CHARS = 300_000
+export const PARAGRAPH_REPAIR_MAX_PARAGRAPHS = 2_000
+export const PARAGRAPH_REPAIR_MAX_CANDIDATES = 8
+export const PARAGRAPH_REPAIR_MAX_BODY_CHARS = 1_600_000
+export const PARAGRAPH_REPAIR_CONTEXT_CHARS = 52
+const PARAGRAPH_REPAIR_MAX_RANGE_NODES = 8_000
+const PARAGRAPH_REPAIR_MAX_TEXT_NODES = 12_000
+const PARAGRAPH_REPAIR_MAX_EXCLUDED_NODES = 20_000
+const PARAGRAPH_REPAIR_MAX_TOTAL_TEXT_NODES = 40_000
+const PARAGRAPH_REPAIR_MAX_TOTAL_DOM_NODES = 50_000
+const PARAGRAPH_REPAIR_MAX_ATTEMPTS = 256
+const paragraphRepairExcluded = 'pre,code,img,.article-image,.image-caption,figcaption,button,input,textarea,select,[contenteditable],[hidden],[aria-hidden],[inert],script,style,svg'
+export interface ParagraphRepairCandidate {
+  readonly key: string
+  readonly paragraph: string
+  readonly start: number
+  readonly ordinal: number
+  readonly context: string
+}
+export interface ParagraphRepairPreview {
+  readonly slug: string
+  readonly noteId: string
+  readonly oldParagraph: string
+  readonly oldStart: number
+  readonly paragraph: string
+  readonly start: number
+  readonly quote: string
+  readonly context: string
+}
+export type ParagraphRepairFailure = 'invalid' | 'missing' | 'already-located' | 'stale' | 'unavailable' | 'capacity'
+interface ParagraphRepairSnapshot {
+  body: HTMLElement
+  slug: string
+  note: ParagraphNote
+  revision: number
+  storageRaw: string | null
+  memoryRaw: string
+  sessionOnly: boolean
+  bodySignature: string
+}
+interface ParagraphRepairCandidatePlan extends ParagraphRepairSnapshot {
+  paragraph: string
+  start: number
+  context: string
+  element: HTMLElement
+  paragraphText: string
+  paragraphComplete: boolean
+}
+interface ParagraphRepairCommitPlan extends ParagraphRepairCandidatePlan {
+  preview: ParagraphRepairPreview
+}
+const paragraphRepairCandidates = new WeakMap<ParagraphRepairCandidate, ParagraphRepairCandidatePlan>()
+const paragraphRepairPreviews = new WeakMap<ParagraphRepairPreview, ParagraphRepairCommitPlan>()
+const PARAGRAPH_REPAIR_MAX_PENDING = 8
+const pendingParagraphRepairPlans = new Set<ParagraphRepairCandidate | ParagraphRepairPreview>()
+
+function rangeAtTextOffset(paragraph: HTMLElement, start: number, length: number): Range | null {
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(length) || start < 0 || length <= 0) return null
+  const endTarget = start + length
+  if (!Number.isSafeInteger(endTarget)) return null
+  let walker: TreeWalker
+  try { walker = paragraph.ownerDocument.createTreeWalker(paragraph, 4 /* NodeFilter.SHOW_TEXT */) } catch { return null }
+  try {
+    const range = paragraph.ownerDocument.createRange()
+    let offset = 0, started = false, visited = 0
+    let node: Node | null
+    while ((node = walker.nextNode())) {
+      if (++visited > PARAGRAPH_REPAIR_MAX_RANGE_NODES) return null
+      const size = node.textContent?.length ?? 0
+      const end = offset + size
+      if (!started && start < end) {
+        range.setStart(node, start - offset)
+        started = true
+      }
+      if (started && endTarget <= end) {
+        range.setEnd(node, endTarget - offset)
+        return range
+      }
+      offset = end
+    }
+  } catch { /* A removed/unsupported DOM target must not become a candidate. */ }
+  return null
+}
+
+/** Conservative visibility check; no geometry reads, text extraction or HTML mutation. */
+function repairElementIsExcluded(element: Element, cache = new WeakMap<Element, boolean>()): boolean {
+  const knownElement = cache.get(element)
+  if (knownElement !== undefined) return knownElement
+  const visited: Element[] = []
+  const remember = (excluded: boolean) => {
+    for (const item of visited) cache.set(item, excluded)
+    return excluded
+  }
+  try {
+    const view = element.ownerDocument.defaultView
+    for (let current: Element | null = element; current; current = current.parentElement) {
+      const known = cache.get(current)
+      if (known !== undefined) return remember(known)
+      // If this ancestry walk is incomplete, fail closed for this element only. Do not poison its
+      // unverified ancestors in the shared cache; a sibling's own visibility must be evaluated.
+      if (visited.length >= 256) return true
+      visited.push(current)
+      if (current.matches?.(paragraphRepairExcluded)) return remember(true)
+      // Exclude the whole closed disclosure, including its summary, rather than guess its rendered descendants.
+      if (current.tagName === 'DETAILS' && !current.hasAttribute('open')) return remember(true)
+      if (view?.getComputedStyle) {
+        const style = view.getComputedStyle(current)
+        if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse' || style.contentVisibility === 'hidden') return remember(true)
+      }
+    }
+    return remember(false)
+  } catch { return true }
+}
+
+function readRepairText(paragraph: HTMLElement, limit: number, maxNodes = PARAGRAPH_REPAIR_MAX_TEXT_NODES): { text: string; searchText: string; complete: boolean; visited: number } {
+  const pieces: string[] = [], searchPieces: string[] = []
+  const excludedParents = new WeakMap<Element, boolean>()
+  let length = 0, visited = 0
+  const result = (complete: boolean) => ({ text: pieces.join(''), searchText: searchPieces.join(''), complete, visited })
+  try {
+    const walker = paragraph.ownerDocument.createTreeWalker(paragraph, 4 /* SHOW_TEXT */)
+    let node: Node | null
+    while ((node = walker.nextNode())) {
+      if (++visited > maxNodes) return result(false)
+      const value = node.textContent ?? ''
+      const piece = value.slice(0, limit - length)
+      const parent = node.parentElement
+      if (!parent) return result(false)
+      let excluded = excludedParents.get(parent)
+      if (excluded === undefined) excluded = repairElementIsExcluded(parent, excludedParents)
+      pieces.push(piece)
+      // Keep UTF-16 offsets aligned with DOM Range, while preventing matches/context from crossing hidden or non-prose text.
+      searchPieces.push(excluded ? ' '.repeat(piece.length) : piece)
+      length += piece.length
+      if (piece.length < value.length) return result(false)
+    }
+    return result(true)
+  } catch { return result(false) }
+}
+
+function repairElementsWithin(root: HTMLElement, limit: number): { excluded: Element[]; paragraphs: HTMLElement[]; nodes: number } | null {
+  try {
+    const excluded: Element[] = [], paragraphs: HTMLElement[] = []
+    const descendants = root.querySelectorAll('*')
+    if (descendants.length > limit) return null
+    const visibility = new WeakMap<Element, boolean>()
+    for (const element of descendants) {
+      if (repairElementIsExcluded(element, visibility)) excluded.push(element)
+      if (element.matches('p[data-paragraph][id]')) paragraphs.push(element as HTMLElement)
+    }
+    return { excluded, paragraphs, nodes: descendants.length }
+  } catch { return null }
+}
+
+function rangeIsRepairable(paragraph: HTMLElement, range: Range, excluded?: readonly Element[]): boolean | null {
+  try {
+    if (repairElementIsExcluded(paragraph)) return false
+    const safeElements = excluded ?? repairElementsWithin(paragraph, PARAGRAPH_REPAIR_MAX_EXCLUDED_NODES)?.excluded
+    if (!safeElements) return null
+    for (const element of safeElements) if (range.intersectsNode(element)) return false
+    return true
+  } catch { return null }
+}
+
+function validRepairTarget(body: HTMLElement, paragraphId: string, start: number, quote: string): boolean | null {
+  if (!body.isConnected || !body.matches('.markdown') || !validParagraph(paragraphId) || !validQuote({ paragraph: paragraphId, start, quote })) return false
+  const safeBody = repairElementsWithin(body, PARAGRAPH_REPAIR_MAX_TOTAL_DOM_NODES)
+  if (!safeBody || safeBody.paragraphs.length > PARAGRAPH_REPAIR_MAX_PARAGRAPHS) return null
+  let paragraph: HTMLElement | undefined
+  for (const candidate of safeBody.paragraphs) {
+    if (candidate.id !== paragraphId) continue
+    if (paragraph) return false
+    paragraph = candidate
+  }
+  if (!paragraph) return false
+  const content = readRepairText(paragraph, start + quote.length, PARAGRAPH_REPAIR_MAX_TEXT_NODES)
+  if (content.text.length < start + quote.length) return content.complete ? false : null
+  if (content.text.slice(start, start + quote.length) !== quote) return false
+  const range = rangeAtTextOffset(paragraph, start, quote.length)
+  if (!range) return null
+  const safeDom = repairElementsWithin(paragraph, PARAGRAPH_REPAIR_MAX_EXCLUDED_NODES)
+  if (!safeDom) return null
+  const repairable = rangeIsRepairable(paragraph, range, safeDom.excluded)
+  if (repairable !== true) return repairable
+  // If Range.toString is available, require the DOM range itself to resolve to the same exact quote.
+  try { if (range.toString() !== quote) return false } catch { return null }
+  return true
+}
+
+function safeContext(text: string, start: number, quote: string): string {
+  let left = Math.max(0, start - PARAGRAPH_REPAIR_CONTEXT_CHARS)
+  let right = Math.min(text.length, start + quote.length + PARAGRAPH_REPAIR_CONTEXT_CHARS)
+  const isHigh = (value: number) => value >= 0xd800 && value <= 0xdbff
+  const isLow = (value: number) => value >= 0xdc00 && value <= 0xdfff
+  if (left > 0 && isHigh(text.charCodeAt(left - 1)) && isLow(text.charCodeAt(left))) left++
+  if (right < text.length && right > 0 && isHigh(text.charCodeAt(right - 1)) && isLow(text.charCodeAt(right))) right--
+  return `${left ? '…' : ''}${text.slice(left, start)}「${quote}」${text.slice(start + quote.length, right)}${right < text.length ? '…' : ''}`
+}
+
+function articleBodySignature(body: HTMLElement): string | null {
+  const bodyDom = repairElementsWithin(body, PARAGRAPH_REPAIR_MAX_TOTAL_DOM_NODES)
+  if (!bodyDom || bodyDom.paragraphs.length > PARAGRAPH_REPAIR_MAX_PARAGRAPHS) return null
+  const uniqueIds = new Set<string>()
+  const paragraphTexts: string[] = []
+  let characters = 0
+  let textNodes = 0
+  for (const paragraph of bodyDom.paragraphs) {
+    if (!validParagraph(paragraph.id) || uniqueIds.has(paragraph.id) || !body.contains(paragraph)) return null
+    uniqueIds.add(paragraph.id)
+    const paragraphExcluded = repairElementIsExcluded(paragraph)
+    const remainingCharacters = PARAGRAPH_REPAIR_MAX_BODY_CHARS - characters
+    const remainingNodes = PARAGRAPH_REPAIR_MAX_TOTAL_TEXT_NODES - textNodes
+    if (remainingCharacters <= 0 || remainingNodes <= 0) return null
+    const content = readRepairText(paragraph, remainingCharacters, Math.min(PARAGRAPH_REPAIR_MAX_TEXT_NODES, remainingNodes))
+    textNodes += content.visited
+    if (!content.complete) return null
+    characters += content.text.length
+    paragraphTexts.push(JSON.stringify([paragraph.id, paragraphExcluded, content.text, content.searchText]))
+  }
+  return JSON.stringify(paragraphTexts)
+}
+
+function cloneSnapshot(slug: string, note: ParagraphNote, body: HTMLElement): ParagraphRepairSnapshot | null {
+  const bodySignature = articleBodySignature(body)
+  if (bodySignature === null) return null
+  return { body, slug, note: cloneNote(note), revision, storageRaw: lastStorageRaw, memoryRaw: JSON.stringify([...records]), sessionOnly, bodySignature }
+}
+
+function validateRepairSnapshot(snapshot: ParagraphRepairSnapshot, body: HTMLElement): ParagraphRepairFailure | null {
+  if (body !== snapshot.body || !body.isConnected || !body.matches('.markdown')) return 'stale'
+  const bodySignature = articleBodySignature(body)
+  if (bodySignature === null || bodySignature !== snapshot.bodySignature) return 'stale'
+  if (sessionOnly !== snapshot.sessionOnly) return 'stale'
+  if (!snapshot.sessionOnly) {
+    try {
+      const raw = window.localStorage.getItem(PARAGRAPH_NOTES_KEY)
+      if (raw !== snapshot.storageRaw) {
+        if (raw !== lastStorageRaw) {
+          try { replaceRecords(decodeStored(raw)); lastStorageRaw = raw } catch { sessionOnly = true; revision++ }
+        }
+        return sessionOnly ? 'unavailable' : 'stale'
+      }
+    } catch { sessionOnly = true; revision++; return 'unavailable' }
+  }
+  synchronize()
+  if (revision !== snapshot.revision || sessionOnly !== snapshot.sessionOnly || lastStorageRaw !== snapshot.storageRaw || JSON.stringify([...records]) !== snapshot.memoryRaw) return 'stale'
+  const current = records.get(snapshot.slug)?.find(item => item.id === snapshot.note.id)
+  if (!current || current.createdAt !== snapshot.note.createdAt || !sameContent(current, snapshot.note)) return 'stale'
+  return null
+}
+
+/** Search only an explicitly supplied rendered article body. Matching is exact, bounded and never fuzzy. */
+export function findParagraphNoteRepairCandidates(body: HTMLElement, slug: string, noteId: string):
+  | { ok: true; candidates: readonly ParagraphRepairCandidate[]; scannedCharacters: number; truncated: boolean }
+  | { ok: false; reason: ParagraphRepairFailure } {
+  if (!body?.isConnected || !body.matches('.markdown') || !validSlug(slug) || typeof noteId !== 'string' || !/^[a-z0-9-]{1,80}$/.test(noteId)) return { ok: false, reason: 'invalid' }
+  synchronize()
+  const initialSignature = articleBodySignature(body)
+  if (initialSignature === null) return { ok: false, reason: 'capacity' }
+  const note = records.get(slug)?.find(item => item.id === noteId)
+  if (!note) return { ok: false, reason: 'missing' }
+  const existingTarget = validRepairTarget(body, note.paragraph, note.start, note.quote)
+  if (existingTarget === true) return { ok: false, reason: 'already-located' }
+  if (existingTarget === null) return { ok: false, reason: 'capacity' }
+  let paragraphs: NodeListOf<HTMLElement>
+  try { paragraphs = body.querySelectorAll<HTMLElement>('p[data-paragraph][id]') } catch { return { ok: false, reason: 'invalid' } }
+  const snapshot = cloneSnapshot(slug, note, body)
+  if (!snapshot) return { ok: false, reason: 'capacity' }
+  if (snapshot.bodySignature !== initialSignature) return { ok: false, reason: 'stale' }
+  const candidates: ParagraphRepairCandidate[] = []
+  let scannedCharacters = 0, bodyCharacters = 0, bodyTextNodes = 0, bodyDomNodes = 0, attempts = 0, truncated = paragraphs.length > PARAGRAPH_REPAIR_MAX_PARAGRAPHS, ordinal = 0
+  const limit = Math.min(paragraphs.length, PARAGRAPH_REPAIR_MAX_PARAGRAPHS)
+  for (let index = 0; index < limit; index++) {
+    const paragraph = paragraphs[index]!
+    try { if (!validParagraph(paragraph.id) || !body.contains(paragraph) || repairElementIsExcluded(paragraph)) continue }
+    catch { truncated = true; continue }
+    const bodyRemaining = PARAGRAPH_REPAIR_MAX_BODY_CHARS - bodyCharacters
+    if (bodyRemaining <= 0) { truncated = true; break }
+    const remaining = Math.min(PARAGRAPH_REPAIR_MAX_SCAN_CHARS - scannedCharacters, bodyRemaining)
+    if (remaining <= 0) { truncated = true; break }
+    const remainingTextNodes = PARAGRAPH_REPAIR_MAX_TOTAL_TEXT_NODES - bodyTextNodes
+    if (remainingTextNodes <= 0) { truncated = true; break }
+    const remainingDomNodes = PARAGRAPH_REPAIR_MAX_TOTAL_DOM_NODES - bodyDomNodes
+    if (remainingDomNodes <= 0) { truncated = true; break }
+    const safeDom = repairElementsWithin(paragraph, Math.min(PARAGRAPH_REPAIR_MAX_EXCLUDED_NODES, remainingDomNodes))
+    if (!safeDom) { truncated = true; break }
+    bodyDomNodes += safeDom.nodes
+    const read = readRepairText(paragraph, remaining, Math.min(PARAGRAPH_REPAIR_MAX_TEXT_NODES, remainingTextNodes))
+    const searchable = read.searchText
+    bodyTextNodes += read.visited
+    bodyCharacters += searchable.length
+    scannedCharacters += searchable.length
+    if (!read.complete) { truncated = true; break }
+    let offset = 0
+    while (offset <= searchable.length - note.quote.length) {
+      const start = searchable.indexOf(note.quote, offset)
+      if (start < 0) break
+      offset = start + 1 // include overlapping repetitions; ambiguity must remain visible
+      if (++attempts > PARAGRAPH_REPAIR_MAX_ATTEMPTS) { truncated = true; break }
+      const range = rangeAtTextOffset(paragraph, start, note.quote.length)
+      if (!range) { truncated = true; continue }
+      const repairable = rangeIsRepairable(paragraph, range, safeDom.excluded)
+      if (repairable === null) { truncated = true; continue }
+      if (!repairable) continue
+      ordinal++
+      if (candidates.length >= PARAGRAPH_REPAIR_MAX_CANDIDATES) { truncated = true; break }
+      const candidate = Object.freeze({ key: `${paragraph.id}:${start}:${ordinal}`, paragraph: paragraph.id, start,
+        ordinal, context: safeContext(searchable, start, note.quote) })
+      while (pendingParagraphRepairPlans.size >= PARAGRAPH_REPAIR_MAX_PENDING) {
+        const oldest = pendingParagraphRepairPlans.values().next().value
+        if (oldest) { paragraphRepairCandidates.delete(oldest as ParagraphRepairCandidate); paragraphRepairPreviews.delete(oldest as ParagraphRepairPreview); pendingParagraphRepairPlans.delete(oldest) }
+      }
+      paragraphRepairCandidates.set(candidate, { ...snapshot, paragraph: paragraph.id, start, context: candidate.context,
+        element: paragraph, paragraphText: read.text, paragraphComplete: read.complete })
+      pendingParagraphRepairPlans.add(candidate)
+      candidates.push(candidate)
+    }
+    if (attempts > PARAGRAPH_REPAIR_MAX_ATTEMPTS || candidates.length >= PARAGRAPH_REPAIR_MAX_CANDIDATES) {
+      // A visible truncation flag is set only when this scan actually stopped early or hit another match.
+      if (attempts > PARAGRAPH_REPAIR_MAX_ATTEMPTS || searchable.indexOf(note.quote, offset) >= 0 || index + 1 < limit ||
+          bodyCharacters >= PARAGRAPH_REPAIR_MAX_BODY_CHARS || scannedCharacters >= PARAGRAPH_REPAIR_MAX_SCAN_CHARS) truncated = true
+      break
+    }
+    if (!read.complete) break
+  }
+  return { ok: true, candidates: Object.freeze(candidates), scannedCharacters, truncated }
+}
+
+export function cancelParagraphNoteRepairCandidates(candidates: readonly ParagraphRepairCandidate[]): void {
+  for (const candidate of candidates) { paragraphRepairCandidates.delete(candidate); pendingParagraphRepairPlans.delete(candidate) }
+}
+
+/** Selecting a candidate makes a read-only confirmation preview; it does not update the note. */
+export function previewParagraphNoteRepair(candidate: ParagraphRepairCandidate, body: HTMLElement):
+  | { ok: true; preview: ParagraphRepairPreview }
+  | { ok: false; reason: ParagraphRepairFailure } {
+  const plan = paragraphRepairCandidates.get(candidate)
+  paragraphRepairCandidates.delete(candidate)
+  pendingParagraphRepairPlans.delete(candidate)
+  if (!plan) return { ok: false, reason: 'unavailable' }
+  const stale = validateRepairSnapshot(plan, body)
+  if (stale) return { ok: false, reason: stale }
+  if (!body.contains(plan.element) || plan.element.id !== plan.paragraph) return { ok: false, reason: 'stale' }
+  const currentText = readRepairText(plan.element, PARAGRAPH_REPAIR_MAX_BODY_CHARS)
+  if (!currentText.complete || !plan.paragraphComplete || currentText.text !== plan.paragraphText) return { ok: false, reason: 'stale' }
+  const target = validRepairTarget(body, plan.paragraph, plan.start, plan.note.quote)
+  if (target !== true) return { ok: false, reason: target === null ? 'unavailable' : 'stale' }
+  const preview: ParagraphRepairPreview = Object.freeze({ slug: plan.slug, noteId: plan.note.id,
+    oldParagraph: plan.note.paragraph, oldStart: plan.note.start, paragraph: plan.paragraph, start: plan.start,
+    quote: plan.note.quote, context: plan.context })
+  while (pendingParagraphRepairPlans.size >= PARAGRAPH_REPAIR_MAX_PENDING) {
+    const oldest = pendingParagraphRepairPlans.values().next().value
+    if (oldest) { paragraphRepairCandidates.delete(oldest as ParagraphRepairCandidate); paragraphRepairPreviews.delete(oldest as ParagraphRepairPreview); pendingParagraphRepairPlans.delete(oldest) }
+  }
+  paragraphRepairPreviews.set(preview, { ...plan, preview })
+  pendingParagraphRepairPlans.add(preview)
+  return { ok: true, preview }
+}
+
+export function cancelParagraphNoteRepairPreview(preview: ParagraphRepairPreview): void {
+  paragraphRepairPreviews.delete(preview)
+  pendingParagraphRepairPlans.delete(preview)
+}
+
+/** Apply only the selected anchor after rechecking the exact note, store bytes and live rendered target. */
+export function commitParagraphNoteRepair(preview: ParagraphRepairPreview, body: HTMLElement):
+  | { ok: true; sessionOnly: boolean }
+  | { ok: false; reason: ParagraphRepairFailure } {
+  const plan = paragraphRepairPreviews.get(preview)
+  paragraphRepairPreviews.delete(preview)
+  pendingParagraphRepairPlans.delete(preview)
+  if (!plan || plan.preview !== preview) return { ok: false, reason: 'unavailable' }
+  const stale = validateRepairSnapshot(plan, body)
+  if (stale) return { ok: false, reason: stale }
+  if (!body.contains(plan.element) || plan.element.id !== plan.paragraph) return { ok: false, reason: 'stale' }
+  const currentText = readRepairText(plan.element, PARAGRAPH_REPAIR_MAX_BODY_CHARS)
+  if (!currentText.complete || !plan.paragraphComplete || currentText.text !== plan.paragraphText) return { ok: false, reason: 'stale' }
+  if (validRepairTarget(body, plan.note.paragraph, plan.note.start, plan.note.quote) === true) return { ok: false, reason: 'stale' }
+  if (validRepairTarget(body, plan.paragraph, plan.start, plan.note.quote) !== true) return { ok: false, reason: 'stale' }
+  const next = new Map<string, ParagraphNote[]>([...records].map(([key, notes]) => [key, notes.map(cloneNote)]))
+  const notes = next.get(plan.slug)
+  const index = notes?.findIndex(item => item.id === plan.note.id) ?? -1
+  const current = notes?.[index]
+  if (!notes || !current || current.createdAt !== plan.note.createdAt || !sameContent(current, plan.note)) return { ok: false, reason: 'stale' }
+  notes[index] = { ...notes[index]!, paragraph: plan.paragraph, start: plan.start }
+  // A longer replacement anchor could increase serialized storage; fail closed instead of pruning old notes.
+  if (JSON.stringify([...next]).length > NOTES_STORAGE_LIMIT) return { ok: false, reason: 'capacity' }
+  replaceRecords(next)
+  persist()
+  return { ok: true, sessionOnly }
+}
 /** Never accepts a cross-paragraph, outside-body or caption/code/control selection.
  * UTF-16 offsets match DOM Range offsets; no HTML is extracted or inserted. */
 export function captureParagraphSelection(body: HTMLElement, selection: Selection | null): QuoteSelection | null {
@@ -310,29 +701,27 @@ export function captureParagraphSelection(body: HTMLElement, selection: Selectio
 
 export function paragraphForNote(body: HTMLElement, note: QuoteSelection): HTMLElement | null {
   if (!body.isConnected || !validQuote(note)) return null
-  const paragraph = Array.from(body.querySelectorAll<HTMLElement>('p[data-paragraph][id]')).find(item => item.id === note.paragraph)
-  return paragraph && paragraph.textContent?.slice(note.start, note.start + note.quote.length) === note.quote ? paragraph : null
+  try {
+    const paragraphs = body.querySelectorAll<HTMLElement>('p[data-paragraph][id]')
+    if (paragraphs.length > PARAGRAPH_REPAIR_MAX_PARAGRAPHS) return null
+    const matches = Array.from(paragraphs).filter(item => item.id === note.paragraph)
+    if (matches.length !== 1) return null
+    const paragraph = matches[0]!
+    const targetEnd = note.start + note.quote.length
+    const content = readRepairText(paragraph, PARAGRAPH_REPAIR_MAX_BODY_CHARS, PARAGRAPH_REPAIR_MAX_TEXT_NODES)
+    if (!content.complete || paragraph.textContent !== content.text || content.text.length < targetEnd || content.text.slice(note.start, targetEnd) !== note.quote) return null
+    const safeDom = repairElementsWithin(paragraph, PARAGRAPH_REPAIR_MAX_EXCLUDED_NODES)
+    if (!safeDom) return null
+    const range = rangeAtTextOffset(paragraph, note.start, note.quote.length)
+    if (!range || rangeIsRepairable(paragraph, range, safeDom.excluded) !== true) return null
+    return paragraph
+  } catch { return null }
 }
 
 /** A detached Range paints via CSS Highlights without replacing Markdown/code/image nodes. */
 export function rangeForNote(body: HTMLElement, note: QuoteSelection): Range | null {
   const paragraph = paragraphForNote(body, note)
-  if (!paragraph) return null
-  const walker = paragraph.ownerDocument.createTreeWalker(paragraph, 4 /* SHOW_TEXT */)
-  const range = paragraph.ownerDocument.createRange()
-  let offset = 0
-  let started = false
-  let node: Node | null
-  while ((node = walker.nextNode())) {
-    const end = offset + (node.textContent?.length ?? 0)
-    if (!started && note.start < end) { range.setStart(node, note.start - offset); started = true }
-    if (started && note.start + note.quote.length <= end) {
-      range.setEnd(node, note.start + note.quote.length - offset)
-      return range
-    }
-    offset = end
-  }
-  return null
+  return paragraph ? rangeAtTextOffset(paragraph, note.start, note.quote.length) : null
 }
 
 export function paragraphSharePath(path: string, paragraph: string): string | null {
