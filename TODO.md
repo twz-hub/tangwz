@@ -4,6 +4,16 @@ Status checked: 2026-12-17 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
+## C lane — About 时间线视图分享与显式应用（2026-12-17，本地工程验收中，交付核验见外部 STATUS）
+
+- [x] 新增版本化 `timelineView` 分享状态，仅包含固定分类／时段／亮点标签、排序、核心节点开关、展示模式与当前目录内里程碑 ID；严格校验字段集合、规范 base64url/JSON、版本、UTF-8 字节／token／查询和生成 URL 长度、枚举与当前目录引用。仅为现有 `/about` 路由生成链接，保留非重复 allowlist 来源参数，不包含搜索词、片段、节点摘要、访客信息或任意未知查询参数；非 HTTP(S)、含凭证 URL、非法状态与不匹配所选节点均 fail closed。编码可公开读取，不是加密；不传递搜索可能扩大接收方可见结果，面板显式说明。
+- [x] 新链接在当前窗口生成并明确复制或手动选择；入站状态先显示固定文本预览，只有可信显式确认才应用，丢弃和错误地址移除不应用。生成链接不隐藏原入站预览；目录变化重新校验，地址变化须先重新预览，浏览器拒绝清理不得部分应用。应用前移除 URL 状态参数并重置本地搜索；同步失效旧生成链接、清理反馈计时器及 popstate/hashchange 监听，同路径 SPA 导航也刷新预览，过期剪贴板回包按组件生命周期隔离。新增面板保持 About 时间线懒加载。
+- [x] 最终冻结源码聚焦回归 **18/18** 通过（该文件 18 项）；随后在稳定门控后运行唯一串行 fresh `npm run check`，2026-12-17 18:39:55–18:44:50 +08:00 退出 **0**：Node **3,072 总／3,065 pass／7 个既有 build-gated skip／0 fail／0 cancelled／0 todo**；Worker／Functions API 类型、Vue 类型、生产构建、资源完整性及全部原性能预算通过。执行前无 `npm`／`vue-tsc`／`vitest`／Vite／TS validator 且 MemAvailable **2,126,336 KiB**，此前稳定轮次有进程出现即复位；CPU 未并行调度检查，Node heap 1,536 MiB，完整检查上限 120 分钟。日志 `output/about-timeline-share-20261217/fresh-check-{gate,final}.log`。
+- [x] 同一 fresh 构建资源检查 **207 引用／116 扫描文件／缺失与孤儿 0**。原 gzip 预算未放宽；首包 JS/CSS **54,258／3,826 B**、Nest **50,807 B**、Three **159,441 B**；About 时间线异步冷路由闭包 **65,253／6,315 B**，原限额 **80,000／13,000 B**。其余所有路由预算通过，报告在全量日志末段和忽略目录 `output/performance-budget.json`；本机 gzip 不代表线上传输、真实浏览器或设备性能。
+- [x] 最终范围审计：恰 **5 个预期路径**，实现源码净新增 **636 行**（About 集成 +42、分享面板 269、纯函数 325；未把测试和 TODO 计入实现行数）；715 项源码／配置／测试快照在检查前冻结，检查完成后复核全部 SHA-256 一致，`git diff --check` 通过。未增加依赖、路由、API、存储、生产写入或云端改动。Pattern scan／pattern 空结果不等同完整 secret audit；未做浏览器／Ego／真机／读屏人工验收。
+- 严格只使用此前 2 个只读 scope scout，之后没有启动实现或审查代理。未合并 main、部署、删留言、执行迁移或操作生产／Cloudflare。最终单一提交、指定 key origin／alt 各推送一次及 `ls-remote` 核验、外部 STATUS 与干净工作区确认待完成。
+- 边界：只改 About 时间线组件、专属纯函数、对应回归和本 TODO；不读写网络／存储、不新增路由或依赖、不触碰 Nest、Home、Blog、Worker、Functions、Admin、生产数据、留言或 Cloudflare；不合并 main、不部署。
+
 ## C lane — Couple 已加载公开动态 JSON／CSV 导出（2026-12-17，本地工程验收完成，交付核验见外部 STATUS）
 
 - [x] 为当前已加载且筛选命中的公开 Couple 动态提供显式 JSON／CSV 本地下载；仅投影访客本地日期、作者、正文与照片数量，不复制图片 URL／字节、查询、筛选条件、令牌或私密手账数据，不新增网络读取、存储或服务端接口。分页仍由原控件手动读取，导出最多 2,000 条；设置 100/250/500 KB 选项和 500 KB 硬上限，UTF-8 字节及最终 Blob 大小下载前双重核验。

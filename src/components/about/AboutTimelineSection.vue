@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch } from 'vue'
+
+import type { AboutTimelineShareState } from '@/lib/aboutTimelineShare'
 import {
   DEFAULT_TIMELINE_MILESTONES,
   buildTimelinePhaseGroups,
@@ -15,6 +17,10 @@ import {
   type TimelineSortOrder,
   type TimelineViewMode,
 } from '@/lib/aboutTimeline'
+
+const AboutTimelineSharePanel = defineAsyncComponent(
+  () => import('./AboutTimelineSharePanel.vue'),
+)
 
 const props = withDefaults(
   defineProps<{
@@ -54,6 +60,17 @@ const searchQuery = ref<string>('')
 const activeHighlightTag = ref<string>('全部')
 const sortOrder = ref<TimelineSortOrder>('asc')
 const onlyMajor = ref<boolean>(false)
+const shareState = computed<AboutTimelineShareState>(() => ({
+  category: activeTimelineCategory.value,
+  period: activeTimelinePeriod.value,
+  highlightTag: activeHighlightTag.value,
+  sortOrder: sortOrder.value,
+  onlyMajor: onlyMajor.value,
+  viewMode: viewMode.value,
+  selectedMilestoneId: selectedMilestoneId.value,
+  compareLeftId: compareLeftId.value,
+  compareRightId: compareRightId.value,
+}))
 
 const firstId = computed(() => sourceMilestones.value[0]?.id ?? 'origin')
 const lastId = computed(
@@ -156,6 +173,24 @@ const comparisonResult = computed(() => {
   if (!compareLeftNode.value || !compareRightNode.value) return null
   return compareTimelineMilestones(compareLeftNode.value, compareRightNode.value)
 })
+
+function applySharedTimelineState(state: AboutTimelineShareState) {
+  stopAutoTour()
+  activeTimelineCategory.value = state.category
+  activeTimelinePeriod.value = state.period
+  activeHighlightTag.value = state.highlightTag
+  sortOrder.value = state.sortOrder
+  onlyMajor.value = state.onlyMajor
+  viewMode.value = state.viewMode
+  compareLeftId.value = state.compareLeftId
+  compareRightId.value = state.compareRightId
+  searchQuery.value = ''
+  selectedMilestoneId.value = state.selectedMilestoneId
+  if (!filteredMilestones.value.some((item) => item.id === state.selectedMilestoneId)) {
+    selectedMilestoneId.value = filteredMilestones.value[0]?.id ?? firstId.value
+  }
+  expandedMilestoneIds.value = new Set([selectedMilestoneId.value])
+}
 
 function ensureValidMilestoneSelection() {
   const list = filteredMilestones.value
@@ -339,6 +374,12 @@ onBeforeUnmount(() => {
     </div>
 
     <!-- 控制区：时段筛选 + 搜索框 + 亮点胶囊 + 摘要操作栏 -->
+    <AboutTimelineSharePanel
+      :state="shareState"
+      :milestones="sourceMilestones"
+      @apply="applySharedTimelineState"
+    />
+
     <div class="timeline-controls">
       <div class="timeline-toolbar-row">
         <div class="timeline-periods" role="tablist" aria-label="时间线月份筛选">
