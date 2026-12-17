@@ -461,36 +461,113 @@ test('unmount removes listeners, clears feedback and ignores a late rejected cop
   assert.equal(h.panel.generatedUrl.value, '')
 })
 
-test('parent applies exactly the shared filters and selection, clears local search, and stops its tour', () => {
+const copyActionScript = ts.transpileModule(readFileSync(
+  new URL('../src/composables/useCopyActionFeedback.ts', import.meta.url), 'utf8',
+), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
+
+function setupTimeline(t, clipboard) {
   const scope = vue.effectScope()
-  const module = { exports: {} }
-  let unmount
+  const cleanups = []
+  const timers = new Map()
+  let timerId = 0
   let cancelled = 0
+  const lifecycleVue = { ...vue, onBeforeUnmount(callback) { cleanups.push(callback) } }
+  const copyModule = { exports: {} }
+  vm.runInNewContext(copyActionScript, {
+    module: copyModule, exports: copyModule.exports,
+    navigator: { clipboard },
+    setTimeout(callback) { timers.set(++timerId, callback); return timerId },
+    clearTimeout(id) { timers.delete(id) },
+    require(id) { assert.equal(id, 'vue'); return lifecycleVue },
+  })
+  const module = { exports: {} }
   vm.runInNewContext(timelineScript, {
     module, exports: module.exports,
-    setInterval() { return 7 }, clearInterval() { cancelled += 1 }, clearTimeout() {},
+    setInterval() { return 7 }, clearInterval() { cancelled += 1 },
     require(id) {
-      if (id === 'vue') return { ...vue, onBeforeUnmount(callback) { unmount = callback } }
+      if (id === 'vue') return lifecycleVue
       if (id === '@/lib/aboutTimeline') return timeline
+      if (id === '@/composables/useCopyActionFeedback') return copyModule.exports
       throw new Error(`Unexpected timeline dependency: ${id}`)
     },
   })
   const parent = scope.run(() => module.exports.default.setup({}, { expose() {} }))
-  try {
-    parent.toggleAutoTour()
-    parent.searchQuery.value = 'local-only query'
-    parent.applySharedTimelineState({ ...state, category: '工程', selectedMilestoneId: 'hardening', viewMode: 'compare' })
-    assert.equal(parent.activeTimelineCategory.value, '工程')
-    assert.equal(parent.searchQuery.value, '')
-    assert.equal(parent.selectedMilestoneId.value, 'hardening')
-    assert.equal(parent.viewMode.value, 'compare')
-    assert.equal(parent.autoTourActive.value, false)
-    assert.equal(cancelled, 1)
-    assert.deepEqual(Array.from(parent.expandedMilestoneIds.value), ['hardening'])
-    assert.match(timelineSource, /defineAsyncComponent\([\s\S]*import\('\.\/AboutTimelineSharePanel\.vue'\)/)
-    assert.match(timelineSource, /<AboutTimelineSharePanel[\s\S]*@apply="applySharedTimelineState"/)
-  } finally {
-    unmount()
+  let closed = false
+  function close() {
+    if (closed) return
+    closed = true
+    cleanups.forEach(callback => callback())
     scope.stop()
   }
+  t.after(close)
+  return { parent, timers, close, get cancelled() { return cancelled } }
+}
+
+test('parent applies exactly the shared filters and selection, clears local search, and stops its tour', (t) => {
+  const h = setupTimeline(t)
+  const { parent } = h
+  parent.toggleAutoTour()
+  parent.searchQuery.value = 'local-only query'
+  parent.applySharedTimelineState({ ...state, category: '工程', selectedMilestoneId: 'hardening', viewMode: 'compare' })
+  assert.equal(parent.activeTimelineCategory.value, '工程')
+  assert.equal(parent.searchQuery.value, '')
+  assert.equal(parent.selectedMilestoneId.value, 'hardening')
+  assert.equal(parent.viewMode.value, 'compare')
+  assert.equal(parent.autoTourActive.value, false)
+  assert.equal(h.cancelled, 1)
+  assert.deepEqual(Array.from(parent.expandedMilestoneIds.value), ['hardening'])
+  assert.match(timelineSource, /defineAsyncComponent\([\s\S]*import\('\.\/AboutTimelineSharePanel\.vue'\)/)
+  assert.match(timelineSource, /<AboutTimelineSharePanel[\s\S]*@apply="applySharedTimelineState"/)
+})
+
+test('timeline report uses the exact current projection for manual copy and dismiss clears it', async (t) => {
+  const { parent } = setupTimeline(t)
+  parent.selectTimelineCategory('工程')
+  const expected = timeline.formatTimelineMarkdown(parent.filteredMilestones.value, parent.timelineStats.value)
+  await parent.copyTimelineReport()
+  assert.equal(parent.copyState.value, 'manual')
+  assert.equal(parent.copyManualText.value, expected)
+  assert.match(parent.copyMessage.value, /无法自动复制，请手动复制/)
+  assert.doesNotMatch(parent.copyMessage.value, /已复制/)
+  parent.resetCopy()
+  assert.equal(parent.copyState.value, 'idle')
+  assert.equal(parent.copyManualText.value, '')
+  assert.match(timelineSource, /<CopyActionFeedback v-if="copyState !== 'idle'"[^>]*@dismiss="resetCopy"/)
+})
+
+test('timeline filtering invalidates an in-flight copy synchronously before a late success', async (t) => {
+  const copy = deferred()
+  const writes = []
+  const { parent, timers } = setupTimeline(t, { writeText(text) { writes.push(text); return copy.promise } })
+  const pending = parent.copyTimelineReport()
+  assert.equal(parent.copyState.value, 'copying')
+  assert.equal(writes.length, 1)
+  parent.searchQuery.value = 'no matching public timeline item'
+  assert.equal(parent.copyState.value, 'idle')
+  assert.equal(parent.copyManualText.value, '')
+  copy.resolve()
+  await pending
+  assert.equal(parent.copyState.value, 'idle')
+  assert.equal(parent.copyMessage.value, '')
+  assert.equal(timers.size, 0)
+})
+
+test('timeline unmount clears success timers and discards late permission rejection', async (t) => {
+  const completed = setupTimeline(t, { writeText: async () => {} })
+  await completed.parent.copyTimelineReport()
+  assert.equal(completed.parent.copyState.value, 'copied')
+  assert.equal(completed.timers.size, 1)
+  completed.close()
+  assert.equal(completed.timers.size, 0)
+  assert.equal(completed.parent.copyState.value, 'idle')
+
+  const copy = deferred()
+  const pending = setupTimeline(t, { writeText: () => copy.promise })
+  const action = pending.parent.copyTimelineReport()
+  pending.close()
+  copy.reject(new Error('permission rejected after leaving'))
+  await action
+  assert.equal(pending.parent.copyManualText.value, '')
+  assert.equal(pending.parent.copyState.value, 'idle')
+  assert.equal(pending.parent.copyMessage.value, '')
 })

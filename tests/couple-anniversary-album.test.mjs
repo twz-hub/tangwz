@@ -8,8 +8,11 @@ test('CoupleView includes anniversary reminder persistence and album linkage', (
   assert.match(coupleViewSource, /tangwz:couple-anniversary-reminder/)
   assert.match(coupleViewSource, /anniversaryReminderActive/)
   assert.match(coupleViewSource, /daysRemaining <= 30/)
-  assert.match(coupleViewSource, /查看对应相册回忆/)
-  assert.match(coupleViewSource, /\/love\/album/)
+  assert.match(coupleViewSource, /href="#couple-album"[^>]*>查看已加载照片/)
+  assert.match(coupleViewSource, /<section id="couple-album"/)
+  assert.doesNotMatch(coupleViewSource, /\/love\/album/)
+  assert.match(coupleViewSource, /仅在本页显示，不发送系统通知/)
+  assert.match(coupleViewSource, /reminderSessionOnly\.value = !safeStorage\.set/)
 })
 
 test('anniversary reminder persistence and 30-day active badge logic', () => {

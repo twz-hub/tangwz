@@ -70,7 +70,7 @@ test('public CoupleView keeps browsing while export exists only in authenticated
   const toolsSource = readFileSync(new URL('../src/components/guestbook/AdminVisitorTools.vue', import.meta.url), 'utf8')
   assert.doesNotMatch(coupleViewSource, /CoupleMomentExport|导出当前命中动态|去管理台/)
   assert.match(coupleViewSource, /<CoupleMomentArchive/)
-  assert.match(coupleViewSource, /<section v-reveal class="moments glass liquid-glass">[\s\S]*<section v-reveal class="album glass liquid-glass" aria-labelledby="couple-album-title">/)
+  assert.match(coupleViewSource, /<section\b[^>]*\bid="couple-moments"[^>]*class="moments glass liquid-glass"[^>]*>[\s\S]*<section\b[^>]*\bid="couple-album"[^>]*class="album glass liquid-glass"[^>]*aria-labelledby="couple-album-title"[^>]*>/)
   assert.match(toolsSource, /v-if="authenticated"/)
   assert.match(toolsSource, /<div v-if="momentsOpen"/)
   assert.match(toolsSource, /<CoupleMomentExport[\s\S]*:moments="momentArchive\.visible"/)

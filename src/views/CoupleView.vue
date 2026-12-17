@@ -26,6 +26,7 @@ import {
 } from '@/lib/coupleAlbum'
 import Lightbox, { type LightboxCaption } from '@/components/Lightbox.vue'
 import CoupleMomentArchive from '@/components/CoupleMomentArchive.vue'
+import CouplePhoto from '@/components/CouplePhoto.vue'
 import { coupleConfig } from '@/config'
 import {
   emptyMomentArchiveControls,
@@ -93,13 +94,14 @@ const nextAnniversary = computed(() => computeNextAnniversary(anniversary.value,
 const milestone = computed(() => computeMilestoneInfo(anniversary.value, daysTogether.value))
 const REMINDER_STORAGE_KEY = 'tangwz:couple-anniversary-reminder'
 const anniversaryReminderEnabled = ref(safeStorage.get(REMINDER_STORAGE_KEY) === '1')
+const reminderSessionOnly = ref(false)
 const anniversaryReminderActive = computed(
   () => anniversaryReminderEnabled.value && nextAnniversary.value.daysRemaining <= 30,
 )
 
 function toggleAnniversaryReminder(): void {
   anniversaryReminderEnabled.value = !anniversaryReminderEnabled.value
-  safeStorage.set(REMINDER_STORAGE_KEY, anniversaryReminderEnabled.value ? '1' : '0')
+  reminderSessionOnly.value = !safeStorage.set(REMINDER_STORAGE_KEY, anniversaryReminderEnabled.value ? '1' : '0')
 }
 
 const hundredDayCycle = computed(() => {
@@ -248,6 +250,8 @@ const authorFilter = ref<'all' | 'tangwz' | 'lixq'>('all')
 const momentArchiveControls = ref(emptyMomentArchiveControls())
 const momentList = ref<HTMLUListElement>()
 const momentFilter = ref<HTMLElement>()
+const albumGrid = ref<HTMLElement>()
+const albumTitle = ref<HTMLElement>()
 const momentArchiveHasConditions = computed(() => hasMomentArchiveControls(momentArchiveControls.value)
   || authorFilter.value !== 'all' || photosOnly.value)
 const allMomentsFilterActive = computed(() => authorFilter.value === 'all' && !photosOnly.value
@@ -261,6 +265,7 @@ const visibleMoments = computed(() => momentArchive.value.visible)
 const visibleMomentCount = computed(() => visibleMoments.value.length)
 const loadFailed = ref(false)
 const momentsLoading = ref(true)
+const momentsLoaded = ref(false)
 const momentPageError = ref(false)
 const PAGE_SIZE = 20
 const hasMore = ref(false)
@@ -269,7 +274,7 @@ let disposed = false
 let momentsRequestActive = false
 
 async function loadMoments(): Promise<void> {
-  if (disposed || momentsRequestActive) return
+  if (disposed || momentsRequestActive || loadingMore.value) return
   momentsRequestActive = true
   momentsLoading.value = true
   loadFailed.value = false
@@ -277,6 +282,8 @@ async function loadMoments(): Promise<void> {
     const result = await coupleListMomentsPaged(PAGE_SIZE)
     if (disposed) return
     moments.value = result
+    momentsLoaded.value = true
+    momentPageError.value = false
     hasMore.value = result.length === PAGE_SIZE
   } catch {
     if (!disposed) loadFailed.value = true
@@ -288,8 +295,10 @@ async function loadMoments(): Promise<void> {
 
 async function loadMoreMoments(event: MouseEvent): Promise<void> {
   const oldest = moments.value[moments.value.length - 1]?.id
-  if (!oldest || !hasMore.value || loadingMore.value || disposed) return
-  const trigger = event.currentTarget
+  if (!oldest || !hasMore.value || loadingMore.value || momentsRequestActive || disposed) return
+  const trigger = event.currentTarget as HTMLElement | null
+  const fromAlbum = trigger?.hasAttribute('data-album-page') ?? false
+  const previousPhotoCount = visibleAlbumPhotos.value.length
   const keyboard = event.detail === 0
   loadingMore.value = true
   momentPageError.value = false
@@ -309,9 +318,15 @@ async function loadMoreMoments(event: MouseEvent): Promise<void> {
     if (restoreFocus) {
       await nextTick()
       if (disposed || (document.activeElement !== trigger && document.activeElement !== document.body)) return
-      const row = firstVisibleOlder && momentList.value?.querySelector<HTMLElement>(`[data-moment-id="${firstVisibleOlder.id}"]`)
-      if (row) (photosOnly.value ? row.querySelector<HTMLButtonElement>('button') : row)?.focus()
-      else if (!hasMore.value) momentFilter.value?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus()
+      if (fromAlbum) {
+        const photo = albumGrid.value?.querySelectorAll<HTMLButtonElement>('button')[previousPhotoCount]
+        if (photo) photo.focus()
+        else if (!hasMore.value) albumTitle.value?.focus()
+      } else {
+        const row = firstVisibleOlder && momentList.value?.querySelector<HTMLElement>(`[data-moment-id="${firstVisibleOlder.id}"]`)
+        if (row) (photosOnly.value ? row.querySelector<HTMLButtonElement>('button') : row)?.focus()
+        else if (!hasMore.value) momentFilter.value?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus()
+      }
     }
   } catch {
     if (!disposed) momentPageError.value = true
@@ -325,6 +340,7 @@ const dates = ref<CoupleDate[]>([])
 const wishes = ref<CoupleWish[]>([])
 const datesLoading = ref(true)
 const datesFailed = ref(false)
+const datesLoaded = ref(false)
 const wishesLoading = ref(true)
 const wishesFailed = ref(false)
 const wishesLoaded = ref(false)
@@ -338,7 +354,10 @@ async function loadDates(): Promise<void> {
   datesFailed.value = false
   try {
     const result = await fetchCoupleDates()
-    if (!disposed) dates.value = result
+    if (!disposed) {
+      dates.value = result
+      datesLoaded.value = true
+    }
   } catch {
     if (!disposed) datesFailed.value = true
   } finally {
@@ -391,97 +410,126 @@ const visibleAlbumPhotos = computed<AlbumPhoto[]>(() =>
   filterAlbumPhotos(allAlbumPhotos.value, albumAuthorFilter.value),
 )
 
+const albumStatus = computed(() => {
+  if (!momentsLoaded.value) return loadFailed.value ? 'failed' : 'loading'
+  if (!allAlbumPhotos.value.length) return 'empty'
+  if (!visibleAlbumPhotos.value.length) return 'filtered'
+  return 'ready'
+})
+const albumScopeText = computed(() => {
+  if (!momentsLoaded.value) return '照片来自公开动态；尚未成功读取动态。'
+  const scope = `已读取 ${moments.value.length} 条公开动态中的 ${allAlbumPhotos.value.length} 张照片。`
+  if (loadingMore.value) return `${scope} 正在读取更早动态，已有照片保留。`
+  if (momentPageError.value) return `${scope} 更早动态读取失败，不代表没有更多照片。`
+  return hasMore.value
+    ? `${scope} 还有更早动态未读取。`
+    : `${scope} 本次分页未返回更多记录。`
+})
+const albumEmptyText = computed(() => hasMore.value || momentPageError.value
+  ? '已读取的动态中没有照片；更早记录尚未完整读取。'
+  : '本次读取的公开动态中没有照片。')
+
 interface StoryFrame {
   id: string
   title: string
   date: string
   caption: string
-  src?: string
+  src: string
 }
 
-const storyFrames = computed<StoryFrame[]>(() => {
-  const photos = visibleAlbumPhotos.value
-  if (photos.length > 0) {
-    return photos.map((p, idx) => ({
-      id: `${p.momentId}-${idx}`,
-      title: `${p.author} 的瞬间 #${idx + 1}`,
-      date: formatAlbumDate(p.createdAt),
-      caption: p.content || '记录下这一刻的温柔风景',
-      src: p.src,
-    }))
-  }
-  return [
-    {
-      id: 'story-anniversary',
-      title: '故事的起点',
-      date: anniversaryText.value,
-      caption: `从 ${anniversaryText.value} 开始，一起走过 ${daysTogether.value} 天`,
-    },
-    {
-      id: 'story-cycle',
-      title: `第 ${hundredDayCycle.value.cycleIndex} 个百日周期`,
-      date: `第 ${hundredDayCycle.value.daysInCycle} / 100 天`,
-      caption: `距离第 ${hundredDayCycle.value.nextMilestone} 天还有 ${hundredDayCycle.value.daysRemaining} 天`,
-    },
-    {
-      id: 'story-next',
-      title: `下一个里程碑 · 第 ${milestone.value.next} 天`,
-      date: milestone.value.dateText,
-      caption: `还有 ${milestone.value.daysRemaining} 天，继续收集我们的日常`,
-    },
-  ]
-})
+const storyFrames = computed<StoryFrame[]>(() => visibleAlbumPhotos.value.map((photo, index) => ({
+  id: `${photo.momentId}-${index}`,
+  title: `${photo.author} 的照片 · ${index + 1} / ${visibleAlbumPhotos.value.length}`,
+  date: formatAlbumDate(photo.createdAt) || '日期不可用',
+  caption: photo.content || '这条动态没有文字说明。',
+  src: photo.src,
+})))
 
 const storyIndex = ref(0)
 const activeMilestoneIndex = ref(0)
+const storyOpen = ref(false)
 const storyAutoPlay = ref(false)
-const prefersReducedMotion =
-  typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-    ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    : false
-
-const currentStoryFrame = computed<StoryFrame>(
-  () => storyFrames.value[storyIndex.value % Math.max(1, storyFrames.value.length)] ?? storyFrames.value[0]!,
+const prefersReducedMotion = ref(reducedMotion.matches)
+const currentStoryFrame = computed<StoryFrame | null>(() =>
+  storyFrames.value[storyIndex.value] ?? null,
 )
+const canBrowseStory = computed(() => storyOpen.value && storyFrames.value.length > 1)
+const canAutoPlayStory = computed(() => canBrowseStory.value && !prefersReducedMotion.value
+  && !momentsLoading.value && !loadingMore.value)
+
+// A filter or new page is a new photo sequence; do not silently keep playing it.
+watch(visibleAlbumPhotos, () => {
+  storyIndex.value = 0
+  storyAutoPlay.value = false
+  if (!visibleAlbumPhotos.value.length) storyOpen.value = false
+}, { flush: 'sync' })
+watch([momentsLoading, loadingMore], () => {
+  storyAutoPlay.value = false
+}, { flush: 'sync' })
+
+function onStoryToggle(event: Event): void {
+  storyOpen.value = (event.currentTarget as HTMLDetailsElement).open
+  if (!storyOpen.value) storyAutoPlay.value = false
+}
+
+function stopStoryPlayback(): void {
+  storyAutoPlay.value = false
+}
+
+function onStoryVisibility(): void {
+  if (document.hidden) stopStoryPlayback()
+}
+
+function onStoryMotionChange(): void {
+  prefersReducedMotion.value = reducedMotion.matches
+  if (prefersReducedMotion.value) stopStoryPlayback()
+}
+
+onMounted(() => {
+  document.addEventListener('visibilitychange', onStoryVisibility)
+  reducedMotion.addEventListener('change', onStoryMotionChange)
+})
+onBeforeUnmount(() => {
+  stopStoryPlayback()
+  document.removeEventListener('visibilitychange', onStoryVisibility)
+  reducedMotion.removeEventListener('change', onStoryMotionChange)
+})
 
 function prevStoryFrame(): void {
-  const len = storyFrames.value.length
-  if (len <= 0) return
-  storyIndex.value = (storyIndex.value - 1 + len) % len
+  if (!canBrowseStory.value) return
+  stopStoryPlayback()
+  storyIndex.value = (storyIndex.value - 1 + storyFrames.value.length) % storyFrames.value.length
 }
 
 function nextStoryFrame(): void {
-  const len = storyFrames.value.length
-  if (len <= 0) return
-  storyIndex.value = (storyIndex.value + 1) % len
+  if (!canBrowseStory.value) return
+  stopStoryPlayback()
+  storyIndex.value = (storyIndex.value + 1) % storyFrames.value.length
 }
 
 function toggleStoryAutoPlay(): void {
-  if (prefersReducedMotion) {
-    storyAutoPlay.value = false
+  if (!canAutoPlayStory.value || document.hidden) {
+    stopStoryPlayback()
     return
   }
   storyAutoPlay.value = !storyAutoPlay.value
 }
 
 usePausableInterval(() => {
-  if (storyAutoPlay.value && !prefersReducedMotion && storyFrames.value.length > 1) {
-    nextStoryFrame()
+  if (storyAutoPlay.value && canAutoPlayStory.value && !document.hidden && !lightbox.value) {
+    storyIndex.value = (storyIndex.value + 1) % storyFrames.value.length
   }
 }, 4500)
 
 const storyMilestones = computed(() => [
   { id: 'ms-start', label: '相遇纪念日', date: anniversaryText.value, countdownKey: 'anniversary' },
-  { id: 'ms-hundred', label: `第 ${hundredDayCycle.value.nextMilestone} 天`, date: `还有 ${hundredDayCycle.value.daysRemaining} 天`, countdownKey: 'hundred' },
-  { id: 'ms-milestone', label: `第 ${milestone.value.next} 天里程碑`, date: milestone.value.dateText, countdownKey: 'anniversary' },
+  { id: 'ms-hundred', label: `第 ${hundredDayCycle.value.nextMilestone} 天`, date: `还有 ${hundredDayCycle.value.daysRemaining} 天`, countdownKey: 'hundred-day' },
+  { id: 'ms-milestone', label: `第 ${milestone.value.next} 天里程碑`, date: milestone.value.dateText },
 ])
 
 function selectMilestoneNode(index: number, countdownKey?: string): void {
   activeMilestoneIndex.value = index
-  const len = storyFrames.value.length
-  if (len > 0) {
-    storyIndex.value = index % len
-  }
+  // Date-derived milestones are not evidence of a corresponding photo.
   if (countdownKey && linkedCountdowns.value.some((item) => item.key === countdownKey)) {
     selectedCountdownKey.value = countdownKey
   }
@@ -513,6 +561,7 @@ function openLightbox(
   captions?: LightboxCaption[],
   thumbnails = false,
 ): void {
+  stopStoryPlayback()
   lightbox.value = { images, index, captions, thumbnails }
 }
 
@@ -600,18 +649,21 @@ function timeAgo(ts: number): string {
             :aria-pressed="anniversaryReminderEnabled"
             @click="toggleAnniversaryReminder"
           >
-            {{ anniversaryReminderEnabled ? '已开启周年提醒' : '开启周年提醒' }}
+            {{ anniversaryReminderEnabled ? '已显示本页周年提示' : '显示本页周年提示' }}
           </button>
           <span v-if="anniversaryReminderActive" class="couple-reminder-badge" role="status">
-            周年倒计时提醒（30天内）
+            周年倒计时（30天内）
           </span>
+        </p>
+        <p class="local-reminder-note" role="status">
+          仅在本页显示，不发送系统通知。{{ reminderSessionOnly ? '浏览器未能保存，选择仅在本次页面有效。' : '不跨设备同步。' }}
         </p>
 
         <div class="milestone-box enter-blur" style="--d: 0.62s">
           <p class="milestone">
             <span>自 {{ anniversaryText }} 相遇 · 第 {{ milestone.next }} 天在 {{ milestone.dateText }}</span>
             <span class="milestone-gap">（还有 {{ milestone.daysRemaining }} 天）</span>
-            <RouterLink to="/love/album" class="glass-chip couple-album-link">查看对应相册回忆</RouterLink>
+            <a href="#couple-album" class="glass-chip couple-album-link">查看已加载照片</a>
           </p>
           <div class="milestone-bar" role="progressbar" :aria-valuenow="milestone.progressPct" aria-valuemin="0" aria-valuemax="100" :aria-label="`距离第 ${milestone.next} 天里程碑进度 ${milestone.progressPct}%`">
             <div class="milestone-fill" :style="{ width: `${milestone.progressPct}%` }"></div>
@@ -649,8 +701,8 @@ function timeAgo(ts: number): string {
           心愿加载失败。
           <button class="btn ghost" type="button" @click="loadWishes">重试</button>
         </p>
-        <p v-else-if="wishes.length === 0" class="empty">还没有写下心愿。</p>
-        <p v-else-if="pendingWishes.length === 0" class="empty">心愿都实现啦，去立新的吧。</p>
+        <p v-else-if="wishesLoaded && wishes.length === 0" class="empty" role="status">还没有公开的心愿。</p>
+        <p v-else-if="wishesLoaded && pendingWishes.length === 0" class="empty" role="status">已公开的心愿都已实现。</p>
         <ul v-else class="wish-list">
           <li v-for="wish in pendingWishes" :key="wish.id" class="wish-item spotlight">
             <span class="wish-marker" aria-hidden="true"></span>
@@ -726,10 +778,13 @@ function timeAgo(ts: number): string {
                 </span>
               </li>
             </ul>
+            <p v-if="datesLoaded && !datesLoading && !datesFailed && dates.length === 0" class="empty" role="status">
+              还没有额外添加的纪念日；上方显示的是相遇日期。
+            </p>
           </section>
 
       <!-- 我们的动态：公开只读；写入在 /admin/love 管理台 -->
-      <section v-reveal class="moments glass liquid-glass">
+      <section id="couple-moments" v-reveal class="moments glass liquid-glass">
         <header class="feed-heading">
           <h2 class="moments-title">我们的动态</h2>
           <div v-if="moments.length" ref="momentFilter" class="moment-filter" role="group" aria-label="动态筛选">
@@ -750,11 +805,11 @@ function timeAgo(ts: number): string {
           </div>
         </header>
 
-        <p v-if="loadFailed" class="empty" role="alert">
+        <p v-if="loadFailed && !momentsLoaded" class="empty" role="alert">
           动态加载失败。
           <button class="btn ghost" type="button" @click="loadMoments">重试</button>
         </p>
-        <p v-else-if="momentsLoading && moments.length === 0" class="empty" role="status">动态加载中…</p>
+        <p v-else-if="!momentsLoaded" class="empty" role="status">动态加载中…</p>
         <EmptyState v-else-if="moments.length === 0" text="还没有动态，故事会慢慢留下来" />
         <template v-else>
           <CoupleMomentArchive
@@ -769,6 +824,10 @@ function timeAgo(ts: number): string {
             @clear-photos="clearMomentArchivePhotos"
             @reset="resetMomentArchive"
           />
+          <p v-if="loadFailed" class="empty" role="alert">
+            未能更新动态，仍显示上次读取的记录。
+            <button type="button" class="btn ghost" @click="loadMoments">重试更新</button>
+          </p>
           <p v-if="momentsLoading" class="empty" role="status">更新动态中；上一批已加载记录与条件仍保留…</p>
           <div v-if="visibleMomentCount === 0" class="archive-empty">
             <p class="empty" role="status">
@@ -784,22 +843,20 @@ function timeAgo(ts: number): string {
             </div>
             <p v-if="moment.content" class="moment-content">{{ moment.content }}</p>
             <div v-if="moment.images?.length" class="moment-images" :data-count="moment.images.length">
-              <button
-                v-for="(img, i) in moment.images"
-                :key="i"
-                type="button"
-                :aria-label="`放大${moment.author}的照片，第 ${i + 1} 张，共 ${moment.images.length} 张`"
-                aria-haspopup="dialog"
-                @click="openLightbox(moment.images, i)"
-              >
-                <img :src="img" alt="" loading="lazy" />
-              </button>
+              <div v-for="(img, i) in moment.images" :key="i" class="moment-photo">
+                <CouplePhoto
+                  :src="img"
+                  alt=""
+                  :label="`放大${moment.author}的照片，第 ${i + 1} 张，共 ${moment.images.length} 张`"
+                  @open="openLightbox(moment.images, i)"
+                />
+              </div>
             </div>
           </li>
         </ul>
         <p v-if="momentPageError" class="empty" role="alert">加载更早的动态失败，请使用下方按钮重试；当前已加载记录和筛选条件保持不变。</p>
           <div v-if="hasMore" class="load-more">
-            <button class="btn ghost" type="button" :aria-disabled="loadingMore" @click="loadMoreMoments">
+            <button class="btn ghost" type="button" :aria-disabled="loadingMore || momentsLoading" @click="loadMoreMoments">
               {{ loadingMore ? '加载中…' : momentPageError ? '重试加载' : '加载更早的动态' }}
             </button>
           </div>
@@ -808,10 +865,10 @@ function timeAgo(ts: number): string {
         </div>
       </div>
 
-      <section v-reveal class="album glass liquid-glass" aria-labelledby="couple-album-title">
+      <section id="couple-album" v-reveal class="album glass liquid-glass" aria-labelledby="couple-album-title" :aria-busy="momentsLoading || loadingMore">
         <header class="feed-heading">
           <div class="album-heading-main">
-            <h2 id="couple-album-title" class="moments-title">Couple 相册</h2>
+            <h2 id="couple-album-title" ref="albumTitle" class="moments-title" tabindex="-1">Couple 相册</h2>
             <span v-if="allAlbumPhotos.length" class="album-count">
               {{ visibleAlbumPhotos.length }} / {{ allAlbumPhotos.length }} 张
             </span>
@@ -837,31 +894,76 @@ function timeAgo(ts: number): string {
           </div>
         </header>
 
-        <div class="story-mode-panel" aria-label="相册故事模式与里程碑时间线">
-          <div class="story-mode-head">
-            <div>
-              <h3 class="story-mode-title">{{ currentStoryFrame.title }}</h3>
-              <p class="story-mode-date">{{ currentStoryFrame.date }}</p>
-            </div>
-            <div class="story-mode-controls">
-              <button type="button" class="story-btn" aria-label="上一张故事帧" @click="prevStoryFrame">
-                上一张
-              </button>
-              <button
-                type="button"
-                class="story-btn"
-                :aria-pressed="storyAutoPlay"
-                :disabled="prefersReducedMotion"
-                @click="toggleStoryAutoPlay"
+        <p class="album-scope">{{ albumScopeText }}</p>
+        <p v-if="momentsLoaded && loadFailed" class="empty" role="alert">照片来源更新失败，以下仍基于上次成功读取的动态。</p>
+        <p v-if="albumStatus === 'loading'" class="empty" role="status">正在读取公开动态中的照片…</p>
+        <p v-else-if="albumStatus === 'failed'" class="empty" role="alert">
+          照片来源动态读取失败，暂时无法判断是否有照片。
+          <button type="button" class="btn ghost" @click="loadMoments">重试读取动态</button>
+        </p>
+        <EmptyState v-else-if="albumStatus === 'empty'" :text="albumEmptyText" />
+        <div v-else-if="albumStatus === 'filtered'" class="archive-empty">
+          <p class="empty" role="status">当前已加载照片中没有所选作者的照片。</p>
+          <button type="button" class="btn ghost" @click="albumAuthorFilter = 'all'">查看全部已加载照片</button>
+        </div>
+        <template v-else>
+          <details class="story-mode-panel" @toggle="onStoryToggle">
+            <summary>逐张浏览已加载照片 · {{ visibleAlbumPhotos.length }} 张</summary>
+            <template v-if="storyOpen && currentStoryFrame">
+              <div class="story-mode-head">
+                <div>
+                  <h3 class="story-mode-title">{{ currentStoryFrame.title }}</h3>
+                  <p class="story-mode-date">{{ currentStoryFrame.date }}</p>
+                </div>
+                <div class="story-mode-controls">
+                  <button type="button" class="story-btn" :disabled="!canBrowseStory" aria-label="上一张照片" @click="prevStoryFrame">上一张</button>
+                  <button
+                    type="button"
+                    class="story-btn"
+                    :aria-pressed="storyAutoPlay"
+                    :disabled="!canAutoPlayStory"
+                    @click="toggleStoryAutoPlay"
+                  >{{ storyAutoPlay ? '暂停自动轮播' : '开启自动轮播' }}</button>
+                  <button type="button" class="story-btn" :disabled="!canBrowseStory" aria-label="下一张照片" @click="nextStoryFrame">下一张</button>
+                </div>
+              </div>
+              <div class="story-photo">
+                <CouplePhoto
+                  :key="currentStoryFrame.id"
+                  :src="currentStoryFrame.src"
+                  :alt="currentStoryFrame.caption"
+                  :label="`放大${currentStoryFrame.title}`"
+                  @open="openAlbumLightbox(storyIndex)"
+                />
+              </div>
+              <p class="story-mode-caption">{{ currentStoryFrame.caption }}</p>
+              <p v-if="prefersReducedMotion" class="album-scope">已按减少动态效果设置停用自动轮播，仍可手动翻看。</p>
+            </template>
+          </details>
+          <div ref="albumGrid" class="album-grid">
+            <div v-for="(photo, i) in visibleAlbumPhotos" :key="`${photo.momentId}-${i}`" class="album-tile">
+              <CouplePhoto
+                :src="photo.src"
+                :alt="photo.content || `${photo.author}的照片`"
+                :label="`查看${photo.author}的照片，第 ${i + 1} 张，共 ${visibleAlbumPhotos.length} 张`"
+                @open="openAlbumLightbox(i)"
               >
-                {{ storyAutoPlay ? '暂停自动轮播' : '开启自动轮播' }}
-              </button>
-              <button type="button" class="story-btn" aria-label="下一张故事帧" @click="nextStoryFrame">
-                下一张
-              </button>
+                <span class="album-meta">
+                  <span class="album-author">{{ photo.author }}</span>
+                  <span class="album-time">{{ timeAgo(photo.createdAt) }}</span>
+                </span>
+              </CouplePhoto>
             </div>
           </div>
-          <p class="story-mode-caption">{{ currentStoryFrame.caption }}</p>
+        </template>
+        <div v-if="momentsLoaded && hasMore" class="load-more">
+          <button class="btn ghost" type="button" data-album-page :aria-disabled="loadingMore || momentsLoading" @click="loadMoreMoments">
+            {{ loadingMore ? '正在读取更早动态…' : momentPageError ? '重试读取更早动态中的照片' : '读取更早动态中的照片' }}
+          </button>
+        </div>
+        <details class="album-dates">
+          <summary>相伴日期概览</summary>
+          <p class="album-scope">根据相遇日期计算，不表示某天存在照片，也不会筛选照片。</p>
           <ol class="story-timeline" aria-label="里程碑时间线">
             <li v-for="(node, idx) in storyMilestones" :key="node.id">
               <button
@@ -876,30 +978,7 @@ function timeAgo(ts: number): string {
               </button>
             </li>
           </ol>
-        </div>
-
-        <p v-if="momentsLoading" class="empty" role="status">相册加载中…</p>
-        <EmptyState v-else-if="allAlbumPhotos.length === 0" text="还没有照片，期待下一次相聚" />
-        <p v-else-if="visibleAlbumPhotos.length === 0" class="empty" role="status">
-          {{ hasMore ? '已加载的动态里还没有 TA 的照片。' : '还没有 TA 的照片。' }}
-        </p>
-        <div v-else class="album-grid">
-          <button
-            v-for="(photo, i) in visibleAlbumPhotos"
-            :key="`${photo.momentId}-${i}`"
-            type="button"
-            class="album-tile"
-            :aria-label="`查看${photo.author}的照片，第 ${i + 1} 张，共 ${visibleAlbumPhotos.length} 张`"
-            aria-haspopup="dialog"
-            @click="openAlbumLightbox(i)"
-          >
-            <img :src="photo.src" :alt="photo.content || `${photo.author}的照片`" loading="lazy" />
-            <span class="album-meta">
-              <span class="album-author">{{ photo.author }}</span>
-              <span class="album-time">{{ timeAgo(photo.createdAt) }}</span>
-            </span>
-          </button>
-        </div>
+        </details>
       </section>
 
       <Lightbox
@@ -962,8 +1041,8 @@ function timeAgo(ts: number): string {
   gap: 6px;
 }
 .linkage-tab {
-  min-height: 32px;
-  padding: 0 10px;
+  min-height: 44px;
+  padding: 6px 10px;
   border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, 0.14);
   background: rgba(255, 255, 255, 0.04);
@@ -1162,6 +1241,8 @@ function timeAgo(ts: number): string {
 }
 .moment-filter {
   display: inline-flex;
+  flex-wrap: wrap;
+  min-width: 0;
   max-width: 100%;
   padding: 2px;
   border-radius: 14px;
@@ -1223,7 +1304,7 @@ function timeAgo(ts: number): string {
   word-break: break-word;
 }
 .moment-images { margin-top: 10px; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
-.moment-images button,
+.moment-photo,
 .album-tile {
   position: relative;
   padding: 0;
@@ -1233,12 +1314,9 @@ function timeAgo(ts: number): string {
   background: rgba(255, 255, 255, 0.04);
   cursor: zoom-in;
 }
-.moment-images button { aspect-ratio: 4 / 3; min-width: 0; }
-.moment-images[data-count='1'] button { grid-column: span 2; aspect-ratio: 16 / 9; }
-.moment-images[data-count='3'] button:first-child { grid-row: span 2; aspect-ratio: auto; }
-.moment-images img,
-.album-tile img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.moment-images img { position: absolute; inset: 0; }
+.moment-photo { aspect-ratio: 4 / 3; min-width: 0; }
+.moment-images[data-count='1'] .moment-photo { grid-column: span 2; aspect-ratio: 16 / 9; }
+.moment-images[data-count='3'] .moment-photo:first-child { grid-row: span 2; aspect-ratio: auto; }
 .load-more { display: flex; justify-content: center; }
 .btn.ghost {
   padding: 9px 20px;
@@ -1275,7 +1353,7 @@ function timeAgo(ts: number): string {
   opacity: 0;
   pointer-events: none;
 }
-.album-tile:hover .album-meta, .album-tile:focus-visible .album-meta { opacity: 1; }
+.album-tile:hover .album-meta, .album-tile:focus-within .album-meta { opacity: 1; }
 @media (max-width: 900px) {
   .love-layout { grid-template-columns: minmax(0, 1fr); }
   .love-left, .love-right { min-height: 0; grid-template-rows: auto; }
@@ -1287,7 +1365,7 @@ function timeAgo(ts: number): string {
   .days-number { font-size: 54px; }
   .date-row { flex-wrap: wrap; }
   .date-count { width: 100%; }
-  .album-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .album-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 }
 .story-mode-panel {
   margin-bottom: 16px;
@@ -1327,8 +1405,8 @@ function timeAgo(ts: number): string {
 }
 
 .story-btn {
-  min-height: 32px;
-  padding: 0 12px;
+  min-height: 44px;
+  padding: 6px 12px;
   border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, 0.16);
   background: rgba(255, 255, 255, 0.06);
@@ -1382,5 +1460,99 @@ function timeAgo(ts: number): string {
 .story-timeline-date {
   font-size: 11.5px;
   opacity: 0.72;
+}
+.local-reminder-note,
+.album-scope {
+  margin: 0;
+  color: var(--text-dim);
+  font-size: 12px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.local-reminder-note {
+  margin-top: 8px;
+}
+#couple-album,
+#couple-moments {
+  scroll-margin-top: 24px;
+}
+.story-mode-panel summary,
+.album-dates summary {
+  min-height: 44px;
+  padding-block: 10px;
+  color: var(--text-normal);
+  font-size: 13px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.album-dates[open] > :not(summary) {
+  margin-top: 10px;
+}
+.story-photo {
+  width: min(100%, 640px);
+  aspect-ratio: 4 / 3;
+  justify-self: center;
+  overflow: hidden;
+  border-radius: 12px;
+  background: rgb(12 15 24 / 0.48);
+}
+.story-mode-panel,
+.story-mode-head > div,
+.story-mode-caption,
+.story-mode-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.story-mode-caption {
+  white-space: pre-wrap;
+}
+.story-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.story-btn:focus-visible,
+.btn.ghost:focus-visible,
+.couple-album-link:focus-visible,
+.story-mode-panel summary:focus-visible,
+.album-dates summary:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 3px;
+}
+.couple-album-link,
+.btn.ghost {
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.moment-filter button {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 560px) {
+  .story-mode-controls {
+    width: 100%;
+  }
+  .story-mode-controls .story-btn {
+    flex: 1 1 90px;
+  }
+  .story-mode-panel {
+    padding-inline: 10px;
+  }
+  .local-reminder-note {
+    line-height: 1.8;
+  }
+  .load-more .btn {
+    width: 100%;
+  }
+}
+@media (hover: none) {
+  .album-meta {
+    opacity: 1;
+  }
 }
 </style>

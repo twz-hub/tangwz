@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch } from 'vue'
+import { useCopyActionFeedback } from '@/composables/useCopyActionFeedback'
 
 import type { AboutTimelineShareState } from '@/lib/aboutTimelineShare'
 import {
@@ -18,6 +19,7 @@ import {
   type TimelineViewMode,
 } from '@/lib/aboutTimeline'
 
+const CopyActionFeedback = defineAsyncComponent(() => import('@/components/CopyActionFeedback.vue'))
 const AboutTimelineSharePanel = defineAsyncComponent(
   () => import('./AboutTimelineSharePanel.vue'),
 )
@@ -84,9 +86,14 @@ const compareLeftId = ref<string>(firstId.value)
 const compareRightId = ref<string>(lastId.value)
 
 const autoTourActive = ref<boolean>(false)
-const copyFeedback = ref<string>('')
+const {
+  state: copyState,
+  message: copyMessage,
+  manualText: copyManualText,
+  copyText,
+  reset: resetCopy,
+} = useCopyActionFeedback()
 let autoTourTimer: ReturnType<typeof setInterval> | null = null
-let copyTimer: ReturnType<typeof setTimeout> | null = null
 
 const timelinePeriods = computed(() => getTimelinePeriods(sourceMilestones.value))
 
@@ -298,20 +305,14 @@ function resetTimelineFilters() {
   ensureValidMilestoneSelection()
 }
 
-async function copyTimelineReport() {
+watch(filteredMilestones, resetCopy, { flush: 'sync' })
+
+async function copyTimelineReport(): Promise<void> {
   const markdown = formatTimelineMarkdown(filteredMilestones.value, timelineStats.value)
-  try {
-    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(markdown)
-    }
-    copyFeedback.value = '已复制演进报告'
-  } catch {
-    copyFeedback.value = '已生成演进报告'
-  }
-  if (copyTimer !== null) clearTimeout(copyTimer)
-  copyTimer = setTimeout(() => {
-    copyFeedback.value = ''
-  }, 2200)
+  await copyText(markdown, {
+    success: '演进报告已复制。',
+    manual: '无法自动复制，请手动复制下方演进报告。',
+  })
 }
 
 watch(
@@ -325,7 +326,7 @@ watch(
 
 onBeforeUnmount(() => {
   stopAutoTour()
-  if (copyTimer !== null) clearTimeout(copyTimer)
+  resetCopy()
 })
 </script>
 
@@ -485,9 +486,10 @@ onBeforeUnmount(() => {
             class="timeline-action-btn glass-chip"
             @click="copyTimelineReport"
           >
-            {{ copyFeedback || '复制演进报告' }}
+            {{ copyState === 'copied' ? '已复制演进报告' : '复制演进报告' }}
           </button>
         </div>
+        <CopyActionFeedback v-if="copyState !== 'idle'" :state="copyState" :message="copyMessage" :text="copyManualText" @dismiss="resetCopy" />
       </div>
     </div>
 
