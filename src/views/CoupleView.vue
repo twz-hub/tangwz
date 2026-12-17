@@ -32,6 +32,7 @@ import {
   hasMomentArchiveControls,
   projectMomentArchive,
 } from '@/lib/couple-moment-archive'
+import CoupleMomentExport from '@/components/CoupleMomentExport.vue'
 import { useCoupleProfile } from '@/composables/useCoupleProfile'
 import { useSiteSettings } from '@/composables/useSiteSettings'
 import { usePausableInterval } from '@/composables/usePausableInterval'
@@ -768,6 +769,12 @@ function timeAgo(ts: number): string {
             @clear-author="clearMomentArchiveAuthor"
             @clear-photos="clearMomentArchivePhotos"
             @reset="resetMomentArchive"
+          />
+          <CoupleMomentExport
+            :moments="visibleMoments"
+            :loaded-count="moments.length"
+            :has-more="hasMore"
+            :invalid-filter="Boolean(momentArchive.error)"
           />
           <p v-if="momentsLoading" class="empty" role="status">更新动态中；上一批已加载记录与条件仍保留…</p>
           <div v-if="visibleMomentCount === 0" class="archive-empty">

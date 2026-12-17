@@ -4,6 +4,15 @@ Status checked: 2026-12-17 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
+## C lane — Couple 已加载公开动态 JSON／CSV 导出（2026-12-17，本地工程验收完成，交付核验见外部 STATUS）
+
+- [x] 为当前已加载且筛选命中的公开 Couple 动态提供显式 JSON／CSV 本地下载；仅投影访客本地日期、作者、正文与照片数量，不复制图片 URL／字节、查询、筛选条件、令牌或私密手账数据，不新增网络读取、存储或服务端接口。分页仍由原控件手动读取，导出最多 2,000 条；设置 100/250/500 KB 选项和 500 KB 硬上限，UTF-8 字节及最终 Blob 大小下载前双重核验。
+- [x] CSV 使用 BOM、CRLF、标准单元格引号转义，并保护空白／双向控制字符后以公式符号起始的单元格；JSON 为版本化 envelope。输出作者最多 80、正文最多 500 Unicode 码点；图像只计非空数量。日期条件无效、超量或预览来源变化时禁止下载，切换条件／格式／大小／收起／卸载会作废状态并回收 Blob URL；下载状态仅表示已发起。
+- [x] 实现与回归新增 619 行：纯函数 205、导出组件 214、CoupleView 集成 7、Node 回归 200；其中前端可见实现超过 300 行。新增 10 项导出回归覆盖脱敏投影、JSON／CSV、U+061C 公式前缀、双引号、准确 UTF-8／Blob 字节、字节与记录上限、文件名和空结果。独立复审未发现具体遗留阻塞。
+- [x] 首轮 full-check 暴露一条 CSV 字段引号转义正则断言与实际 RFC 风格双引号编码不符；修正测试断言并加 U+061C 公式前缀用例，之后在稳定门控后重新运行完整流水线。最终 fresh `npm run check` 于 2026-12-17 15:59:56–16:09:19 +08:00 退出 **0**：Node **3,021 总／3,014 pass／7 个既有构建门控 skip／0 fail／0 cancelled／0 todo**；Worker／Functions API 类型、Vue 类型、Vite 生产构建、资源完整性及原性能预算全部通过。最终日志 `output/couple-moment-export-20261217/fresh-check-final.log`；首轮失败日志 `output/couple-moment-export-20261217/fresh-check-gated.log` 不计通过。
+- [x] 最终 fresh 资源检查 **205 引用／115 扫描文件／缺失与孤儿 0**。Couple 冷路由 gzip JS/CSS **80,709／10,478 B**，原预算 **90,000／15,000 B** 未放宽；首包 gzip JS/CSS **54,242／3,793 B**、Nest **50,814 B**、Three **159,441 B**，既有预算均通过。本机 gzip 不代表线上传输、真实浏览器或设备性能。`git diff --check` 通过，检查前后四个实现／测试文件的 SHA-256 指纹一致。
+- 未做 Ego、浏览器、真机、真实文件下载或屏幕阅读器手工验收；工程回归不代表视觉／设备验收。最终提交、origin／alt 单次双推与 `ls-remote` 核验、外部 STATUS 和干净工作区状态待记录；不合并 main、不部署、不删留言、不迁移或操作生产。
+
 ## C lane — Couple 已加载动态档案浏览（2026-12-17，本地工程验收完成，交付核验见外部 STATUS）
 
 - [x] 仅对当前已加载的公开 Couple 动态新增本地正文多词搜索、月份与含端点日期范围、时间排序、条件 chips／重置、月数和读取范围说明；月份列表由同一作者／照片／搜索／日期条件投影，月份切换不改变其它条件。
