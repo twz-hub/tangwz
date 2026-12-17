@@ -25,7 +25,13 @@ import {
   type AlbumPhoto,
 } from '@/lib/coupleAlbum'
 import Lightbox, { type LightboxCaption } from '@/components/Lightbox.vue'
+import CoupleMomentArchive from '@/components/CoupleMomentArchive.vue'
 import { coupleConfig } from '@/config'
+import {
+  emptyMomentArchiveControls,
+  hasMomentArchiveControls,
+  projectMomentArchive,
+} from '@/lib/couple-moment-archive'
 import { useCoupleProfile } from '@/composables/useCoupleProfile'
 import { useSiteSettings } from '@/composables/useSiteSettings'
 import { usePausableInterval } from '@/composables/usePausableInterval'
@@ -239,13 +245,20 @@ const todayQuote = computed(() => {
 const moments = ref<CoupleMoment[]>([])
 const photosOnly = ref(false)
 const authorFilter = ref<'all' | 'tangwz' | 'lixq'>('all')
+const momentArchiveControls = ref(emptyMomentArchiveControls())
 const momentList = ref<HTMLUListElement>()
 const momentFilter = ref<HTMLElement>()
-const visibleMoments = computed(() => moments.value.filter((moment) => {
-  if (photosOnly.value && !moment.images?.length) return false
-  if (authorFilter.value !== 'all' && moment.author.toLowerCase() !== authorFilter.value) return false
-  return true
+const momentArchiveHasConditions = computed(() => hasMomentArchiveControls(momentArchiveControls.value)
+  || authorFilter.value !== 'all' || photosOnly.value)
+const allMomentsFilterActive = computed(() => authorFilter.value === 'all' && !photosOnly.value
+  && !momentArchiveHasConditions.value)
+const momentArchive = computed(() => projectMomentArchive(moments.value, {
+  ...momentArchiveControls.value,
+  author: authorFilter.value,
+  photosOnly: photosOnly.value,
 }))
+const visibleMoments = computed(() => momentArchive.value.visible)
+const visibleMomentCount = computed(() => visibleMoments.value.length)
 const loadFailed = ref(false)
 const momentsLoading = ref(true)
 const momentPageError = ref(false)
@@ -286,13 +299,17 @@ async function loadMoreMoments(event: MouseEvent): Promise<void> {
     const existing = new Set(moments.value.map((moment) => moment.id))
     const uniqueOlder = older.filter((moment) => !existing.has(moment.id))
     const restoreFocus = keyboard && document.activeElement === trigger
+    const firstVisibleOlder = projectMomentArchive(uniqueOlder, {
+      ...momentArchiveControls.value,
+      author: authorFilter.value,
+      photosOnly: photosOnly.value,
+    }).visible[0]
     moments.value.push(...uniqueOlder)
     hasMore.value = older.length === PAGE_SIZE && uniqueOlder.length > 0
     if (restoreFocus) {
-      const first = uniqueOlder.find(moment => !photosOnly.value || moment.images?.length)
       await nextTick()
       if (disposed || (document.activeElement !== trigger && document.activeElement !== document.body)) return
-      const row = first && momentList.value?.querySelector<HTMLElement>(`[data-moment-id="${first.id}"]`)
+      const row = firstVisibleOlder && momentList.value?.querySelector<HTMLElement>(`[data-moment-id="${firstVisibleOlder.id}"]`)
       if (row) (photosOnly.value ? row.querySelector<HTMLButtonElement>('button') : row)?.focus()
       else if (!hasMore.value) momentFilter.value?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus()
     }
@@ -499,6 +516,20 @@ function openLightbox(
   lightbox.value = { images, index, captions, thumbnails }
 }
 
+function clearMomentArchiveAuthor(): void {
+  authorFilter.value = 'all'
+}
+
+function clearMomentArchivePhotos(): void {
+  photosOnly.value = false
+}
+
+function resetMomentArchive(): void {
+  momentArchiveControls.value = emptyMomentArchiveControls()
+  authorFilter.value = 'all'
+  photosOnly.value = false
+}
+
 function timeAgo(ts: number): string {
   const minutes = Math.max(0, Math.floor((now.value.getTime() - ts) / 60_000))
   if (minutes < 1) return '刚刚'
@@ -702,7 +733,7 @@ function timeAgo(ts: number): string {
         <header class="feed-heading">
           <h2 class="moments-title">我们的动态</h2>
           <div v-if="moments.length" ref="momentFilter" class="moment-filter" role="group" aria-label="动态筛选">
-            <button type="button" :aria-pressed="authorFilter === 'all' && !photosOnly" @click="authorFilter = 'all'; photosOnly = false">
+            <button type="button" :aria-pressed="allMomentsFilterActive" @click="resetMomentArchive">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16M4 12h16M4 19h10" /></svg>
               全部动态
             </button>
@@ -723,13 +754,30 @@ function timeAgo(ts: number): string {
           动态加载失败。
           <button class="btn ghost" type="button" @click="loadMoments">重试</button>
         </p>
-        <p v-else-if="momentsLoading" class="empty" role="status">动态加载中…</p>
+        <p v-else-if="momentsLoading && moments.length === 0" class="empty" role="status">动态加载中…</p>
         <EmptyState v-else-if="moments.length === 0" text="还没有动态，去管理台记一笔吧" />
-        <p v-else-if="!visibleMoments.length" class="empty" role="status">
-          {{ hasMore ? '已加载的动态里还没有照片。' : '还没有带照片的动态。' }}
-        </p>
-        <ul v-else ref="momentList" class="moment-list">
-          <li v-for="moment in visibleMoments" :key="moment.id" :data-moment-id="moment.id" tabindex="-1" class="moment spotlight">
+        <template v-else>
+          <CoupleMomentArchive
+            v-model="momentArchiveControls"
+            :projection="momentArchive"
+            :has-more="hasMore"
+            :loading="loadingMore"
+            :page-failed="momentPageError"
+            :author-label="authorFilter === 'all' ? '' : (authorFilter === 'tangwz' ? names[0] : names[1])"
+            :photos-only="photosOnly"
+            @clear-author="clearMomentArchiveAuthor"
+            @clear-photos="clearMomentArchivePhotos"
+            @reset="resetMomentArchive"
+          />
+          <p v-if="momentsLoading" class="empty" role="status">更新动态中；上一批已加载记录与条件仍保留…</p>
+          <div v-if="visibleMomentCount === 0" class="archive-empty">
+            <p class="empty" role="status">
+              {{ momentArchive.error ? '日期条件无效，已暂停结果筛选。' : hasMore ? '当前已加载记录没有命中；更早记录尚未读取。' : `已读取记录中没有符合条件的动态（已加载 ${momentArchive.loadedCount} 条）。` }}
+            </p>
+            <button v-if="momentArchiveHasConditions" type="button" class="btn ghost" @click="resetMomentArchive">清除作者、照片和档案条件</button>
+          </div>
+          <ul v-else ref="momentList" class="moment-list">
+            <li v-for="moment in visibleMoments" :key="moment.id" :data-moment-id="moment.id" tabindex="-1" class="moment spotlight">
             <div class="moment-head">
               <span class="moment-author">{{ moment.author }}</span>
               <span class="moment-time">{{ timeAgo(moment.created_at) }}</span>
@@ -749,12 +797,13 @@ function timeAgo(ts: number): string {
             </div>
           </li>
         </ul>
-        <p v-if="momentPageError" class="empty" role="alert">加载更早的动态失败，请重试。</p>
-        <div v-if="hasMore" class="load-more">
-          <button class="btn ghost" type="button" :aria-disabled="loadingMore" @click="loadMoreMoments">
-            {{ loadingMore ? '加载中…' : momentPageError ? '重试加载' : '加载更早的动态' }}
-          </button>
-        </div>
+        <p v-if="momentPageError" class="empty" role="alert">加载更早的动态失败，请使用下方按钮重试；当前已加载记录和筛选条件保持不变。</p>
+          <div v-if="hasMore" class="load-more">
+            <button class="btn ghost" type="button" :aria-disabled="loadingMore" @click="loadMoreMoments">
+              {{ loadingMore ? '加载中…' : momentPageError ? '重试加载' : '加载更早的动态' }}
+            </button>
+          </div>
+        </template>
       </section>
         </div>
       </div>

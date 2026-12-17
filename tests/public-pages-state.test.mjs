@@ -1,6 +1,7 @@
 import * as blogCollections from '../src/lib/blog-collections.ts'
 import { suggestLoadedBlogFilters } from '../src/lib/blog-search-suggestions.ts'
 import * as blogArchive from '../src/lib/blog-archive.ts'
+import * as coupleMomentArchive from '../src/lib/couple-moment-archive.ts'
 import { paragraphAnchorId } from '../src/lib/blog-paragraph-anchor.ts'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -100,6 +101,33 @@ test('a failed article can be retried once in place; a missing article cannot', 
   assert.equal(state.canRetry.value, false)
   assert.deepEqual(metadata, [503, 200, 404])
 })
+
+function coupleState() {
+  let remoteReads = 0
+  const api = {
+    coupleListMomentsPaged: async () => { remoteReads++; return [] },
+    fetchCoupleDates: async () => { remoteReads++; return [] },
+    fetchCoupleWishes: async () => { remoteReads++; return [] },
+  }
+  const state = setup('CoupleView', {
+    '@/config': { coupleConfig: { names: ['A', 'B'], anniversary: '2024-01-01', quotes: ['a', 'b', 'c'] } },
+    '@/composables/useSiteSettings': { useSiteSettings: () => vue.ref(null) },
+    '@/composables/useCoupleProfile': { useCoupleProfile: () => vue.ref(null) },
+    '@/composables/usePausableInterval': { usePausableInterval: noop }, '@/lib/api': api,
+    '@/utils': { safeStorage: { get: () => null, set: () => {}, remove: () => {} } },
+    '@/lib/coupleAlbum': { collectAlbumPhotos: () => [], filterAlbumPhotos: () => [], formatAlbumDate: () => '' },
+    '@/lib/couple-moment-archive': coupleMomentArchive,
+    '@/lib/coupleCountdown': {
+      calendarDay: (v) => { const d = typeof v === 'string' ? v.split('-').map(Number) : [v.getFullYear(), v.getMonth() + 1, v.getDate()]; return Math.floor(Date.UTC(d[0], d[1] - 1, d[2]) / 86400000) },
+      computeYearMonthDayBreakdown: () => ({ years: 0, months: 0, days: 0 }),
+      computeNextAnniversary: () => ({ nextDate: '2025-01-01', daysLeft: 100, yearsCount: 1 }),
+      computeMilestoneInfo: () => ({ current: 0, next: 100, daysLeft: 28, progress: 72, targetDate: '2024-04-09' }),
+      buildDateDisplays: () => [],
+    },
+  }, { window: { matchMedia: () => ({ matches: true }), clearTimeout: noop }, cancelAnimationFrame: noop, requestAnimationFrame: () => 1 })
+  state.remoteReads = () => remoteReads
+  return state
+}
 
 function listState({ initial, fetchPosts, profile = vue.ref(null), bookmarks = emptyBookmarks(), restored = true }) {
   const router = createRouter({ history: createMemoryHistory(), routes: [{ name: 'blog', path: '/blog', component: {} }] })
@@ -238,26 +266,48 @@ test('bookmark cleanup cannot run before the first catalog load or after its fai
   assert.deepEqual([...savedSlugs.value], ['published'])
 })
 
+test('couple archive filters are independent of anniversary dates and do not trigger remote reads', async () => {
+  const original = process.env.TZ
+  process.env.TZ = 'America/Los_Angeles'
+  try {
+    const state = coupleState()
+    state.moments.value = []
+    const first = { id: 1, author: 'Tangwz', content: '海边看日落', images: ['photo.jpg'], created_at: new Date(2026, 0, 15, 12).getTime() }
+    const second = { id: 2, author: 'Lixq', content: '在花园散步', images: [], created_at: new Date(2026, 2, 8, 12).getTime() }
+    state.moments.value.push(first, second)
+    state.momentArchiveControls.value = { ...state.momentArchiveControls.value, query: '海边', from: '2026-01-15' }
+    assert.deepEqual(state.visibleMoments.value.map(item => item.id), [1])
+    assert.equal(state.momentArchive.value.loadedCount, 2)
+    assert.equal(state.remoteReads(), 0)
+    assert.deepEqual(state.momentArchive.value.months.map(item => item.key), ['2026-01'])
+    state.momentArchiveControls.value = { ...state.momentArchiveControls.value, query: '没有命中' }
+    assert.deepEqual(state.visibleMoments.value, [])
+    assert.equal(state.hasMore.value, false)
+    assert.equal(state.remoteReads(), 0)
+    state.momentArchiveControls.value = coupleMomentArchive.emptyMomentArchiveControls()
+    state.authorFilter.value = 'tangwz'
+    assert.equal(state.momentArchive.value.visible.length, 1)
+    state.photosOnly.value = true
+    assert.equal(state.momentArchive.value.visible.length, 1)
+    state.resetMomentArchive()
+    assert.equal(state.photosOnly.value, false)
+    assert.equal(state.momentArchiveControls.value.query, '')
+    assert.equal(state.authorFilter.value, 'all')
+    assert.equal(state.photosOnly.value, false)
+    assert.deepEqual(state.visibleMoments.value.map(item => item.id), [2, 1])
+    assert.equal(state.remoteReads(), 0)
+  } finally {
+    if (original === undefined) delete process.env.TZ
+    else process.env.TZ = original
+  }
+})
+
 test('couple counts and quotes follow local calendar days through DST and skip animation under reduced motion', () => {
   const previousTZ = process.env.TZ
   process.env.TZ = 'America/New_York'
   try {
     let frames = 0
-    const state = setup('CoupleView', {
-      '@/config': { coupleConfig: { names: ['A', 'B'], anniversary: '2024-01-01', quotes: ['a', 'b', 'c'] } },
-      '@/composables/useSiteSettings': { useSiteSettings: () => vue.ref(null) },
-      '@/composables/useCoupleProfile': { useCoupleProfile: () => vue.ref(null) },
-      '@/composables/usePausableInterval': { usePausableInterval: noop }, '@/lib/api': {},
-      '@/utils': { safeStorage: { get: () => null, set: () => {}, remove: () => {} } },
-      '@/lib/coupleAlbum': { collectAlbumPhotos: () => [], filterAlbumPhotos: () => [], formatAlbumDate: () => '' },
-      '@/lib/coupleCountdown': {
-        calendarDay: (v) => { const d = typeof v === 'string' ? v.split('-').map(Number) : [v.getFullYear(), v.getMonth() + 1, v.getDate()]; return Math.floor(Date.UTC(d[0], d[1] - 1, d[2]) / 86400000) },
-        computeYearMonthDayBreakdown: () => ({ years: 0, months: 0, days: 0 }),
-        computeNextAnniversary: () => ({ nextDate: '2025-01-01', daysLeft: 100, yearsCount: 1 }),
-        computeMilestoneInfo: () => ({ current: 0, next: 100, daysLeft: 28, progress: 72, targetDate: '2024-04-09' }),
-        buildDateDisplays: () => [],
-      },
-    }, { window: { matchMedia: () => ({ matches: true }), clearTimeout: noop }, cancelAnimationFrame: noop, requestAnimationFrame: () => ++frames })
+    const state = coupleState()
     state.now.value = new Date(2024, 2, 11, 0, 1)
     assert.equal(state.daysTogether.value, 71)
     assert.equal(state.todayQuote.value, 'c')

@@ -4,6 +4,19 @@ Status checked: 2026-12-17 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
+## C lane — Couple 已加载动态档案浏览（2026-12-17，本地工程验收完成，交付核验见外部 STATUS）
+
+- [x] 仅对当前已加载的公开 Couple 动态新增本地正文多词搜索、月份与含端点日期范围、时间排序、条件 chips／重置、月数和读取范围说明；月份列表由同一作者／照片／搜索／日期条件投影，月份切换不改变其它条件。
+- [x] 日期使用访客本地日历；无有效日期的动态在不限日期时保留并排末尾，限定日期／月份时排除；错误或反向日期 fail closed。动态分页不受搜索条件影响，必须手动点“加载更早”，失败保留条件与已读内容。不保存过滤条件、不读私密手账／详情／照片字节、不加 API 或写入。
+- [x] 源码新增实改 417 行（档案组件 241、纯函数投影 176）；重启后 fresh 定向 Couple 回归 **47/47**、0 失败／取消／跳过／todo，日志 `output/couple-moment-archive-20261217/focused-restart2-20261217.log`。重启后串行全量 `npm run check` 于 2026-12-17 13:02:42–13:14:04 +08:00 退出 **0**：Node **3,011 总／3,004 pass／7 个既有 build-gated skip／0 fail／0 cancelled／0 todo**；Worker／Functions API 类型、Vue 类型、Vite 生产构建、资源完整性与原性能预算通过，日志 `output/couple-moment-archive-20261217/check-restart2-20261217.log`。前次 11:29:21 全量通过仅作历史结果，不替代本轮 fresh 验收；本机 gzip 非线上传输指标。
+- [x] fresh 资源完整性 **205 引用／115 扫描文件／缺失与孤儿 0**。Couple gzip 闭包 JS/CSS **77,569／10,200 B**，原预算 **90,000／15,000 B**，未放宽；审计确认预期脏路径恰为 7 项、受保护跟踪路径无改动、417 行可见实现、凭证 pattern 命中 0（非完整 secret audit）、历史 TODO 未改、`git diff --check` 通过。尚未提交／推送。未做 Ego、浏览器、真机或屏幕阅读器手验；不合并 main、不部署、不删留言或操作生产。
+- 重启后的第一轮 fresh 队列只等待门槛，期间其它工作树有 Node/npm 验证运行且 MemAvailable 多次低于 800 MiB，因此未启动测试、类型检查或构建；11:54 +08:00 停止等待，没有中止或干预 peer 进程。随后用户明确纠正：tangwz 与 subhub-worker 于 2026-12-13 已获授权公开，公开不构成推送阻碍；按该授权继续当前块交付。只读匿名访问记录 `output/couple-moment-archive-20261217/destination-visibility-20261217.json` 是状态证据，不代表推送阻塞或本地改动远端设置。
+- 第二轮单一 fresh 队列在无 validator 且 MemAvailable 连续 60 秒 >800 MiB 后，于 12:13:35–12:13:39 +08:00 完成重启后定向回归 **47/47**，0 失败／取消／跳过／todo，日志 `output/couple-moment-archive-20261217/focused-restart2-20261217.log`。随后全量阶段仍独立等待同一门槛；其它工作树的 Node/npm 验证与低内存曾多次重置稳定窗口，没有干预 peer 进程。
+- 流程偏差：本块此前累计至少 3 次代理执行，超过总子代理 ≤2 限制；最后一次被运行时重启中断，不计完成审查。本次不再启动代理，协调者直接完成 fresh 验收和交付。
+- [x] 重启后启动门：focused 和 full 各自在运行前满足无匹配 validator、MemAvailable >800 MiB 连续 60 秒，启动即时复核亦通过；CPU 0、Node heap 1,536 MiB、`MALLOC_ARENA_MAX=2`、`UV_THREADPOOL_SIZE=1`、Node test concurrency 1，全量超时 120 分钟。队列等待期间多次因共享主机低内存和其他工作树验证重置；没有停止或干预 peer 进程。门控记录 `output/couple-moment-archive-20261217/restart-gate2-20261217.jsonl`。
+- [x] 全量构建后资源完整性检查：205 引用／115 文件，缺失与孤儿 0；既有 gzip 性能预算所有检查通过且未放宽。性能 JSON `output/couple-moment-archive-20261217/performance-budget-restart-final.json`；构建与检查完整输出在 `check-restart2-20261217.log`。预算 gzip 为本机估算，不代表线上传输、真实浏览器或设备性能。
+- 重启 fresh 验收后的最终交付状态与 SHA 见外部 STATUS；未做 Ego、浏览器、真机或屏幕阅读器手验。不得把工程检查描述成视觉／设备验收。不合并 main、不部署、不删留言、不执行迁移或操作生产。
+
 ## C lane — Travel 月账、Guestbook 组合筛选、Hub 公开趋势、Todos 管理与视觉修整（2026-12-17，本地验收完成，提交／双推待核验）
 
 - [x] Travel：新增已加载行程／足迹月账，按行程出发日与足迹到访日归月，沿用现有年份／作者／城市筛选并增加行程状态过滤；只用已加载摘要，不读照片或私密详情、不推断行程与足迹关联；锁定页收窄居中容器，将年度回忆册入口置于标题下且和解锁卡片左缘对齐。

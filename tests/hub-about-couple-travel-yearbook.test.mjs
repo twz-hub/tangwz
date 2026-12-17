@@ -16,10 +16,14 @@ test('AboutView includes design principles section', () => {
   assert.match(src, /class="principles-grid"/)
 })
 
-test('CoupleView supports author filtering alongside photo filter', () => {
+test('CoupleView composes author and photo filters with the loaded archive projection', () => {
   const src = read('src/views/CoupleView.vue')
   assert.match(src, /authorFilter/)
-  assert.match(src, /moment\.author\.toLowerCase\(\) !== authorFilter\.value/)
+  assert.match(src, /photosOnly/)
+  assert.match(src, /projectMomentArchive\(moments\.value/)
+  assert.match(src, /author: authorFilter\.value/)
+  assert.match(src, /photosOnly: photosOnly\.value/)
+  assert.match(src, /CoupleMomentArchive/)
 })
 
 test('TravelRouteAtlas supports zoom, step navigation, and keyboard arrows', () => {
