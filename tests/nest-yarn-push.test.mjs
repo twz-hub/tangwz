@@ -6,6 +6,7 @@ import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
 import * as vue from 'vue'
 import * as game from '../src/nest/yarn-push.ts'
+import * as replay from '../src/nest/yarn-push-replay.ts'
 
 const date = value => new Date(`${value}T12:00:00`)
 const plans = {
@@ -14,6 +15,83 @@ const plans = {
   alcove: ['up', 'up', 'down', 'down', 'left', 'up', 'up'],
 }
 const solvedMoves = (round, path, today) => path.reduce((state, direction) => game.moveYarnPush(state, direction, today), round)
+
+test('replay projection validates the canonical move sequence and exposes immutable start and move frames', () => {
+  const initial = game.createYarnPushRound('porch')
+  const pushed = game.moveYarnPush(initial, 'up')
+  const walked = game.moveYarnPush(pushed, 'right')
+  const snapshot = replay.createYarnPushReplay(walked)
+  assert.ok(snapshot)
+  assert.deepEqual(snapshot.frames.map(frame => [frame.index, frame.direction, frame.kind, frame.pushes]), [
+    [0, null, 'start', 0], [1, 'up', 'push', 1], [2, 'right', 'walk', 1],
+  ])
+  assert.deepEqual(snapshot.frames.map(frame => [...frame.crates]), [[14, 16], [8, 16], [8, 16]])
+  assert.equal(snapshot.frames[2].placed, 1)
+  assert.ok(Object.isFrozen(snapshot) && Object.isFrozen(snapshot.frames) && Object.isFrozen(snapshot.frames[2].crates))
+  assert.equal(replay.yarnPushReplayStatus(snapshot, 2), '门廊归位复盘，第 2 步：向右走一步；共 2 步中的 2 步，累计推动 1 次，已归位 1 / 2 箱。回看不会改变当前局面。')
+  assert.equal(replay.yarnPushReplayCellLabel(snapshot, 2, 8), '复盘第 2 步，第 2 行第 3 列：毛线已归位')
+})
+
+test('replay rejects fabricated, reordered, truncated, invalid and active-day-mismatched paths', () => {
+  let won = solvedMoves(game.createYarnPushRound('porch'), plans.porch)
+  assert.equal(won.phase, 'won')
+  assert.ok(replay.createYarnPushReplay(won))
+  const initial = game.createYarnPushRound('porch')
+  const step = game.moveYarnPush(initial, 'down')
+  const next = game.moveYarnPush(step, 'up')
+  for (const candidate of [
+    { ...next, history: next.history.slice(0, -1) },
+    { ...next, history: [next.history[1], next.history[0]] },
+    { ...next, moves: 1 },
+    { ...next, pushes: 2 },
+    { ...next, player: 9 },
+    { ...next, history: [{ ...initial.history[0], crates: [14, 14] }, ...next.history.slice(1)] },
+    { ...next, phase: 'won' },
+    { ...next, day: 'not-a-date' },
+    { ...next, boardId: 'unknown' },
+  ]) assert.equal(replay.createYarnPushReplay(candidate), null)
+  const wrongDay = ['2026-12-18', '2026-12-19', '2026-12-20'].find(value => game.dailyYarnPushBoard(date(value)).id !== won.boardId)
+  assert.ok(wrongDay)
+  assert.equal(replay.createYarnPushReplay({ ...won, day: wrongDay }), null)
+  assert.equal(replay.createYarnPushReplay({ ...won, day: '2026-02-31' }), null)
+  assert.equal(replay.yarnPushReplayFrame(null, 0), null)
+  assert.equal(replay.yarnPushReplayStatus(null, 0), '没有可回看的本局步骤。')
+})
+
+test('manual replay navigation clamps at boundaries and rejects stale indices/actions', () => {
+  const round = solvedMoves(game.createYarnPushRound('porch'), plans.porch)
+  const snapshot = replay.createYarnPushReplay(round)
+  assert.deepEqual({ ...replay.yarnPushReplayNavigation(snapshot, 0) }, {
+    index: 0, count: 6, canPrevious: false, canNext: true, first: 0, previous: 0, next: 1, last: 5,
+  })
+  assert.equal(replay.moveYarnPushReplay(snapshot, 0, 'previous'), 0)
+  assert.equal(replay.moveYarnPushReplay(snapshot, 0, 'next'), 1)
+  assert.equal(replay.moveYarnPushReplay(snapshot, 2, 'first'), 0)
+  assert.equal(replay.moveYarnPushReplay(snapshot, 2, 'last'), 5)
+  assert.equal(replay.moveYarnPushReplay(snapshot, 5, 'next'), 5)
+  assert.equal(replay.moveYarnPushReplay(snapshot, 2, 'invalid'), null)
+  assert.equal(replay.yarnPushReplayNavigation(snapshot, 6), null)
+  assert.equal(replay.yarnPushReplayNavigation(snapshot, -1), null)
+  assert.equal(replay.yarnPushReplayFrame(snapshot, 1.5), null)
+  assert.equal(replay.yarnPushReplayCellLabel(snapshot, 1, -1), '')
+})
+
+test('replay projections cover each authored board and reveal only fixed one-step diffs', () => {
+  for (const board of game.YARN_PUSH_BOARDS) {
+    const won = solvedMoves(game.createYarnPushRound(board.id), plans[board.id])
+    const snapshot = replay.createYarnPushReplay(won)
+    assert.ok(snapshot, board.id)
+    assert.equal(snapshot.frames.length, won.moves + 1)
+    assert.equal(snapshot.frames[0].index, 0)
+    assert.equal(snapshot.frames[0].kind, 'start')
+    assert.equal(snapshot.frames.at(-1).kind, 'push')
+    assert.equal(snapshot.frames.at(-1).placed, board.targets.length)
+    assert.equal(snapshot.frames.at(-1).pushes, won.pushes)
+    assert.equal(snapshot.frames.at(-1).newlyPlaced.length, 1)
+    assert.ok(snapshot.frames.slice(1).every(frame => frame.directionLabel && ['walk', 'push'].includes(frame.kind)))
+    assert.ok(snapshot.frames.slice(1).every(frame => frame.playerFrom !== null))
+  }
+})
 
 test('daily selection is a stable local civil-date choice among three closed authored boards', () => {
   assert.equal(game.YARN_PUSH_BOARDS.length, 3)
@@ -175,6 +253,7 @@ function component(today = '2026-12-17') {
     require(id) {
       if (id === 'vue') return { ...vue, useId: () => `test-${uid++}`, onMounted: fn => mounted.push(fn), onBeforeUnmount: fn => unmounted.push(fn) }
       if (id === '@/nest/yarn-push') return game
+      if (id === '@/nest/yarn-push-replay') return replay
       throw new Error(`Unexpected yarn-push dependency ${id}`)
     },
 
@@ -186,6 +265,233 @@ function component(today = '2026-12-17') {
     unmount() { unmounted.forEach(fn => fn()); scope.stop() } }
 }
 const click = (extra = {}) => ({ type: 'click', isTrusted: true, defaultPrevented: false, ...extra })
+
+const inlineJs = ts.transpileModule(compileScript(sfc, { id: 'yarn-push-render-test', inlineTemplate: true }).content,
+  { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
+function renderedComponent() {
+  const listeners = new Map(), timers = new Map()
+  let timerId = 0, currentDate = date('2026-12-17')
+  const document = { hidden: false, activeElement: null,
+    addEventListener: (name, callback) => listeners.set(name, callback), removeEventListener: name => listeners.delete(name) }
+  function all(node) { return [node, ...node.children.flatMap(all)] }
+  function node(type, text = '') {
+    return vue.markRaw({ type, text, children: [], props: {}, parent: null, style: {}, open: false,
+      get isConnected() { return this.type === 'root' || !!this.parent?.isConnected },
+      focus() { document.activeElement = this },
+      contains(target) { return all(this).includes(target) },
+      querySelector(selector) { return all(this).find(item => item.type === selector) ?? null } })
+  }
+  const root = node('root')
+  const renderer = vue.createRenderer({
+    createElement: type => node(type), createText: text => node('#text', text), createComment: text => node('#comment', text),
+    setText(value, text) { value.text = text }, setElementText(value, text) { value.text = text; value.children = [] },
+    parentNode: value => value.parent,
+    nextSibling(value) { const siblings = value.parent?.children ?? []; return siblings[siblings.indexOf(value) + 1] ?? null },
+    patchProp(value, key, previous, next) { value.props[key] = next },
+    insert(value, parent, anchor = null) {
+      if (value.parent) value.parent.children.splice(value.parent.children.indexOf(value), 1)
+      value.parent = parent
+      const index = anchor ? parent.children.indexOf(anchor) : -1
+      if (index < 0) parent.children.push(value); else parent.children.splice(index, 0, value)
+    },
+    remove(value) { if (value.parent) value.parent.children.splice(value.parent.children.indexOf(value), 1); value.parent = null },
+  })
+  class TestDate extends Date { constructor(...args) { super(...(args.length ? args : [currentDate.getTime()])) } }
+  const module = { exports: {} }
+  vm.runInNewContext(inlineJs, { module, exports: module.exports, document, Date: TestDate,
+    setTimeout(callback) { const id = ++timerId; timers.set(id, callback); return id }, clearTimeout(id) { timers.delete(id) },
+    require(id) {
+      if (id === 'vue') return vue
+      if (id === '@/nest/yarn-push') return game
+      if (id === '@/nest/yarn-push-replay') return replay
+      throw new Error(`Unexpected rendered yarn-push dependency ${id}`)
+    },
+  })
+  const app = renderer.createApp(module.exports.default, { available: true, ready: true, isCurrent: () => true })
+  app.mount(root)
+  return { app, document, root, timers, listeners, all: () => all(root),
+    find: name => all(root).find(item => Object.hasOwn(item.props, name)),
+    setDay: value => { currentDate = date(value) },
+    text: value => all(value ?? root).map(item => item.text).join(' ') }
+}
+
+test('component opens an immutable, trusted-click replay without applying frames or changing scores', async () => {
+  const c = component(), s = c.setup
+  s.start(click())
+  for (const direction of plans[s.round.value.boardId].slice(0, 2)) s.moveClick(direction, click())
+  const before = s.round.value, scoreBefore = s.scores.value
+  const focus = { isConnected: true, count: 0, focus() { this.count++ }, contains() { return false } }
+  s.replaySurface.value = { contains() { return false }, focus() {} }
+  s.recordsSurface.value = { open: true, contains() { return false } }
+  s.replayOpener.value = focus
+  s.openReplay(click({ isTrusted: false }))
+  assert.equal(s.replay.value, null)
+  s.openReplay(click())
+  await vue.nextTick()
+  assert.equal(s.replay.value.moves, before.moves)
+  assert.equal(s.replayIndex.value, 0)
+  assert.equal(focus.count, 0)
+  assert.equal(s.replayCurrentFrame.value.kind, 'start')
+  assert.equal(s.replayRows.value.length, 6)
+  assert.equal(s.canUndo.value, false)
+  const firstStep = s.replayAction(() => s.navigateReplay('next'))
+  firstStep(click({ isTrusted: false }))
+  assert.equal(s.replayIndex.value, 0)
+  firstStep(click())
+  assert.equal(s.replayIndex.value, 1)
+  firstStep(click())
+  assert.equal(s.replayIndex.value, 1, 'handler captured the previous replay epoch and index')
+  s.moveClick('down', click())
+  s.undoClick(click())
+  assert.equal(s.round.value, before)
+  assert.equal(s.scores.value, scoreBefore)
+  s.closeReplay()
+  await vue.nextTick()
+  assert.equal(s.replay.value, null)
+  assert.equal(s.round.value, before)
+  assert.equal(focus.count, 1)
+  c.unmount()
+})
+
+test('replay keyboard is scoped, manual, trusted, non-repeating and returns focus with Escape', async () => {
+  const c = component(), s = c.setup
+  s.start(click()); s.moveClick(plans[s.round.value.boardId][0], click())
+  const surface = { isConnected: true, focused: 0, target: {}, focus() { this.focused++ }, contains(value) { return value === this.target } }
+  const opener = { isConnected: true, focused: 0, focus() { this.focused++ }, contains() { return false } }
+  s.recordsSurface.value = { open: true, contains() { return false } }
+  s.replaySurface.value = surface
+  s.replayOpener.value = opener
+  s.openReplay(click())
+  await vue.nextTick()
+  assert.equal(surface.focused, 1, 'the current replay surface receives focus when its ref is mounted')
+  let prevented = 0, stopped = 0
+  const key = (name, extra = {}) => ({ type: 'keydown', key: name, isTrusted: true, defaultPrevented: false, repeat: false,
+    target: null, currentTarget: null,
+    preventDefault() { prevented++ }, stopPropagation() { stopped++ }, ...extra })
+  const oldHandler = s.replayKeys()
+  s.replaySurface.value = { ...surface, focus() {}, contains(value) { return value === surface.target } }
+  for (const event of [key('ArrowRight', { isTrusted: false }), key('ArrowRight', { repeat: true }),
+    key('ArrowRight', { isComposing: true }), key('ArrowRight', { keyCode: 229 }), key('ArrowRight', { ctrlKey: true })]) {
+    event.target = surface.target; event.currentTarget = surface; oldHandler(event)
+    assert.equal(s.replayIndex.value, 0)
+  }
+  const childEvent = key('ArrowRight', { target: {}, currentTarget: surface })
+  oldHandler(childEvent); assert.equal(s.replayIndex.value, 0)
+  const next = key('ArrowRight', { target: surface, currentTarget: surface })
+  oldHandler(next)
+  assert.equal(s.replayIndex.value, 1)
+  assert.equal(prevented, 1); assert.equal(stopped, 1)
+  const stale = oldHandler
+  const end = s.replayKeys()
+  const home = key('Home', { target: surface, currentTarget: surface }); end(home)
+  assert.equal(s.replayIndex.value, 0)
+  const ignored = key('End', { target: surface, currentTarget: surface }); stale(ignored)
+  assert.equal(s.replayIndex.value, 0)
+  const escape = key('Escape', { target: surface.target, currentTarget: surface })
+  const escapeHandler = s.replayKeys()
+  assert.equal(s.replaySurface.value.contains(escape.target), true)
+  escapeHandler(escape)
+  assert.deepEqual({ prevented, stopped }, { prevented: 3, stopped: 3 })
+  await vue.nextTick()
+  assert.equal(s.replay.value, null)
+  assert.equal(surface.focused, 1)
+  assert.equal(opener.focused, 1, 'closing restores the distinct opener, not the removed replay surface')
+  c.unmount()
+})
+
+test('replay is cleared on source replacement, local-day rollover, hidden page, unavailable state and unmount', () => {
+  for (const reason of ['move', 'undo', 'day', 'hidden', 'ready', 'available', 'composition', 'unmount']) {
+    const c = component(), s = c.setup
+    s.start(click())
+    for (const direction of plans[s.round.value.boardId].slice(0, 2)) s.moveClick(direction, click())
+    s.openReplay(click())
+    assert.ok(s.replay.value, reason)
+    const oldAction = s.replayAction(() => s.navigateReplay('last'))
+    if (reason === 'move') s.round.value = game.moveYarnPush(s.round.value, plans[s.round.value.boardId][2])
+    if (reason === 'undo') s.round.value = game.undoYarnPush(s.round.value)
+    if (reason === 'day') { c.setDay('2026-12-18'); c.fireMidnight() }
+    if (reason === 'hidden') { c.document.hidden = true; c.listeners.get('visibilitychange')() }
+    if (reason === 'ready' || reason === 'available') c.props[reason] = false
+    if (reason === 'composition') s.compositionStart()
+    if (reason === 'unmount') c.unmount()
+    assert.equal(s.replay.value, null, reason)
+    oldAction(click())
+    assert.equal(s.replay.value, null, `old replay callback stays invalid after ${reason}`)
+    if (reason === 'undo') {
+      s.openReplay(click())
+      assert.equal(s.replay.value.moves, 1, 'only the remaining undo path can be reopened')
+      assert.equal(s.replay.value.frames.length, 2)
+    }
+    if (reason !== 'unmount') c.unmount()
+    assert.equal(s.replay.value, null)
+    assert.equal(c.timers.size, 0)
+  }
+})
+
+test('compiled template keeps replay inside existing collapsed records and actually routes manual keyboard events', async () => {
+  const ui = renderedComponent()
+  await vue.nextTick()
+  const records = ui.find('data-yarn-push-records')
+  assert.ok(records)
+  assert.equal(records.props.open, undefined, 'records remain collapsed by default')
+  assert.equal(ui.find('data-yarn-push-replay-open'), undefined)
+  records.open = true
+  records.props.onToggle({ currentTarget: records })
+  ui.find('data-yarn-push-lazy-start').props.onClick(click())
+  await vue.nextTick()
+  const direction = plans[game.dailyYarnPushBoard(date('2026-12-17')).id][0]
+  const move = ui.all().find(item => item.props['data-yarn-push-lazy-move'] === direction)
+  move.props.onClick(click())
+  await vue.nextTick()
+  const opener = ui.find('data-yarn-push-replay-open')
+  assert.equal(opener.parent, records, 'there is no new top-level visitor button')
+  const before = ui.text(ui.find('data-yarn-push-lazy-status'))
+  opener.props.onClick(click())
+  await vue.nextTick()
+  const surface = ui.find('data-yarn-push-replay')
+  assert.equal(ui.document.activeElement, surface)
+  assert.equal(surface.props.tabindex, '0')
+  assert.equal(ui.find('data-yarn-push-live').props.inert, true)
+  assert.equal(ui.find('data-yarn-push-live').style.display, 'none', 'only one board is visible during replay')
+  assert.match(ui.text(ui.find('data-yarn-push-replay-status')), /起点/)
+  const key = (name, target = surface) => ({ type: 'keydown', key: name, isTrusted: true, defaultPrevented: false, target, currentTarget: surface,
+    preventDefault() { this.defaultPrevented = true }, stopPropagation() {} })
+  surface.props.onKeydown(key('ArrowRight'))
+  await vue.nextTick()
+  assert.match(ui.text(ui.find('data-yarn-push-replay-status')), /第 1 步/)
+  assert.equal(ui.text(ui.find('data-yarn-push-lazy-status')), before)
+  const controls = ui.find('data-yarn-push-replay-move')
+  surface.props.onKeydown(key('Escape', controls))
+  await vue.nextTick()
+  assert.equal(ui.find('data-yarn-push-replay'), undefined)
+  assert.equal(ui.document.activeElement, opener)
+  assert.equal(ui.find('data-yarn-push-live').props.inert, false)
+  opener.props.onClick(click())
+  await vue.nextTick()
+  records.open = false
+  records.props.onToggle({ currentTarget: records })
+  await vue.nextTick()
+  assert.equal(ui.find('data-yarn-push-replay'), undefined)
+  assert.equal(ui.document.activeElement, records.querySelector('summary'), 'collapse restores a visible focus target')
+  records.open = true
+  records.props.onToggle({ currentTarget: records })
+  await vue.nextTick()
+  assert.equal(ui.find('data-yarn-push-replay'), undefined, 'reopening records never replays old state')
+  opener.props.onClick(click())
+  await vue.nextTick()
+  assert.ok(ui.find('data-yarn-push-replay'))
+  ui.setDay('2026-12-18')
+  const midnight = ui.timers.values().next().value
+  assert.equal(typeof midnight, 'function')
+  midnight()
+  await vue.nextTick()
+  assert.equal(ui.find('data-yarn-push-replay'), undefined, 'midnight clears the old-day replay')
+  assert.equal(ui.document.activeElement, ui.find('data-yarn-push-records').querySelector('summary'),
+    'expiry while replay controls were focused restores focus to the records summary')
+  ui.app.unmount()
+  assert.equal(ui.listeners.size, 0)
+  assert.ok(ui.timers.size <= 1, 'unmount clears the single midnight timer')
+})
 
 test('lazy component enforces trusted start and moves, supports undo, and records only real wins', () => {
   const c = component(), s = c.setup
@@ -300,6 +606,12 @@ test('optional lazy entry does not join canonical score/completion or use storag
   assert.match(source, /setTimeout\(\(\) => \{ midnightTimer = null; refresh\(\) \}/)
   assert.match(source, /clearTimeout\(midnightTimer\)/)
   assert.match(source, /data-yarn-push-keyboard :onKeydown="boardKeys\(\)"/)
+  assert.match(source, /data-yarn-push-replay-open/)
+  assert.match(source, /data-yarn-push-replay-move/)
+  assert.match(source, /data-yarn-push-replay-close/)
+  assert.match(source, /createYarnPushReplay\(round\.value\)/)
+  assert.match(source, /yarnPushReplayStatus/)
+  assert.doesNotMatch(source, /setInterval|requestAnimationFrame/)
   assert.match(source, /role="table"/)
   assert.match(source, /role="row"/)
   assert.match(source, /role="cell"/)

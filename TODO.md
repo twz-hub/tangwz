@@ -325,6 +325,15 @@ Shared project backlog. Agents should update this file when an item is completed
 
 ## Nest Cartoon Redesign (2026-12-12, Branch Only)
 
+### 第一百零三块 Nest：毛线推箱本局只读复盘（2026-12-17，本地工程验收完成，提交／双推待核验）
+- 从保留的三文件工作树继续，未丢弃现有改动；先备份并逐文件核对 SHA256，再以指定 origin key fetch／`merge --ff-only origin/main`，验收基线 `HEAD=origin/main=802a15971e083b5e72401a4256a9b894bd95d2ae`，无冲突且未将功能分支合回 main。仅修改 `src/components/NestYarnPush.vue`、新增 `src/nest/yarn-push-replay.ts`、`tests/nest-yarn-push.test.mjs` 及本条 TODO。
+- [x] 复盘只投影本局尚未撤回的历史，通过原 `moveYarnPush` 逐步验证并生成冻结帧，拒绝伪造／乱序／截断历史与不匹配日期，最多100步。手动起点／前后步／末步及固定位置说明不代走、不应用棋盘、不重记成绩、不接入成长／徽章／记忆胜局；无自动播放、网络、存储、新路由或 Three.js 资源。
+- [x] 入口收在既有默认折叠的“本题本次弹窗记录”内，不增加首页／访客顶层按钮。复盘时仅显示一份棋盘，原操作区隐藏且 inert；可信点击、旧回调／来源代际、键盘范围／IME、折叠／隐藏／失效／跨日／卸载清理与焦点恢复均有回归。实现非空新增 **392**、删除 **17**、净增 **375** 行（不含测试／注释）。
+- [x] 最终聚焦 **24/24** 通过，0失败／取消／跳过／todo；包括实际编译模板的键盘事件、折叠入口、单棋盘和焦点恢复。早期夹具修复轮及512 MiB renderer测试OOM不计通过；未改测试数量／跳过规则以规避失败。
+- [x] 冻结源码后在启动时自行轮询确认无其他全量验证进程且 MemAvailable >700 MiB，再以单 CPU0、Node 测试并发1、Vue old-space 1536 MiB 串行运行**实际 `npm run check`**，于 2026-12-17 17:13:27Z 以 `FINAL_SERIAL_EXIT=0` 结束：Node **3,088 总／3,081 pass／7 个既有 build-gated skip／0 fail／0 cancelled／0 todo**；Worker／Functions 与 Vue 类型、fresh Vite 生产构建、资源检查和全部既有性能预算通过。资源 **212 引用／119 扫描文件／缺失与孤儿 0/0**。随后同一 fresh build 显式补跑六个既有 Home／Blog 构建门控，**24/24** 通过、0失败／取消／跳过／todo，覆盖常规检查中的构建前 skip；门控前后 **225** 个产物（含私有清单）SHA256一致。
+- [x] 未放宽原预算：Nest 路由壳 `1,685 B` + 延迟体验 `47,991 B` = **49,676 B**（≤54,000 B目标且 <57,000 B硬上限）；毛线推箱独立 chunk `8,711 B`。Nest 静态闭包 gzip JS/CSS `55,895/4,534 B`，首包 `54,210/3,826 B`，Three `159,441 B`。Node zlib gzip 为本地估算，不代表线上传输、GPU显存或FPS。实现源及 TODO 改动严格四路径；**755** 个受保护文件哈希、4个授权文件范围与 `git diff --check` 复核通过，新增凭据模式命中0（非完整 secret 审计）。完整证据 `output/nest-hundredthird/fresh-final/`，总 runner 日志 `/home/hatch/workspace/agent-runs/nest-replay-fresh-final-resume2.log`。Ego不可用，未做真实浏览器／Axe／WebGL／桌面窄屏横屏／实体设备验收。
+- [ ] 最终审计后创建单一署名提交；origin／alt 各以专用 SSH key 和指定 known-hosts 显式推一次，`ls-remote` 核验功能分支完整 SHA 及 main 未变。交付 SHA 与推送核验只回填外部 STATUS；不合并 main、不部署、不操作生产／D1／Cloudflare。
+
 ### 第一百零二块 Nest：本次访问足迹贴纸册（2026-12-17，本地工程验收完成，交付待评审）
 - 从 `848133eb878155a2413a80332fa113f8cdc9feab` 的保留工作树继续；基线 `origin/main=0166744fbec050885d99318ba3a5355059cf8300` 是当前 HEAD 祖先，未合并 main。改动严格限 `src/nest/visitor-activity-album.ts`、`src/components/NestVisitorActivity.vue`、两份既有 Nest 测试、一个 Nest 集成测试与本 TODO 条目；源码冻结新增 403、删除 30、净增 373 个实现非空行，满足 300 行门槛。只读验证了 origin/alt 功能分支均停在 `848133e…`、两端 main 均为 `0166744…`。
 - 将既有四类、最多 12 条的 visit-local 足迹呈现为只读贴纸册：固定筛选及类别计数、固定绘图/说明、当前筛选内上一张/下一张；投影仅接受真实 ID/category 并以 authored 数据渲染。浏览不产生记录或 canonical 完成/成长/成就变化；无自由文字、网络、持久化、照片、新路由或 Three.js 资源。保留隐藏/关闭/父级收起/log 替换/卸载清理、可信点击及旧处理器失效、键盘与读屏说明、44px 控件、窄屏和 forced-colors 样式。
