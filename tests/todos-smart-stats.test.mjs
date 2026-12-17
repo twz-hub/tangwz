@@ -69,7 +69,8 @@ test('TodosView wires overdue banner and onlyOverdue filter', () => {
   assert.match(src, /const onlyOverdue = ref\(false\)/)
   assert.match(src, /class="overdue-banner"/)
   assert.match(src, /仅看逾期/)
-  assert.match(src, /getDueBadge\(t\)\?\.tone === 'overdue'/)
+  assert.match(src, /due: managementDue\.value/)
+  assert.match(src, /onlyOverdue\.value \? byTag\.filter\(\(todo\) => getDueBadge\(todo\)\?\.tone === 'overdue'\) : byTag/)
 })
 
 test('TodosStatsPanel renders completion-rate trend and horizontal breakdown bars', () => {

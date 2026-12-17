@@ -5,6 +5,7 @@ import vm from 'node:vm'
 import { compileScript, parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
 import * as vue from 'vue'
+import { replaceOwnedTodoMetadata } from '../src/lib/todo-management-queue.ts'
 
 const source = readFileSync(new URL('../src/views/TodosView.vue', import.meta.url), 'utf8')
 const script = ts.transpileModule(compileScript(parse(source).descriptor, { id: 'TodosView' }).content, {
@@ -29,16 +30,20 @@ function setup(api = {}) {
       groupTodosByQuadrant: () => ({ q1: [], q2: [], q3: [], q4: [] }),
       isTodoQuadrantKey: (v) => v === 'q1' || v === 'q2' || v === 'q3' || v === 'q4',
     },
+    '@/lib/todo-management-queue': {
+      filterTodoManagementQueue: (items) => items,
+      replaceOwnedTodoMetadata,
+    },
     '@/lib/todosWeeklyReport': {
       buildWeeklyReport: () => ({ weekLabel: '', addedCount: 0, completedCount: 0, completionRate: 0, byAuthor: {}, byTag: [], highlights: [] }),
       formatWeeklyReportMarkdown: () => '',
     },
     '@/lib/todosCollaboration': {
-      addTodoComment: (map, id, c) => map,
+      addTodoComment: (map) => ({ next: map, comment: null }),
       deleteTodoComment: (map) => map,
-      appendTodoActivityLog: (logs) => logs,
-      sanitizeTodoCommentsMap: (v) => v || {},
-      sanitizeTodoActivityLogs: (v) => Array.isArray(v) ? v : [],
+      appendTodoActivity: (logs, entry) => [...logs, entry],
+      sanitizeTodoComments: (v) => v || {},
+      sanitizeTodoActivityLog: (v) => Array.isArray(v) ? v : [],
     },
     '@/utils': { safeStorage: { get: () => null, set: noop, remove: noop } },
   }
@@ -53,6 +58,21 @@ function setup(api = {}) {
   })
   return module.exports.default.setup({}, { expose: noop })
 }
+
+test('collaboration panels can clear own metadata without altering another authors data', async () => {
+  const state = setup({ fetchCoupleTodos: async () => [
+    { ...todo },
+    { ...todo, id: 2, author: 'lixq', content: 'Their plan' },
+  ] })
+  await state.login('token')
+  state.todoAssignees.value = { '1': 'shared', '2': 'lixq' }
+  state.updateAssignees({ '2': 'tangwz' })
+  assert.deepEqual(state.todoAssignees.value, { '2': 'lixq' })
+
+  state.collabMap.value = { '1': { note: 'mine' }, '2': { note: 'other' } }
+  state.updateCollabMap({ '2': { note: 'tampered' } })
+  assert.deepEqual(state.collabMap.value, { '2': { note: 'other' } })
+})
 
 test('locking a pending todo unlock permits a new unlock without an old completion clearing its loading state', async () => {
   const first = deferred(), second = deferred()
@@ -71,6 +91,34 @@ test('locking a pending todo unlock permits a new unlock without an old completi
   await current
   assert.equal(state.author.value, 'lixq')
   assert.equal(state.authenticating.value, false)
+})
+
+test('locking clears every queue filter before unlocking as a different author', async () => {
+  const state = setup({
+    coupleCheckAuth: async (token) => token === 'second-token' ? 'lixq' : 'tangwz',
+    fetchCoupleTodos: async () => [
+      { ...todo },
+      { ...todo, id: 2, author: 'lixq', content: 'Their plan' },
+    ],
+  })
+  await state.login('first-token')
+  state.filterAuthor.value = 'tangwz'
+  state.managementQuery.value = 'Old search'
+  state.managementStatus.value = 'done'
+  state.managementOwner.value = 'mine'
+  state.managementPriority.value = 'high'
+  state.managementDue.value = 'overdue'
+  state.onlyOverdue.value = true
+  state.selectedTag.value = 'old-tag'
+  state.lock()
+  await state.login('second-token')
+  assert.equal(state.author.value, 'lixq')
+  for (const field of ['filterAuthor', 'managementStatus', 'managementOwner', 'managementPriority', 'managementDue', 'selectedTag']) {
+    assert.equal(state[field].value, 'all', `${field} must not survive the previous session`)
+  }
+  assert.equal(state.managementQuery.value, '')
+  assert.equal(state.onlyOverdue.value, false)
+  assert.deepEqual(Array.from(state.filteredTodos.value, (item) => item.id), [1, 2])
 })
 
 test('locking during todo creation releases the next session and ignores the previous completion', async () => {
@@ -119,6 +167,68 @@ for (const [action, api, busy] of [['toggle', 'coupleToggleTodo', 'toggling'], [
     if (action === 'toggle') assert.equal(state.todos.value[0].done, true)
   })
 }
+
+test('batch completion continues after an item fails and retains only the failed selection', async () => {
+  const twoTodos = [
+    { ...todo, id: 1 },
+    { ...todo, id: 2, content: 'Another plan' },
+  ]
+  const state = setup({
+    fetchCoupleTodos: async () => twoTodos.map((item) => ({ ...item })),
+    coupleToggleTodo: async (_token, id) => { if (id === 1) throw new Error('first failed') },
+  })
+  await state.login('token')
+  state.batchMode.value = true
+  state.selectedTodoIds.value = [1, 2]
+  await state.batchCompleteTodos()
+  assert.deepEqual(state.todos.value.map((item) => item.done), [false, true])
+  assert.deepEqual(state.selectedTodoIds.value, [1])
+  assert.match(state.actionError.value, /1 项完成失败/)
+  assert.match(state.actionError.value, /更新失败/)
+})
+
+test('batch deletion continues after an item fails and retains it for retry', async () => {
+  const twoTodos = [
+    { ...todo, id: 1 },
+    { ...todo, id: 2, content: 'Another plan' },
+  ]
+  const state = setup({
+    fetchCoupleTodos: async () => twoTodos.map((item) => ({ ...item })),
+    coupleDeleteTodo: async (_token, id) => { if (id === 1) throw new Error('first delete failed') },
+  })
+  await state.login('token')
+  state.batchMode.value = true
+  state.selectedTodoIds.value = [1, 2]
+  await state.batchDeleteTodos()
+  assert.deepEqual(state.todos.value.map((item) => item.id), [1])
+  assert.deepEqual(state.selectedTodoIds.value, [1])
+  assert.match(state.actionError.value, /1 项删除失败/)
+  assert.match(state.actionError.value, /删除失败/)
+})
+
+test('locking during a batch stops queued writes and clears the prior session selection', async () => {
+  const pending = deferred()
+  const twoTodos = [
+    { ...todo, id: 1 },
+    { ...todo, id: 2, content: 'Another plan' },
+  ]
+  let writes = 0
+  const state = setup({
+    fetchCoupleTodos: async () => twoTodos.map((item) => ({ ...item })),
+    coupleToggleTodo: () => { writes++; return pending.promise },
+  })
+  await state.login('token')
+  state.batchMode.value = true
+  state.selectedTodoIds.value = [1, 2]
+  const batch = state.batchCompleteTodos()
+  assert.equal(writes, 1)
+  state.lock()
+  pending.resolve()
+  await batch
+  assert.equal(writes, 1)
+  assert.equal(state.selectedTodoIds.value.length, 0)
+  assert.equal(state.loggedIn.value, false)
+})
 
 test('TodosView delete buttons provide contextual aria labels', () => {
   assert.match(source, /aria-label="`删除待办：\$\{todo\.content\}`"/, 'Delete buttons must specify which todo they target')

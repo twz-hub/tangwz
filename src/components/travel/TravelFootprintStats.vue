@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from 'vue'
+import TravelMonthlyLedger from './TravelMonthlyLedger.vue'
 import type { PlaceSummary, Trip } from '@/lib/couple-travel'
 import {
   buildTravelFootprintStats,
@@ -749,6 +750,15 @@ onBeforeUnmount(() => {
         </section>
       </div>
     </template>
+    <TravelMonthlyLedger
+      v-if="hasAnyData"
+      :trips="trips"
+      :places="places"
+      :year="selectedYear"
+      :author="selectedAuthor"
+      :city="activeCity"
+      :author-name="resolveAuthorName"
+    />
   </section>
 </template>
 

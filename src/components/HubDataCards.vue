@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
 import {
   fetchCoupleWishes,
@@ -11,15 +11,12 @@ import { blogConfig, coupleConfig } from '@/config'
 import {
   applyHubLayoutPreset,
   buildCardComparisonDeltaMap,
-  buildCardSparklinePoints,
   buildHubActionPrompts,
   buildHubCategoryBreakdown,
   buildHubComparisonDigest,
   buildHubDataSummary,
   buildHubPinnedSummary,
   buildHubSnapshotExportBundle,
-  buildHubTrendMomentum,
-  computeCrossCardTrendDelta,
   computeHubMilestones,
   computeHubQuickActionBadges,
   computeSiteVitalityIndex,
@@ -40,7 +37,6 @@ import {
   normalizeProgressRing,
   reorderHubCards,
   resetHubCardOrder,
-  resolveCardTrendDirection,
   togglePinnedHubCard,
   type HubCardCategory,
   type HubDataMetricCard,
@@ -52,6 +48,8 @@ import {
   type HubViewMode,
 } from '@/lib/hubDataCards'
 import { safeStorage } from '@/utils'
+import HubPublicTrends from './HubPublicTrends.vue'
+import type { HubPublicSourceState } from '@/lib/hub-public-trends'
 
 const PIN_STORAGE_KEY = 'tangwz:hub-pinned-cards'
 const VIEW_MODE_STORAGE_KEY = 'tangwz:hub-view-mode'
@@ -65,6 +63,15 @@ const DEFAULT_CARD_ORDER: HubDataMetricCard['id'][] = [...HUB_DEFAULT_CARD_ORDER
 
 const router = useRouter()
 const loading = ref(true)
+const postSourceState = ref<HubPublicSourceState>('pending')
+const guestbookSourceState = ref<HubPublicSourceState>('pending')
+const wishesSourceState = ref<HubPublicSourceState>('pending')
+const deviceSourceState = ref<HubPublicSourceState>('pending')
+const snapshotIncomplete = ref(false)
+const publicSourceStates = computed(() => ({ posts: postSourceState.value, guestbook: guestbookSourceState.value }))
+const postsHasMore = ref(false)
+const sampledAt = ref<number | null>(null)
+let snapshotRevision = 0
 const activeCategory = ref<HubCardCategory>('all')
 const activePreset = ref<HubLayoutPreset>('balanced')
 const pinnedIds = ref<string[]>([])
@@ -178,26 +185,54 @@ function handleMoveCard(cardId: HubDataMetricCard['id'], direction: 'left' | 'ri
 }
 
 async function loadSnapshot() {
+  const revision = ++snapshotRevision
   loading.value = true
-  const [postsRes, gbRes, wishesRes, statusRes] = await Promise.allSettled([
-    fetchPosts(50, 0),
-    fetchGuestbook(),
-    fetchCoupleWishes(),
-    fetchDeviceStatus(),
-  ])
+  snapshotIncomplete.value = false
+  postSourceState.value = 'pending'
+  guestbookSourceState.value = 'pending'
+  wishesSourceState.value = 'pending'
+  deviceSourceState.value = 'pending'
+  try {
+    const [postsRes, gbRes, wishesRes, statusRes] = await Promise.allSettled([
+      fetchPosts(50, 0),
+      fetchGuestbook(),
+      fetchCoupleWishes(),
+      fetchDeviceStatus(),
+    ])
+    if (revision !== snapshotRevision) return
 
-  rawData.value = {
-    anniversary: coupleConfig.anniversary,
-    blogSince: blogConfig.since,
-    posts: postsRes.status === 'fulfilled' ? postsRes.value.posts : [],
-    guestbook: gbRes.status === 'fulfilled' ? gbRes.value : [],
-    wishes: wishesRes.status === 'fulfilled' ? wishesRes.value : [],
-    devices: statusRes.status === 'fulfilled' ? statusRes.value : undefined,
+    const postsReady = postsRes.status === 'fulfilled'
+    const guestbookReady = gbRes.status === 'fulfilled'
+    postSourceState.value = postsReady ? 'ready' : 'failed'
+    guestbookSourceState.value = guestbookReady ? 'ready' : 'failed'
+    wishesSourceState.value = wishesRes.status === 'fulfilled' ? 'ready' : 'failed'
+    deviceSourceState.value = statusRes.status === 'fulfilled' ? 'ready' : 'failed'
+    postsHasMore.value = postsReady ? postsRes.value.hasMore : false
+    const anyPublicSourceReady = postsReady || guestbookReady
+    const sampledAtMs = anyPublicSourceReady ? Date.now() : null
+    sampledAt.value = sampledAtMs
+    const nextData: HubDataSnapshotInput = {
+      anniversary: coupleConfig.anniversary,
+      blogSince: blogConfig.since,
+      // Retain last-known card inputs on failure; trend rows use only a fresh sample timestamp.
+      posts: postsReady ? postsRes.value.posts : rawData.value.posts,
+      guestbook: guestbookReady ? gbRes.value : rawData.value.guestbook,
+      wishes: wishesRes.status === 'fulfilled' ? wishesRes.value : rawData.value.wishes,
+      devices: statusRes.status === 'fulfilled' ? statusRes.value : rawData.value.devices,
+      ...(sampledAtMs !== null ? { nowMs: sampledAtMs } : {}),
+    }
+    rawData.value = nextData
+    const allSourcesReady = postsReady && guestbookReady
+      && wishesRes.status === 'fulfilled' && statusRes.status === 'fulfilled'
+    snapshotIncomplete.value = !allSourcesReady
+    if (allSourcesReady) {
+      const nextReport = buildHubDataSummary(nextData)
+      safeStorage.set(PREV_SNAPSHOT_STORAGE_KEY, JSON.stringify(nextReport))
+      lastSyncedAtMs.value = sampledAtMs
+    }
+  } finally {
+    if (revision === snapshotRevision) loading.value = false
   }
-  const nextReport = buildHubDataSummary(rawData.value)
-  safeStorage.set(PREV_SNAPSHOT_STORAGE_KEY, JSON.stringify(nextReport))
-  lastSyncedAtMs.value = Date.now()
-  loading.value = false
 }
 
 const hasCustomOrder = computed(() => customOrder.value.length > 0)
@@ -230,13 +265,50 @@ onMounted(() => {
   void loadSnapshot()
 })
 
+onUnmounted(() => {
+  snapshotRevision += 1
+})
+
 const report = computed(() => buildHubDataSummary(rawData.value))
 const comparisonDigest = computed(() => buildHubComparisonDigest(report.value, previousReport.value))
-const cardComparisonDeltas = computed(() =>
-  buildCardComparisonDeltaMap(report.value, previousReport.value),
-)
+const cardComparisonDeltas = computed(() => {
+  if (snapshotIncomplete.value || postSourceState.value === 'pending' || guestbookSourceState.value === 'pending') return {}
+  return buildCardComparisonDeltaMap(report.value, previousReport.value)
+})
+const displayCards = computed(() => {
+  const sources: Partial<Record<HubDataMetricCard['id'], { state: HubPublicSourceState; hasSample: boolean }>> = {
+    posts: { state: postSourceState.value, hasSample: rawData.value.posts !== undefined },
+    guestbook: { state: guestbookSourceState.value, hasSample: rawData.value.guestbook !== undefined },
+    couple: { state: wishesSourceState.value, hasSample: rawData.value.wishes !== undefined },
+    devices: { state: deviceSourceState.value, hasSample: rawData.value.devices !== undefined },
+  }
+  return report.value.cards.map((card) => {
+    const source = sources[card.id]
+    if (!source || source.state === 'ready') return card
+    const pending = source.state === 'pending'
+    if (source.hasSample) {
+      return {
+        ...card,
+        badge: pending ? '正在刷新' : '旧样本',
+        subtext: pending ? '正在更新；当前数字来自最近一次可用样本' : '来源读取失败；当前数字来自最近一次可用样本，并非实时状态',
+        trendDelta: undefined,
+        sparkline: undefined,
+      }
+    }
+    return {
+      ...card,
+      value: pending ? '读取中…' : '暂不可用',
+      badge: pending ? '读取中' : '读取失败',
+      subtext: pending ? '正在读取公开样本，暂不报告零值' : '来源读取失败，尚无可用样本',
+      trendDelta: undefined,
+      sparkline: undefined,
+    }
+  })
+})
 const vitality = computed(() => computeSiteVitalityIndex(report.value))
-const crossTrend = computed(() => computeCrossCardTrendDelta(report.value.cards))
+const crossTrend = computed(() => ({
+  summaryLabel: '实测日期趋势见下方公开记录样本表（不是全部站点指标的历史）',
+}))
 const healthOverview = computed(() => evaluateHubCardHealth(report.value))
 const cardThresholds = computed(() => evaluateHubCardThresholds(report.value))
 const thresholdSummary = computed(() => countHubThresholdSummary(cardThresholds.value))
@@ -244,7 +316,6 @@ const pinnedSummary = computed(() => buildHubPinnedSummary(report.value.cards, p
 const categoryBreakdown = computed(() =>
   buildHubCategoryBreakdown(visibleCards.value, report.value.cards.length),
 )
-const trendMomentum = computed(() => buildHubTrendMomentum(visibleCards.value))
 const freshnessOverview = computed(() => evaluateHubFreshness(rawData.value))
 const quickBadges = computed(() => computeHubQuickActionBadges(report.value))
 const milestones = computed(() =>
@@ -256,13 +327,13 @@ const topActionPrompt = computed(
 const visibleCards = computed(() => {
   let base: HubDataMetricCard[]
   if (activeCategory.value !== 'all') {
-    const filtered = filterAndSortHubCards(report.value.cards, {
+    const filtered = filterAndSortHubCards(displayCards.value, {
       category: activeCategory.value,
       pinnedIds: pinnedIds.value,
     })
     base = reorderHubCards(filtered, customOrder.value, pinnedIds.value)
   } else {
-    const presetCards = applyHubLayoutPreset(report.value.cards, activePreset.value, pinnedIds.value)
+    const presetCards = applyHubLayoutPreset(displayCards.value, activePreset.value, pinnedIds.value)
     base = activePreset.value === 'balanced'
       ? reorderHubCards(presetCards, customOrder.value, pinnedIds.value)
       : presetCards
@@ -322,13 +393,6 @@ function resetCardArrangement() {
   safeStorage.set(ORDER_STORAGE_KEY, JSON.stringify(customOrder.value))
 }
 
-function trendArrow(card: HubDataMetricCard): string {
-  const dir = resolveCardTrendDirection(card)
-  if (dir === 'up') return '↑'
-  if (dir === 'down') return '↓'
-  return '→'
-}
-
 async function copyPulseMarkdown() {
   try {
     const bundle = buildHubSnapshotExportBundle(report.value, {
@@ -369,7 +433,7 @@ async function copyPulseJson() {
     <div class="hub-data-head">
       <div class="hub-data-title-wrap">
         <span class="hub-data-dot" :class="{ loading }" />
-        <span class="hub-data-title">全站实时脉冲</span>
+        <span class="hub-data-title">全站数据概览</span>
         <span class="hub-vitality-badge" :data-level="vitality.level">
           活力 {{ vitality.score }} · {{ vitality.label }}
         </span>
@@ -410,7 +474,7 @@ async function copyPulseJson() {
         >
           达标 {{ thresholdSummary.goalMetCount }}
         </span>
-        <span v-if="comparisonDigest.hasChanges" class="hub-compare-pill">
+        <span v-if="comparisonDigest.hasChanges && !snapshotIncomplete && postSourceState !== 'pending' && guestbookSourceState !== 'pending'" class="hub-compare-pill">
           较上次：{{ comparisonDigest.summaryText }}
         </span>
         <span
@@ -425,13 +489,6 @@ async function copyPulseJson() {
           data-category-breakdown="true"
         >
           {{ categoryBreakdown.summaryLabel }}
-        </span>
-        <span
-          class="hub-health-pill"
-          data-trend-momentum="true"
-          :data-trend-direction="trendMomentum.overallDirection"
-        >
-          {{ trendMomentum.summaryLabel }}
         </span>
         <span
           class="hub-freshness-pill"
@@ -538,6 +595,9 @@ async function copyPulseJson() {
         </button>
       </div>
     </div>
+    <p v-if="snapshotIncomplete" class="hub-source-warning" role="status">
+      部分数据源读取失败；公开趋势会单独标示不可比较，其他卡片可能保留最近可用摘要。本次不计作完整同步。请刷新重试。
+    </p>
 
     <div v-if="milestones.length > 0" class="hub-milestones" aria-label="近期里程碑倒计时">
       <div v-for="m in milestones" :key="m.id" class="hub-milestone-chip">
@@ -633,23 +693,6 @@ async function copyPulseJson() {
         </div>
         <div class="metric-value-row">
           <span class="metric-value">{{ card.value }}</span>
-          <svg
-            v-if="card.sparkline && viewMode === 'detailed'"
-            class="metric-spark"
-            viewBox="0 0 56 18"
-            width="56"
-            height="18"
-            fill="none"
-            aria-hidden="true"
-          >
-            <polyline
-              :points="buildCardSparklinePoints(card.sparkline, 56, 18)"
-              stroke="currentColor"
-              stroke-width="1.6"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            />
-          </svg>
         </div>
         <div v-if="viewMode === 'detailed'" class="metric-foot">
           <span class="metric-sub">{{ card.subtext }}</span>
@@ -660,12 +703,8 @@ async function copyPulseJson() {
           >
             {{ cardThresholds[card.id].label }}
           </span>
-          <span
-            v-if="card.trendDelta"
-            class="metric-delta"
-            :data-trend="resolveCardTrendDirection(card)"
-          >
-            {{ trendArrow(card) }} {{ card.trendDelta }}
+          <span v-if="card.trendDelta" class="metric-delta">
+            {{ card.trendDelta }}
           </span>
         </div>
       </article>
@@ -691,6 +730,12 @@ async function copyPulseJson() {
         显示全部
       </button>
     </div>
+    <HubPublicTrends
+      :data="rawData"
+      :sources="publicSourceStates"
+      :posts-has-more="postsHasMore"
+      :sampled-at="sampledAt"
+    />
     <div v-if="visibleCards.length === 0" class="hub-empty-state">
       <span>当前筛选（{{ getHubQuickFilterLabel(quickFilterMode) }}）暂无匹配卡片</span>
       <button type="button" class="glass-chip hub-refresh-btn" @click="resetQuickFilter">
@@ -707,6 +752,17 @@ async function copyPulseJson() {
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+
+.hub-source-warning {
+  margin: 0;
+  min-width: 0;
+  padding-left: 10px;
+  border-left: 2px solid rgb(251 191 36 / 72%);
+  font-size: .8rem;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  color: rgb(255 255 255 / 90%);
 }
 
 .hub-metric-card[data-threshold='goal-met'] {

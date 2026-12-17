@@ -1,6 +1,12 @@
 .travel-page { --tb: rgba(190, 226, 210, 0.14); --tbg: rgba(13, 18, 42, 0.44); --tc1: rgba(139, 224, 196, 0.42); --tc2: rgba(139, 224, 196, 0.14); --tb2: rgba(255, 255, 255, 0.1); }
 .travel-page { position: relative; z-index: 1; min-height: 100dvh; padding: 28px 32px 64px; color: var(--text-strong); letter-spacing: 0; font-size: 14px; background: radial-gradient(120% 90% at 50% 0%, rgba(8, 11, 24, 0.38), rgba(8, 11, 24, 0.76) 65%, rgba(8, 11, 24, 0.88)); }
 .travel-container { max-width: 1080px; margin: 0 auto; }
+.travel-page.is-locked .travel-container { max-width: 440px; }
+.travel-page.is-locked .travel-heading { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 12px; padding-bottom: 18px; }
+.travel-page.is-locked .travel-header-actions { justify-content: flex-start; align-self: start; }
+.travel-page.is-locked .travel-heading > div:first-child { display: none; }
+.travel-page.is-locked .travel-header-actions a { border: 1px solid rgba(255, 255, 255, 0.18); background: rgba(255, 255, 255, 0.06); backdrop-filter: blur(16px); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14); text-decoration: none; }
+.travel-page.is-locked .travel-unlock { margin-top: clamp(20px, 6vh, 56px); }
 .travel-heading { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 24px 0 22px; text-shadow: 0 2px 12px rgba(2, 6, 23, 0.65); }
 .travel-kicker { color: #8be0c4; font-size: 0.75rem; letter-spacing: 0.14em; text-transform: uppercase; margin: 0 0 6px; }
 .travel-heading h1 { font-size: clamp(1.5rem, 3vw, 2rem); font-weight: 600; margin: 0; line-height: 1.25; letter-spacing: -0.01em; color: #fff; }
