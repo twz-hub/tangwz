@@ -38,6 +38,12 @@ function setup(api = {}, managementFilter = (items) => items) {
       buildWeeklyReport: () => ({ weekLabel: '', addedCount: 0, completedCount: 0, completionRate: 0, byAuthor: {}, byTag: [], highlights: [] }),
       formatWeeklyReportMarkdown: () => '',
     },
+    '@/composables/useCopyActionFeedback': {
+      useCopyActionFeedback: () => ({
+        state: vue.ref('idle'), message: vue.ref(''), manualText: vue.ref(''),
+        copyText: async () => 'copied', reset() {},
+      }),
+    },
     '@/lib/todosCollaboration': {
       addTodoComment: (map) => ({ next: map, comment: null }),
       deleteTodoComment: (map) => map,

@@ -3,6 +3,8 @@ import { computed, defineAsyncComponent, onMounted, ref } from 'vue'
 
 import PageFooter from '@/components/PageFooter.vue'
 import PageNav from '@/components/PageNav.vue'
+import CopyActionFeedback from '@/components/CopyActionFeedback.vue'
+import { useCopyActionFeedback } from '@/composables/useCopyActionFeedback'
 import { blogConfig, lixqConfig, tangwzConfig } from '@/config'
 import { useSiteSettings } from '@/composables/useSiteSettings'
 import { useCoupleProfile } from '@/composables/useCoupleProfile'
@@ -40,19 +42,21 @@ const contactCards = [
 ]
 
 const copiedContactKey = ref<string | null>(null)
-const contactFeedback = ref('')
+const {
+  state: contactCopyState,
+  message: contactCopyMessage,
+  manualText: contactCopyText,
+  copyText: copyContactText,
+  reset: resetContactCopy,
+} = useCopyActionFeedback()
 
 async function copyContact(key: string, value: string): Promise<void> {
-  try {
-    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(value)
-    }
-    copiedContactKey.value = key
-    contactFeedback.value = `已复制：${value}`
-  } catch {
-    copiedContactKey.value = key
-    contactFeedback.value = `请手动复制：${value}`
-  }
+  copiedContactKey.value = null
+  const result = await copyContactText(value, {
+    success: `已复制：${value}`,
+    manual: `浏览器未允许自动复制，请手动复制${contactCards.find((item) => item.key === key)?.label ?? '联系信息'}。`,
+  })
+  if (result !== 'stale') copiedContactKey.value = result === 'copied' ? key : null
 }
 
 function exportPrintableResume(): void {
@@ -300,11 +304,16 @@ onMounted(() => {
               class="contact-copy-btn"
               @click="copyContact(item.key, item.value)"
             >
-              {{ copiedContactKey === item.key ? '已复制' : item.actionLabel }}
+              {{ contactCopyState === 'copied' && copiedContactKey === item.key ? '已复制' : item.actionLabel }}
             </button>
           </div>
         </div>
-        <p v-if="contactFeedback" class="contact-feedback" role="status">{{ contactFeedback }}</p>
+        <CopyActionFeedback
+          :state="contactCopyState"
+          :message="contactCopyMessage"
+          :text="contactCopyText"
+          @dismiss="resetContactCopy"
+        />
       </section>
 
       <!-- 留言精选墙 -->

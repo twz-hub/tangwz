@@ -1171,8 +1171,8 @@ function timeAgo(ts: number): string {
                 </template>
               </p>
               <div class="message-reactions" role="group" :aria-label="`${message.nickname} 留言的表情回应`">
-                <RouterLink class="gb-cross-link" :to="{ path: '/travel', query: { view: 'places', date: String(message.created_at || '').slice(0, 10), highlight: message.nickname } }">查看同日足迹</RouterLink>
-                <RouterLink class="gb-cross-link" :to="{ path: '/yearbook', query: { date: String(message.created_at || '').slice(0, 10), highlight: message.nickname } }">查看同日年鉴</RouterLink>
+                <RouterLink class="gb-cross-link" :to="{ path: '/trips', query: { view: 'places', date: String(message.created_at || '').slice(0, 10), highlight: message.nickname } }">查看同日足迹</RouterLink>
+                <RouterLink class="gb-cross-link" :to="{ path: '/memories', query: { date: String(message.created_at || '').slice(0, 10), highlight: message.nickname } }">查看同日年鉴</RouterLink>
                 <button
                   v-for="emoji in REACTION_EMOJIS"
                   :key="emoji"
@@ -1270,8 +1270,8 @@ function timeAgo(ts: number): string {
               </template>
             </p>
             <div class="message-reactions" role="group" :aria-label="`${message.nickname} 留言的表情回应`">
-                <RouterLink class="gb-cross-link" :to="{ path: '/travel', query: { view: 'places', date: String(message.created_at || '').slice(0, 10), highlight: message.nickname } }">查看同日足迹</RouterLink>
-                <RouterLink class="gb-cross-link" :to="{ path: '/yearbook', query: { date: String(message.created_at || '').slice(0, 10), highlight: message.nickname } }">查看同日年鉴</RouterLink>
+                <RouterLink class="gb-cross-link" :to="{ path: '/trips', query: { view: 'places', date: String(message.created_at || '').slice(0, 10), highlight: message.nickname } }">查看同日足迹</RouterLink>
+                <RouterLink class="gb-cross-link" :to="{ path: '/memories', query: { date: String(message.created_at || '').slice(0, 10), highlight: message.nickname } }">查看同日年鉴</RouterLink>
               <button
                 v-for="emoji in REACTION_EMOJIS"
                 :key="emoji"

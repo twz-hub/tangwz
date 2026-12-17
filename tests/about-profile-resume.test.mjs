@@ -32,7 +32,9 @@ describe('AboutView profile and printable resume', () => {
     assert.match(aboutSource, /contactCards/)
     assert.match(aboutSource, /async function copyContact\(/)
     assert.match(aboutSource, /copiedContactKey/)
-    assert.match(aboutSource, /contactFeedback/)
+    assert.match(aboutSource, /result === 'copied' \? key : null/)
+    assert.match(aboutSource, /<CopyActionFeedback/)
+    assert.match(aboutSource, /resetContactCopy/)
   })
 
   it('provides printable resume export button and @media print styles', () => {

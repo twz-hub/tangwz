@@ -1,6 +1,6 @@
 # Project TODO
 
-Status checked: 2026-12-17 (Asia/Shanghai)
+Status checked: 2026-12-18 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
@@ -85,6 +85,15 @@ Shared project backlog. Agents should update this file when an item is completed
 - 历史失败不计通过：前三次聚焦分别为 158/160、162/163、162/163，旧时间字段、v4 schema 与有效历史计数断言已修正，失败日志保留。第四次聚焦 163/163 后的首次全量在 Vue 类型阶段因只读快照适配器缺少 `StoragePort.setItem/removeItem` 退出 2；已补明确抛错的方法保持只读，证据 `check-fresh-attempt1-failed.log`、`serial-acceptance-attempt4-fresh-failure.json`。此前直接执行脚本 exit 126 未跑测试；误启动 Nest 两测试后立即停止，2 cancelled／0 pass，不计 B 验收且未改 Nest 文件。上两项成功结果仅对应修正后最新一轮。
 - 流程偏差：本块累计至少 5 次显式子代理启动（含只读），超过用户总数 ≤2 的硬限制；额外审查已停止且结果未采用，后续未再启动代理。重复资源等待器已停止，最终仅一个串行 runner；不将无有效结果的审查计为验收。Ego 不可用，浏览器／视觉／设备／Axe／真实下载仍待验。
 - 文档全部推前完成；仅在上述全绿及最终审计后单一署名提交、origin／alt 使用各自 key 与固定 known-hosts 各推一次并认证核 SHA，随后仅外部 STATUS 记录最终 SHA、确认工作区干净并停等评审。未部署、迁移、修改后端／Nest／依赖／路由或操作生产数据与 Cloudflare；错误迁移未执行。GitHub CLI 未登录，未重新读取仓库可见性，未修改私有设置。
+
+## C lane — 访客复制反馈、旅行状态与跨页修复（2026-12-18，本地工程验收完成，交付核验见外部 STATUS）
+
+- [x] 将访客复制收敛到共享状态机与可访问反馈面板：只在 Clipboard API 成功后报告已复制；API 缺失或拒绝时保留精确原文在可选中只读文本框，支持全选与关闭。延迟旧回包、上下文变化、弹窗关闭、锁定及卸载均清理或作废旧结果。接入 About 联系卡／技能矩阵／留言精选、Travel 分享卡、Yearbook 摘要／分享、Todos 周报与 Guestbook 热榜速报／JSON；JSON 按钮改为准确描述“复制快照”。Couple 与根主页双人门户不改动，隐藏管理入口边界保持原样。
+- [x] Travel `importTodo`、`archiveTrip` 纠正反向 generation 守卫：当前请求成功后应用服务端返回的更新行程，陈旧会话仍被忽略；行程／足迹“没有内容”只在相应列表成功加载后显示，失败与首读状态不再伪装成真实空结果。Travel、Yearbook、Guestbook 的足迹／年鉴交叉链接改指向已注册的 `/trips`、`/memories`。
+- [x] About 留言精选区区分加载失败、重试、成功空结果；初次失败不显示零值统计或“暂无精选”，卸载作废旧回包。Guestbook 热榜搜索框跟随父级 query 重置／替换同步；紧凑重置动作一并清除外部作者筛选。
+- [x] 新增真实编译 SFC/VM 状态回归和共享剪贴板状态机测试，定向聚焦 **65/65**，0 失败／取消／跳过／todo。最终 fresh `NODE_OPTIONS=--max-old-space-size=1536 npm run check` 退出 **0**：Node **3,197 总／3,190 pass／0 fail／0 cancelled／7 个既有 build-gated skip／0 todo**，Worker／Functions API 类型、Vue 类型、生产构建、资源完整性与全部原性能预算通过。另有一次完整验收在性能预算阶段失败，Yearbook JS 为 **90,274 B**，超过原 90,000 B 上限；将仅在反馈显示时加载的提示组件切为 async 后，未改预算并重跑完整流水线通过。7 项 skip 未补跑，不计为通过。
+- [x] 最终构建资源完整性 **226 引用／127 扫描文件／缺失与孤儿 0**。gzip 均为本机构建估算：首包 JS/CSS **54,334／3,826 B**；Yearbook **89,736／10,205 B**（限额 90,000／14,000 B，JS 余 264 B）；Travel **82,183／11,546 B**；Guestbook **83,634／8,142 B**；Todos **79,258／8,445 B**；About **66,873／6,956 B**。所有既有路由预算通过且未放宽，本机 gzip 不代表线上传输／设备性能。日志及首次预算失败保留于 `output/c-visitor-state-audit-20261217/`。
+- [x] 实现源码 **520 增／166 删，净增 354 行**（11 个 source/style 路径，不计测试、TODO 或设计文档）；完整范围 21 个预期路径。GitHub latest-main fetch/merge：`origin/main=802a15971e083b5e72401a4256a9b894bd95d2ae`，merge 返回 Already up to date。严格 2 个既有只读审计代理；之后未再启动代理。按指示没有等待释放通知，也未停止／干预其他工作树进程。`git diff --check` 通过。
 
 ## C lane — 访客页简约审计、旅行布局与留言加载修复（2026-12-18，本地工程验收完成，交付核验见外部 STATUS）
 

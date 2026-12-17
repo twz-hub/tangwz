@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onMounted, onUnmounted, ref } from 'vue'
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue'
+import CopyActionFeedback from '@/components/CopyActionFeedback.vue'
+import { useCopyActionFeedback } from '@/composables/useCopyActionFeedback'
 import { safeStorage } from '@/utils'
 import {
   filterTodoManagementQueue,
@@ -492,8 +494,13 @@ function setViewMode(mode: TodosViewMode): void {
 
 const showWeeklyReport = ref(false)
 const weeklyOffset = ref(0)
-const weeklyCopied = ref(false)
-let weeklyCopyTimer: ReturnType<typeof setTimeout> | null = null
+const {
+  state: weeklyCopyState,
+  message: weeklyCopyMessage,
+  manualText: weeklyCopyText,
+  copyText: copyWeeklyText,
+  reset: resetWeeklyCopy,
+} = useCopyActionFeedback()
 
 const batchMode = ref(false)
 const selectedTodoIds = ref<number[]>([])
@@ -660,6 +667,10 @@ const weeklyReport = computed(() =>
     getTags: getTodoTags,
   }),
 )
+const weeklyMarkdown = computed(() => formatWeeklyReportMarkdown(weeklyReport.value, authorName))
+watch([showWeeklyReport, loggedIn], ([visible, unlocked]) => {
+  if (!visible || !unlocked) resetWeeklyCopy()
+})
 
 const weeklyTitle = computed(() => {
   if (weeklyOffset.value === 0) return '本周周报'
@@ -669,17 +680,11 @@ const weeklyTitle = computed(() => {
 })
 
 async function copyWeeklyMarkdown(): Promise<void> {
-  const md = formatWeeklyReportMarkdown(weeklyReport.value, authorName)
-  try {
-    await navigator.clipboard.writeText(md)
-    weeklyCopied.value = true
-    if (weeklyCopyTimer) clearTimeout(weeklyCopyTimer)
-    weeklyCopyTimer = setTimeout(() => {
-      weeklyCopied.value = false
-    }, 2000)
-  } catch {
-    weeklyCopied.value = false
-  }
+  if (!loggedIn.value || !showWeeklyReport.value) return
+  await copyWeeklyText(weeklyMarkdown.value, {
+    success: '周报已复制。',
+    manual: '浏览器未允许自动复制；下方保留了当前周报，请手动复制。',
+  })
 }
 
 function loadQuadrantMap(): Record<string, TodoQuadrantKey> {
@@ -959,6 +964,7 @@ const editingReminderId = ref<number | null>(null)
 const draftDueAt = ref('')
 const draftPriority = ref<TodoPriority>('normal')
 const nowMs = ref(Date.now())
+watch(weeklyMarkdown, () => resetWeeklyCopy())
 const notificationSupported = typeof window !== 'undefined' && 'Notification' in window
 const notificationPermission = ref<NotificationPermission>(
   notificationSupported ? Notification.permission : 'denied',
@@ -1226,8 +1232,7 @@ function lock(): void {
   managementDue.value = 'all'
   onlyOverdue.value = false
   filterAuthor.value = 'all'
-  if (weeklyCopyTimer) { clearTimeout(weeklyCopyTimer); weeklyCopyTimer = null }
-  weeklyCopied.value = false
+  resetWeeklyCopy()
   showRulePanel.value = false
   authenticating.value = false
   adding.value = false
@@ -1705,10 +1710,16 @@ function authorName(key: string): string {
               </button>
               <button class="filter-pill" type="button" @click="weeklyOffset += 1">下周</button>
               <button class="filter-pill weekly-copy" type="button" @click="copyWeeklyMarkdown">
-                {{ weeklyCopied ? '已复制' : '复制周报 Markdown' }}
+                {{ weeklyCopyState === 'copied' ? '已复制' : '复制周报 Markdown' }}
               </button>
             </div>
           </div>
+          <CopyActionFeedback
+            :state="weeklyCopyState"
+            :message="weeklyCopyMessage"
+            :text="weeklyCopyText"
+            @dismiss="resetWeeklyCopy"
+          />
           <div class="weekly-stats">
             <div class="weekly-stat">
               <span class="weekly-stat-num">{{ weeklyReport.addedCount }}</span>

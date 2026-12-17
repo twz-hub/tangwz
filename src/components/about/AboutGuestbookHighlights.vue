@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { fetchGuestbook } from '@/lib/api'
+import CopyActionFeedback from '@/components/CopyActionFeedback.vue'
+import { useCopyActionFeedback } from '@/composables/useCopyActionFeedback'
 import {
   buildGuestbookFriendRoll,
   formatFeaturedGuestbookMarkdown,
@@ -16,12 +18,22 @@ import { safeStorage } from '@/utils'
 const router = useRouter()
 const messages = ref<Awaited<ReturnType<typeof fetchGuestbook>>>([])
 const loading = ref(true)
+const loaded = ref(false)
+const loadError = ref('')
+let requestRevision = 0
+let mounted = true
 const activeTab = ref<FeaturedFilterTab>('all')
 const activeTheme = ref<GuestbookHighlightTheme>('all')
 const searchQuery = ref('')
 const sortMode = ref<FeaturedSortMode>('score')
 const spotlightSeed = ref(0)
-const copiedDigest = ref(false)
+const {
+  state: copyState,
+  message: copyMessage,
+  manualText: copyManualText,
+  copyText,
+  reset: resetCopy,
+} = useCopyActionFeedback()
 
 const tabs: Array<{ id: FeaturedFilterTab; label: string }> = [
   { id: 'all', label: '全部精选' },
@@ -58,14 +70,28 @@ function loadLocalReactions(): Record<string, Record<string, { count: number; re
   }
 }
 
-onMounted(async () => {
+async function loadHighlights(): Promise<void> {
+  const request = ++requestRevision
+  loading.value = true
+  loadError.value = ''
   try {
-    messages.value = await fetchGuestbook()
+    const result = await fetchGuestbook()
+    if (!mounted || request !== requestRevision) return
+    messages.value = result
+    loaded.value = true
   } catch {
-    messages.value = []
+    if (!mounted || request !== requestRevision) return
+    loadError.value = '暂时无法加载留言精选，请检查网络后重试。'
   } finally {
-    loading.value = false
+    if (mounted && request === requestRevision) loading.value = false
   }
+}
+
+onMounted(() => { void loadHighlights() })
+onBeforeUnmount(() => {
+  mounted = false
+  requestRevision++
+  resetCopy()
 })
 
 const reactionsMap = computed(() => loadLocalReactions())
@@ -90,21 +116,19 @@ const spotlightItem = computed(() =>
   pickSpotlightGuestbookItem(summary.value.items, spotlightSeed.value),
 )
 
+watch([activeTab, activeTheme, searchQuery, sortMode], () => resetCopy())
+
 function shuffleSpotlight() {
   spotlightSeed.value += 1
 }
 
-async function copyFeaturedDigest() {
-  try {
-    const md = formatFeaturedGuestbookMarkdown(summary.value)
-    await navigator.clipboard.writeText(md)
-    copiedDigest.value = true
-    setTimeout(() => {
-      copiedDigest.value = false
-    }, 1800)
-  } catch {
-    // ignore clipboard errors
-  }
+async function copyFeaturedDigest(): Promise<void> {
+  if (!loaded.value) return
+  const markdown = formatFeaturedGuestbookMarkdown(summary.value)
+  await copyText(markdown, {
+    success: '精选留言已复制。',
+    manual: '无法自动复制，请手动复制下方精选留言。',
+  })
 }
 </script>
 
@@ -118,7 +142,7 @@ async function copyFeaturedDigest() {
           精选来自留言板的高赞祝福、深度交流与站长置顶留言
         </p>
       </div>
-      <div class="gb-stats">
+      <div v-if="loaded" class="gb-stats">
         <span class="glass-chip stat-pill">
           总留言 <strong>{{ summary.totalMessages }}</strong>
         </span>
@@ -134,7 +158,7 @@ async function copyFeaturedDigest() {
       </div>
     </div>
 
-    <div v-if="spotlightItem" class="gb-spotlight-bar">
+    <div v-if="loaded && spotlightItem" class="gb-spotlight-bar">
       <div class="spotlight-quote">
         <span class="quote-badge">今日回响</span>
         <span class="quote-text">“{{ spotlightItem.content }}”</span>
@@ -145,7 +169,7 @@ async function copyFeaturedDigest() {
       </button>
     </div>
 
-    <div class="gb-toolbar">
+    <div v-if="loaded" class="gb-toolbar">
       <div class="gb-tabs" role="tablist" aria-label="留言精选筛选">
         <button
           v-for="t in tabs"
@@ -166,7 +190,7 @@ async function copyFeaturedDigest() {
           class="glass-chip go-btn"
           @click="copyFeaturedDigest"
         >
-          {{ copiedDigest ? '已复制精选集' : '复制精选集' }}
+          {{ copyState === 'copied' ? '已复制精选集' : '复制精选集' }}
         </button>
         <button
           type="button"
@@ -178,7 +202,15 @@ async function copyFeaturedDigest() {
       </div>
     </div>
 
-    <div class="gb-subtoolbar">
+    <CopyActionFeedback
+      v-if="loaded"
+      :state="copyState"
+      :message="copyMessage"
+      :text="copyManualText"
+      @dismiss="resetCopy"
+    />
+
+    <div v-if="loaded" class="gb-subtoolbar">
       <div class="gb-themes" role="group" aria-label="留言主题筛选">
         <button
           v-for="th in themes"
@@ -207,11 +239,15 @@ async function copyFeaturedDigest() {
       </div>
     </div>
 
-    <div v-if="loading" class="gb-empty">正在加载精选留言…</div>
-    <div v-else-if="!summary.items.length" class="gb-empty">
+    <div v-if="loading" class="gb-empty" role="status" aria-live="polite">正在加载精选留言…</div>
+    <div v-else-if="loadError" class="gb-empty gb-load-error" role="alert">
+      <p>{{ loadError }}</p>
+      <button type="button" class="glass-chip go-btn" @click="loadHighlights">重试</button>
+    </div>
+    <div v-else-if="loaded && !summary.items.length" class="gb-empty">
       暂无符合当前筛选的精选留言，欢迎去留言板写下第一条足迹。
     </div>
-    <div v-else class="gb-grid">
+    <div v-else-if="loaded" class="gb-grid">
       <article
         v-for="item in summary.items"
         :key="item.id"
@@ -243,7 +279,7 @@ async function copyFeaturedDigest() {
       </article>
     </div>
 
-    <div v-if="friendRoll.length" class="gb-friend-roll">
+    <div v-if="loaded && friendRoll.length" class="gb-friend-roll">
       <span class="roll-label">常客留声榜</span>
       <div class="roll-chips">
         <span
@@ -418,6 +454,10 @@ async function copyFeaturedDigest() {
   text-align: center;
   color: var(--text-muted);
   font-size: 0.88rem;
+}
+
+.gb-load-error p {
+  margin: 0;
 }
 
 .gb-grid {

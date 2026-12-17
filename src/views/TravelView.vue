@@ -6,6 +6,8 @@ import DatePicker from '@/components/DatePicker.vue'
 import { downloadTravelOfflinePack } from '@/utils/travelOfflinePack'
 
 import Lightbox from '@/components/Lightbox.vue'
+import CopyActionFeedback from '@/components/CopyActionFeedback.vue'
+import { useCopyActionFeedback } from '@/composables/useCopyActionFeedback'
 // 路线图集异步加载：其样式不计入 TravelView 首访闭包预算，解锁后才渲染
 const TravelRouteAtlas = defineAsyncComponent(() => import('@/components/travel/asyncPanels').then((m) => m.TravelRouteAtlas))
 const TravelMapAggregation = defineAsyncComponent(() => import('@/components/travel/asyncPanels').then((m) => m.TravelMapAggregation))
@@ -65,6 +67,13 @@ const shareTemplate = ref<TravelShareTemplate>('summary')
 const shareIncludeItinerary = ref(true)
 const shareIncludeChecklist = ref(false)
 const shareNote = ref('')
+const {
+  state: shareCopyState,
+  message: shareCopyMessage,
+  manualText: shareCopyText,
+  copyText: copyShareText,
+  reset: resetShareCopy,
+} = useCopyActionFeedback()
 const shareCardData = computed(() => selectedTrip.value
   ? buildTravelShareCardData(selectedTrip.value, [profile.value?.name1 || 'Tangwz', profile.value?.name2 || 'Lixq'])
   : null)
@@ -145,6 +154,7 @@ const emptyPlace = (): PlaceInput => ({ name: '', city: '', visited_on: today(),
 const tripForm = ref<TripInput>(emptyTrip())
 const placeForm = ref<PlaceInput>(emptyPlace())
 const selectedTrip = computed(() => trips.value.find((trip) => trip.id === selectedTripId.value) ?? null)
+watch([sharePreviewText, shareCardOpen], () => resetShareCopy())
 const planningTrip = computed(() => trips.value.find((trip) => trip.status === 'planning'))
 const working = computed(() => busy.value || imageBusy.value || loading.value)
 const tripDirty = computed(() => tripEditor.value && JSON.stringify(tripForm.value) !== tripBaseline.value)
@@ -198,6 +208,7 @@ function clearPrivate(): void {
   trips.value = []; places.value = []; tripsLoaded.value = false; placesLoaded.value = false; tripsMore.value = false; placesMore.value = false
   selectedTripId.value = null; selectedPlace.value = null; editingTrip.value = null; editingPlace.value = null
   tripEditor.value = false; placeEditor.value = false; archiveOpen.value = false; archiveContent.value = ''; archivePhotos.value = []
+  shareCardOpen.value = false; resetShareCopy()
   tripForm.value = emptyTrip(); placeForm.value = emptyPlace(); lightbox.value = null; deleteTarget.value = null
   placesYear.value = 'all'; placesCity.value = 'all'; dragTarget.value = null
   draftOwner = null; tripsOffset = 0; placesOffset = 0
@@ -356,7 +367,7 @@ async function importTodo(itemId: string): Promise<void> {
   const current = generation; const operation = ++actionId; busy.value = true; error.value = ''
   try {
     const result = await importTripTodo(token.value, trip.id, itemId, trip.version)
-    if (!alive || current === generation) return
+    if (!alive || current !== generation) return
     replaceTrip(result.trip); notice.value = result.alreadyImported ? '这项已经加入想做的事' : '已加入你的想做的事'
   } catch (cause) { if (alive && current === generation) handleError(cause) }
   finally { if (operation === actionId) busy.value = false }
@@ -367,7 +378,7 @@ async function archiveTrip(): Promise<void> {
   const current = generation; const operation = ++actionId; busy.value = true; error.value = ''
   try {
     const result = await archiveTripJournal(token.value, trip.id, { version: trip.version, book: archiveBook.value, content: archiveContent.value, photos: archivePhotos.value })
-    if (!alive || current === generation) return
+    if (!alive || current !== generation) return
     replaceTrip(result.trip); archiveOpen.value = false; archiveContent.value = ''; archivePhotos.value = []; notice.value = result.alreadyArchived ? '这个行程已经存入书架' : '旅行回忆已存入书架'
   } catch (cause) { if (alive && current === generation) handleError(cause) }
   finally { if (operation === actionId) busy.value = false }
@@ -657,29 +668,20 @@ function downloadPoster(): void {
 }
 function openShareCard(): void {
   if (!selectedTrip.value) return
+  resetShareCopy()
   shareCardOpen.value = true
 }
 function closeShareCard(): void {
   shareCardOpen.value = false
+  resetShareCopy()
 }
 async function copyShareCard(): Promise<void> {
-  if (!selectedTrip.value) return
-  const text = buildTravelShareText(
-    selectedTrip.value,
-    [profile.value?.name1 || 'Tangwz', profile.value?.name2 || 'Lixq'],
-    {
-      template: shareTemplate.value,
-      includeItinerary: shareIncludeItinerary.value,
-      includeChecklist: shareIncludeChecklist.value,
-      customNote: shareNote.value,
-    },
-  )
-  try {
-    await navigator.clipboard.writeText(text)
-    notice.value = shareTemplate.value === 'markdown' ? '已复制 Markdown 行程单' : '已复制旅行分享卡文案'
-  } catch {
-    error.value = '复制失败，请手动选择复制'
-  }
+  if (!selectedTrip.value || !sharePreviewText.value) return
+  const formatLabel = shareTemplate.value === 'markdown' ? 'Markdown 行程单' : '旅行分享卡文案'
+  await copyShareText(sharePreviewText.value, {
+    success: `已复制${formatLabel}。`,
+    manual: `浏览器未允许自动复制；下方保留了${formatLabel}，可全选后手动复制。`,
+  })
 }
 function downloadShareCardMarkdown(): void {
   if (!selectedTrip.value) return
@@ -800,7 +802,7 @@ onBeforeUnmount(() => { alive = false; clearPrivate(); window.removeEventListene
                 <button type="button" class="travel-index-item" :aria-current="trip.id === selectedTripId ? 'true' : undefined" :disabled="working" @click="locateTripOnMap(trip)"><span>{{ trip.title }}</span><small>{{ trip.destination }} · {{ trip.status === 'planning' ? '计划中' : '已完成' }}</small><time>{{ trip.start_date }}</time></button>
                 <button v-if="trip.destination.trim()" type="button" class="travel-link travel-locate-btn" :disabled="working" @click.stop="locateTripOnMap(trip)">在地图中定位</button>
               </div>
-              <p v-if="!linkedTrips.length && !loading" class="travel-state">{{ linkedCity !== 'all' ? `「${linkedCity}」暂无匹配行程。` : '还没有行程。' }}<button v-if="linkedCity !== 'all'" class="travel-link" type="button" @click="clearLinkedCity">查看全部</button></p>
+              <p v-if="tripsLoaded && !linkedTrips.length && !loading" class="travel-state">{{ linkedCity !== 'all' ? `「${linkedCity}」暂无匹配行程。` : '还没有行程。' }}<button v-if="linkedCity !== 'all'" class="travel-link" type="button" @click="clearLinkedCity">查看全部</button></p>
               <button v-if="tripsMore" class="travel-link" type="button" :disabled="working" @click="loadTripList(true)">更早的行程</button>
             </aside>
             <article v-if="selectedTrip" class="travel-detail">
@@ -820,7 +822,7 @@ onBeforeUnmount(() => { alive = false; clearPrivate(); window.removeEventListene
                 <form v-if="archiveOpen" @submit.prevent="archiveTrip" @paste="handlePhotoPaste($event, 'archive')"><fieldset :disabled="working"><label>存入哪一本<select v-model="archiveBook"><option value="diary">我们的日记</option><option value="album">照片夹</option></select></label><label>旅行感想<textarea v-model="archiveContent" rows="4" maxlength="10000" placeholder="想记住的风景、路上的小事…" /></label><div class="travel-photo-editor"><figure v-for="(photo, index) in archivePhotos" :key="photo.id"><img :src="photo.dataUrl" :alt="photo.caption || `旅行照片 ${index+1}`" /><input v-model="photo.caption" :aria-label="`旅行照片 ${index+1} 注释`" maxlength="240" /><button class="travel-icon" type="button" :aria-label="`移除旅行照片 ${index+1}`" @click="archivePhotos.splice(index,1)"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.close" /></svg></button></figure></div><label class="travel-upload" :class="{ 'is-drag': dragTarget === 'archive' }" @dragover.prevent="dragTarget = 'archive'" @dragleave="dragTarget = null" @drop.prevent="handlePhotoDrop($event, 'archive')"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.photo" /></svg>夹入照片 {{ archivePhotos.length }}/4 · 可粘贴或拖拽<input type="file" accept="image/jpeg,image/png,image/webp,image/avif,image/gif" multiple :disabled="working || archivePhotos.length>=4" @change="addPhotos($event,'archive')" /></label><button class="travel-primary" type="submit">存入书架</button></fieldset></form>
               </div>
             </article>
-            <div v-else class="travel-empty"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.map" /></svg><h3>下一站，去哪里？</h3><button class="travel-link" type="button" :disabled="working" @click="editTrip(null)">写下第一个计划</button></div>
+            <div v-else-if="tripsLoaded && !loading && trips.length === 0" class="travel-empty"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.map" /></svg><h3>下一站，去哪里？</h3><button class="travel-link" type="button" :disabled="working" @click="editTrip(null)">写下第一个计划</button></div>
           </div>
           <TravelMapAggregation v-if="!tripEditor" :trips="trips" :places="places" :active-city="linkedCity" @filter-city="setLinkedCity($event)" />
         </section>
@@ -838,9 +840,9 @@ onBeforeUnmount(() => { alive = false; clearPrivate(); window.removeEventListene
           <p v-if="loading" class="travel-state" role="status">正在读取足迹…</p>
           <form v-if="placeEditor" class="travel-editor" @submit.prevent="savePlace" @paste="handlePhotoPaste($event, 'place')"><h3>{{ editingPlace ? '编辑这一站' : '记下一站' }}</h3><fieldset :disabled="working"><div class="travel-fields"><label>地点名称<input v-model="placeForm.name" maxlength="120" placeholder="那家小店、海边或一座山" required /></label><label>城市<input v-model="placeForm.city" maxlength="120" required /></label><DatePicker v-model="placeForm.visited_on" label="到访日期" class="field" /></div><label>关于那一天<textarea v-model="placeForm.note" maxlength="12000" rows="6" /></label><div class="travel-photo-editor"><figure v-for="(photo,index) in placeForm.photos" :key="photo.id"><img :src="photo.dataUrl" :alt="photo.caption || `足迹照片 ${index+1}`" /><input v-model="photo.caption" :aria-label="`足迹照片 ${index+1} 注释`" maxlength="240" placeholder="关于这一刻" /><button class="travel-icon" type="button" :aria-label="`移除足迹照片 ${index+1}`" @click="placeForm.photos.splice(index,1)"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.close" /></svg></button></figure></div><label class="travel-upload" :class="{ 'is-drag': dragTarget === 'place' }" @dragover.prevent="dragTarget = 'place'" @dragleave="dragTarget = null" @drop.prevent="handlePhotoDrop($event, 'place')"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.photo" /></svg>夹入照片 {{ placeForm.photos.length }}/4 · 可粘贴或拖拽<input type="file" accept="image/jpeg,image/png,image/webp,image/avif,image/gif" multiple :disabled="working || placeForm.photos.length >= 4" @change="addPhotos($event,'place')" /></label><footer class="travel-form-actions"><button class="travel-link" type="button" @click="cancelEditing">取消编辑</button><button class="travel-primary" type="submit">{{ busy ? '保存中…' : '保存这一站' }}</button></footer></fieldset></form>
           <div v-else class="travel-workspace">
-            <aside class="travel-index" aria-label="旅行足迹"><a v-for="place in filteredPlaces" :key="place.id" :href="`#place-${place.id}`" class="travel-index-item" :class="{ 'is-disabled': working, 'is-linkage-highlight': isPlaceLinkageMatch(place) }" :aria-current="place.id === selectedPlace?.id ? 'true' : undefined" :aria-disabled="working ? 'true' : undefined" @click.prevent="!working && openPlace(place)"><span>{{ place.name }}</span><small>{{ place.city }} · {{ place.photo_count }} 张照片</small><time>{{ place.visited_on }}</time></a><p v-if="!filteredPlaces.length && !loading" class="travel-state">{{ hasActivePlaceFilter ? '当前筛选下还没有足迹。' : '这一页还没有足迹。' }}<button v-if="hasActivePlaceFilter" class="travel-link" type="button" @click="resetPlaceFilters">查看全部</button></p><button v-if="placesMore" class="travel-link" type="button" :disabled="working" @click="loadPlaceList(true)">更早的足迹</button></aside>
-            <article v-if="selectedPlace" class="travel-detail" :class="{ 'is-linkage-highlight': isPlaceLinkageMatch(selectedPlace) }"><header class="travel-detail-heading"><div><span class="travel-status is-done">{{ selectedPlace.city }}</span><h3>{{ selectedPlace.name }}</h3><p>{{ selectedPlace.visited_on }} · {{ authorName(selectedPlace.author) }}</p></div><div class="travel-detail-tools"><RouterLink class="travel-link travel-cross-link" :to="{ path: '/yearbook', query: { place: selectedPlace.city || selectedPlace.name, date: selectedPlace.visited_on } }">查看同地/同日年鉴</RouterLink><RouterLink class="travel-link travel-cross-link" :to="{ path: '/guestbook', query: { place: selectedPlace.city || selectedPlace.name, date: selectedPlace.visited_on } }">查看同地留言</RouterLink><button v-if="selectedPlace.photos.length" class="travel-link" type="button" :disabled="working" @click="openStoryMode(selectedPlace)">故事模式</button><template v-if="selectedPlace.author === author"><button class="travel-icon" type="button" aria-label="编辑足迹" title="编辑足迹" :disabled="working" @click="editPlace"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.edit" /></svg></button><button class="travel-icon" type="button" aria-label="删除足迹" title="删除足迹" :disabled="working" @click="deleteTarget = 'place'"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.trash" /></svg></button></template></div></header><p class="travel-place-note">{{ selectedPlace.note }}</p><div class="travel-photo-gallery"><figure v-for="(photo,index) in selectedPlace.photos" :key="photo.id"><button type="button" :aria-label="`查看足迹照片 ${index+1}`" @click="lightbox = { images: selectedPlace.photos.map(item => item.dataUrl), index }"><img :src="photo.dataUrl" :alt="photo.caption || `足迹照片 ${index+1}`" /></button><figcaption v-if="photo.caption">{{ photo.caption }}</figcaption></figure></div></article>
-            <div v-else class="travel-empty"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.map" /></svg><h3>把走过的路留在这里</h3><button class="travel-link" type="button" @click="startPlace">记下一个地方</button></div>
+            <aside class="travel-index" aria-label="旅行足迹"><a v-for="place in filteredPlaces" :key="place.id" :href="`#place-${place.id}`" class="travel-index-item" :class="{ 'is-disabled': working, 'is-linkage-highlight': isPlaceLinkageMatch(place) }" :aria-current="place.id === selectedPlace?.id ? 'true' : undefined" :aria-disabled="working ? 'true' : undefined" @click.prevent="!working && openPlace(place)"><span>{{ place.name }}</span><small>{{ place.city }} · {{ place.photo_count }} 张照片</small><time>{{ place.visited_on }}</time></a><p v-if="placesLoaded && !filteredPlaces.length && !loading" class="travel-state">{{ hasActivePlaceFilter ? '当前筛选下还没有足迹。' : '这一页还没有足迹。' }}<button v-if="hasActivePlaceFilter" class="travel-link" type="button" @click="resetPlaceFilters">查看全部</button></p><button v-if="placesMore" class="travel-link" type="button" :disabled="working" @click="loadPlaceList(true)">更早的足迹</button></aside>
+            <article v-if="selectedPlace" class="travel-detail" :class="{ 'is-linkage-highlight': isPlaceLinkageMatch(selectedPlace) }"><header class="travel-detail-heading"><div><span class="travel-status is-done">{{ selectedPlace.city }}</span><h3>{{ selectedPlace.name }}</h3><p>{{ selectedPlace.visited_on }} · {{ authorName(selectedPlace.author) }}</p></div><div class="travel-detail-tools"><RouterLink class="travel-link travel-cross-link" :to="{ path: '/memories', query: { place: selectedPlace.city || selectedPlace.name, date: selectedPlace.visited_on } }">查看同地/同日年鉴</RouterLink><RouterLink class="travel-link travel-cross-link" :to="{ path: '/guestbook', query: { place: selectedPlace.city || selectedPlace.name, date: selectedPlace.visited_on } }">查看同地留言</RouterLink><button v-if="selectedPlace.photos.length" class="travel-link" type="button" :disabled="working" @click="openStoryMode(selectedPlace)">故事模式</button><template v-if="selectedPlace.author === author"><button class="travel-icon" type="button" aria-label="编辑足迹" title="编辑足迹" :disabled="working" @click="editPlace"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.edit" /></svg></button><button class="travel-icon" type="button" aria-label="删除足迹" title="删除足迹" :disabled="working" @click="deleteTarget = 'place'"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.trash" /></svg></button></template></div></header><p class="travel-place-note">{{ selectedPlace.note }}</p><div class="travel-photo-gallery"><figure v-for="(photo,index) in selectedPlace.photos" :key="photo.id"><button type="button" :aria-label="`查看足迹照片 ${index+1}`" @click="lightbox = { images: selectedPlace.photos.map(item => item.dataUrl), index }"><img :src="photo.dataUrl" :alt="photo.caption || `足迹照片 ${index+1}`" /></button><figcaption v-if="photo.caption">{{ photo.caption }}</figcaption></figure></div></article>
+            <div v-else-if="placesLoaded && !loading && places.length === 0" class="travel-empty"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.map" /></svg><h3>把走过的路留在这里</h3><button class="travel-link" type="button" @click="startPlace">记下一个地方</button></div>
           </div>
         </section>
         <div v-if="deleteTarget" class="travel-delete" role="alert"><span>{{ deleteTarget === 'trip' ? '删除这个行程？已导入的待办和书架回忆会保留。' : '删除这一站及其照片？' }}</span><button class="travel-link" type="button" :disabled="working" @click="deleteTarget = null">保留</button><button class="travel-danger" type="button" :disabled="working" @click="removeSelected">确认删除</button></div>
@@ -888,11 +890,17 @@ onBeforeUnmount(() => { alive = false; clearPrivate(); window.removeEventListene
           </div>
           <input v-model="shareNote" class="field" type="text" maxlength="80" placeholder="添加一句旅行寄语（选填）…" aria-label="旅行寄语" />
           <pre class="travel-share-preview">{{ sharePreviewText }}</pre>
+          <CopyActionFeedback
+            :state="shareCopyState"
+            :message="shareCopyMessage"
+            :text="shareCopyText"
+            @dismiss="resetShareCopy"
+          />
         </div>
         <footer class="travel-poster-foot">
           <button class="travel-link" type="button" @click="closeShareCard">关闭</button>
           <button class="travel-link" type="button" @click="downloadShareCardMarkdown">导出 .md</button>
-          <button class="travel-primary" type="button" @click="copyShareCard">复制分享文案</button>
+          <button class="travel-primary" type="button" @click="copyShareCard">{{ shareCopyState === 'copied' ? '已复制 ✓' : '复制分享文案' }}</button>
         </footer>
       </div>
     </div>

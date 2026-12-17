@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
 import type { GuestbookMessage } from '@/lib/api'
+import CopyActionFeedback from '@/components/CopyActionFeedback.vue'
+import { useCopyActionFeedback } from '@/composables/useCopyActionFeedback'
 import {
   analyzeDiscussionThreadTrees,
   buildGuestbookHotV13,
@@ -84,14 +86,19 @@ const BADGE_FILTERS: ReadonlyArray<{ id: string; label: string }> = [
 
 const localDimension = ref<HotSortDimension>('comprehensive')
 const localBadgeFilter = ref<string>('all')
-const localKeyword = ref('')
+const localKeyword = ref(props.filterQuery)
 
 const activeDimension = computed<HotSortDimension>(() => props.dimension ?? localDimension.value)
 const activeBadgeFilter = computed<string>(() => props.badgeFilter ?? localBadgeFilter.value)
 
+watch(() => props.filterQuery, (query) => {
+  if (localKeyword.value !== query) localKeyword.value = query
+})
+
 function resetHotFilters(): void {
   localKeyword.value = ''
   localBadgeFilter.value = 'all'
+  if (props.selectedAuthor) emit('selectAuthor', '')
   emit('update:badgeFilter', 'all')
   emit('selectQuery', '')
 }
@@ -256,27 +263,19 @@ function formatSnippet(raw: string): string {
   return clean.length > 42 ? `${clean.slice(0, 42)}…` : clean
 }
 
-const copiedReport = ref(false)
-let copyTimer: ReturnType<typeof setTimeout> | null = null
-
-async function copyHotReport(): Promise<void> {
-  const text = formatGuestbookHotReport(topRankedPreview.value, pulse.value, hotTopics.value)
-  try {
-    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text)
-    }
-  } catch {
-    // ignore clipboard restrictions in headless/sandbox environments
-  }
-  copiedReport.value = true
-  if (copyTimer) clearTimeout(copyTimer)
-  copyTimer = setTimeout(() => {
-    copiedReport.value = false
-  }, 2200)
-}
-
-const copiedJson = ref(false)
+const copiedKind = ref<'report' | 'json' | null>(null)
+const {
+  state: copyState,
+  message: copyMessage,
+  manualText: copyManualText,
+  copyText,
+  reset: resetCopy,
+} = useCopyActionFeedback()
 const expandedBreakdownId = ref<number | null>(null)
+
+watch(copyState, (state) => {
+  if (state !== 'copied') copiedKind.value = null
+})
 
 function toggleBreakdown(messageId: number): void {
   expandedBreakdownId.value = expandedBreakdownId.value === messageId ? null : messageId
@@ -295,11 +294,36 @@ const hasActiveFilter = computed(() =>
   Boolean(props.selectedAuthor || props.filterQuery || activeBadgeFilter.value !== 'all'),
 )
 
+watch(
+  [
+    () => props.messages,
+    () => props.reactions,
+    () => props.pinnedIds,
+    () => props.repliesByParent,
+    () => props.selectedAuthor,
+    () => props.filterQuery,
+    () => props.timeRange,
+    () => props.limit,
+    activeDimension,
+    activeBadgeFilter,
+  ],
+  () => resetCopy(),
+)
+
 function clearBoardFilters(): void {
   if (props.selectedAuthor) emit('selectAuthor', '')
   if (props.filterQuery) emit('selectQuery', '')
   if (activeBadgeFilter.value !== 'all') setBadgeFilter('all')
 }
+async function copyHotReport(): Promise<void> {
+  const text = formatGuestbookHotReport(topRankedPreview.value, pulse.value, hotTopics.value)
+  const result = await copyText(text, {
+    success: '热榜速报已复制。',
+    manual: '无法自动复制，请手动复制下方热榜速报。',
+  })
+  if (result !== 'stale') copiedKind.value = result === 'copied' ? 'report' : null
+}
+
 async function copyHotJsonSnapshot(): Promise<void> {
   const json = exportGuestbookHotSnapshotJson(
     topRankedPreview.value,
@@ -308,23 +332,14 @@ async function copyHotJsonSnapshot(): Promise<void> {
     authorHonorBadges.value,
     velocityWindow.value,
   )
-  try {
-    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(json)
-    }
-  } catch {
-    // ignore clipboard errors
-  }
-  copiedJson.value = true
-  if (copyTimer) clearTimeout(copyTimer)
-  copyTimer = setTimeout(() => {
-    copiedJson.value = false
-  }, 2200)
+  const result = await copyText(json, {
+    success: 'JSON 快照已复制。',
+    manual: '无法自动复制，请手动复制下方 JSON 快照。',
+  })
+  if (result !== 'stale') copiedKind.value = result === 'copied' ? 'json' : null
 }
 
-onUnmounted(() => {
-  if (copyTimer) clearTimeout(copyTimer)
-})
+onUnmounted(resetCopy)
 </script>
 
 <template>
@@ -420,21 +435,28 @@ onUnmounted(() => {
         <button
           type="button"
           class="gb-hot-chip gb-copy-btn"
-          :class="{ 'is-copied': copiedJson }"
+          :class="{ 'is-copied': copiedKind === 'json' }"
           @click="copyHotJsonSnapshot"
         >
-          {{ copiedJson ? '✓ 已复制JSON' : '📦 导出快照' }}
+          {{ copiedKind === 'json' ? '✓ 已复制JSON' : '📦 复制 JSON 快照' }}
         </button>
         <button
           type="button"
           class="gb-hot-chip gb-copy-btn"
-          :class="{ 'is-copied': copiedReport }"
+          :class="{ 'is-copied': copiedKind === 'report' }"
           @click="copyHotReport"
         >
-          {{ copiedReport ? '✓ 已复制速报' : '📋 复制热榜速报' }}
+          {{ copiedKind === 'report' ? '✓ 已复制速报' : '📋 复制热榜速报' }}
         </button>
       </div>
     </div>
+
+    <CopyActionFeedback
+      :state="copyState"
+      :message="copyMessage"
+      :text="copyManualText"
+      @dismiss="resetCopy"
+    />
 
     <!-- 当前筛选状态栏 -->
     <div v-if="hasActiveFilter" class="gb-active-filter-bar" role="status" aria-label="当前热榜筛选">

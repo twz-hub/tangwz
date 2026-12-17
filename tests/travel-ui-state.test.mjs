@@ -39,6 +39,12 @@ function fixture(api = {}, { confirm = () => true } = {}) {
       safeStorage: { get: (key) => storage.get(key), set: (key, value) => storage.set(key, value), remove: (key) => storage.delete(key) },
     },
     '@/utils/travelOfflinePack': { downloadTravelOfflinePack() {} },
+    '@/composables/useCopyActionFeedback': {
+      useCopyActionFeedback: () => ({
+        state: vue.ref('idle'), message: vue.ref(''), manualText: vue.ref(''),
+        copyText: async () => 'copied', reset() {},
+      }),
+    },
   }
   vm.runInNewContext(compiled, {
     module, exports: module.exports,
@@ -252,4 +258,61 @@ test('a failed trip deletion leaves its archive draft attached to the original t
   assert.equal(state.archivePhotos.value[0].caption, 'Keep this photo')
   assert.match(state.error.value, /Synthetic deletion failed/)
   assert.equal(state.busy.value, false)
+})
+
+test('successful checklist import applies the updated trip instead of treating its current generation as stale', async () => {
+  let request
+  const updated = { ...trip(1), version: 2, checklist: [{ id: 'item-1', content: 'Bring a camera', done: false, todo_id: 8 }] }
+  const { state } = fixture({
+    listTrips: async () => ({ trips: [trip(1)], hasMore: false }),
+    importTripTodo: async (...args) => { request = args; return { trip: updated, alreadyImported: false } },
+  })
+  await state.login('tangwz')
+
+  await state.importTodo('item-1')
+
+  assert.deepEqual(request.slice(1), [1, 'item-1', 1])
+  assert.equal(state.selectedTrip.value.version, 2)
+  assert.equal(state.selectedTrip.value.checklist[0].todo_id, 8)
+  assert.equal(state.notice.value, '已加入你的想做的事')
+  assert.equal(state.busy.value, false)
+})
+
+test('successful travel archive applies the updated trip and clears only the saved draft', async () => {
+  let request
+  const updated = { ...trip(1), version: 2, journal_id: 91 }
+  const { state } = fixture({
+    listTrips: async () => ({ trips: [trip(1)], hasMore: false }),
+    archiveTripJournal: async (...args) => { request = args; return { trip: updated, alreadyArchived: false } },
+  })
+  await state.login('tangwz')
+  state.archiveOpen.value = true
+  state.archiveBook.value = 'album'
+  state.archiveContent.value = 'An evening beside the lake'
+  state.archivePhotos.value = [{ id: 'photo-1', dataUrl: 'synthetic-photo', caption: 'Evening' }]
+
+  await state.archiveTrip()
+
+  assert.equal(request[1], 1)
+  assert.equal(request[2].book, 'album')
+  assert.equal(request[2].content, 'An evening beside the lake')
+  assert.equal(request[2].photos[0].caption, 'Evening')
+  assert.equal(state.selectedTrip.value.version, 2)
+  assert.equal(state.selectedTrip.value.journal_id, 91)
+  assert.equal(state.archiveOpen.value, false)
+  assert.equal(state.archiveContent.value, '')
+  assert.equal(state.archivePhotos.value.length, 0)
+  assert.equal(state.notice.value, '旅行回忆已存入书架')
+})
+
+test('travel empty states are shown only after the matching list loaded successfully', async () => {
+  const { state } = fixture({ listTrips: async () => { throw new Error('Network unavailable') } })
+  await state.login('tangwz')
+  assert.equal(state.tripsLoaded.value, false)
+  assert.equal(state.trips.value.length, 0)
+  assert.match(state.error.value, /Network unavailable/)
+  assert.match(descriptor.template.content, /tripsLoaded && !linkedTrips\.length && !loading/)
+  assert.match(descriptor.template.content, /v-else-if="tripsLoaded && !loading && trips\.length === 0"/)
+  assert.match(descriptor.template.content, /placesLoaded && !filteredPlaces\.length && !loading/)
+  assert.match(descriptor.template.content, /v-else-if="placesLoaded && !loading && places\.length === 0"/)
 })

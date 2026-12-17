@@ -219,3 +219,11 @@
 .travel-share-meta { margin: 0; font-size: 13px; color: var(--t-sub); }
 .travel-share-stats { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
 .travel-share-stats span { padding: 4px 10px; border-radius: 999px; font-size: 12px; border: 1px solid var(--tb2); color: var(--t-ink); background: rgba(255, 255, 255, 0.06); }
+.travel-share-card .copy-action-feedback { margin-top: 4px; color: #e4fff3; }
+.travel-share-card .copy-action-text { min-height: 88px; border-color: rgba(139, 224, 196, 0.3); background: rgba(0, 0, 0, 0.32); color: #f0fff8; }
+.travel-share-card .copy-action-feedback button { min-height: 40px; border-color: rgba(139, 224, 196, 0.3); color: #f0fff8; }
+.travel-share-card .copy-action-feedback button:focus-visible,
+.travel-share-card .copy-action-text:focus-visible { outline-color: #8be0c4; }
+@media (max-width: 420px) {
+  .travel-share-card .copy-action-feedback { grid-template-columns: minmax(0, 1fr); }
+}

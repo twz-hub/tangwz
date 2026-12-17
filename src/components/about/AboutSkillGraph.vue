@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
+import CopyActionFeedback from '@/components/CopyActionFeedback.vue'
+import { useCopyActionFeedback } from '@/composables/useCopyActionFeedback'
 
 import {
   buildSkillRadarMetrics,
@@ -51,8 +53,14 @@ const searchQuery = ref<string>('')
 const selectedSkillId = ref<string>('vue')
 const hoveredSkillId = ref<string | null>(null)
 const radarSeriesFilter = ref<'all' | 'tangwz' | 'lixq'>('all')
-const copyFeedback = ref(false)
-let copyTimer: ReturnType<typeof setTimeout> | null = null
+const {
+  state: copyState,
+  message: copyMessage,
+  manualText: copyText,
+  copyText: copySkillText,
+  reset: resetSkillCopy,
+} = useCopyActionFeedback()
+watch([activeDomain, activeOwner, activeProject, searchQuery], () => resetSkillCopy())
 
 const skillMap = computed(() => new Map(skillNodes.map((n) => [n.id, n])))
 
@@ -264,23 +272,11 @@ async function copySkillMatrix(): Promise<void> {
   const markdown = formatSkillMatrixMarkdown(
     filteredNodes.value.length > 0 ? filteredNodes.value : skillNodes,
   )
-  try {
-    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(markdown)
-    }
-    copyFeedback.value = true
-    if (copyTimer) clearTimeout(copyTimer)
-    copyTimer = setTimeout(() => {
-      copyFeedback.value = false
-    }, 1800)
-  } catch {
-    // 忽略无剪贴板权限环境
-  }
+  await copySkillText(markdown, {
+    success: '技能矩阵已复制。',
+    manual: '浏览器未允许自动复制；下方保留了当前筛选的技能矩阵，请手动复制。',
+  })
 }
-
-onBeforeUnmount(() => {
-  if (copyTimer) clearTimeout(copyTimer)
-})
 </script>
 
 <template>
@@ -384,9 +380,15 @@ onBeforeUnmount(() => {
           aria-label="复制 Markdown 技能矩阵"
           @click="copySkillMatrix"
         >
-          {{ copyFeedback ? '已复制矩阵 ✓' : '复制技能矩阵' }}
+          {{ copyState === 'copied' ? '已复制矩阵 ✓' : '复制技能矩阵' }}
         </button>
       </div>
+      <CopyActionFeedback
+        :state="copyState"
+        :message="copyMessage"
+        :text="copyText"
+        @dismiss="resetSkillCopy"
+      />
     </div>
 
     <!-- 三期：项目技术栈反向透视栏 -->

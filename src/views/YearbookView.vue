@@ -4,6 +4,7 @@ import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, r
 import { useRoute } from 'vue-router'
 import PageNav from '@/components/PageNav.vue'
 import Lightbox from '@/components/Lightbox.vue'
+import { useCopyActionFeedback } from '@/composables/useCopyActionFeedback'
 
 const route = useRoute()
 const linkagePlace = computed(() => typeof route.query.place === 'string' ? route.query.place.trim() : '')
@@ -41,7 +42,7 @@ const YearbookComparePanel = defineAsyncComponent(() => import('@/components/yea
 const YearbookMapPanel = defineAsyncComponent(() => import('@/components/yearbook/asyncPanels').then((m) => m.YearbookMapPanel))
 const YearbookSearchBar = defineAsyncComponent(() => import('@/components/yearbook/asyncPanels').then((m) => m.YearbookSearchBar))
 const YearbookPrintPanel = defineAsyncComponent(() => import('@/components/yearbook/asyncPanels').then((m) => m.YearbookPrintPanel))
-
+const CopyActionFeedback = defineAsyncComponent(() => import('@/components/CopyActionFeedback.vue'))
 
 import { coupleCheckAuth, type CoupleAuthor, type CoupleMoment } from '@/lib/api'
 import { getJournalEntry, listJournalEntries, type JournalBook, type JournalSummary } from '@/lib/nest-journal'
@@ -121,6 +122,13 @@ const previewHtml = ref('')
 const previewLoading = ref(false)
 const error = ref('')
 const notice = ref('')
+const {
+  state: copyActionState,
+  message: copyActionMessage,
+  manualText: copyActionText,
+  copyText: copyYearbookText,
+  reset: resetYearbookCopy,
+} = useCopyActionFeedback()
 const printFrame = ref<HTMLIFrameElement>()
 const printDocument = ref('')
 const printing = ref(false)
@@ -412,12 +420,11 @@ async function copyReportSummary(): Promise<void> {
     r.lastMemory ? `年度最近一条：${r.lastMemory.date}《${r.lastMemory.title}》` : '',
     r.topTags.length ? `热门标签：${r.topTags.map((t) => `#${t.tag}(${t.count})`).join(' ')}` : '',
   ].filter(Boolean)
-  try {
-    await navigator.clipboard.writeText(lines.join('\n'))
-    if (alive) notice.value = '已复制年度报告摘要'
-  } catch {
-    if (alive) error.value = '复制失败，请手动选择文本。'
-  }
+  notice.value = ''
+  await copyYearbookText(lines.join('\n'), {
+    success: '已复制年度报告摘要。',
+    manual: '浏览器未允许自动复制；下方保留了年度报告摘要，请手动复制。',
+  })
 }
 const preview = computed(() => previewRecords.value.map((record) => {
   const inlinePhotos = record.photos.filter((photo) => isInlineYearbookPhoto(photo.dataUrl))
@@ -485,6 +492,7 @@ function scheduleDownloadCleanup(url: string): void {
 
 function clearPreview(): void {
   previewRevision++
+  resetYearbookCopy()
   previewController?.abort()
   previewController = undefined
   previewRecords.value = []
@@ -852,25 +860,24 @@ async function print(): Promise<void> {
 
 async function share(): Promise<void> {
   if (!previewRecords.value.length) return
+  resetYearbookCopy()
   const heading = title.value.trim() || `${year.value} 年度回忆册`
   const summary = `${heading} · 收录 ${previewRecords.value.length} 段回忆（${names.value[0]} & ${names.value[1]}）`
   const shareUrl = window.location.href
-  try {
-    if (typeof navigator.share === 'function') {
+  if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+    try {
       await navigator.share({ title: heading, text: summary, url: shareUrl })
-      notice.value = '已调用系统分享'
+      if (alive) notice.value = '已调用系统分享'
       return
+    } catch (cause) {
+      if ((cause as { name?: string })?.name === 'AbortError' || !alive) return
     }
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(`${summary}\n${shareUrl}`)
-      notice.value = '已复制回忆册分享文案'
-      return
-    }
-    error.value = '当前浏览器不支持直接分享，请使用下载或打印'
-  } catch (err) {
-    if ((err as { name?: string })?.name === 'AbortError') return
-    error.value = '分享失败，请使用下载或打印'
   }
+  notice.value = ''
+  await copyYearbookText(`${summary}\n${shareUrl}`, {
+    success: '已复制回忆册分享文案。',
+    manual: '系统分享或剪贴板不可用；下方保留了回忆册分享文案与当前地址，请手动复制。',
+  })
 }
 
 async function printReady(): Promise<void> {
@@ -1106,6 +1113,13 @@ onBeforeUnmount(() => {
                 </button>
               </div>
             </header>
+            <CopyActionFeedback
+              v-if="copyActionState !== 'idle' && viewMode === 'report'"
+              :state="copyActionState"
+              :message="copyActionMessage"
+              :text="copyActionText"
+              @dismiss="resetYearbookCopy"
+            />
       <div v-if="hasLinkageQuery && !linkageDismissed" class="yb-linkage-banner" role="status" aria-live="polite">
         <span>跨页联动高亮：{{ linkageSummary }}</span>
         <button type="button" class="yb-linkage-close" aria-label="关闭跨页联动高亮提示" @click="linkageDismissed = true">关闭</button>
@@ -1195,6 +1209,13 @@ onBeforeUnmount(() => {
 
         <section v-if="previewRecords.length" class="yearbook-preview" tabindex="-1" aria-label="回忆册预览">
           <header class="yearbook-section-header preview-actions"><h2>这一年，留在这里</h2><div><button class="yb-button" type="button" :disabled="!preview.length" @click="slideshowOpen = true">幻灯片</button><button class="yb-button" type="button" :aria-expanded="exportOptionsOpen" :aria-controls="`${exportInstanceId}-panel`" @click="exportOptionsOpen = !exportOptionsOpen">{{ exportOptionsOpen ? '收起数据导出' : '导出数据' }}</button><button class="yb-button" type="button" @click="showPrintStudio = !showPrintStudio"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.print" /></svg>{{ showPrintStudio ? '收起装帧' : '印前装帧' }}</button><button class="yb-button" type="button" @click="share"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.share" /></svg>分享</button><button class="yb-button" type="button" :disabled="exportingPoster" @click="exportPoster"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.download" /></svg>{{ exportingPoster ? '正在生成海报…' : '导出年鉴海报' }}</button><button class="yb-button" type="button" @click="download"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.download" /></svg>下载回忆册</button><button class="yb-button" type="button" :disabled="printing" @click="print"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.print" /></svg>{{ printing ? '准备打印…' : '打印' }}</button></div></header>
+          <CopyActionFeedback
+            v-if="copyActionState !== 'idle' && viewMode !== 'report'"
+            :state="copyActionState"
+            :message="copyActionMessage"
+            :text="copyActionText"
+            @dismiss="resetYearbookCopy"
+          />
           <section v-if="exportOptionsOpen" :id="`${exportInstanceId}-panel`" class="yb-export-panel" :aria-labelledby="`${exportInstanceId}-heading`">
             <header class="yb-export-heading"><div><h3 :id="`${exportInstanceId}-heading`">导出已选回忆数据</h3><p>仅包含本次明确选择并已生成预览的 {{ previewRecords.length }} 条记录，不会导出整个私密目录。</p></div><button class="yb-button" type="button" @click="exportOptionsOpen = false">收起</button></header>
             <div class="yb-export-controls" role="group" aria-label="结构化导出选项">
@@ -1225,7 +1246,7 @@ onBeforeUnmount(() => {
               <p class="yearbook-memory-meta"><span class="yb-mem-idx">{{ String(index + 1).padStart(2, '0') }}</span><time>{{ entry.date }}</time><span class="yb-mem-src">{{ yearbookSourceLabels[entry.source] }}</span><span>{{ entry.author }}</span></p>
               <h3>{{ entry.title }}</h3><p v-if="entry.content" class="yearbook-memory-content">{{ entry.content }}</p>
               <div class="yb-memory-links">
-                <RouterLink class="yb-cross-link" :to="{ path: '/travel', query: { view: 'places', place: entry.title, date: entry.date } }">查看同地足迹</RouterLink>
+                <RouterLink class="yb-cross-link" :to="{ path: '/trips', query: { view: 'places', place: entry.title, date: entry.date } }">查看同地足迹</RouterLink>
                 <RouterLink class="yb-cross-link" :to="{ path: '/guestbook', query: { date: entry.date, highlight: entry.title } }">查看同日留言</RouterLink>
               </div>
               <div v-if="entry.inlinePhotos.length" class="yearbook-memory-photos" :class="{ single: entry.inlinePhotos.length === 1 }"><figure v-for="(photo, pIdx) in entry.inlinePhotos" :key="pIdx"><img :src="photo.dataUrl" :alt="photo.caption || '这一刻'" loading="lazy" /><figcaption v-if="photo.caption">{{ photo.caption }}</figcaption></figure></div>

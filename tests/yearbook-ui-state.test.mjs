@@ -30,6 +30,12 @@ function fixture(api = {}) {
   const imports = {
     vue: { ...vue, useId: () => 'test-instance', onMounted: noop, onBeforeUnmount: fn => unmounts.push(fn) },
     '@/lib/api': { coupleCheckAuth: api.coupleCheckAuth ?? (async () => 'tangwz') },
+    '@/composables/useCopyActionFeedback': {
+      useCopyActionFeedback: () => ({
+        state: vue.ref('idle'), message: vue.ref(''), manualText: vue.ref(''),
+        copyText: async () => 'copied', reset() {},
+      }),
+    },
     '@/composables/useCoupleProfile': { useCoupleProfile: () => vue.ref(null) },
     '@/lib/yearbook': yearbook,
     '@/lib/nest-journal': {
