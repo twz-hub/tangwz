@@ -5,7 +5,7 @@ import vm from 'node:vm'
 import { compileScript, parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
 import * as vue from 'vue'
-import { replaceOwnedTodoMetadata } from '../src/lib/todo-management-queue.ts'
+import { filterTodoManagementQueue, replaceOwnedTodoMetadata } from '../src/lib/todo-management-queue.ts'
 
 const source = readFileSync(new URL('../src/views/TodosView.vue', import.meta.url), 'utf8')
 const script = ts.transpileModule(compileScript(parse(source).descriptor, { id: 'TodosView' }).content, {
@@ -20,7 +20,7 @@ function deferred() {
   return { promise, resolve }
 }
 
-function setup(api = {}) {
+function setup(api = {}, managementFilter = (items) => items) {
   const module = { exports: {} }
   const imports = {
     '@/lib/api': { coupleCheckAuth: async () => 'tangwz', fetchCoupleTodos: async () => [{ ...todo }], ...api },
@@ -31,7 +31,7 @@ function setup(api = {}) {
       isTodoQuadrantKey: (v) => v === 'q1' || v === 'q2' || v === 'q3' || v === 'q4',
     },
     '@/lib/todo-management-queue': {
-      filterTodoManagementQueue: (items) => items,
+      filterTodoManagementQueue: managementFilter,
       replaceOwnedTodoMetadata,
     },
     '@/lib/todosWeeklyReport': {
@@ -427,3 +427,32 @@ test('groupRemindersByDigestBucket groups pending items by bucket and counts act
   assert.equal(digest.groups.upcoming.highPriorityCount, 1)
   assert.equal(digest.groups.snoozed.count, 0)
 })
+
+test('export candidates follow real management filters, rendered order and readable other-author completed items', async () => {
+  const state = setup({ fetchCoupleTodos: async () => [
+    { ...todo, id: 1, content: 'Shared plan one' },
+    { ...todo, id: 2, content: 'Shared plan two' },
+    { ...todo, id: 3, content: 'Shared completed', author: 'lixq', done: true },
+    { ...todo, id: 4, content: 'Hidden unrelated' },
+  ] }, filterTodoManagementQueue)
+  await state.login('token')
+  state.customOrder.value = [2, 1]
+  state.managementQuery.value = 'Shared'
+  state.showSelectionExport.value = true
+  state.selectedTodoIds.value = [1]
+  assert.deepEqual(Array.from(state.selectionExportTodos.value, item => item.id), [2, 1, 3])
+  const firstScope = state.selectionExportScope.value
+  state.managementQuery.value = 'shared'
+  assert.notEqual(state.selectionExportScope.value, firstScope, 'even equal-result filter changes invalidate export context')
+  state.managementStatus.value = 'done'
+  assert.deepEqual(Array.from(state.selectionExportTodos.value, item => item.id), [3])
+  assert.deepEqual(sameArray(state.selectedTodoIds.value), [1], 'export filtering does not alter write-batch selection')
+  state.setViewMode('calendar')
+  assert.equal(state.showSelectionExport.value, false)
+  state.showSelectionExport.value = true
+  state.lock()
+  assert.equal(state.showSelectionExport.value, false)
+  assert.equal(state.selectionExportTodos.value.length, 0)
+})
+
+function sameArray(value) { return Array.from(value) }

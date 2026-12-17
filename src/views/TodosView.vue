@@ -19,6 +19,9 @@ const TodosReminderCenter = defineAsyncComponent(() => import('@/components/todo
 const TodosCalendarView = defineAsyncComponent(() => import('@/components/todos/asyncPanels').then((m) => m.TodosCalendarView))
 const TodosStatsPanel = defineAsyncComponent(() => import('@/components/todos/asyncPanels').then((m) => m.TodosStatsPanel))
 const TodosCollabPanel = defineAsyncComponent(() => import('@/components/todos/asyncPanels').then((m) => m.TodosCollabPanel))
+const TodosSelectionExport = defineAsyncComponent(() => import('@/components/todos/TodosSelectionExport.vue'))
+const showSelectionExport = ref(false)
+const selectionExportId = 'todos-selection-export'
 import { type TodoCollabMap } from '@/lib/todosCollab'
 import {
   TODO_ACTIVITY_STORAGE_KEY,
@@ -482,6 +485,7 @@ const viewMode = ref<TodosViewMode>(
   savedViewMode === 'quadrant' || savedViewMode === 'gantt' || savedViewMode === 'reminders' || savedViewMode === 'calendar' || savedViewMode === 'stats' || savedViewMode === 'collab' ? savedViewMode : 'list',
 )
 function setViewMode(mode: TodosViewMode): void {
+  showSelectionExport.value = false
   viewMode.value = mode
   safeStorage.set(VIEW_MODE_KEY, mode)
 }
@@ -925,6 +929,12 @@ function onDragEnd(): void {
   dragOverId.value = null
 }
 const visibleDone = computed(() => filteredTodos.value.filter((t) => t.done))
+const selectionExportTodos = computed(() => [...visiblePending.value, ...visibleDone.value])
+const selectionExportScope = computed(() => JSON.stringify([
+  managementQuery.value, managementStatus.value, managementOwner.value,
+  managementPriority.value, managementDue.value, onlyOverdue.value,
+  filterAuthor.value, selectedTag.value, author.value,
+]))
 const quadrantGroups = computed(() =>
   groupTodosByQuadrant(filteredTodos.value, {
     quadrantMap: quadrantMap.value,
@@ -1203,6 +1213,7 @@ async function login(preset?: string): Promise<void> {
 }
 
 function lock(): void {
+  showSelectionExport.value = false
   sessionId++
   refreshId++
   batchMode.value = false
@@ -1787,7 +1798,25 @@ function authorName(key: string): string {
               >
                 重复/提醒规则
               </button>
+              <button
+                type="button"
+                class="mini"
+                :aria-expanded="showSelectionExport"
+                :aria-controls="showSelectionExport ? selectionExportId : undefined"
+                @click="showSelectionExport = !showSelectionExport"
+              >
+                {{ showSelectionExport ? '收起离线导出' : '选择并导出当前清单' }}
+              </button>
             </div>
+            <TodosSelectionExport
+              v-if="showSelectionExport"
+              :panel-id="selectionExportId"
+              :todos="selectionExportTodos"
+              :reminders="reminders"
+              :scope-key="selectionExportScope"
+              :active="loggedIn && viewMode === 'list'"
+              @close="showSelectionExport = false"
+            />
             <div class="management-filters" role="group" aria-label="待办管理筛选">
               <label class="management-search">
                 <span>查找事项</span>
