@@ -37,21 +37,28 @@ function storageHarness({ raw, readThrows = false, writeThrows = false, clipboar
   const listeners = new Map(), removed = [], highlightRegistry = new Map()
   let selection = null
   const document = {
-    activeElement: null,
+    activeElement: null, hidden: false,
     addEventListener(type, fn) { listeners.set(type, fn) },
     removeEventListener(type, fn) { if (listeners.get(type) === fn) listeners.delete(type) },
     getSelection: () => selection,
-    createElement: () => ({ style: {}, select: noop, remove() { removed.push(this) } }),
+    createElement: tag => ({ tagName: tag.toUpperCase(), style: {}, select: noop, click: noop, remove() { removed.push(this) } }),
     body: { appendChild: noop }, execCommand: () => exec,
   }
-  const globals = { AbortController, window: { localStorage: {
-    getItem(key) { if (readThrows) throw new Error('blocked'); return store.get(key) ?? null },
-    setItem(key, value) { if (writeThrows) throw new Error('quota'); store.set(key, value) },
-  } }, document, navigator: { clipboard: { writeText: clipboard } }, fetch: (...args) => { network.push(args); throw new Error('Unexpected network') },
+  const windowListeners = new Map(), objectUrls = []
+  const globals = { AbortController, TextEncoder, TextDecoder, Blob, URL: { createObjectURL: () => 'blob:fixture', revokeObjectURL: value => objectUrls.push(value) }, window: {
+    addEventListener(type, fn) { windowListeners.set(type, fn) },
+    removeEventListener(type, fn) { if (windowListeners.get(type) === fn) windowListeners.delete(type) },
+    localStorage: {
+      getItem(key) { if (readThrows) throw new Error('blocked'); return store.get(key) ?? null },
+      setItem(key, value) { if (writeThrows) throw new Error('quota'); store.set(key, value) },
+    },
+  }, document, navigator: { clipboard: { writeText: clipboard } }, fetch: (...args) => { network.push(args); throw new Error('Unexpected network') },
+
     CSS: { highlights: highlightRegistry }, Highlight: class { constructor(...ranges) { this.ranges = ranges } },
   }
   const helpers = evaluate(transpile(helperSource), globals)
-  return { globals, helpers, store, network, listeners, removed, highlightRegistry, setSelection(value) { selection = value } }
+  return { globals, helpers, store, network, listeners, windowListeners, objectUrls, removed, highlightRegistry,
+    setSelection(value) { selection = value }, setReadThrows(value) { readThrows = value }, setWriteThrows(value) { writeThrows = value } }
 }
 
 /** Tiny DOM fixture exercises real selection/range validation without browser automation. */
@@ -177,6 +184,395 @@ test('corrupt, oversized, blocked and quota-failed storage preserve session note
   assert.equal(h.helpers.readParagraphNotes('essay').notes.length, 1)
 })
 
+test('versioned annotation export is bounded, portable plaintext and excludes unselected article identities', () => {
+  const h = storageHarness(), api = h.helpers
+  assert.equal(api.prepareParagraphNotesExport(), null)
+  api.saveParagraphNote('essay', quote, 'private note')
+  api.saveParagraphNote('other', { ...quote, paragraph: 'p-other', quote: 'another' }, '')
+  const one = api.prepareParagraphNotesExport('essay', 1_700_000_000_000)
+  assert.ok(one)
+  assert.equal(one.bytes, new TextEncoder().encode(one.text).length)
+  assert.equal(one.articles, 1)
+  assert.equal(one.notes, 1)
+  assert.match(one.filename, /^paragraph-notes-article-\d{4}-\d{2}-\d{2}\.json$/)
+  const payload = JSON.parse(one.text)
+  assert.equal(payload.format, 'tangwz-paragraph-notes')
+  assert.equal(payload.version, 1)
+  assert.deepEqual(Object.keys(payload).sort(), ['articles', 'exportedAt', 'format', 'version'])
+  assert.deepEqual(Object.keys(payload.articles[0]).sort(), ['notes', 'slug'])
+  assert.deepEqual(Object.keys(payload.articles[0].notes[0]).sort(), ['createdAt', 'id', 'note', 'paragraph', 'quote', 'start'])
+  assert.deepEqual(payload.articles.map(article => article.slug), ['essay'])
+  assert.equal(JSON.stringify(payload).includes('other'), false)
+  assert.deepEqual(JSON.parse(api.prepareParagraphNotesExport(null, 1_700_000_000_000).text).articles.map(article => article.slug), ['essay', 'other'])
+  assert.equal(api.prepareParagraphNotesExport('essay', Number.MAX_SAFE_INTEGER), null)
+  assert.equal(api.prepareParagraphNotesExport('essay', Date.now() + 120_000), null)
+  assert.equal(h.network.length, 0)
+})
+
+test('import codec rejects oversized, malformed, duplicate, future and unknown-field backups atomically', () => {
+  const h = storageHarness(), api = h.helpers
+  api.saveParagraphNote('existing', quote, 'keep')
+  const base = { format: 'tangwz-paragraph-notes', version: 1, exportedAt: Date.now(), articles: [{ slug: 'new', notes: [{ id: 'portable', paragraph: 'p-sample', quote: 'safe', start: 0, note: 'safe note', createdAt: Date.now() }] }] }
+  const invalidQuote = { ...base.articles[0].notes[0], quote: 'bad\u0000quote' }
+  const invalid = [
+    'x'.repeat(api.NOTES_TRANSFER_BYTES + 1), JSON.stringify({ ...base, articles: [{ slug: 'new', notes: [{ ...base.articles[0].notes[0], note: '注'.repeat(150_000) }] }] }), '{', JSON.stringify({ ...base, version: 2 }),
+    JSON.stringify({ ...base, extra: true }), JSON.stringify({ ...base, articles: [{ ...base.articles[0], notes: [{ ...base.articles[0].notes[0], extra: true }] }] }),
+    JSON.stringify({ ...base, articles: [base.articles[0], base.articles[0]] }),
+    JSON.stringify({ ...base, articles: [{ slug: 'bad\u0000slug', notes: base.articles[0].notes }] }),
+    JSON.stringify({ ...base, articles: [{ slug: 'new', notes: [base.articles[0].notes[0], base.articles[0].notes[0]] }] }),
+    JSON.stringify({ ...base, articles: [{ slug: 'new', notes: [{ ...base.articles[0].notes[0], createdAt: Date.now() + 120_000 }] }] }),
+    JSON.stringify({ ...base, articles: [{ slug: 'new', notes: [invalidQuote] }] }),
+  ]
+  for (let index = 0; index < invalid.length; index++) {
+    const text = invalid[index]
+    const result = api.previewParagraphNotesImport(text)
+    assert.equal(result.ok, false, `fixture ${index}: ${text.slice(0, 70)}`)
+    assert.equal(api.readParagraphNotes('existing').notes[0].note, 'keep')
+    assert.equal(api.readParagraphNotes('new').notes.length, 0)
+  }
+})
+
+test('import preview classifies duplicates and conflicts, skips capacity, and confirmation adds only new records', () => {
+  const local = [
+    { id: 'existing', ...quote, note: 'same', createdAt: Date.now() - 100 },
+    { id: 'local-conflict', paragraph: 'p-sample', start: 4, quote: 'local conflict', note: 'local', createdAt: Date.now() - 90 },
+  ]
+  const h = storageHarness({ raw: JSON.stringify([['essay', local]]) }), api = h.helpers
+  const items = [
+    { id: 'existing', ...quote, note: 'same', createdAt: local[0].createdAt },
+    { id: 'different-id', ...quote, note: 'same', createdAt: Date.now() - 80 },
+    { id: 'local-conflict', paragraph: 'p-sample', start: 4, quote: 'remote conflict', note: 'remote', createdAt: 3 },
+    { id: 'new-note', paragraph: 'p-next', quote: 'new note', start: 0, note: '', createdAt: 4 },
+  ]
+  const result = api.previewParagraphNotesImport(JSON.stringify({ format: 'tangwz-paragraph-notes', version: 1, exportedAt: Date.now(), articles: [{ slug: 'essay', notes: items }] }))
+  assert.equal(result.ok, true)
+  const preview = result.preview
+  assert.deepEqual([preview.added, preview.duplicates, preview.conflicts, preview.capacity, preview.excluded], [1, 2, 1, 0, 0])
+  assert.deepEqual([...preview.rows].map(row => row.disposition), ['duplicate', 'duplicate', 'conflict', 'add'])
+  assert.equal(api.readParagraphNotes('essay').notes.length, 2, 'preview is non-mutating')
+  const committed = api.commitParagraphNotesImport(preview)
+  assert.deepEqual({ ...committed }, { ok: true, added: 1, sessionOnly: false })
+  const notes = api.readParagraphNotes('essay').notes
+  assert.equal(notes.length, 3)
+  assert.ok(notes.some(note => note.id === 'new-note'))
+  assert.ok(notes.some(note => note.quote === 'local conflict'), 'conflicting local version remains intact')
+  const restored = storageHarness({ raw: h.store.get(storageKey) })
+  assert.ok(restored.helpers.readParagraphNotes('essay').notes.some(note => note.id === 'new-note'), 'confirmed import persists across page sessions')
+  assert.equal(api.commitParagraphNotesImport(preview).ok, false, 'preview can be committed once only')
+  assert.deepEqual(h.network, [])
+})
+
+test('article-only import scope excludes other slugs; no eviction when article or global caps are reached', () => {
+  const h = storageHarness(), api = h.helpers
+  const at = Date.now()
+  const record = (id, paragraph = 'p-sample') => ({ id, paragraph, quote: 'portable', start: 0, note: '', createdAt: at })
+  const articles = [{ slug: 'essay', notes: [record('one')] }, { slug: 'elsewhere', notes: [record('two')] }]
+  const text = JSON.stringify({ format: 'tangwz-paragraph-notes', version: 1, exportedAt: at, articles })
+  const scoped = api.previewParagraphNotesImport(text, 'essay')
+  assert.equal(scoped.ok, true)
+  assert.equal(scoped.preview.added, 1)
+  assert.equal(scoped.preview.excluded, 1)
+  assert.equal(api.commitParagraphNotesImport(scoped.preview).ok, true)
+  assert.equal(api.readParagraphNotes('elsewhere').notes.length, 0)
+  for (let i = 0; i < api.NOTES_PER_ARTICLE; i++) assert.equal(api.saveParagraphNote('full', { ...quote, paragraph: `p-fill-${i}`, quote: `fill${i}` }, ''), true)
+  const full = api.previewParagraphNotesImport(JSON.stringify({ format: 'tangwz-paragraph-notes', version: 1, exportedAt: at,
+    articles: [{ slug: 'full', notes: [record('over-limit', 'p-new')] }] }), 'full')
+  assert.equal(full.ok, true)
+  assert.equal(full.preview.capacity, 1)
+  assert.equal(full.preview.added, 0)
+  assert.equal(full.preview.rows[0].disposition, 'capacity')
+  assert.equal(api.commitParagraphNotesImport(full.preview).ok, false)
+  assert.equal(api.readParagraphNotes('full').notes.length, api.NOTES_PER_ARTICLE)
+})
+
+test('import accepts exactly forty articles and 120 notes but rejects article and total count overflow', () => {
+  const h = storageHarness(), api = h.helpers, at = Date.now()
+  const articles = Array.from({ length: 40 }, (_, article) => ({
+    slug: `portable-${article}`,
+    notes: Array.from({ length: 3 }, (_, index) => ({
+      id: `note-${article}-${index}`, paragraph: `p-${article}-${index}`, quote: `quote ${article} ${index}`,
+      start: 0, note: '', createdAt: at,
+    })),
+  }))
+  const payload = { format: 'tangwz-paragraph-notes', version: 1, exportedAt: at, articles }
+  const text = JSON.stringify(payload)
+  assert.ok(new TextEncoder().encode(text).length < api.NOTES_TRANSFER_BYTES)
+  const accepted = api.previewParagraphNotesImport(text)
+  assert.equal(accepted.ok, true)
+  assert.deepEqual([accepted.preview.added, accepted.preview.resultingArticles, accepted.preview.resultingNotes], [120, 40, 120])
+  assert.equal(api.commitParagraphNotesImport(accepted.preview).ok, true)
+  const tooManyArticles = api.previewParagraphNotesImport(JSON.stringify({ ...payload, articles: [...articles, { slug: 'forty-one', notes: [articles[0].notes[0]] }] }))
+  assert.equal(tooManyArticles.ok, false)
+  const tooManyNotes = articles.map(article => ({ ...article, notes: [...article.notes, { ...article.notes[0], id: `extra-${article.slug}` }] }))
+  const overflow = api.previewParagraphNotesImport(JSON.stringify({ ...payload, articles: tooManyNotes }))
+  assert.equal(overflow.ok, false)
+  assert.equal(api.readParagraphNotes('portable-39').notes.length, 3, 'invalid imports do not truncate previously accepted data')
+})
+
+test('import rejects future or invalid timestamp metadata without mutating current local notes', () => {
+  const h = storageHarness(), api = h.helpers, at = Date.now()
+  api.saveParagraphNote('keep', quote, 'keep me')
+  const record = { id: 'expired', paragraph: 'p-note', quote: 'archived', start: 0, note: '', createdAt: at - 86_400_000 }
+  for (const exportedAt of [at + 120_000, Number.MAX_SAFE_INTEGER, -1, 1.5, 'now']) {
+    const result = api.previewParagraphNotesImport(JSON.stringify({ format: 'tangwz-paragraph-notes', version: 1, exportedAt, articles: [{ slug: 'old', notes: [record] }] }))
+    assert.equal(result.ok, false)
+    assert.equal(api.readParagraphNotes('keep').notes[0].note, 'keep me')
+  }
+})
+
+test('import rejects twenty-one annotations for one article and overlong serialized storage payloads', () => {
+  const h = storageHarness(), api = h.helpers, at = Date.now()
+  const note = (id, quoteText = 'short', noteText = '') => ({ id, paragraph: 'p-item', quote: quoteText, start: 0, note: noteText, createdAt: at })
+  const article = (slug, notes) => ({ slug, notes })
+  const envelope = articles => JSON.stringify({ format: 'tangwz-paragraph-notes', version: 1, exportedAt: at, articles })
+  const tooMany = api.previewParagraphNotesImport(envelope([article('essay', Array.from({ length: 21 }, (_, index) => note(`note-${index}`)))]))
+  assert.equal(tooMany.ok, false)
+  const tooLarge = Array.from({ length: 6 }, (_, articleIndex) => article(`long-${articleIndex}`,
+    Array.from({ length: 20 }, (_, noteIndex) => note(`long-${articleIndex}-${noteIndex}`, 'q'.repeat(600), 'n'.repeat(400)))))
+  const largeText = envelope(tooLarge)
+  assert.ok(new TextEncoder().encode(largeText).length < api.NOTES_TRANSFER_BYTES)
+  const oversizedStorage = api.previewParagraphNotesImport(largeText)
+  assert.equal(oversizedStorage.ok, false, 'valid per-note fields may not expand beyond local storage caps')
+  assert.equal(api.readParagraphNotes('long-0').notes.length, 0)
+})
+
+test('import plan expires on local edits and storage changes, while quota failure degrades to session only', () => {
+  const h = storageHarness(), api = h.helpers
+  const backup = noteId => JSON.stringify({ format: 'tangwz-paragraph-notes', version: 1, exportedAt: Date.now(),
+    articles: [{ slug: 'essay', notes: [{ id: noteId, ...quote, note: '', createdAt: Date.now() }] }] })
+  let pending = api.previewParagraphNotesImport(backup('first'))
+  assert.equal(pending.ok, true)
+  api.saveParagraphNote('essay', quote, 'newer local write')
+  assert.deepEqual({ ...api.commitParagraphNotesImport(pending.preview) }, { ok: false, reason: 'stale' })
+  assert.equal(api.readParagraphNotes('essay').notes.length, 1)
+  pending = api.previewParagraphNotesImport(backup('second'))
+  assert.equal(pending.ok, true)
+  h.store.set(storageKey, JSON.stringify([['external', [{ id: 'external', ...quote, note: '', createdAt: Date.now() }]]]))
+  assert.deepEqual({ ...api.commitParagraphNotesImport(pending.preview) }, { ok: false, reason: 'stale' })
+  assert.equal(api.readParagraphNotes('external').notes.length, 1)
+  const limited = storageHarness(), limitedApi = limited.helpers
+  const session = limitedApi.previewParagraphNotesImport(backup('session'))
+  assert.equal(session.ok, true)
+  assert.equal(session.preview.sessionOnly, false)
+  limited.setReadThrows(true)
+  const unavailable = limitedApi.commitParagraphNotesImport(session.preview)
+  assert.deepEqual({ ...unavailable }, { ok: false, reason: 'unavailable' })
+  assert.equal(limitedApi.readParagraphNotes('essay').notes.length, 0, 'unreadable persisted notes are never overwritten')
+  assert.equal(limitedApi.readParagraphNotes('essay').sessionOnly, true)
+  const limitedWrite = storageHarness(), limitedWriteApi = limitedWrite.helpers
+  const sessionOnlyPreview = limitedWriteApi.previewParagraphNotesImport(backup('session-only'))
+  assert.equal(sessionOnlyPreview.ok, true)
+  limitedWrite.setWriteThrows(true)
+  const saved = limitedWriteApi.commitParagraphNotesImport(sessionOnlyPreview.preview)
+  assert.deepEqual({ ...saved }, { ok: true, added: 1, sessionOnly: true })
+  assert.equal(limitedWriteApi.readParagraphNotes('essay').notes.length, 1)
+  assert.equal(limitedWriteApi.readParagraphNotes('essay').sessionOnly, true)
+})
+
+test('import previews are opaque, immutable, bounded and individually cancellable without writes', () => {
+  const h = storageHarness(), api = h.helpers
+  const text = JSON.stringify({ format: 'tangwz-paragraph-notes', version: 1, exportedAt: Date.now(),
+    articles: [{ slug: '__proto__', notes: [{ id: 'id', ...quote, note: '', createdAt: Date.now() }] }] })
+  const first = api.previewParagraphNotesImport(text).preview
+  assert.ok(Object.isFrozen(first))
+  assert.ok(Object.isFrozen(first.rows))
+  assert.ok(Object.isFrozen(first.rows[0].note))
+  assert.equal(api.commitParagraphNotesImport({ ...first }).ok, false, 'a visible copy is not the original plan')
+  const previews = Array.from({ length: 8 }, () => api.previewParagraphNotesImport(text).preview)
+  assert.equal(api.commitParagraphNotesImport(first).ok, false, 'the ninth pending plan expires the oldest')
+  api.cancelParagraphNotesImport(previews[0])
+  assert.equal(api.commitParagraphNotesImport(previews[0]).ok, false)
+  assert.equal(h.store.has(storageKey), false, 'creating or cancelling plans never persists')
+  assert.equal(api.commitParagraphNotesImport(previews.at(-1)).ok, true)
+  assert.equal(api.readParagraphNotes('__proto__').notes.length, 1, 'Map-backed article identifiers remain data')
+  assert.deepEqual(h.network, [])
+})
+
+test('capacity previews never evict existing articles, total notes or oversized merged storage', () => {
+  const at = Date.now()
+  const record = (id, fill = false) => ({ id, paragraph: `p-${id.toLowerCase().replace(/[^a-z0-9]/g, '')}`,
+    quote: fill ? `${id} ${'q'.repeat(590)}` : id, start: 0, note: fill ? `${id} ${'n'.repeat(390)}` : '', createdAt: at })
+  const envelope = articles => JSON.stringify({ format: 'tangwz-paragraph-notes', version: 1, exportedAt: at, articles })
+  const cases = [
+    { rows: Array.from({ length: 40 }, (_, index) => [`article-${index}`, [record(`old-${index}`)]]), slug: 'extra', reason: /40 篇文章/,
+      imports: [record('new-0'), record('new-1')] },
+    { rows: Array.from({ length: 6 }, (_, index) => [`article-${index}`, Array.from({ length: 20 }, (_, item) => record(`old-${index}-${item}`))]), slug: 'extra', reason: /120 条/,
+      imports: [record('new-0'), record('new-1')] },
+    { rows: Array.from({ length: 5 }, (_, index) => [`article-${index}`, Array.from({ length: 16 }, (_, item) => record(`old-${index}-${item}`, true))]), slug: 'extra', reason: /100,000/,
+      imports: Array.from({ length: 20 }, (_, index) => record(`new-${index}`, true)) },
+  ]
+  for (const fixture of cases) {
+    const raw = JSON.stringify(fixture.rows)
+    assert.ok(raw.length < 100_000)
+    const h = storageHarness({ raw }), api = h.helpers
+    const result = api.previewParagraphNotesImport(envelope([{ slug: fixture.slug, notes: fixture.imports ?? [record('new')] }]))
+    assert.equal(result.ok, true)
+    assert.ok(result.preview.capacity > 0)
+    assert.match(result.preview.rows.find(row => row.disposition === 'capacity').reason, fixture.reason)
+    assert.equal(h.store.get(storageKey), raw, 'preview does not save or prune')
+    if (result.preview.added) assert.equal(api.commitParagraphNotesImport(result.preview).ok, true)
+    else assert.equal(api.commitParagraphNotesImport(result.preview).ok, false)
+    for (const [slug, notes] of fixture.rows) assert.equal(api.readParagraphNotes(slug).notes.length, notes.length, 'all old annotations are retained')
+    assert.equal(api.readParagraphNotes(fixture.slug).notes.length, result.preview.added, 'only previewed additions are committed')
+  }
+})
+
+test('session-only import preview remains usable when reads are blocked and scope filters empty safely', () => {
+  const h = storageHarness({ readThrows: true }), api = h.helpers
+  const text = JSON.stringify({ format: 'tangwz-paragraph-notes', version: 1, exportedAt: Date.now(),
+    articles: [{ slug: 'other', notes: [{ id: 'id', ...quote, note: '', createdAt: Date.now() }] }] })
+  const scoped = api.previewParagraphNotesImport(text, 'essay')
+  assert.equal(scoped.ok, true)
+  assert.equal(scoped.preview.added, 0)
+  assert.equal(scoped.preview.excluded, 1)
+  const unscoped = api.previewParagraphNotesImport(text)
+  assert.equal(unscoped.ok, true)
+  assert.equal(unscoped.preview.sessionOnly, true)
+  assert.equal(api.commitParagraphNotesImport(unscoped.preview).ok, true)
+  assert.equal(api.readParagraphNotes('other').notes.length, 1)
+})
+
+test('compiled transfer panel keeps export local, binds one-scope previews and resets private transfer state on close/navigation', async () => {
+  const h = panelHarness({ writeThrows: true })
+  try {
+    h.mount()
+    assert.equal(h.windowListeners.has('storage'), true)
+    assert.equal(h.windowListeners.has('pagehide'), true)
+    assert.equal(h.windowListeners.has('pageshow'), true)
+    assert.equal(h.listeners.has('visibilitychange'), true)
+    h.state.toggleTransfer()
+    h.helpers.saveParagraphNote('essay', quote, 'private')
+    h.helpers.saveParagraphNote('elsewhere', { ...quote, paragraph: 'p-other', quote: 'another' }, '')
+    h.state.prepareExport()
+    assert.equal(h.state.exportPreview.value.notes, 1)
+    assert.equal(h.state.exportPreview.value.articles, 1)
+    assert.equal(h.network.length, 0)
+    h.state.downloadExport()
+    assert.match(h.state.transferNotice.value, /发起 JSON 下载请求/)
+    assert.equal(h.state.exportUrl, 'blob:fixture', 'test VM exposes setup bindings; template exposes no URL')
+    assert.deepEqual(h.objectUrls, [])
+    h.state.transferScope.value = 'all'
+    h.state.prepareExport()
+    assert.equal(h.state.exportPreview.value.articles, 2)
+    assert.equal(h.state.exportPreview.value.notes, 2)
+    const file = { size: h.state.exportPreview.value.bytes, async arrayBuffer() { return new TextEncoder().encode(h.state.exportPreview.value.text).buffer } }
+    const input = { value: 'same.json', files: [file] }
+    await h.state.readImportFile({ target: input })
+    assert.equal(input.value, '')
+    assert.ok(h.state.importText.value)
+    h.state.transferScope.value = 'article'
+    assert.equal(h.state.importPreview.value, null, 'changing scope clears the old confirmation')
+    h.state.prepareImport()
+    assert.equal(h.state.importPreview.value.added, 0, 'same article duplicates are not re-added')
+    assert.equal(h.state.importPreview.value.excluded, 1)
+    h.state.transferScope.value = 'all'
+    h.state.prepareImport()
+    assert.equal(h.state.importPreview.value.added, 0)
+    h.state.importText.value = JSON.stringify({ format: 'tangwz-paragraph-notes', version: 1, exportedAt: Date.now(),
+      articles: [{ slug: 'fresh', notes: [{ id: 'fresh', ...quote, paragraph: 'p-fresh', note: '', createdAt: Date.now() }] }] })
+    h.state.prepareImport()
+    assert.equal(h.state.importPreview.value.added, 1)
+    h.state.confirmImport()
+    assert.equal(h.state.importPreview.value, null)
+    assert.equal(h.helpers.readParagraphNotes('fresh').notes.length, 1)
+    assert.deepEqual(h.objectUrls, ['blob:fixture'], 'the active download URL is revoked after transfer data changes')
+    assert.equal(h.removed.length, 1, 'temporary download anchor is removed')
+    assert.deepEqual(h.network, [])
+    h.state.transferOpen.value = true
+    h.state.importText.value = 'discard me'
+    h.props.slug = 'replacement'; await settle()
+    assert.equal(h.state.transferOpen.value, false)
+    assert.equal(h.state.importText.value, '')
+    assert.equal(h.state.importPreview.value, null)
+    assert.equal(h.state.exportPreview.value, null)
+  } finally { h.stop() }
+  assert.equal(h.windowListeners.size, 0)
+})
+
+test('compiled transfer panel invalidates imported-file reads after closing and storage changes', async () => {
+  const reading = deferred(), h = panelHarness()
+  try {
+    h.mount(); h.state.toggleTransfer()
+    const input = { value: 'slow.json', files: [{ size: 10, arrayBuffer: () => reading.promise }] }
+    const pending = h.state.readImportFile({ target: input })
+    assert.equal(h.state.importingFile.value, true)
+    h.state.toggleTransfer()
+    reading.resolve(new TextEncoder().encode('{}').buffer); await pending
+    assert.equal(h.state.importText.value, '')
+    assert.equal(h.state.importingFile.value, false)
+    h.state.toggleTransfer()
+    const oversized = { size: 400_001, async arrayBuffer() { throw new Error('must reject by File.size before reading') } }
+    const overInput = { value: 'too-large.json', files: [oversized] }
+    await h.state.readImportFile({ target: overInput })
+    assert.equal(overInput.value, '')
+    assert.match(h.state.transferNotice.value, /超过 400,000 字节/)
+    const understated = { size: 1, async arrayBuffer() { return new Uint8Array(400_001).buffer } }
+    await h.state.readImportFile({ target: { value: 'understated.json', files: [understated] } })
+    assert.match(h.state.transferNotice.value, /读取失败或内容超限/)
+    const invalidUtf8 = { size: 2, async arrayBuffer() { return new Uint8Array([0xc3, 0x28]).buffer } }
+    await h.state.readImportFile({ target: { value: 'invalid.json', files: [invalidUtf8] } })
+    assert.match(h.state.transferNotice.value, /读取失败或内容超限/)
+    const invalidSize = { size: NaN, async arrayBuffer() { throw new Error('must reject invalid File.size') } }
+    await h.state.readImportFile({ target: { value: 'invalid-size.json', files: [invalidSize] } })
+    assert.match(h.state.transferNotice.value, /大小不可用/)
+    h.state.importText.value = 'untrusted'
+    h.state.prepareImport()
+    assert.match(h.state.transferNotice.value, /不是有效的 JSON/)
+    const failedFile = { size: 4, async arrayBuffer() { throw new Error('unreadable') } }
+    await h.state.readImportFile({ target: { value: 'broken.json', files: [failedFile] } })
+    assert.match(h.state.transferNotice.value, /读取失败或内容超限/)
+    assert.equal(h.state.importingFile.value, false)
+    h.store.set(storageKey, '[]')
+    h.windowListeners.get('storage')({ key: storageKey })
+    assert.equal(h.state.importPreview.value, null)
+    assert.equal(h.state.importText.value, '')
+    assert.match(h.state.transferNotice.value, /浏览器摘录库已变化/)
+    h.state.prepareExport()
+    assert.equal(h.state.exportPreview.value, null, 'empty storage has no export')
+    assert.match(h.state.transferNotice.value, /没有可导出/)
+  } finally { h.stop() }
+})
+
+test('file reads expire on scope/text/page lifecycle changes and unrelated storage events do not discard drafts', async () => {
+  for (const change of ['scope', 'text', 'hidden', 'pagehide', 'slug', 'dispose']) {
+    const h = panelHarness(), reading = deferred()
+    try {
+      h.mount(); h.state.toggleTransfer()
+      const pending = h.state.readImportFile({ target: { value: 'slow.json', files: [{ size: 2, arrayBuffer: () => reading.promise }] } })
+      assert.equal(h.state.importingFile.value, true)
+      if (change === 'scope') h.state.transferScope.value = 'all'
+      else if (change === 'text') h.state.importText.value = 'manually replaced'
+      else if (change === 'hidden') { h.globals.document.hidden = true; h.listeners.get('visibilitychange')() }
+      else if (change === 'pagehide') h.windowListeners.get('pagehide')()
+      else if (change === 'slug') { h.props.slug = 'next'; await settle() }
+      else h.stop()
+      reading.resolve(new TextEncoder().encode('{}').buffer)
+      await pending
+      assert.equal(h.state.importingFile.value, false)
+      assert.equal(h.state.importText.value, change === 'text' ? 'manually replaced' : '')
+      assert.equal(h.state.importPreview.value, null)
+    } finally { h.stop() }
+  }
+  const h = panelHarness()
+  try {
+    h.mount(); h.state.toggleTransfer(); h.state.importText.value = 'unsaved text'
+    h.windowListeners.get('storage')({ key: 'tangwz:unrelated' })
+    assert.equal(h.state.importText.value, 'unsaved text')
+    h.helpers.saveParagraphNote('essay', quote, 'private')
+    h.state.prepareExport(); h.state.downloadExport()
+    h.globals.document.hidden = true; h.listeners.get('visibilitychange')()
+    assert.equal(h.state.exportPreview.value, null)
+    assert.equal(h.state.transferOpen.value, false)
+    assert.deepEqual(h.objectUrls, ['blob:fixture'])
+    assert.equal(h.state.importText.value, '')
+    assert.equal(h.removed.length, 1)
+    h.globals.document.hidden = false
+    h.windowListeners.get('pageshow')()
+    assert.equal(h.state.notes.value.length, 1, 'lifecycle clearing does not remove saved notes')
+    assert.deepEqual(h.network, [])
+  } finally { h.stop() }
+})
+
 test('selection is restricted to connected article prose, one paragraph and bounded safe text; stale quotes do not resolve', () => {
   const { helpers: api } = storageHarness(), p = prose('前缀 <quoted> 后缀')
   const selected = api.captureParagraphSelection(p.body, p.selection(3, 11))
@@ -224,7 +620,7 @@ test('relative paragraph links preserve query, replace old hash and reject inval
 test('compiled panel saves only explicit valid selection, rejects outside/stale selection, and scopes state to slug', async () => {
   const h = panelHarness({ writeThrows: true })
   try {
-    h.mount(); assert.equal(h.listeners.size, 1); assert.equal(h.events.size, 1)
+    h.mount(); assert.ok(h.listeners.has('selectionchange')); assert.ok(h.listeners.has('visibilitychange')); assert.equal(h.events.size, 1)
     h.state.save(); assert.match(h.state.notice.value, /请先/)
     h.setSelection(h.selection()); h.state.onSelection()
     h.state.draft.value = '<img src=x onerror=alert(1)>'
@@ -249,7 +645,7 @@ test('compiled panel saves only explicit valid selection, rejects outside/stale 
     assert.equal(h.state.notes.value.length, 0)
     assert.deepEqual(h.network, [])
   } finally { h.stop() }
-  assert.equal(h.listeners.size, 0); assert.equal(h.events.size, 0); assert.equal(h.highlightRegistry.size, 0)
+  assert.equal(h.listeners.size, 0); assert.equal(h.windowListeners.size, 0); assert.equal(h.events.size, 0); assert.equal(h.highlightRegistry.size, 0)
 })
 
 test('compiled panel ignores clipboard results after slug replacement/disposal and keeps manual failure fallback', async () => {
@@ -285,6 +681,8 @@ test('compiled panel renders escaped quote/note text and explicit limits without
   assert.match(html, /120 条／40 篇／100,000/)
   assert.match(html, /原文已变化，无法准确定位/)
   assert.match(html, /role="status" aria-live="polite"/)
+  assert.match(panelSource, /逐条导入判定，可横向滚动/)
+  assert.match(panelSource, /role="region" tabindex="0"[^>]*aria-label="逐条导入判定/)
   assert.match(html, /maxlength="400"/)
   assert.doesNotMatch(panelSource + helperSource, /v-html|innerHTML|surroundContents|@\/lib\/api|\bfetch\s*\(/)
   assert.match(articleSource, /::highlight\(blog-paragraph-quotes\)/)

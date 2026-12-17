@@ -63,6 +63,28 @@
 - 本轮 CSS 验收目标是文章详情**完整静态依赖闭包 ≤13,500 B gzip**，相对现有 15,000 B 上限至少保留 10% 余量。不能放宽预算、漏计共享 CSS 或用延迟加载隐藏同一页面所需的样式。
 - 保持原有静态组件导入，体积核算仍包含入口、共享组件和文章样式。合并正文元素规则与重复声明，删除已有祖先变量的冗余 fallback 和未使用的主页变量；代码复制按钮统一 44px 并保留键盘操作。视觉取舍包括简化磁贴内部边框／阴影、头像高光、回顶按钮模糊／阴影／入退场过渡、表格条纹及相邻／关联文章的装饰位移；保留玻璃方形磁贴、悬停倾斜、主页双列、字体、图片比例、代码／表格内滚动、焦点和减少动态效果守卫。这些外观变化尚待 Ego 实际目检。
 
+## Block91：段落摘录安全备份与预览合并（2026-12-17，本地工程验收通过，交付发布受仓库可见性冲突阻塞）
+
+- 在文章由读者明确打开的段落分享／摘录工具里提供单篇与全部本机摘录备份，不在 BlogList、主页或默认文章依赖中增加迁移代码。JSON v1 只导出 slug、摘录定位、原文短摘、附言、本地 ID 和时间戳；文件为未加密明文，页面清楚声明不上传并提醒保管。可在同页预览后手动复制或单独发起下载，不把发起等同浏览器保存成功。
+- 导入文件和粘贴文本共用 400,000 字节限制和 schema 解码；拒绝未知字段／版本、重复 slug 或 ID、无效段落锚、控制字符、无效或超前的时间戳、超出单篇／总量／文章数／存储大小的数据；历史摘录本身不因日期太早而失效。校验完整备份后仅产生非写入预览，逐条说明新增、内容重复、同 ID 冲突、容量超限及范围外跳过；容量不足不自动删除旧文章或挤出旧摘录。
+- 只有独立可信确认才应用不可变预览计划。计划绑本机 revision、原始存储字节、内存快照和 session-only 状态；commit 时重新读取本机 localStorage，若页面内写入或普通跨标签状态变动就作废。localStorage 没有真正跨标签事务，本地同步检查／写入无法提供原子 CAS；实现不声称能防止两次物理写入之间的极窄竞态。浏览器存储不可读／写时仍可仅在当前会话预览和合并，明确报告不持久化。
+- 文件读取异步回包按面板、文章代际及页面可见性作废；收起、文章更换、保存／删除、标签切换、另标签存储事件、页面隐藏与卸载清除导入状态、销毁一次性导入计划并 revoke Blob URL。真实浏览器下载、辅助技术、视觉与设备验收未做。
+- 最新冻结源聚焦 `tests/blog-stage7-annotations.test.mjs` **25/25** 通过。唯一 CPU0 串行 runner 完成 fresh `npm run check` 退出 **0**：Node **3,025 总／3,018 pass／7 个既有 build-gated skip／0 fail／0 cancelled／0 todo**；Worker／Functions 与 Vue 类型、fresh 生产构建、资源完整性 **205 引用／115 扫描文件／缺失与孤儿 0**及原性能预算通过。聚焦与全量启动前均经间隔 30 秒连续两次无匹配 validator、MemAvailable 高于各阶段门槛（聚焦 >800 MiB、全量 >900 MiB）核实。六个同构建门控 **83/83**（7／24／42／3／4／3）全过，源码与构建产物指纹保持一致。冷闭包 gzip JS／CSS：入口 **54,264／3,826 B**、Home **74,801／10,678 B**、BlogList **73,601／7,022 B**、文章 **69,186／6,429 B**；BlogList JS 距不变 74,500 B 上限余 **899 B**，未改预算。证据 `output/block91-final/{focused-final.log,check-fresh.log,gates-final.log,stage6-final.json,serial-acceptance-result.json,source-before-check.sha256,source-after-check.sha256,source-before-gates.sha256,source-after-gates.sha256,artifacts-before-gates.sha256,artifacts-after-gates.sha256}`。本地 gzip 非线上传输或设备性能指标；保留本机 `%VITE_API_BASE%` 未设置提示及既有构建告警。
+- 最终范围审计 `output/block91-final/scope-audit-final.json` 通过：仅五个预期路径，整体 **856 增／41 删**；实现源码 **432 增／32 删，净 +400 行**。141 个受保护跟踪文件、两条生产 TODO 与旧文档均未改；无意外非忽略文件、错误迁移或新增凭证 pattern 命中，`git diff --check` 通过。Pattern scan 不是完整 secret audit。独立只读审查无发现；总子代理硬限 2/2（先前 scout＋本次审查），未再启动代理。
+- 用户于 2026-12-13 明确授权两仓库改为公开；origin 匿名页面 Public 标记符合该授权，不构成发布阻塞。全量验收后按用户本轮指示创建一个署名提交，origin／alt 各推一次并核实远端 B refs；最终 SHA 和 `ls-remote` 结果仅记录于外部 STATUS。未更改仓库可见性；未合并 main、不部署、不迁移、不改后端／Nest／依赖／路由／配置、不操作生产数据或 Cloudflare。
+
+## Block90：星空文字对比、标签 Markdown 导出与本机清理预设（2026-12-17，本地工程验收通过，交付核验见外部 STATUS）
+
+- 普通页面夜间 backdrop 增加不接收指针的局部暗纱，压低透过透明玻璃的亮星对按钮与文字的干扰；不改变全局层级、玻璃透明基类、白天壁纸或 Nest 背景。源码回归已补，实际 Ego／浏览器视觉仍待验证。
+- 阅读队列统计 JSON 以显式 v2 schema 增加 UTC 生成时间，并保留有界的聚合字段；CSV 同步包含时间，Markdown 说明生成时间、全清单／筛选范围、未标记、多标签重叠和标签计数口径。个人标签 Markdown 对 ASCII 标点、换行／控制及双向覆盖字符作中和，禁止文章身份／正文等字段进入输出。安全导出历史另可下载只包含固定枚举、时间和计数的 Markdown 报告。
+- 本机清理预设每次面板最多四组、只保留短名与清理门槛／周期，绝不持久化。规则应用先生成与阅读库精确原始字节绑定的只读预览，访客确认后仅填入编辑草稿，仍须另行保存；预览进行时自动到期任务延后，不自动删除。旧面板状态、旧预览和替换后旧按钮按对象身份作废。
+- 仅十四个预期 B 路径，实现源码 **378 增／51 删，净增 327 行**。指定 key 最终 fetch 核实 `origin/main` 与检查基线均为 `f32c153a446e94ae8ddebfdc3fd14b31fa575f0c`，main 已吸收于 B，未把 B 合入 main；141 个受保护跟踪文件、两条生产 TODO 与本节外旧文档保持不变，无意外非忽略文件、错误迁移或新增凭证 pattern 命中，`git diff --check` 通过；pattern scan 不是完整 secret audit。审计 `output/block90-final/scope-audit-final.json`。
+- 修正后最终同一串行 runner 在 CPU0、Node concurrency 1、1,536 MiB 堆上限下完成聚焦 **163/163**、fresh `npm run check` 退出 **0**（**2026-12-17 11:15:57 +08:00**）：Node **3,011 总／3,004 pass／7 个既有 build-gated skip／0 fail／0 cancelled／0 todo**；Worker／Functions／Vue 类型、fresh 生产构建、资源 **205 引用／115 扫描文件／缺失与孤儿 0** 与原预算通过。聚焦及全量每次启动均经两次间隔 30 秒无匹配 validator 且 MemAvailable >800 MiB 采样。日志 `output/block90-final/{focused-final.log,check-fresh.log,serial-acceptance-result.json}`。
+- 同构建 Stage4／5／6、BlogList／Post／Home Stage10 六门控 **83/83**（7／24／42／3／4／3），无失败／取消／跳过／todo，runner 于 **11:16:21 +08:00** 退出 0；源和产物 SHA-256 指纹均一致。冷闭包 gzip JS/CSS：入口 **54,258/3,826 B**、Home **74,792/10,678 B**、BlogList **73,588/7,022 B**、文章 **69,182/6,429 B**；BlogList 低于不变的 **74,500 B** 上限 **912 B**。证据 `output/block90-final/{stage6-final.json,gates-final.log,source-*-gates.sha256,artifacts-*-gates.sha256}`；本机 gzip 非线上／设备性能，保留本机 `%VITE_API_BASE%` 未设置与既有构建提示。
+- 失败尝试不计通过：前三次聚焦 158/160、162/163、162/163，分别修正新增时间字段、v4 schema 与有效历史计数旧断言，失败日志保留。第四次聚焦 163/163 后首次全量在 Vue 类型阶段因只读适配器缺 `StoragePort.setItem/removeItem` 退出 2；补齐抛错方法以保持只读，日志 `check-fresh-attempt1-failed.log`、`serial-acceptance-attempt4-fresh-failure.json`。直接运行脚本 exit 126 未启动测试；误启动 Nest 两测试立即停止，2 cancelled／0 pass，不计 B 验收且未改 Nest 文件。成功结论仅对应修正后最新完整一轮。
+- 流程偏差：本块累计至少 5 次显式子代理启动，超过用户总数 ≤2 的硬限制；额外审查已停止、不采用其结果，后续未再追加代理。重复资源等待器已停止，最终仅一个串行 runner；没有新的独立源码审查通过结论。Ego 不可用，浏览器／视觉／设备／Axe／真实下载待验。
+- 文档推前完成；上述全绿与最终审计后才单一署名提交，指定两把 key 与 known-hosts 各推一次、认证核 SHA，推后仅更新外部 STATUS 并停等评审。不部署、迁移、操作生产数据／Cloudflare，不改后端、Nest、依赖、路由或预算；GitHub CLI 未登录，未重新读取可见性、未改私有设置。
+
 ## Block89：趋势筛选、队列管理、分享统计与历史导出深化（2026-12-17，本地工程验收通过，提交／双推待完成）
 
 - 从已评审且干净的 Block88 `347d0c557ce78b44e3e2fd4231071d3620800fd0` 开始，先使用 origin 专用 SSH key fetch 并 ff-only 核查 `origin/main`，结果 Already up to date。四项深化仍只使用 B lane 现有前端模型；趋势只解释真实手动快照，队列操作需要明确预览与独立确认，分享／导出不保留个人内容、不声称文件保存或接收成功。

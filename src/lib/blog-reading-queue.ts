@@ -214,8 +214,10 @@ export type QueueTagStatisticsScope = 'queue' | 'filtered'
 export const queueTagStatisticsExportLimit = 24_000
 export interface QueueTagStatisticsExport {
   format: 'tangwz-reading-queue-tag-statistics'
-  version: 1
+  version: 2
+  generatedAt: string
   scope: QueueTagStatisticsScope
+  scopeMeaning: string
   total: number
   visibleTotal: number
   tagged: number
@@ -227,11 +229,39 @@ export interface QueueTagStatisticsExport {
 }
 
 function statisticsExportPayload(stats: QueueTagStatistics, scope: QueueTagStatisticsScope,
-  rows: readonly QueueTagStatisticsRow[] = stats.rows): QueueTagStatisticsExport {
+  rows: readonly QueueTagStatisticsRow[] = stats.rows, generatedAt = Date.now()): QueueTagStatisticsExport {
+  const total = (value: number, maximum = queueLimit) => Number.isSafeInteger(value) && value >= 0 && value <= maximum
+  const labels = new Set<string>()
+  let assignments = 0
+  let visibleAssignments = 0
+  if (!stats || Object.keys(stats).length !== 8 ||
+    !['total', 'visibleTotal', 'tagged', 'untagged', 'visibleUntagged', 'multiple', 'assignments', 'rows'].every(key => Object.hasOwn(stats, key)) ||
+    !Array.isArray(stats.rows) || stats.rows.length > queueLimit * queueTagLimit ||
+    !total(stats.total) || !total(stats.visibleTotal, stats.total) || !total(stats.tagged, stats.total) ||
+    !total(stats.untagged, stats.total) || stats.tagged + stats.untagged !== stats.total ||
+    !total(stats.visibleUntagged, Math.min(stats.untagged, stats.visibleTotal)) ||
+    !total(stats.multiple, stats.tagged) || !total(stats.assignments, queueLimit * queueTagLimit) ||
+    stats.assignments < stats.tagged + stats.multiple || stats.assignments > stats.tagged + stats.multiple * (queueTagLimit - 1) ||
+    !Number.isSafeInteger(generatedAt) || generatedAt < 0 || !Number.isFinite(new Date(generatedAt).getTime())) throw new Error('statistics')
+  for (const row of stats.rows) {
+    if (!row || Object.keys(row).length !== 4 || !['tag', 'key', 'count', 'visibleCount'].every(key => Object.hasOwn(row, key)) ||
+      typeof row.tag !== 'string' || queueTags([row.tag])[0] !== row.tag || labels.has(row.tag) ||
+      row.key !== queueTagFilterKey(row.tag) || !total(row.count, stats.tagged) || row.count < 1 ||
+      !total(row.visibleCount, Math.min(row.count, stats.visibleTotal - stats.visibleUntagged))) throw new Error('statistics')
+    labels.add(row.tag)
+    assignments += row.count
+    visibleAssignments += row.visibleCount
+  }
+  const visibleMinimum = stats.visibleTotal - stats.visibleUntagged
+  if (visibleMinimum > stats.tagged || stats.multiple > Math.floor(stats.assignments / 2) ||
+    assignments !== stats.assignments || visibleAssignments < visibleMinimum ||
+    visibleAssignments > visibleMinimum * queueTagLimit) throw new Error('statistics')
+  if (!Array.isArray(rows) || rows.length > stats.rows.length || new Set(rows).size !== rows.length ||
+    rows.some(row => !stats.rows.includes(row))) throw new Error('rows')
   const selected = scope === 'filtered' ? rows.filter(row => row.visibleCount > 0) : rows
-  if (selected.length > stats.rows.length || selected.some(row => !stats.rows.includes(row))) throw new Error('rows')
   return {
-    format: 'tangwz-reading-queue-tag-statistics', version: 1, scope,
+    format: 'tangwz-reading-queue-tag-statistics', version: 2, generatedAt: new Date(generatedAt).toISOString(), scope,
+    scopeMeaning: '总篇数是当前阅读队列；筛选篇数是当前文章筛选命中；标签篇数是包含对应个人标签的文章数，标签间可能重叠；未标记单列。',
     total: stats.total, visibleTotal: stats.visibleTotal, tagged: stats.tagged,
     untagged: stats.untagged, visibleUntagged: stats.visibleUntagged,
     multiple: stats.multiple, assignments: stats.assignments,
@@ -242,9 +272,9 @@ function statisticsExportPayload(stats: QueueTagStatistics, scope: QueueTagStati
 
 /** Export only bounded aggregate metadata; no queue item or article data is serialized. */
 export function encodeQueueTagStatistics(stats: QueueTagStatistics, scope: QueueTagStatisticsScope,
-  rows: readonly QueueTagStatisticsRow[] = stats.rows): string {
+  rows: readonly QueueTagStatisticsRow[] = stats.rows, generatedAt = Date.now()): string {
   if (scope !== 'queue' && scope !== 'filtered') throw new Error('scope')
-  const raw = JSON.stringify(statisticsExportPayload(stats, scope, rows))
+  const raw = JSON.stringify(statisticsExportPayload(stats, scope, rows, generatedAt))
   if (raw.length > queueTagStatisticsExportLimit) throw new Error('size')
   return raw
 }
@@ -297,11 +327,13 @@ function csvCell(value: string | number): string {
 
 /** A spreadsheet-friendly companion export with the same metadata-only boundary. */
 export function encodeQueueTagStatisticsCsv(stats: QueueTagStatistics, scope: QueueTagStatisticsScope,
-  rows: readonly QueueTagStatisticsRow[] = stats.rows): string {
+  rows: readonly QueueTagStatisticsRow[] = stats.rows, generatedAt = Date.now()): string {
   if (scope !== 'queue' && scope !== 'filtered') throw new Error('scope')
-  const payload = statisticsExportPayload(stats, scope, rows)
+  const payload = statisticsExportPayload(stats, scope, rows, generatedAt)
   const lines = [
+    ['生成时间（UTC）', payload.generatedAt],
     ['范围', payload.scope === 'queue' ? '全清单' : '筛选命中标签'],
+    ['口径说明', payload.scopeMeaning],
     ['总篇数', payload.total], ['当前筛选篇数', payload.visibleTotal], ['已标记篇数', payload.tagged],
     ['未标记篇数', payload.untagged], ['当前筛选未标记篇数', payload.visibleUntagged],
     ['多标签篇数', payload.multiple], ['标签分配次数', payload.assignments],
@@ -310,6 +342,47 @@ export function encodeQueueTagStatisticsCsv(stats: QueueTagStatistics, scope: Qu
     ['未标记（无标签）', payload.untagged, payload.visibleUntagged],
   ].map(row => row.map(cell => csvCell(cell ?? '')).join(','))
   const raw = `${lines.join('\n')}\n`
+  if (raw.length > queueTagStatisticsExportLimit) throw new Error('size')
+  return raw
+}
+
+function markdownCell(value: string): string {
+  // Escape every ASCII punctuation mark and neutralize line/bidi controls so labels
+  // remain literal table text rather than HTML, Markdown links or injected rows.
+  const escaped = [...value].map(character => {
+    const code = character.codePointAt(0)!
+    return code >= 33 && code <= 47 || code >= 58 && code <= 64 || code >= 91 && code <= 96 || code >= 123 && code <= 126
+      ? `\\${character}` : character
+  }).join('')
+  return escaped.replace(/[\p{Cc}\p{Cs}\p{Zl}\p{Zp}\p{Bidi_Control}​⁠﻿]/gu, '�')
+}
+
+/** A compact human-readable report with the same aggregate-only fields as CSV/JSON. */
+export function encodeQueueTagStatisticsMarkdown(stats: QueueTagStatistics, scope: QueueTagStatisticsScope,
+  rows: readonly QueueTagStatisticsRow[] = stats.rows, generatedAt = Date.now()): string {
+  if (scope !== 'queue' && scope !== 'filtered') throw new Error('scope')
+  const payload = statisticsExportPayload(stats, scope, rows, generatedAt)
+  const lines = [
+    '# 阅读清单个人标签统计', '',
+    `- 生成时间（UTC）：${payload.generatedAt}`,
+    `- 统计范围：${payload.scope === 'queue' ? '全清单' : '筛选命中标签'}`,
+    `- 全清单篇数：${payload.total}`,
+    `- 当前筛选篇数：${payload.visibleTotal}`,
+    `- 已标记篇数：${payload.tagged}`,
+    `- 未标记篇数：${payload.untagged}`,
+    `- 当前筛选未标记篇数：${payload.visibleUntagged}`,
+    `- 多标签篇数：${payload.multiple}`,
+    `- 标签关联次数：${payload.assignments}`,
+    '',
+    '| 个人标签 | 全清单篇数 | 当前筛选篇数 |',
+    '| --- | ---: | ---: |',
+    ...payload.rows.map(row => `| ${markdownCell(row.tag)} | ${row.count} | ${row.visibleCount} |`),
+    `| 未标记（无标签） | ${payload.untagged} | ${payload.visibleUntagged} |`,
+    '',
+    '> 口径：全清单篇数取当前队列；标签篇数是包含该个人标签的队列文章数，当前筛选篇数只计当前文章筛选命中的子集，未标记数另列；标签行可能重叠，不能相加为文章总数。导出不含文章身份、标题、正文、公开标签、收藏或阅读位置。',
+    '',
+  ]
+  const raw = lines.join('\n')
   if (raw.length > queueTagStatisticsExportLimit) throw new Error('size')
   return raw
 }
