@@ -4,10 +4,12 @@ import test from 'node:test'
 
 const read = (rel) => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8')
 
-test('HubView displays live relationship milestone pill', () => {
+test('HubView stays a minimal paired-card portal without extra dashboard badges', () => {
   const src = read('src/views/HubView.vue')
-  assert.match(src, /daysTogether/)
-  assert.match(src, /class="hub-milestone"/)
+  assert.match(src, /class="profiles"/)
+  assert.match(src, /class="profile-card glass spotlight"/)
+  assert.match(src, /to="\/love"/)
+  assert.doesNotMatch(src, /daysTogether|hub-milestone|HubWidgetsBar|HubDataCards|HubCommandBar/)
 })
 
 test('AboutView includes design principles section', () => {

@@ -1,121 +1,14 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, ref } from 'vue'
-import { safeStorage } from '@/utils'
-import {
-  HUB_FAVORITE_ENTRIES_STORAGE_KEY,
-  HUB_WIDGET_CARDS_STORAGE_KEY,
-  moveHubWidgetCard,
-  sanitizeFavoriteEntries,
-  sanitizeHubWidgetCards,
-  sortEntriesWithFavorites,
-  toggleFavoriteEntry,
-  toggleHubWidgetCard,
-  type HubWidgetCardConfig,
-  type HubWidgetCardId,
-} from '@/lib/hubWidgetsConfig'
+import { computed } from 'vue'
 
-import { lixqConfig, tangwzConfig, coupleConfig } from '@/config'
+import { lixqConfig, tangwzConfig } from '@/config'
 import { useSiteSettings } from '@/composables/useSiteSettings'
 import { useCoupleProfile } from '@/composables/useCoupleProfile'
 
-const HubCommandBar = defineAsyncComponent(() => import('@/components/hubAsyncPanels').then((m) => m.HubCommandBar))
-const HubWidgetsBar = defineAsyncComponent(() => import('@/components/hubAsyncPanels').then((m) => m.HubWidgetsBar))
-const HubDataCards = defineAsyncComponent(() => import('@/components/hubAsyncPanels').then((m) => m.HubDataCards))
-
 const HEART_PATH =
   'M12 20.25C9.75 18 3 14.25 3 9c0-3.38 2.63-5.63 5.44-5.63 1.69 0 3 0.94 3.56 2.25 0.56-1.31 1.88-2.25 3.56-2.25C18.37 3.37 21 5.62 21 9c0 5.25-6.75 9-9 11.25Z'
-const quickLinks = [
-  { label: 'Blog', to: '/blog', icon: 'M4 5h16M4 12h16M4 19h10' },
-  { label: '小窝', to: '/nest', icon: 'M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1v-9.5Z' },
-  { label: '留言板', to: '/guestbook', icon: 'M4 5h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H8l-4 4V6a1 1 0 0 1 1-1Z' },
-  { label: '关于', to: '/about', icon: 'M12 16v-4m0-4h.01M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z' },
-]
 const siteSettings = useSiteSettings()
 const coupleProfile = useCoupleProfile()
-
-const showWidgetConfig = ref(false)
-const widgetCards = ref<HubWidgetCardConfig[]>((() => {
-  try {
-    const raw = safeStorage.get(HUB_WIDGET_CARDS_STORAGE_KEY)
-    return raw ? sanitizeHubWidgetCards(JSON.parse(raw)) : sanitizeHubWidgetCards(null)
-  } catch {
-    return sanitizeHubWidgetCards(null)
-  }
-})())
-
-function toggleWidgetCardVisibility(id: HubWidgetCardId): void {
-  widgetCards.value = toggleHubWidgetCard(widgetCards.value, id)
-  safeStorage.set(HUB_WIDGET_CARDS_STORAGE_KEY, JSON.stringify(widgetCards.value))
-}
-
-function moveWidgetCardOrder(id: HubWidgetCardId, direction: 'up' | 'down'): void {
-  widgetCards.value = moveHubWidgetCard(widgetCards.value, id, direction)
-  safeStorage.set(HUB_WIDGET_CARDS_STORAGE_KEY, JSON.stringify(widgetCards.value))
-}
-
-type HubLayoutPresetId = 'panoramic' | 'minimal' | 'data-first'
-
-const HUB_LAYOUT_PRESETS: Array<{ id: HubLayoutPresetId; label: string }> = [
-  { id: 'panoramic', label: '默认全景' },
-  { id: 'minimal', label: '专注极简' },
-  { id: 'data-first', label: '数据优先' },
-]
-
-const activeLayoutPreset = ref<HubLayoutPresetId>('panoramic')
-const refreshTick = ref(0)
-const lastRefreshedAt = ref('')
-
-function applyLayoutPreset(presetId: HubLayoutPresetId): void {
-  activeLayoutPreset.value = presetId
-  const byId = new Map(widgetCards.value.map((c) => [c.id, c]))
-  const buildList = (order: HubWidgetCardId[], visibleSet: Set<HubWidgetCardId>): HubWidgetCardConfig[] => {
-    const rest = widgetCards.value.filter((c) => !order.includes(c.id))
-    const ordered = order.map((id) => byId.get(id)).filter((c): c is HubWidgetCardConfig => Boolean(c))
-    return [...ordered, ...rest].map((c) => ({ ...c, visible: visibleSet.has(c.id) }))
-  }
-  if (presetId === 'panoramic') {
-    widgetCards.value = buildList(['widgets-bar', 'data-cards', 'quick-links', 'command-bar'], new Set(['widgets-bar', 'data-cards', 'quick-links', 'command-bar']))
-  } else if (presetId === 'minimal') {
-    widgetCards.value = buildList(['command-bar', 'quick-links', 'widgets-bar', 'data-cards'], new Set(['command-bar', 'quick-links']))
-  } else {
-    widgetCards.value = buildList(['data-cards', 'widgets-bar', 'command-bar', 'quick-links'], new Set(['data-cards', 'widgets-bar', 'command-bar', 'quick-links']))
-  }
-  safeStorage.set(HUB_WIDGET_CARDS_STORAGE_KEY, JSON.stringify(widgetCards.value))
-}
-
-function refreshAllWidgets(): void {
-  refreshTick.value += 1
-  const now = new Date()
-  const hh = String(now.getHours()).padStart(2, '0')
-  const mm = String(now.getMinutes()).padStart(2, '0')
-  const ss = String(now.getSeconds()).padStart(2, '0')
-  lastRefreshedAt.value = `${hh}:${mm}:${ss}`
-}
-
-const favoriteEntries = ref<string[]>((() => {
-  try {
-    const raw = safeStorage.get(HUB_FAVORITE_ENTRIES_STORAGE_KEY)
-    return raw ? sanitizeFavoriteEntries(JSON.parse(raw)) : []
-  } catch {
-    return []
-  }
-})())
-
-function toggleQuickLinkFavorite(to: string): void {
-  favoriteEntries.value = toggleFavoriteEntry(favoriteEntries.value, to)
-  safeStorage.set(HUB_FAVORITE_ENTRIES_STORAGE_KEY, JSON.stringify(favoriteEntries.value))
-}
-
-const orderedQuickLinks = computed(() => sortEntriesWithFavorites(quickLinks, favoriteEntries.value))
-
-const daysTogether = computed(() => {
-  const raw = coupleProfile.value?.anniversary || coupleConfig.anniversary
-  const [y, m, d] = raw.split('-').map(Number)
-  const now = new Date()
-  const todayUtc = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())
-  const sinceUtc = Date.UTC(y ?? 1970, (m ?? 1) - 1, d ?? 1)
-  return Math.max(1, Math.floor((todayUtc - sinceUtc) / 86_400_000) + 1)
-})
 const profiles = computed(() => [
   {
     name: tangwzConfig.name,
@@ -147,10 +40,6 @@ const profiles = computed(() => [
           <path d="M6 13 C48 20 96 3 132 8 C166 12 196 6 214 11" pathLength="100" />
         </svg>
         <p class="sub">欢迎来到我们的小小角落</p>
-        <p class="hub-milestone" aria-label="相伴天数">
-          <span class="milestone-dot" aria-hidden="true"></span>
-          <span>在一起第 {{ daysTogether }} 天</span>
-        </p>
       </header>
 
       <div class="profiles">
@@ -171,7 +60,6 @@ const profiles = computed(() => [
               <div class="profile-copy">
                 <h2 class="profile-name">{{ profile.name }}</h2>
                 <p class="profile-quote">{{ profile.quote }}</p>
-                <span class="profile-go" aria-hidden="true">进入主页 <span class="go-arrow">→</span></span>
               </div>
             </RouterLink>
           </div>
@@ -186,141 +74,11 @@ const profiles = computed(() => [
           </div>
         </template>
       </div>
-
-      <div class="hub-config-bar enter" style="--d: 0.52s">
-        <button
-          type="button"
-          class="quick-link glass-chip spotlight"
-          :aria-expanded="showWidgetConfig"
-          @click="showWidgetConfig = !showWidgetConfig"
-        >
-          <span>{{ showWidgetConfig ? '收起小组件配置' : '自定义小组件' }}</span>
-        </button>
-        <button
-          type="button"
-          class="quick-link glass-chip spotlight"
-          aria-label="刷新全部组件数据"
-          @click="refreshAllWidgets"
-        >
-          <span>刷新全部组件数据</span>
-        </button>
-        <span v-if="lastRefreshedAt" class="hub-refresh-status" role="status">
-          已于 {{ lastRefreshedAt }} 刷新
-        </span>
-      </div>
-
-      <div class="hub-preset-bar enter" style="--d: 0.54s" role="group" aria-label="布局预设切换">
-        <button
-          v-for="preset in HUB_LAYOUT_PRESETS"
-          :key="preset.id"
-          type="button"
-          class="quick-link glass-chip"
-          :class="{ 'is-active': activeLayoutPreset === preset.id }"
-          :aria-pressed="activeLayoutPreset === preset.id"
-          @click="applyLayoutPreset(preset.id)"
-        >
-          <span>{{ preset.label }}</span>
-        </button>
-      </div>
-
-      <section v-if="showWidgetConfig" class="hub-widget-config glass" aria-label="Hub 小组件配置">
-        <div
-          v-for="(card, idx) in widgetCards"
-          :key="card.id"
-          class="hub-widget-config-row"
-        >
-          <label class="hub-widget-config-label">
-            <input
-              type="checkbox"
-              :checked="card.visible"
-              @change="toggleWidgetCardVisibility(card.id)"
-            />
-            <span>{{ card.label }}</span>
-          </label>
-          <div class="hub-widget-config-actions">
-            <button
-              type="button"
-              class="quick-link glass-chip"
-              :disabled="idx === 0"
-              :aria-label="`上移 ${card.label}`"
-              @click="moveWidgetCardOrder(card.id, 'up')"
-            >
-              ↑
-            </button>
-            <button
-              type="button"
-              class="quick-link glass-chip"
-              :disabled="idx === widgetCards.length - 1"
-              :aria-label="`下移 ${card.label}`"
-              @click="moveWidgetCardOrder(card.id, 'down')"
-            >
-              ↓
-            </button>
-          </div>
-        </div>
-      </section>
-
-      <template v-for="card in widgetCards" :key="card.id">
-        <HubWidgetsBar
-          v-if="card.id === 'widgets-bar' && card.visible"
-          :key="`widgets-${refreshTick}`"
-          :anniversary="coupleProfile?.anniversary || coupleConfig.anniversary"
-        />
-
-        <HubDataCards v-else-if="card.id === 'data-cards' && card.visible" :key="`data-${refreshTick}`" />
-
-        <nav
-          v-else-if="card.id === 'quick-links' && card.visible"
-          class="quick-links enter"
-          style="--d: 0.58s"
-          aria-label="公开入口"
-        >
-          <div
-            v-for="item in orderedQuickLinks"
-            :key="item.to"
-            class="quick-link-wrap"
-          >
-            <RouterLink
-              class="quick-link glass-chip spotlight"
-              :to="item.to"
-            >
-              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path :d="item.icon" />
-              </svg>
-              <span>{{ item.label }}</span>
-            </RouterLink>
-            <button
-              type="button"
-              class="quick-link-fav"
-              :aria-pressed="favoriteEntries.includes(item.to)"
-              :aria-label="`${favoriteEntries.includes(item.to) ? '取消收藏' : '收藏'} ${item.label}`"
-              @click="toggleQuickLinkFavorite(item.to)"
-            >
-              {{ favoriteEntries.includes(item.to) ? '★' : '☆' }}
-            </button>
-          </div>
-        </nav>
-
-        <HubCommandBar v-else-if="card.id === 'command-bar' && card.visible" />
-      </template>
     </main>
   </div>
 </template>
 
 <style scoped>
-.hub-page :deep(button:focus-visible),
-.hub-page :deep(a:focus-visible),
-.hub-page :deep(input:focus-visible) {
-  outline: 2px solid #a5b4fc;
-  outline-offset: 2px;
-}
-@media (max-width: 640px) {
-  .hub-page :deep(button),
-  .hub-page :deep(a) {
-    min-height: 44px;
-    min-width: 44px;
-  }
-}
 .hub-page {
   min-height: 100vh;
   min-height: 100dvh;
@@ -411,30 +169,6 @@ const profiles = computed(() => [
   color: rgba(255, 255, 255, 0.76);
   letter-spacing: 0;
   text-shadow: 0 2px 10px rgba(2, 6, 23, 0.7);
-}
-
-.hub-milestone {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  margin-top: 2px;
-  padding: 5px 13px;
-  border-radius: 999px;
-  font-size: 12px;
-  color: rgba(255, 255, 255, 0.86);
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  font-variant-numeric: tabular-nums;
-}
-
-.milestone-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--accent-2, #f472b6);
-  box-shadow: 0 0 8px rgba(244, 114, 182, 0.75);
 }
 
 .profiles {
@@ -551,68 +285,6 @@ const profiles = computed(() => [
   text-wrap: balance;
   text-shadow: 0 1px 8px rgba(0, 0, 0, 0.6);
   overflow-wrap: anywhere;
-}
-
-.profile-go {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  margin-top: 2px;
-  font-size: 12.5px;
-  letter-spacing: 0.04em;
-  color: rgba(255, 255, 255, 0.72);
-  transition: color 0.25s;
-}
-
-.go-arrow {
-  display: inline-block;
-  transition: transform 0.28s var(--ease-spring);
-}
-
-.profile-card:focus-visible .profile-go,
-.profile-card:hover .profile-go {
-  color: var(--text-strong);
-}
-
-.profile-card:focus-visible .go-arrow,
-.profile-card:hover .go-arrow {
-  transform: translateX(3px);
-}
-
-.quick-links {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 10px;
-  max-width: 100%;
-}
-
-.quick-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 44px;
-  padding: 0 15px;
-  border-radius: 999px;
-  font-size: 13px;
-  color: rgba(255, 255, 255, 0.82);
-  text-shadow: 0 1px 6px rgba(2, 6, 23, 0.6);
-  touch-action: manipulation;
-  transition:
-    transform 0.25s var(--ease-spring),
-    border-color 0.25s,
-    color 0.25s;
-}
-
-.quick-link:hover {
-  color: var(--text-strong);
-  border-color: rgba(255, 255, 255, 0.26);
-  transform: translateY(-2px);
-}
-
-.quick-link:focus-visible {
-  outline: 2px solid rgba(255, 255, 255, 0.85);
-  outline-offset: 2px;
 }
 
 .profile-card:focus-visible .avatar {
@@ -882,15 +554,6 @@ const profiles = computed(() => [
     gap: 10px;
     padding: 18px 14px;
   }
-
-  .quick-links {
-    gap: 8px;
-  }
-
-  .quick-link {
-    padding: 0 12px;
-    font-size: 12.5px;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -898,8 +561,6 @@ const profiles = computed(() => [
   .profile-card .avatar,
   .profile-card:hover .avatar,
   .profile-card:focus-visible .avatar,
-  .go-arrow,
-  .quick-link,
   .heart,
   .heart:hover,
   .heart:active {

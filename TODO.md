@@ -4,21 +4,25 @@ Status checked: 2026-12-17 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
-## C lane — Guestbook 当前筛选主留言选择性离线导出（2026-12-17，本地实现完成，等待 fresh 全量验收）
+## C lane — Guestbook 未交付访客导出回退；Hub 双人门户与隐藏管理区恢复（2026-12-17 启动，12-18 本地工程验收完成，交付核验见外部 STATUS）
 
-- [x] 新增 Guestbook 公开留言墙按需加载的 JSON／CSV 导出面板，仅接收当前审核可见、筛选命中且按页面实际顺序排列的根留言；精选／置顶先于普通根留言，回复即使命中搜索也不会进入候选或导出正文，隐藏根／隐藏祖先分支不能被重新提升。面板不读取更多 API 数据，不写入网络、存储、数据库或生产内容；不加入既有 `asyncPanels.ts` 汇总，直接从 `GuestbookView.vue` 懒加载。
-- [x] 导出只允许昵称、正文及显式选择的访客本地创建日期；不含回复、ID／parent ID、审核状态、本机回应／置顶／已读、搜索与筛选条件、URL 参数、草稿或任意未知字段。版本化 JSON、UTF-8 BOM／CRLF CSV、完整引号转义与控制／双向／不可见字符后的公式前缀保护；源最多 2,000 条、明确选择 1–500 条，100／250／500 KB 可选且 500,000 字节硬上限，精确 UTF-8 字节计算并拒绝不完整／陈旧／重复／越界数据，不静默裁切或扩大空选择。
-- [x] 面板先明确勾选并生成预览，再由独立可信点击下载；本地每页 20 条，重新构建并比较精确序列化和 Blob 大小后才创建下载 URL。源内容／ID／parent／顺序／筛选／审核或显示模式变化清空选择，格式／大小／日期字段变化作废预览；关闭、刷新、切视图、隐藏、卸载清理临时状态、计时器、监听器和 Blob URL。无 fetch、clipboard、storage、HTML／Markdown 执行副作用。
-- [x] 已完成纯函数、编译 SFC／VM 生命周期、GuestbookView 真实筛选／审核投影及父级懒加载 wiring 回归：聚焦 **31/31** 通过；scope audit 仅含本块 6 个预期路径，源码净增 **529** 行，760 个受保护文件指纹未变，`git diff --check` 通过，凭证模式命中 0，错误迁移 `worker/migrations/0005_auth_rate_limit.sql` 不存在。最终 fresh 串行 `npm run check`、单一署名提交及 origin／alt 双推尚未开始；不把聚焦通过当作全量验收。
-- [ ] 用户于 2026-12-17 22:27 覆盖此前 Guestbook 访客页新增入口方向，已选择不继续部署/交付该公开导出面板；保留脏区仅作恢复备份，合并和功能冻结完成后将删除面板／纯函数／测试及 GuestbookView 接线。fresh check 只在按新指令回退未交付半成品后运行；本节验证记录为历史状态，不作为当前树验收。未删留言、未部署或操作生产／Cloudflare。
+- [x] 访客公开留言页恢复到 origin/main 合并后的原状态；已从 GuestbookView 撤下未交付的选择性导出入口，面板／helper／测试四个新增文件不纳入最终变更，不读写、不删除任何留言或测试数据。半成品六文件仍逐字节留存在 `output/c-recovery-20261217-153956/` 与命名 stash `7e8443a666f023959531be265e45e8c3b2880bba`，仅用于恢复追溯，不当作验收或交付。
+- [x] 根路径 HubView 恢复至线上源参考 `73d7501` 的简约双人卡门户：保留两张个人主页卡、同源头像兜底与既有情侣空间心形入口；删除关系天数徽章、快捷入口卡墙、收藏／布局自定义、组件仪表盘和命令栏。维持 Home/Blog 路由懒加载，未更改生产页面或部署。
+- [x] 既有 Hub 命令栏、数据卡、小组件及本机布局配置迁入新 `AdminHubTools.vue`，在管理令牌／情侣口令登录后的后台以默认收起的原生 `<details>` 延迟加载。未登录不渲染该 section；收起时卸载工具子树并随组件卸载清理其计时器。Blog 写作及 Couple 动态管理现有隐藏入口保持不变；不在访客主页增加写作／管理按钮。
+- [x] 先 fetch 并将 `origin/main=802a15971e083b5e72401a4256a9b894bd95d2ae` 合入当前 C 分支，本地 merge 为 `b2bda02c7708629c75d1d757f58a47227359acb8`；仅在本分支解 TODO 冲突。保留 A Nest Block102、B Block92 与 C 既往记录，P1/P2 两段和 origin/main 逐字节一致，无冲突标记。推前再次指定 key fetch，main 未前进且仍为当前 HEAD 祖先；没有将 C 分支合回 main。
+- [x] 最新源码编译 SFC／VM 状态与门户／后台／Guestbook 相邻聚焦 **61/61**，0 失败／取消／跳过／todo；覆盖匿名打开拒绝、登录后主动展开、收起与退出清理、挂载前不读本机工具偏好、损坏／禁用存储分别降级且不覆盖、既有布局／排序／收藏动作保留。早期 66/66 和 22/22 仅为修改前的历史结果，不替代最新验证。
+- [x] 按单次 ps 无其它 validator 且 MemAvailable >700 MiB 即启动的门控，CPU0、Node／Vue heap 1,536 MiB、测试并发 1、线程池受限，fresh `npm run check` 于 **2026-12-18 00:51:46–00:59:28 +08:00 退出 0**：Node **3,155 总／3,148 pass／0 fail／0 cancelled／7 个既有 build-gated skip／0 todo**，Worker／Functions 与 Vue 类型、生产构建、**218 资源引用／122 扫描文件／缺失与孤儿 0**及全部原性能预算通过。7 个跳过是 Stage4／5／6、BlogList／Post／Home Stage10 的构建后专项，本轮未补跑，不计为通过。最终启动采样 724,888 KiB、立即复核 725,428 KiB，均无 validator；检查中内存曾跌破门槛，不声称全程 >700 MiB 或主机独占。此前首轮全量被协调者主动中止、runner 143，保留失败证据且不计通过，未干预其它 lane 进程。
+- [x] 771 项受跟踪／非忽略源文件快照在最终全量前后完全一致；仅验收后补本节文档。证据 `output/hub-admin-simplification-20261217/`：`focused.log`、`fresh-check.log`、`validation-result.json`、`full-check.log`、`full-validation-result.json` 及范围审计。首包 gzip JS/CSS **54,209／3,826 B**，Admin 冷闭包 **65,815／6,121 B**（原限额 **85,000／14,000 B**），原预算文件未改；本机 gzip 不是线上传输或设备性能。构建保留 `%VITE_API_BASE%` 未设置及既有 `INEFFECTIVE_DYNAMIC_IMPORT`／`PLUGIN_TIMINGS` 提示。
+- [x] 最终严格 11 个预期路径，源码 **+220／−343，净减 123 行**：按用户覆盖指令做门户回退和原工具收纳，不为早期 ≥300 行要求继续增加公开功能。Hub 源 SHA-256 与 `73d7501` 一致；GuestbookView 与 merge HEAD 一致，Blog／Couple 隐藏管理入口源码未改。恢复后未新增子代理；不以工程断言冒充 Ego／浏览器／真机／读屏验收。
+- 全部仓库文档推前完成；单一署名提交、origin／alt 各显式指定专用 key 和 `/home/hatch/workspace/agent-runs/github-known-hosts` 推送一次，`ls-remote` 完整 SHA、最终干净工作区及停止等评审状态仅记录外部 STATUS，不追加回填提交。未删留言，未部署、迁移、修改生产数据、Cloudflare 或错误迁移 `0005_auth_rate_limit.sql`。
 
-## C lane — Todos 当前筛选清单选择性离线导出（2026-12-17，实现完成，等待串行工程验收）
+## C lane — Todos 当前筛选清单选择性离线导出（2026-12-17，已双推且用户评审通过）
 
 - [x] 新增清单视图按需加载的 JSON／CSV 导出面板，仅从当前实际筛选及显示顺序手动勾选；导出选择独立于只允许本人未完成项的写入批量选择，可选当前可读的对方／已完成事项。候选每页 20 项，本地翻页不发请求；筛选源最多 2,000 项，明确选择 1–500 项，空选／陈旧 ID／重复身份／非法字段与超量均拒绝，不扩大为全部、不静默裁切正文或截取来源。
 - [x] 默认仅输出所选正文、服务端创建者与完成状态；创建日期和本机到期／优先级均显式 opt-in。不输出 ID、口令、搜索／筛选、评论、标签、分配人、活动与重复规则；日期按访客本地日历，本机安排无时区且不展开重复日程，未设置或不可识别日期为 null／空值。JSON 版本化、CSV BOM／CRLF／完整引号转义及控制／双向字符后的公式前缀保护，100／250／500 KB 可选、500 KB 硬上限，按精确 UTF-8 字节有界序列化并下载前复核 Blob 大小；文件为未加密明文，不称可还原备份。
 - [x] 明确预览后才可另行可信点击下载，下载处理器重新构建并核对精确内容，过期按钮不放宽范围；筛选／源内容／状态／顺序变化清空选择，字段／格式／大小与所用本机安排变化作废预览。关闭／上锁／切视图／隐藏／离页清理临时明文、下载 URL、计时器和监听；下载反馈仅表示“已发起”，不声称已保存。使用现有 form-row／check-chip、原生 checkbox、固定字段与实例 ID，无新依赖或存储。
 - [x] 新增纯函数及实际编译 SFC 状态／模板回归、Todos 父组件真实管理筛选集成回归；按用户最新指示，Bash 轮询 ps，无运行中的 validator 且 MemAvailable >700 MiB 的单次采样即启动串行 fresh `npm run check`，不等释放通知、不加连续 60 秒门槛，Vue 类型检查 heap 1,536 MiB。首轮因误把 `--test-concurrency` 放入 NODE_OPTIONS 退出 9、未运行测试；第二轮退出 1（3,095 总／3,087 pass／1 fail／7 个既有 build-gated skip／0 cancelled／0 todo），未进入类型检查及构建，失败为 VM 测试与宿主导出函数的 Error realm 不一致；已让 fixture 共享 Error，未改应用逻辑。最终 fresh runner 于 2026-12-17 19:59:52:874 开放（无 validator、MemAvailable 1,120,980 KiB），19:59:54:611–20:10:32:159 串行检查 exit 0：Node 3,095 总／3,088 pass／0 fail／0 cancelled／7 个既有 build-gated skip／0 todo；Worker／Functions API 类型、Vue 类型、Vite 生产构建、资源完整性及全部原性能预算通过。资源为 209 引用／117 扫描文件／缺失与孤儿 0；Todos 冷闭包 gzip JS/CSS 77,621／7,804 B，原限额 85,000／14,000 B 未放宽；首包 54,263／3,826 B、Nest 50,816 B、Three 159,441 B，原限额均通过。检查前后 761 项源快照无变化，`git diff --check` 通过；首轮与第二轮失败证据及最终日志保留于 `output/todo-selection-export-20261217/`。
-- 恰 2 个子代理：1 个只读既有覆盖／测试入口侦察、1 个只读当前代码审查；均禁止运行测试或嵌套委派。只改 Todos 视图、专属面板／纯函数／测试及本 TODO。未触碰 Home、Blog、Nest、Worker、Functions、Admin、依赖／路由／预算或生产数据。不得合并 main、部署、删留言或执行迁移；代码检查不代表真实浏览器／下载／读屏／设备验收。最终检查、提交、指定 key 单次双推、ls-remote、外部 STATUS 与干净工作区确认后停止等评审。
+- [x] 恰 2 个子代理：1 个只读既有覆盖／测试入口侦察、1 个只读当前代码审查；均未运行测试或嵌套委派。只改六个预期 Todos／测试／TODO 路径，源码净增 497 行。单一署名提交 `0c9e38ef9d7ec8e64242e70aff7ac0a98cd418e8` 已向 origin／alt 各用指定 key 与 known-hosts 推送一次，双端 feature SHA 一致、main 均未变 `0166744fbec050885d99318ba3a5355059cf8300`，工作区干净、外部 STATUS 已更新，用户已评审通过。未触碰 Home、Blog、Nest、Worker、Functions、Admin、依赖／路由／预算或生产数据；未合并 main、部署、删留言或执行迁移。代码检查不代表真实浏览器／下载／读屏／设备验收。
 
 ## C lane — About 时间线视图分享与显式应用（2026-12-17，已双推且用户评审通过）
 

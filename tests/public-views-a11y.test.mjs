@@ -15,11 +15,13 @@ test('NotFoundView exposes accessible navigation, focus-visible ring, 44px touch
   assert.match(src, /@media\s*\(max-width:\s*480px\)/)
 })
 
-test('HubView exposes accessible quick links with 44px touch target and focus-visible rings', () => {
+test('HubView keeps the paired portal cards and accessible profile navigation', () => {
   const src = readView('HubView.vue')
-  assert.match(src, /aria-label="公开入口"/)
-  assert.match(src, /\.quick-link\s*\{[^}]*min-height:\s*44px/)
+  assert.match(src, /:aria-label="`\$\{profile\.name\} 的主页`"/)
   assert.match(src, /\.profile-card:focus-visible/)
+  assert.match(src, /\.heart:focus-visible/)
+  assert.doesNotMatch(src, /公开入口|\.quick-link\s*\{/)
+  assert.doesNotMatch(src, /HubWidgetsBar|HubDataCards|HubCommandBar|在一起第|公开入口|快捷入口/)
 })
 
 test('AboutView exposes accessible directory navigation with 44px touch target and focus-visible rings', () => {

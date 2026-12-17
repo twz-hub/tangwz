@@ -310,5 +310,7 @@ test('Hub Widgets v2 computes anniversary/milestone countdowns, focus presets, q
   assert.equal(rolledDaily.memo, '今天也很开心')
 
   const hubVue = read('src/views/HubView.vue')
-  assert.match(hubVue, /HubWidgetsBar/)
+  assert.doesNotMatch(hubVue, /HubWidgetsBar/)
+  const adminTools = read('src/components/AdminHubTools.vue')
+  assert.match(adminTools, /HubWidgetsBar/)
 })

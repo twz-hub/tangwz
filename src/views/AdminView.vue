@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, h, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 
 import {
   adminDeletePost,
@@ -28,6 +28,18 @@ const token = ref(safeStorage.get(TOKEN_KEY) ?? safeStorage.get(LEGACY_TOKEN_KEY
 const tokenInput = ref('')
 const authError = ref('')
 const loggedIn = ref(false)
+const adminToolsOpen = ref(false)
+const AdminHubTools = defineAsyncComponent({
+  loader: () => import('@/components/AdminHubTools.vue'),
+  loadingComponent: () => h('p', { role: 'status' }, '工具加载中…'),
+  errorComponent: () => h('p', { role: 'alert' }, '工具未加载，请收起后重新打开。'),
+})
+function onAdminToolsToggle(event: Event): void {
+  const details = event.currentTarget as HTMLDetailsElement
+  const nextOpen = loggedIn.value && details.open
+  adminToolsOpen.value = nextOpen
+  if (!nextOpen) details.open = false
+}
 const authenticating = ref(false)
 let sessionId = 0
 let editorRequestId = 0
@@ -328,6 +340,7 @@ function logout(): void {
   safeStorage.remove(TOKEN_KEY)
   safeStorage.remove(LEGACY_TOKEN_KEY)
   loggedIn.value = false
+  adminToolsOpen.value = false
   authenticating.value = false
   saving.value = false
   deleting.value = false
@@ -579,6 +592,11 @@ function formatDate(ts: number): string {
           </div>
         </header>
 
+        <details class="admin-hub-tools-section glass enter" :open="adminToolsOpen" @toggle="onAdminToolsToggle">
+          <summary class="admin-hub-tools-summary">共同主页工具</summary>
+          <AdminHubTools v-if="loggedIn && adminToolsOpen" />
+        </details>
+
         <p v-if="message" class="message enter" role="status">{{ message }}</p>
 
         <!-- 系统设置：头像按登录身份只显示自己的，公告/此刻全站共用 -->
@@ -767,6 +785,10 @@ function formatDate(ts: number): string {
   align-items: center;
   justify-content: space-between;
 }
+
+.admin-hub-tools-section { padding: 16px 20px; }
+.admin-hub-tools-summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; color: var(--text-strong); }
+.admin-hub-tools-summary:focus-visible { outline: 2px solid #a5b4fc; outline-offset: 3px; border-radius: 4px; }
 
 /* ---------- 系统设置 ---------- */
 .settings {

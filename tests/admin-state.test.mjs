@@ -45,11 +45,17 @@ function fixture(api = {}, utils = {}) {
     },
     '@/lib/markdown-image-size': { markdownImageSizeTitle: (width, height) => `tangwz-image-size:${width}x${height}` },
   }
+  const lazyComponents = []
   vm.runInNewContext(script, {
     module, exports: module.exports, console, Date, setTimeout: callback => { queueMicrotask(callback); return 1 },
     window: { setTimeout: () => 1, clearTimeout: noop, confirm: () => { confirmations++; return true }, removeEventListener: noop },
     require(id) {
-      if (id === 'vue') return { ...vue, onMounted: noop, onUnmounted: callback => { unmount = callback } }
+      if (id === 'vue') return {
+        ...vue,
+        defineAsyncComponent: options => { lazyComponents.push(options); return options },
+        onMounted: noop,
+        onUnmounted: callback => { unmount = callback },
+      }
       if (id.endsWith('.vue')) return {}
       assert.ok(Object.hasOwn(imports, id), `Missing dependency: ${id}`)
       return imports[id]
@@ -57,8 +63,35 @@ function fixture(api = {}, utils = {}) {
   })
   const state = module.exports.default.setup({}, { expose: noop })
   state.loadSettingsForm()
-  return { state, storage, settings, unmount: () => unmount(), confirmations: () => confirmations }
+  return { state, storage, settings, unmount: () => unmount(), confirmations: () => confirmations, lazyComponents }
 }
+
+test('authenticated management tools are collapsed by default and login gates them closed on logout', async () => {
+  const { state, lazyComponents } = fixture()
+  assert.equal(state.loggedIn.value, false)
+  assert.equal(state.adminToolsOpen.value, false)
+  assert.equal(lazyComponents.length, 1)
+  const loaderText = lazyComponents[0].loader.toString()
+  assert.match(loaderText, /AdminHubTools\.vue/)
+  assert.equal(typeof state.onAdminToolsToggle, 'function')
+  const anonymousDetails = { open: true }
+  state.onAdminToolsToggle({ currentTarget: anonymousDetails })
+  assert.equal(state.adminToolsOpen.value, false)
+  assert.equal(anonymousDetails.open, false)
+  await state.login('first')
+  assert.equal(state.loggedIn.value, true)
+  assert.equal(state.adminToolsOpen.value, false)
+  const details = { open: true }
+  state.onAdminToolsToggle({ currentTarget: details })
+  assert.equal(state.adminToolsOpen.value, true)
+  details.open = false
+  state.onAdminToolsToggle({ currentTarget: details })
+  assert.equal(state.adminToolsOpen.value, false)
+  state.adminToolsOpen.value = true
+  state.logout()
+  assert.equal(state.loggedIn.value, false)
+  assert.equal(state.adminToolsOpen.value, false)
+})
 
 test('new draft cancels an article load immediately and its late completion cannot unlock the next article', async () => {
   const old = deferred(), current = deferred()
