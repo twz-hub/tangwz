@@ -583,7 +583,12 @@ test('empty wall places seven named goals in one labelled read-only list and rej
     assert.equal(icon.children.some(child => child.type === 'path'), false)
   }
   function checkReadOnly(node) {
+    if (node.props['data-game-achievement-trend-tools'] !== undefined) return
     if (node.props['data-game-achievement-management'] !== undefined
+      || node.props['data-game-trend-range'] !== undefined
+      || node.props['data-game-trend-reset'] !== undefined
+      || node.props['data-game-trend-metric'] !== undefined
+      || node.props['data-game-trend-relation'] !== undefined
       || node.props['data-game-achievement-export-preview'] !== undefined
       || node.props['data-game-achievement-export-cancel'] !== undefined
       || node.props['data-game-achievement-export-confirm'] !== undefined
@@ -1333,7 +1338,7 @@ test('achievement trend baseline selects only trusted retained aggregates and fa
   assert.match(achievementTrend(c).text, /已获徽章 1 → 0（净变化 -1）/)
   assert.match(achievementTrend(c).text, /比较起点：留存样本 2/)
   assert.match(achievementTrend(c).props['aria-atomic'], /true/)
-  assert.deepEqual(retainedAchievementValues(c)[0], ['earnedCount', '0', '1', '1', '0', '-1'])
+  assert.deepEqual(retainedAchievementValues(c)[0], ['earnedCount', '0', '1', '1', '0', '-1'], 'the retained range follows the selected start through the latest live endpoint')
   const stale = baseline().props.onChange
   props.memoryWon = true; c.render(); await vue.nextTick()
   assert.equal(baseline().props.value, 1, 'a selected retained snapshot remains selected as new aggregates arrive')
@@ -1403,6 +1408,16 @@ test('retained achievement table names its count units and sample limits with un
     for (const [c, uid] of [[left, 'retained-left'], [right, 'retained-right']]) {
       await vue.nextTick()
       const table = c.find(node => node.props['data-game-retained-table'] !== undefined)
+      const tools = c.find(node => node.props['data-game-achievement-trend-tools'] !== undefined)
+      const trendTitle = c.find(node => node.props.id === `${uid}-achievement-trend-title`)
+      const trendNote = c.find(node => node.props.id === `${uid}-achievement-trend-note`)
+      assert.equal(tools.props['aria-labelledby'], trendTitle.props.id)
+      assert.equal(tools.props['aria-describedby'], trendNote.props.id)
+      assert.equal(tools.props.role, undefined)
+      const trendStatus = c.find(node => node.props['data-game-achievement-trend'] !== undefined)
+      assert.equal(trendStatus.props.role, 'status')
+      assert.equal(trendStatus.props['aria-atomic'], 'true')
+      for (const text of ['真实汇总样本', '没有按时间记录', '不代表发生次数', '占比分母', '不能代表时间或访客比例']) assert.ok(trendNote.text.includes(text), text)
       const caption = table.children.find(node => node.type === 'caption')
       assert.equal(caption.props.id, `${uid}-retained-trend-caption`)
       assert.equal(table.parent.props['aria-labelledby'], caption.props.id)
@@ -1412,7 +1427,7 @@ test('retained achievement table names its count units and sample limits with un
       assert.ok(descendants(table).every(node => !['input', 'button', 'a', 'svg', 'canvas'].includes(node.type)))
       assert.match(nodeText(table), /已获徽章（枚）/); assert.match(nodeText(table), /有最佳纪录（款）/)
       const note = c.find(node => node.props.id === `${uid}-retained-trend-note`).text
-      for (const text of ['全部七款', '不随筛选变化', '最近 11 份', '不是全程极值或完整历史', '不是时间区间', '不混合各游戏分数或单位']) assert.ok(note.includes(text), text)
+      for (const text of ['当前区间', '不随筛选变化', '全部留存和预设窗口', '不是全程极值或完整历史', '不混合各游戏分数或单位']) assert.ok(note.includes(text), text)
       assert.deepEqual(retainedAchievementValues(c), [
         ['earnedCount', '0', '0', '0', '0', '0'], ['bestCount', '0', '0', '0', '0', '0'],
       ])
@@ -1444,6 +1459,221 @@ test('retained achievement comparisons retire on native close, hidden, unavailab
       fresh.unmount()
     } finally { c.unmount() }
   })
+})
+
+test('achievement trend ranges and distribution report only the retained real aggregate samples', async t => {
+  const props = { record: records.createGameRecord(), memoryWon: false }
+  const c = component({ props })
+  t.after(() => c.unmount())
+  await vue.nextTick()
+  const sampleRows = () => descendants(c.find(node => node.props['data-game-trend-samples'] !== undefined))
+    .filter(node => node.props['data-game-trend-sample'] !== undefined)
+  const distributionRows = () => descendants(c.find(node => node.props['data-game-trend-distribution'] !== undefined))
+    .filter(node => node.type === 'tr' && node.props['data-game-trend-distribution'] !== undefined)
+  const values = () => retainedAchievementValues(c)
+  const update = async change => { change(); c.render(); await vue.nextTick() }
+  const range = value => c.find(node => node.props['data-game-trend-range'] === value)
+  await update(() => { props.memoryWon = true })
+  await update(() => { props.memoryWon = false })
+  await update(() => { props.memoryWon = true })
+  await update(() => { props.memoryWon = false })
+  await update(() => { props.memoryWon = true })
+  await update(() => { props.memoryWon = false })
+  await update(() => { props.memoryWon = true })
+  assert.equal(sampleRows().length, 8, 'the rendered per-sample view is backed by eight actual wall aggregates')
+  assert.deepEqual(values(), [
+    ['earnedCount', '0', '1', '0', '1', '+1'], ['bestCount', '0', '0', '0', '0', '0'],
+  ])
+  assert.match(c.find(node => node.props['data-game-trend-metric-summary'] !== undefined).text,
+    /相邻区间数量上升 4、下降 3、相同 0/)
+  assert.match(c.find(node => node.props['data-game-trend-metric-summary'] !== undefined).text,
+    /方向反转 6 次，出现 2 种数量值/)
+  assert.match(c.find(node => node.props['data-game-trend-metric-summary'] !== undefined).text,
+    /最长数量持平 0 个相邻区间／0 份样本（无 至 无）/)
+  assert.match(c.find(node => node.props['data-game-trend-metric-summary'] !== undefined).text,
+    /区间低值样本 打开时样本、留存样本 3、留存样本 5、留存样本 7，高值样本 留存样本 2、留存样本 4、留存样本 6、留存样本 8/)
+  assert.deepEqual(distributionRows().map(row => [row.props['data-game-trend-distribution'], ...row.children.filter(child => child.type === 'td').map(nodeText)]), [
+    [0, '4', '50%', '打开时样本', '留存样本 7'], [1, '4', '50%', '留存样本 2', '留存样本 8'],
+  ], 'the distribution exposes observations and their retained first/last sample labels, not a fabricated timeline')
+  assert.equal(c.find(node => node.props['data-game-trend-range'] === 'all').props['aria-pressed'], true)
+  await c.click(range('recent-five'))
+  assert.deepEqual(sampleRows().map(row => row.props['data-game-trend-sample']), [3, 4, 5, 6, 7])
+  assert.deepEqual(values(), [
+    ['earnedCount', '0', '1', '0', '1', '+1'], ['bestCount', '0', '0', '0', '0', '0'],
+  ], 'the range summary and adjacent comparison are restricted to the latest five retained samples')
+  assert.equal(c.find(node => node.props['data-game-trend-range'] === 'recent-five').props['aria-pressed'], true)
+  await c.click(range('latest-pair'))
+  assert.deepEqual(sampleRows().map(row => row.props['data-game-trend-sample']), [6, 7])
+  assert.match(achievementTrend(c).text, /比较起点：留存样本 7（随最新留存移动）；比较终点：最新一份/)
+  await c.click(range('all'))
+  assert.deepEqual(sampleRows().map(row => row.props['data-game-trend-sample']), [0, 1, 2, 3, 4, 5, 6, 7])
+  assert.deepEqual(c.writes, []); assert.deepEqual(c.events, [])
+})
+
+test('achievement trend supports bounded custom endpoints and relative-sample filters with trusted guarded controls', async t => {
+  const props = { record: records.createGameRecord(), memoryWon: false }
+  const c = component({ props })
+  t.after(() => c.unmount())
+  await vue.nextTick()
+  const sampleRows = () => descendants(c.find(node => node.props['data-game-trend-samples'] !== undefined))
+    .filter(node => node.props['data-game-trend-sample'] !== undefined)
+  const update = async change => { change(); c.render(); await vue.nextTick() }
+  const change = (key, value, overrides = {}) => c.find(node => node.props[key] !== undefined)
+    .props.onChange({ type: 'change', isTrusted: true, target: { value: String(value) }, ...overrides })
+  const button = value => value === 'reset'
+    ? c.find(node => node.props['data-game-trend-reset'] !== undefined)
+    : c.find(node => node.props['data-game-trend-range'] === value)
+  await update(() => { props.memoryWon = true })
+  await update(() => { props.memoryWon = false })
+  await update(() => { props.memoryWon = true })
+  await update(() => { props.memoryWon = false })
+  await update(() => { props.memoryWon = true })
+  await update(() => { props.memoryWon = false })
+  await update(() => { props.memoryWon = true })
+  const beforeInvalid = c.find(node => node.props['data-game-achievement-trend'] !== undefined).text
+  const startControl = c.find(node => node.props['data-game-achievement-trend-baseline'] !== undefined)
+  const endControl = c.find(node => node.props['data-game-achievement-trend-end'] !== undefined)
+  assert.deepEqual(startControl.children.filter(node => node.type === 'option').map(node => node.props.value), [0, 1, 2, 3, 4, 5, 6, 7])
+  assert.deepEqual(endControl.children.filter(node => node.type === 'option').map(node => node.props.value), ['latest', 0, 1, 2, 3, 4, 5, 6, 7])
+  for (const event of [null, {}, { type: 'change', isTrusted: false, target: { value: '5' } },
+    { type: 'change', isTrusted: true, isComposing: true, target: { value: '5' } },
+    { type: 'change', isTrusted: true, keyCode: 229, target: { value: '5' } },
+    { type: 'change', isTrusted: true, target: { value: '8' } },
+    { type: 'change', isTrusted: true, target: { value: 'latest;alert(1)' } }]) endControl.props.onChange(event)
+  assert.equal(c.find(node => node.props['data-game-achievement-trend'] !== undefined).text, beforeInvalid)
+  change('data-game-achievement-trend-end', '5'); await vue.nextTick()
+  change('data-game-achievement-trend-baseline', '3'); await vue.nextTick()
+  assert.deepEqual(sampleRows().map(row => row.props['data-game-trend-sample']), [3, 4, 5])
+  assert.deepEqual(retainedAchievementValues(c), [
+    ['earnedCount', '0', '1', '0', '1', '+1'], ['bestCount', '0', '0', '0', '0', '0'],
+  ])
+  assert.match(c.find(node => node.props['data-game-achievement-trend'] !== undefined).text,
+    /比较起点：留存样本 4；比较终点：留存样本 6（固定）/)
+  assert.match(c.find(node => node.props['data-game-achievement-trend'] !== undefined).text, /已获徽章 1 → 1（净变化 \+0）/)
+  const endAfterStart = c.find(node => node.props['data-game-achievement-trend-end'] !== undefined)
+  assert.deepEqual(endAfterStart.children.filter(node => node.type === 'option').map(node => node.props.value), ['latest', 3, 4, 5, 6, 7],
+    'end choices before the pinned start are omitted from the native control')
+  change('data-game-trend-metric', 'bestCount'); await vue.nextTick()
+  change('data-game-trend-relation', 'higher'); await vue.nextTick()
+  assert.deepEqual(sampleRows().map(row => row.props['data-game-trend-sample']), [],
+    'relative filters use the selected metric and the first sample in the selected interval')
+  assert.match(c.find(node => node.props['data-game-trend-metric-summary'] !== undefined).text, /高于／等于／低于区间起点的样本 0 \/ 3 \/ 0/)
+  const beforeBadFilter = sampleRows().map(row => row.props['data-game-trend-sample'])
+  for (const invalid of ['greater', '__proto__', 'constructor', '']) change('data-game-trend-relation', invalid)
+  assert.deepEqual(sampleRows().map(row => row.props['data-game-trend-sample']), beforeBadFilter)
+  change('data-game-trend-relation', 'same'); await vue.nextTick()
+  assert.deepEqual(sampleRows().map(row => row.props['data-game-trend-sample']), [3, 4, 5])
+  const stale = c.find(node => node.props['data-game-trend-relation'] !== undefined).props.onChange
+  await update(() => { props.memoryWon = false })
+  stale({ type: 'change', isTrusted: true, target: { value: 'all' } })
+  await vue.nextTick()
+  assert.equal(c.find(node => node.props['data-game-trend-relation'] !== undefined).props.value, 'same',
+    'old trend controls cannot reinterpret a changed live aggregate series')
+  const reset = c.find(node => node.props['data-game-trend-reset'] !== undefined)
+  reset.props.onClick({ type: 'click', isTrusted: false }); await vue.nextTick()
+  assert.equal(c.find(node => node.props['data-game-trend-metric'] !== undefined).props.value, 'bestCount')
+  c.setCurrentGame(false)
+  const inactiveReset = c.find(node => node.props['data-game-trend-reset'] !== undefined).props.onClick
+  inactiveReset({ type: 'click', isTrusted: true })
+  c.setCurrentGame(true)
+  await vue.nextTick()
+  assert.equal(c.find(node => node.props['data-game-trend-relation'] !== undefined).props.value, 'same')
+  await c.click(button('reset'))
+  assert.equal(c.find(node => node.props['data-game-trend-metric'] !== undefined).props.value, 'earnedCount')
+  assert.equal(c.find(node => node.props['data-game-trend-relation'] !== undefined).props.value, 'all')
+  assert.equal(c.find(node => node.props['data-game-achievement-trend-end'] !== undefined).props.value, 'latest')
+  assert.deepEqual(c.writes, []); assert.deepEqual(c.events, [])
+})
+
+test('fixed trend endpoints retire safely on sample eviction and lifecycle cleanup clears all analysis state', async t => {
+  const props = { record: records.createGameRecord(), memoryWon: false }
+  const c = component({ props })
+  t.after(() => c.unmount())
+  await vue.nextTick()
+  props.memoryWon = true; c.render(); await vue.nextTick()
+  const end = c.find(node => node.props['data-game-achievement-trend-end'] !== undefined)
+  end.props.onChange({ type: 'change', isTrusted: true, target: { value: '1' } })
+  await vue.nextTick()
+  assert.match(c.find(node => node.props['data-game-achievement-trend'] !== undefined).text, /终点：留存样本 2（固定）/)
+  for (let index = 0; index < 12; index++) {
+    props.memoryWon = !props.memoryWon
+    c.render(); await vue.nextTick()
+  }
+  assert.equal(c.find(node => node.props['data-game-trend-range-notice'] !== undefined).text,
+    '固定终点已移出留存范围；终点已回到最新样本。')
+  assert.equal(c.find(node => node.props['data-game-achievement-trend-end'] !== undefined).props.value, 'latest')
+  assert.match(c.find(node => node.props['data-game-achievement-trend'] !== undefined).text, /终点：最新一份（随数量样本更新）/)
+  await c.click(c.find(node => node.props['data-game-trend-range'] === 'recent-five'))
+  const metric = c.find(node => node.props['data-game-trend-metric'] !== undefined)
+  metric.props.onChange({ type: 'change', isTrusted: true, target: { value: 'bestCount' } })
+  await vue.nextTick()
+  c.document.hidden = true; c.listeners.get('visibilitychange')(); c.document.hidden = false
+  await vue.nextTick()
+  const inactiveRange = c.find(node => node.props['data-game-trend-range'] === 'recent-five')
+  assert.equal(inactiveRange.props.disabled, true, 'closed dialog retains its inert, disabled controls')
+  assert.equal(inactiveRange.props['aria-pressed'], false, 'the previous range choice is cleared')
+  assert.equal(c.find(node => node.props['data-game-trend-range'] === 'all').props['aria-pressed'], true)
+  assert.equal(c.find(node => node.props['data-game-trend-reset'] !== undefined).props.disabled, true)
+  assert.equal(c.find(node => node.props['data-game-trend-metric'] !== undefined).props.value, 'earnedCount')
+  assert.equal(c.find(node => node.props['data-game-trend-metric'] !== undefined).props.disabled, true)
+  assert.equal(c.find(node => node.props['data-game-trend-relation'] !== undefined).props.value, 'all')
+  assert.equal(c.find(node => node.props['data-game-trend-relation'] !== undefined).props.disabled, true)
+  assert.equal(c.dialog().open, false)
+  assert.equal(c.find(node => node.props['data-game-trend-range-notice'] !== undefined), undefined)
+  assert.deepEqual(retainedAchievementValues(c), [
+    ['earnedCount', '0', '0', '0', '0', '0'], ['bestCount', '0', '0', '0', '0', '0'],
+  ], 'hidden-page cleanup discards range, endpoint, metric, relation and retained samples together')
+  assert.deepEqual(c.writes, []); assert.deepEqual(c.events, [['close']])
+})
+
+test('trend analysis excludes evicted boundaries and clears pinned controls when retaining only the latest sample', async t => {
+  const props = { record: records.createGameRecord(), memoryWon: false }
+  const c = component({ props })
+  t.after(() => c.unmount())
+  await vue.nextTick()
+  for (let index = 0; index < 20; index++) {
+    props.memoryWon = !props.memoryWon
+    c.render(); await vue.nextTick()
+  }
+  const summary = () => c.find(node => node.props['data-game-trend-metric-summary'] !== undefined).text
+  assert.match(summary(), /观察 12 份样本，相邻区间数量上升 5、下降 5、相同 0/)
+  assert.match(summary(), /观测形态：10 个相邻样本区间/)
+  assert.match(summary(), /方向反转 9 次/)
+  assert.match(c.find(node => node.props['data-game-trend-gap-note'] !== undefined).text, /1 处跨已淘汰样本/)
+  const rows = descendants(c.find(node => node.props['data-game-trend-samples'] !== undefined))
+    .filter(node => node.props['data-game-trend-sample'] !== undefined)
+  assert.equal(rows.length, 12)
+  assert.match(nodeText(rows[1]), /前序样本已淘汰/)
+  const change = (attribute, value, extra = {}) => c.find(node => node.props[attribute] !== undefined)
+    .props.onChange({ type: 'change', isTrusted: true, target: { value: String(value) }, ...extra })
+  change('data-game-achievement-trend-end', '1'); await vue.nextTick()
+  assert.ok(retainedAchievementValues(c).every(row => row.at(-1) === '未比较（中间已淘汰）'),
+    'the endpoint table must not label a gap between retained snapshots as an adjacent change')
+  change('data-game-achievement-trend-end', 'latest'); await vue.nextTick()
+  change('data-game-trend-metric', 'bestCount'); await vue.nextTick()
+  assert.match(summary(), /相邻区间数量上升 0、下降 0、相同 10/)
+  assert.match(summary(), /最长数量持平 10 个相邻区间／11 份样本（留存样本 2 至 留存样本 12）/)
+  await c.click(c.find(node => node.props['data-game-trend-range'] === 'recent-five'))
+  assert.equal(c.find(node => node.props['data-game-trend-gap-note'] !== undefined), undefined)
+  assert.match(summary(), /观察 5 份样本，相邻区间数量上升 0、下降 0、相同 4/)
+  change('data-game-achievement-trend-end', '9'); await vue.nextTick()
+  change('data-game-trend-relation', 'higher'); await vue.nextTick()
+  assert.equal(descendants(c.find(node => node.props['data-game-trend-samples'] !== undefined))
+    .filter(node => node.props['data-game-trend-sample'] !== undefined).length, 0)
+  const clear = () => c.find(node => node.props['data-game-trend-clear-history'] !== undefined)
+  clear().props.onClick({ type: 'click', isTrusted: true, defaultPrevented: true }); await vue.nextTick()
+  assert.ok(clear(), 'prevented actions must not clear the retained samples')
+  await c.click(clear())
+  assert.equal(c.find(node => node.props['data-game-trend-metric'] !== undefined).props.value, 'earnedCount')
+  assert.equal(c.find(node => node.props['data-game-trend-relation'] !== undefined).props.value, 'all')
+  assert.equal(c.find(node => node.props['data-game-trend-range'] === 'all').props['aria-pressed'], true)
+  assert.match(achievementTrend(c).text, /比较起点：清理后起点；比较终点：最新一份/)
+  assert.match(summary(), /观察 1 份样本，相邻区间数量上升 0、下降 0、相同 0/)
+  props.memoryWon = true; c.render(); await vue.nextTick()
+  assert.match(achievementTrend(c).text, /清理后起点（默认）/)
+  assert.match(summary(), /观察 2 份样本，相邻区间数量上升 1、下降 0、相同 0/)
+  assert.equal(c.find(node => node.props['data-game-trend-gap-note'] !== undefined), undefined)
+  assert.deepEqual(c.writes, []); assert.deepEqual(c.events, [])
 })
 
 test('achievement trend snapshots are immutable, bounded, deduplicated and never encode filters, scores or history', () => {
@@ -1485,6 +1715,19 @@ test('achievement trend snapshots are immutable, bounded, deduplicated and never
     assert.deepEqual(JSON.parse(JSON.stringify(state.retainedAchievementTrend.value)).map(row => [row.key, row.min, row.max, row.previous, row.current, row.delta]), [
       ['earnedCount', 1, 1, 1, 1, 0], ['bestCount', 1, 1, 1, 1, 0],
     ], 'best-count baseline includes only the locally loaded sequence record')
+    assert.deepEqual(JSON.parse(JSON.stringify(state.achievementTrendMetricSummary.value)), {
+      metric: 'earnedCount', first: 1, current: 1, min: 1, max: 1,
+      higherIntervals: 0, lowerIntervals: 0, unchangedIntervals: 0, observations: 1,
+      higherFromStart: 0, equalToStart: 1, lowerFromStart: 0,
+    })
+    assert.deepEqual(JSON.parse(JSON.stringify(state.achievementTrendShape.value)), {
+      largestObservedRise: 0, largestObservedDrop: 0, reversals: 0, distinctValues: 1,
+      intervalCount: 0, omittedBoundaries: 0, netChange: 0, longestFlatIntervals: 0, longestFlatSamples: 0,
+      longestFlatFrom: '', longestFlatTo: '', minLabels: ['打开时样本'], maxLabels: ['打开时样本'],
+    })
+    assert.deepEqual(JSON.parse(JSON.stringify(state.achievementTrendDistribution.value)), [
+      { value: 1, observations: 1, firstIndex: 0, lastIndex: 0, percent: 100, firstLabel: '打开时样本', lastLabel: '打开时样本' },
+    ], 'derived trend analytics are immutable functions of the one real opening sample')
     props.memoryWon = true
     props.record = records.recordGameWin(records.createGameRecord(), 'memory', 8)
     assert.deepEqual(JSON.parse(JSON.stringify(state.achievementTrend.value.at(-1))), { earnedCount: 2, bestCount: 2 })
@@ -1653,6 +1896,99 @@ test('share name search and independent clear controls intersect without changin
   await c.click(c.find(node => node.props['data-game-share-reset'] !== undefined))
   assert.equal(badges().length, 3)
   assert.deepEqual([c.writes, c.events], [[], []])
+})
+
+test('share export is a bounded preview of the exact filtered badge rows and supports privacy-limited JSON/CSV', async t => {
+  const props = { record: records.recordGameWin(records.createGameRecord(), 'memory', 9876), memoryWon: true, recordStorageAvailable: false }
+  const c = component({ props, localValues: new Map([[games.puzzleBestKey('sequence'), '6'], [games.puzzleBestKey('maze'), '12']]) })
+  t.after(() => c.unmount())
+  await openShare(c)
+  const preview = format => c.find(node => node.props['data-game-share-report-preview'] === format)
+  const confirm = () => c.find(node => node.props['data-game-share-report-confirm'] !== undefined)
+  const proposal = () => c.find(node => node.props['data-game-share-report-proposal'] !== undefined)
+  await c.click(gameShareFilter(c, 'game', 'maze'))
+  await c.click(preview('json'))
+  assert.equal(proposal().props['data-game-share-report-proposal'], '')
+  assert.deepEqual(descendants(proposal()).filter(node => node.props['data-game-share-report-row'] !== undefined)
+    .map(node => node.props['data-game-share-report-row']), ['maze'])
+  assert.match(nodeText(proposal()), /显示 1 枚／全部已获 3 枚/)
+  const stale = confirm().props.onClick
+  await c.click(gameShareFilter(c, 'game', 'sequence'))
+  assert.equal(proposal(), undefined, 'filter edits clear the pending frozen report')
+  stale({ type: 'click', isTrusted: true }); await vue.nextTick()
+  assert.equal(c.downloads.length, 0, 'a confirmation bound to an old visible set cannot download')
+  await c.click(preview('json'))
+  await c.click(confirm())
+  let payload = JSON.parse(c.downloads.at(-2).parts.join(''))
+  assert.deepEqual(payload, {
+    version: 1, kind: 'game-badge-share',
+    rows: [{ id: 'sequence', badge: '日常编排师', recorded: true, scope: 'local' }],
+    summary: { shownEarned: 1, totalEarned: 3, totalGames: 7 },
+  })
+  assert.equal(c.downloads.at(-1).download, 'maimai-badge-share-v1.json')
+  assert.match(c.find(node => node.props['data-game-share-report-status'] !== undefined).text, /已发起.*不代表浏览器已经保存/)
+  assert.doesNotMatch(JSON.stringify(payload), /9876|timestamp|date|query|name|text|identity/i)
+  await c.click(preview('csv'))
+  const csvProposal = nodeText(proposal())
+  assert.match(csvProposal, /待导出 CSV/)
+  await c.click(confirm())
+  assert.equal(c.downloads.at(-1).download, 'maimai-badge-share-v1.csv')
+  const csv = c.downloads.at(-2).parts.join('')
+  assert.ok(csv.startsWith('﻿'))
+  assert.match(csv, /"badge","sequence","日常编排师","true","local"/)
+  assert.match(csv, /"summary","","","","","1","3","7"/)
+  assert.doesNotMatch(csv, /9876|sequence.*\b6\b|筛选条件|日常编排师.*forged/)
+  const input = c.find(node => node.props['data-game-share-name-filter'] !== undefined)
+  input.props.onInput({ type: 'input', isTrusted: true, target: { value: '不会匹配任何徽章' } }); await vue.nextTick()
+  assert.equal(c.find(node => node.props['data-game-share-filter-summary'] !== undefined).props['aria-atomic'], 'true')
+  assert.equal(c.find(node => node.props['data-game-share-card'] !== undefined).children.find(node => node.type === 'ul'), undefined)
+  const beforePreview = c.downloads.length
+  await c.click(preview('json'))
+  assert.equal(c.downloads.length, beforePreview, 'preview does not create or download a file')
+  assert.ok(proposal().children.some(node => node.props['data-game-share-report-empty'] !== undefined))
+  const beforeConfirm = c.downloads.length
+  await c.click(confirm())
+  assert.equal(c.downloads.length, beforeConfirm + 2)
+  payload = JSON.parse(c.downloads.at(-2).parts.join(''))
+  assert.deepEqual(payload.rows, [], 'empty filtering exports no fallback badge rows')
+  assert.deepEqual(payload.summary, { shownEarned: 0, totalEarned: 3, totalGames: 7 })
+  assert.doesNotMatch(c.downloads.at(-2).parts.join(''), /不会匹配任何徽章|9876/)
+  assert.deepEqual(c.writes, []); assert.deepEqual(c.events, [])
+})
+
+test('share report export actions reject blocked, synthetic, stale, IME and lifecycle callbacks and release object URLs', async t => {
+  const props = { record: records.recordGameWin(records.createGameRecord(), 'memory', 7), memoryWon: true }
+  const c = component({ props })
+  t.after(() => c.unmount())
+  await openShare(c)
+  const preview = () => c.find(node => node.props['data-game-share-report-preview'] === 'json')
+  const proposal = () => c.find(node => node.props['data-game-share-report-proposal'] !== undefined)
+  for (const event of [null, {}, { type: 'click', isTrusted: false }, { type: 'click', isTrusted: true, defaultPrevented: true },
+    { type: 'click', isTrusted: true, isComposing: true }, { type: 'click', isTrusted: true, keyCode: 229 }]) preview().props.onClick(event)
+  assert.equal(proposal(), undefined)
+  await c.click(preview())
+  const stale = c.find(node => node.props['data-game-share-report-confirm'] !== undefined).props.onClick
+  c.dialog().props.onCompositionstart(key('Process')); await vue.nextTick()
+  assert.equal(proposal(), undefined, 'IME composition invalidates an older export proposal')
+  stale({ type: 'click', isTrusted: true }); await vue.nextTick()
+  assert.equal(c.downloads.length, 0)
+  c.dialog().props.onCompositionend(key('Process'))
+  await vue.nextTick()
+  await c.click(preview())
+  const current = c.find(node => node.props['data-game-share-report-confirm'] !== undefined).props.onClick
+  c.setCurrentGame(false); current({ type: 'click', isTrusted: true }); c.setCurrentGame(true)
+  assert.equal(c.downloads.length, 0)
+  await c.click(c.find(node => node.props['data-game-share-report-confirm'] !== undefined))
+  const url = c.downloads.at(-1).href
+  props.memoryWon = false; c.render(); await vue.nextTick()
+  assert.ok(c.revokedUrls.includes(url), 'canonical changes revoke an already created report URL')
+  await c.click(preview())
+  const old = c.find(node => node.props['data-game-share-report-confirm'] !== undefined).props.onClick
+  c.document.hidden = true; c.listeners.get('visibilitychange')(); c.document.hidden = false
+  old({ type: 'click', isTrusted: true }); await vue.nextTick()
+  assert.equal(c.find(node => node.props['data-game-share-report-proposal'] !== undefined), undefined)
+  assert.deepEqual(c.events, [['close']])
+  assert.deepEqual(c.writes, [])
 })
 
 test('share name filtering guards input, preserves sibling conditions and clears on dialog invalidation', async t => {

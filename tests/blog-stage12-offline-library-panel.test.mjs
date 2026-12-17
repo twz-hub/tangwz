@@ -62,6 +62,8 @@ function mountLibrary(initial = undefined, allowDownload = false, options = {}) 
   for (const name of ['cleanupExpiredBlogOfflineArticles', 'listBlogOfflineArticles', 'removeBlogOfflineArticle', 'retrieveBlogOfflineArticleWithInventory', 'saveBlogOfflineArticle', 'inspectBlogOfflineSave', 'planBlogOfflineRemoval', 'applyBlogOfflineRemoval', 'undoBlogOfflineCleanup']) {
     helpers[name] = (...args) => { calls.push(name); return offline[name](...args, clock) }
   }
+  helpers.previewBlogOfflineCleanupRule = (...args) => { calls.push('previewBlogOfflineCleanupRule'); return offline.previewBlogOfflineCleanupRule(...args, clock) }
+  helpers.confirmBlogOfflineCleanupRulePreview = (...args) => { calls.push('confirmBlogOfflineCleanupRulePreview'); return offline.confirmBlogOfflineCleanupRulePreview(...args, clock) }
   helpers.forgetBlogOfflineCleanup = (...args) => { calls.push('forgetBlogOfflineCleanup'); return offline.forgetBlogOfflineCleanup(...args) }
   const downloads = [], revoked = [], blobs = []
   const document = { activeElement: null, hidden: options.hidden ?? false,
@@ -85,6 +87,7 @@ function mountLibrary(initial = undefined, allowDownload = false, options = {}) 
       return timerId
     }, clearTimeout(id) { timers.delete(id) },
   })
+  let article = { slug: 'current', title: '当前文章', content: '# 当前', author: 'author', createdAt: now }
   const make = (type, text = '') => vue.markRaw({ type, text, props: {}, children: [], parent: null, focused: 0,
     focus() { this.focused++; document.activeElement = this },
     contains(node) { for (let item = node; item; item = item.parent) if (item === this) return true; return false },
@@ -93,6 +96,7 @@ function mountLibrary(initial = undefined, allowDownload = false, options = {}) 
     createElement: type => make(type), createText: text => make('#text', text), createComment: text => make('#comment', text),
     setText(node, text) { node.text = text }, setElementText(node, text) { node.text = text; node.children = [] },
     parentNode: node => node.parent, nextSibling: node => node.parent?.children[node.parent.children.indexOf(node) + 1] ?? null,
+    createElementNS(_namespace, type) { return make(type) },
     patchProp(node, key, _old, value) { node.props[key] = value },
     insert(node, parent, anchor = null) {
       if (node.parent) node.parent.children.splice(node.parent.children.indexOf(node), 1)
@@ -102,15 +106,22 @@ function mountLibrary(initial = undefined, allowDownload = false, options = {}) 
     remove(node) { node.parent.children.splice(node.parent.children.indexOf(node), 1); node.parent = null },
   })
   const root = make('root')
-  const app = renderer.createApp({ render: () => vue.h(module.exports.default, {
-    slug: 'current', title: '当前文章', content: '# 当前', author: 'author', createdAt: now,
-  }) })
+  const app = renderer.createApp({ render: () => vue.h(module.exports.default, article) })
   app.mount(root)
   const all = node => [node, ...node.children.flatMap(all)]
-  const text = node => node.type === '#comment' ? '' : node.text + node.children.map(text).join('')
-  const button = label => all(root).find(node => node.type === 'button' && text(node) === label)
-  return { origin, now, storage, calls, storageCalls, listeners, downloads, revoked, text: () => text(root), button,
+  const text = node => node.type === '#comment' ? '' : node.type === '#text' ? node.text : node.text + node.children.map(text).join('')
+  const button = label => all(root).find(node => node.type === 'button' && text(node).trim() === label)
+  const details = summary => all(root).find(node => node.type === 'summary' && text(node).startsWith(summary))?.parent
+  const setInput = (label, value) => {
+    const node = all(root).find(node => node.type === 'input' && node.props.placeholder === '例如：周末检查')
+    assert.ok(node, `Missing ${label} input`)
+    node.props.onInput?.({ target: { value } })
+  }
+  return { origin, now, storage, calls, storageCalls, listeners, downloads, revoked, text: () => text(root), button, details, setInput,
     values, timers,
+    async changeArticle(slug) { article = { ...article, slug }; app._instance.update(); await vue.nextTick() },
+    openDetails(summary) { const node = details(summary); assert.ok(node, `Missing details: ${summary}`); node.open = true; node.props.onToggle({ currentTarget: node }) },
+    async closeDetails(summary) { const node = details(summary); assert.ok(node, `Missing details: ${summary}`); node.open = false; node.props.onToggle({ currentTarget: node }); await vue.nextTick() },
     async tick(time) {
       clock = time
       const poll = [...timers].find(([, timer]) => timer.ms === 60_000)
@@ -837,7 +848,8 @@ test('cancel, selection changes, refresh and unmount invalidate old selected-cle
     const h = mountLibrary()
     try {
       h.click('保存当前文章到本机'); await vue.nextTick()
-      const input = h.nodes('input')[0]
+      const input = h.nodes('input').find(node => node.props['aria-label'] === '选择清理副本：当前文章')
+      assert.ok(input)
       input.props.onChange({ target: { checked: true } }); await vue.nextTick()
       h.click('预览移除所选副本（1）'); await vue.nextTick()
       const stale = h.button('确认移除所选副本').props.onClick
@@ -859,7 +871,9 @@ test('failed selected cleanup keeps preview and all copies for explicit retry', 
   const h = mountLibrary()
   try {
     h.click('保存当前文章到本机'); await vue.nextTick()
-    h.nodes('input')[0].props.onChange({ target: { checked: true } }); await vue.nextTick()
+    const input = h.nodes('input').find(node => node.props['aria-label'] === '选择清理副本：当前文章')
+    assert.ok(input)
+    input.props.onChange({ target: { checked: true } }); await vue.nextTick()
     h.click('预览移除所选副本（1）'); await vue.nextTick()
     const before = h.storage.getItem(offline.BLOG_OFFLINE_STORAGE_KEY)
     h.failWrite = true
@@ -1456,6 +1470,52 @@ test('Block75 cleanup report survives list refresh, is undone in the panel and e
   } finally { expiredPanel.stop() }
 })
 
+test('Block90 cleanup presets preview an exact library snapshot, require explicit draft apply and clear on article change', async () => {
+  const h = mountLibrary()
+  try {
+    const key = offline.BLOG_OFFLINE_STORAGE_KEY
+    const now = h.now
+    offline.saveBlogOfflineArticle(h.storage, h.origin, fixtureArticle('expired', now - offline.BLOG_OFFLINE_STORAGE_TTL), now - offline.BLOG_OFFLINE_STORAGE_TTL)
+    await h.click('刷新本机列表')
+    h.openDetails('本机清理规则预设')
+    assert.equal(h.nodes('input').find(node => node.props.placeholder === '例如：周末检查').props.maxlength,
+      offline.BLOG_OFFLINE_CLEANUP_PRESET_NAME_LIMIT * 2, 'HTML UTF-16 limit must allow the configured count of supplementary code points')
+    h.setInput('预设名称', '周末整理')
+    await h.click('保存当前规则预设')
+    assert.match(h.text(), /周末整理 · 过期满 7 天 · 每 1 天/u)
+    await h.click('预览此规则')
+    assert.match(h.text(), /符合条件/u)
+    assert.equal(h.values.get('tangwz:blog-offline-cleanup:v1'), undefined, 'preview never writes a schedule')
+    assert.equal(JSON.parse(h.values.get(key)).entries.length, 1, 'preview never deletes library entries')
+    h.clock = now + 1
+    await h.click('确认填入计划编辑条件')
+    assert.match(h.text(), /已填入编辑条件/u, 'time advancing without snapshot changes does not stale preview')
+    assert.equal(h.values.get('tangwz:blog-offline-cleanup:v1'), undefined, 'apply changes only the editor draft')
+    assert.equal(JSON.parse(h.values.get(key)).entries.length, 1)
+    await h.click('预览此规则')
+    h.storage.setItem(key, `${h.storage.getItem(key)} `)
+    await h.click('确认填入计划编辑条件')
+    assert.match(h.text(), /预览期间阅读库或时间已变化/u, 'byte changes invalidate the exact snapshot')
+    assert.equal(h.values.get('tangwz:blog-offline-cleanup:v1'), undefined)
+    await h.click('预览此规则')
+    h.storage.setItem(key, `${h.storage.getItem(key)} `)
+    await h.listeners.get('storage')({ storageArea: h.storage, key })
+    assert.doesNotMatch(h.text(), /只读预览/u, 'cross-tab library changes clear the stale preview immediately')
+    assert.match(h.text(), /本机阅读库已变化/u)
+    await h.click('预览此规则')
+    await h.closeDetails('本机清理规则预设')
+    assert.doesNotMatch(h.text(), /周末整理/u, 'collapsing the preset panel clears session state')
+    h.openDetails('本机清理规则预设')
+    h.setInput('预设名称', '再次规则')
+    await h.click('保存当前规则预设')
+    await h.click('预览此规则')
+    await h.changeArticle('another')
+    assert.doesNotMatch(h.text(), /再次规则/u, 'article changes clear panel-memory presets')
+    assert.doesNotMatch(h.text(), /只读预览/u, 'article changes clear pending preview')
+    assert.equal(h.values.get('tangwz:blog-offline-cleanup:v1'), undefined)
+  } finally { h.stop() }
+})
+
 test('Block74 schedules are opt-in, bounded, origin-scoped and reject stale policy updates', () => {
   const values = new Map()
   const storage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value), removeItem: key => values.delete(key) }
@@ -1532,6 +1592,26 @@ test('Block74 scheduled cleanup reports article-write failure and does not claim
 const scheduledPanel = options => mountLibrary(undefined, false, { timers: true, ...options })
 const scheduled = h => JSON.parse(h.values.get(scheduleKey))
 const disable = '关闭自动清理并清除计划和报告'
+
+test('Block90 a pending rule preview postpones due automatic cleanup until the visitor cancels or applies it', async () => {
+  const h = scheduledPanel()
+  try {
+    const raw = putSnapshots(h, [snapshotAt(h, 'expired', h.now - offline.BLOG_OFFLINE_STORAGE_TTL)])
+    await h.click('刷新本机列表')
+    await h.click('开启自动清理')
+    h.openDetails('本机清理规则预设')
+    h.setInput('预设名称', '到期前确认')
+    await h.click('保存当前规则预设')
+    await h.click('预览此规则')
+    await h.tick(h.now + day)
+    assert.equal(h.values.get(key), raw, 'a visible rule preview blocks a due destructive run')
+    assert.equal(scheduled(h).last, null)
+    assert.match(h.text(), /本次只提醒，未执行/u)
+    await h.click('取消规则预览')
+    await h.tick(h.now + day + 60_000)
+    assert.equal(scheduled(h).last.removedCount, 1, 'the next poll runs only after the pending preview is cleared')
+  } finally { h.stop() }
+})
 
 test('Block74 automatic cleanup requires explicit opt-in, waits a full cycle and respects exact whole-library thresholds', async () => {
   for (const days of [0, 3, 7]) {

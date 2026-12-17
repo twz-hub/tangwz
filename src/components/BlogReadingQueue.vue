@@ -3,7 +3,7 @@ import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, shallo
 import type { PostSummary } from '@/lib/api'
 import { readReadingMemory, refreshReadingMemoryExport, READING_MEMORY_KEY } from '@/lib/blog-reading-memory'
 import {
-  decodeQueue, encodeQueue, encodeQueueTagStatistics, encodeQueueTagStatisticsCsv, encodeQueueTagStatisticsCounts,
+  decodeQueue, encodeQueue, encodeQueueTagStatistics, encodeQueueTagStatisticsCsv, encodeQueueTagStatisticsMarkdown, encodeQueueTagStatisticsCounts,
   planQueueImport, queueItem, queueKey, queueLimit, queueStore, reminderKey,
   filterQueueItems, planQueueTagBatch, queueTagFilterKey, queueTagLength, queueTagLimit, queueTags, queueTagStatistics,
   emptyQueueTagStatisticsFilter, filterQueueTagStatistics, applyQueueBatchMove, planQueueBatchMove,
@@ -194,7 +194,7 @@ const statisticsRows = computed(() => filterQueueTagStatistics(tagStatistics.val
   { ...statisticsFilter.value, maxCount: Math.max(0, Math.min(queueLimit, statisticsFilterMax.value || 0)) }))
 const statisticsFilterNotice = computed(() => statisticsFilter.value.query || statisticsFilter.value.minCount || statisticsFilterMax.value !== queueLimit || statisticsFilter.value.presence !== 'all'
   ? '行级筛选只作用于统计标签，不改变清单、文章筛选或手动快照。' : '')
-const statisticsFormat = ref<'json' | 'csv'>('json')
+const statisticsFormat = ref<'json' | 'csv' | 'markdown'>('json')
 const statisticsNotice = ref('')
 const statisticsCountShare = ref('')
 const statisticsCountNotice = ref('')
@@ -272,7 +272,7 @@ const intervalSummary = computed(() => visibleIntervals.value.reduce((summary, r
 }, { increase: 0, decrease: 0, unchanged: 0, intervals: 0, totalDelta: 0 } as Record<QueueTagIntervalDirection, number> & { intervals: number; totalDelta: number }))
 const exportHistory = shallowRef<QueueTagExportRecord[]>([])
 const exportHistoryFilter = ref(emptyQueueTagExportFilter())
-const exportHistoryFormat = ref<'json' | 'csv'>('json')
+const exportHistoryFormat = ref<'json' | 'csv' | 'markdown'>('json')
 const exportHistoryRows = computed(() => filterQueueTagExportRequests(exportHistory.value, exportHistoryFilter.value))
 const exportHistorySummary = computed(() => summarizeQueueTagExportRequests(exportHistoryRows.value))
 const exportHistoryGroups = computed(() => groupQueueTagExportRequests(exportHistoryRows.value))
@@ -282,8 +282,10 @@ const exportHistoryPayload = computed(() => {
 })
 const exportHistoryDownload = computed(() => exportHistoryFormat.value === 'json'
   ? `data:application/json;charset=utf-8,${encodeURIComponent(exportHistoryPayload.value)}`
-  : `data:text/csv;charset=utf-8,${encodeURIComponent(`﻿${exportHistoryPayload.value}`)}`)
-const exportHistoryFilename = computed(() => `tangwz-reading-queue-export-requests.${exportHistoryFormat.value}`)
+  : exportHistoryFormat.value === 'csv'
+    ? `data:text/csv;charset=utf-8,${encodeURIComponent(`﻿${exportHistoryPayload.value}`)}`
+    : `data:text/markdown;charset=utf-8,${encodeURIComponent(exportHistoryPayload.value)}`)
+const exportHistoryFilename = computed(() => `tangwz-reading-queue-export-requests.${exportHistoryFormat.value === 'markdown' ? 'md' : exportHistoryFormat.value}`)
 function exportHistoryClick(event: Event): void {
   const anchor = event.currentTarget as HTMLAnchorElement | null
   if (event.defaultPrevented) return
@@ -296,7 +298,7 @@ function exportHistoryClick(event: Event): void {
 }
 function setExportHistoryFormat(event: Event): void {
   const value = (event.target as HTMLSelectElement).value
-  if (value === 'json' || value === 'csv') exportHistoryFormat.value = value
+  if (value === 'json' || value === 'csv' || value === 'markdown') exportHistoryFormat.value = value
 }
 const exportSelection = ref<number[]>([])
 const selectedExportPreview = shallowRef<QueueTagSelectedExportPlan>()
@@ -330,8 +332,10 @@ function previewSelectedExport(): void {
 }
 const selectedExportHref = computed(() => !selectedExportPreview.value ? '' : selectedExportPreview.value.format === 'json'
   ? `data:application/json;charset=utf-8,${encodeURIComponent(selectedExportPreview.value.payload)}`
-  : `data:text/csv;charset=utf-8,${encodeURIComponent(`﻿${selectedExportPreview.value.payload}`)}`)
-const selectedExportFilename = computed(() => `tangwz-reading-queue-selected-requests.${selectedExportPreview.value?.format ?? 'json'}`)
+  : selectedExportPreview.value.format === 'csv'
+    ? `data:text/csv;charset=utf-8,${encodeURIComponent(`﻿${selectedExportPreview.value.payload}`)}`
+    : `data:text/markdown;charset=utf-8,${encodeURIComponent(selectedExportPreview.value.payload)}`)
+const selectedExportFilename = computed(() => `tangwz-reading-queue-selected-requests.${selectedExportPreview.value?.format === 'markdown' ? 'md' : selectedExportPreview.value?.format ?? 'json'}`)
 const selectedExportHandler = computed(() => {
   const plan = selectedExportPreview.value
   const href = selectedExportHref.value
@@ -363,7 +367,7 @@ function makeSeriesExportHandler(payload: string, href: string, filename: string
     recordExport({ at: Date.now(), kind: 'series', scope, format, observations, rows, characters: payload.length })
   }
 }
-function makeStatisticsExportHandler(payload: string, href: string, filename: string, scope: 'queue' | 'filtered', format: 'json' | 'csv', rows: number,
+function makeStatisticsExportHandler(payload: string, href: string, filename: string, scope: 'queue' | 'filtered', format: 'json' | 'csv' | 'markdown', rows: number,
   filtersAtCapture: string) {
   return (event?: Event): void => {
     const anchor = event?.currentTarget as HTMLAnchorElement | null | undefined
@@ -586,20 +590,22 @@ function previewClearTagTrends(): void {
 }
 const statisticsPayload = computed(() => {
   try {
-    return statisticsFormat.value === 'json'
-      ? encodeQueueTagStatistics(tagStatistics.value, statisticsScope.value, statisticsRows.value)
-      : encodeQueueTagStatisticsCsv(tagStatistics.value, statisticsScope.value, statisticsRows.value)
+    if (statisticsFormat.value === 'json') return encodeQueueTagStatistics(tagStatistics.value, statisticsScope.value, statisticsRows.value)
+    if (statisticsFormat.value === 'csv') return encodeQueueTagStatisticsCsv(tagStatistics.value, statisticsScope.value, statisticsRows.value)
+    return encodeQueueTagStatisticsMarkdown(tagStatistics.value, statisticsScope.value, statisticsRows.value)
   } catch { return '' }
 })
 const statisticsDownload = computed(() => statisticsFormat.value === 'json'
   ? `data:application/json;charset=utf-8,${encodeURIComponent(statisticsPayload.value)}`
-  : `data:text/csv;charset=utf-8,${encodeURIComponent(`﻿${statisticsPayload.value}`)}`)
-const statisticsFilename = computed(() => `tangwz-reading-queue-tags-${statisticsScope.value}.${statisticsFormat.value}`)
+  : statisticsFormat.value === 'csv'
+    ? `data:text/csv;charset=utf-8,${encodeURIComponent(`﻿${statisticsPayload.value}`)}`
+    : `data:text/markdown;charset=utf-8,${encodeURIComponent(statisticsPayload.value)}`)
+const statisticsFilename = computed(() => `tangwz-reading-queue-tags-${statisticsScope.value}.${statisticsFormat.value === 'markdown' ? 'md' : statisticsFormat.value}`)
 const statisticsDownloadHandler = computed(() => makeStatisticsExportHandler(statisticsPayload.value, statisticsDownload.value, statisticsFilename.value, statisticsScope.value, statisticsFormat.value, statisticsRows.value.length,
   JSON.stringify([statisticsFilter.value, statisticsFilterMax.value])))
 function setStatisticsFormat(event: Event): void {
   const value = (event.target as HTMLSelectElement).value
-  if (value === 'json' || value === 'csv') statisticsFormat.value = value
+  if (value === 'json' || value === 'csv' || value === 'markdown') statisticsFormat.value = value
 }
 watch([statisticsScope, statisticsFormat, statisticsFilter, statisticsFilterMax], () => { statisticsNotice.value = '' }, { deep: true })
 watch(tagFilters, filters => {
@@ -1069,6 +1075,7 @@ onBeforeUnmount(() => {
             <select :value="statisticsFormat" aria-label="个人标签统计导出格式" @change="setStatisticsFormat">
               <option value="json">JSON（结构化数据）</option>
               <option value="csv">CSV（表格软件）</option>
+              <option value="markdown">Markdown（便于阅读）</option>
             </select>
           </label>
           <a v-if="statisticsPayload" :href="statisticsDownload" :download="statisticsFilename" @click="statisticsDownloadHandler">
@@ -1211,10 +1218,10 @@ onBeforeUnmount(() => {
           <details v-if="exportHistory.length" class="export-history" @toggle="selectedExportToggle">
             <summary>导出发起记录 · {{ exportHistory.length }} / {{ queueTagExportHistoryLimit }}</summary>
             <p>这里只记录当前面板内明确点击下载链接的安全元数据，不代表浏览器已保存文件；不保留文件名、链接、标签名或导出内容。范围只按基础导出选项分类，不记录额外行级筛选；“基础全部”不保证包含全部标签行。累计行次和字符数是发起记录的简单相加，可能重复，不代表独立条目数。</p>
-            <p role="status">保留 {{ exportHistory.length }} 次，当前显示 {{ exportHistoryRows.length }} 次；统计 {{ exportHistorySummary.statistics }}、比较 {{ exportHistorySummary.comparison }}、序列 {{ exportHistorySummary.series }}；基础全部 {{ exportHistorySummary.whole }}、基础子集 {{ exportHistorySummary.limited }}；JSON {{ exportHistorySummary.json }}、CSV {{ exportHistorySummary.csv }}；观测 {{ exportHistorySummary.observations }} 次、累计 {{ exportHistorySummary.rows }} 行次与 {{ exportHistorySummary.characters }} 字符。</p>
+            <p role="status">保留 {{ exportHistory.length }} 次，当前显示 {{ exportHistoryRows.length }} 次；统计 {{ exportHistorySummary.statistics }}、比较 {{ exportHistorySummary.comparison }}、序列 {{ exportHistorySummary.series }}；基础全部 {{ exportHistorySummary.whole }}、基础子集 {{ exportHistorySummary.limited }}；JSON {{ exportHistorySummary.json }}、CSV {{ exportHistorySummary.csv }}、Markdown {{ exportHistorySummary.markdown }}；观测 {{ exportHistorySummary.observations }} 次、累计 {{ exportHistorySummary.rows }} 行次与 {{ exportHistorySummary.characters }} 字符。</p>
             <table v-if="exportHistoryGroups.length" class="export-history-groups"><caption>当前记录筛选的请求分组统计（重复发起逐次计数）</caption><thead><tr><th scope="col">类型 / 格式</th><th scope="col">请求次数</th><th scope="col">零行</th><th scope="col">累计行次</th><th scope="col">字符总和</th><th scope="col">最小 / 最大载荷字符</th></tr></thead><tbody><tr v-for="row in exportHistoryGroups" :key="`${row.kind}-${row.format}`"><th scope="row">{{ row.kind }} / {{ row.format.toUpperCase() }}</th><td>{{ row.requests }}</td><td>{{ row.empty }}</td><td>{{ row.rows }}</td><td>{{ row.characters }}</td><td>{{ row.smallest }} / {{ row.largest }}</td></tr></tbody></table>
             <p>分组只描述当前筛选下的安全元数据；累计字符不是字节数，不证明文件保存；重复请求不会去重。</p>
-            <div class="actions" role="group" aria-label="导出历史筛选"><label>记录类型<select aria-label="导出记录类型" :value="exportHistoryFilter.kind" @change="exportHistoryFilter.kind = ($event.target as HTMLSelectElement).value as typeof exportHistoryFilter.kind"><option value="all">全部类型</option><option value="statistics">标签统计</option><option value="comparison">趋势比较</option><option value="series">快照序列</option></select></label><label>格式<select aria-label="导出记录格式" :value="exportHistoryFilter.format" @change="exportHistoryFilter.format = ($event.target as HTMLSelectElement).value as typeof exportHistoryFilter.format"><option value="all">全部格式</option><option value="json">JSON</option><option value="csv">CSV</option></select></label><label>范围<select aria-label="导出记录范围" :value="exportHistoryFilter.scope" @change="exportHistoryFilter.scope = ($event.target as HTMLSelectElement).value as typeof exportHistoryFilter.scope"><option value="all">全部范围</option><option value="whole">基础全部</option><option value="limited">基础子集</option></select></label><label>最少聚合行数<input type="number" min="0" :max="queueLimit * queueTagLimit * queueTagSnapshotLimit" :value="exportHistoryFilter.minRows" aria-label="导出记录最少行数" @input="exportHistoryFilter.minRows = Number(($event.target as HTMLInputElement).value)" /></label><button type="button" @click="exportHistoryFilter = emptyQueueTagExportFilter()">重置导出记录筛选</button><label>记录导出格式<select :value="exportHistoryFormat" aria-label="导出记录导出格式" @change="setExportHistoryFormat"><option value="json">JSON</option><option value="csv">CSV</option></select></label><a v-if="exportHistoryPayload" :href="exportHistoryDownload" :download="exportHistoryFilename" @click="exportHistoryClick">下载当前记录筛选 · {{ exportHistoryRows.length }} 条</a></div>
+            <div class="actions" role="group" aria-label="导出历史筛选"><label>记录类型<select aria-label="导出记录类型" :value="exportHistoryFilter.kind" @change="exportHistoryFilter.kind = ($event.target as HTMLSelectElement).value as typeof exportHistoryFilter.kind"><option value="all">全部类型</option><option value="statistics">标签统计</option><option value="comparison">趋势比较</option><option value="series">快照序列</option></select></label><label>格式<select aria-label="导出记录格式" :value="exportHistoryFilter.format" @change="exportHistoryFilter.format = ($event.target as HTMLSelectElement).value as typeof exportHistoryFilter.format"><option value="all">全部格式</option><option value="json">JSON</option><option value="csv">CSV</option><option value="markdown">Markdown</option></select></label><label>范围<select aria-label="导出记录范围" :value="exportHistoryFilter.scope" @change="exportHistoryFilter.scope = ($event.target as HTMLSelectElement).value as typeof exportHistoryFilter.scope"><option value="all">全部范围</option><option value="whole">基础全部</option><option value="limited">基础子集</option></select></label><label>最少聚合行数<input type="number" min="0" :max="queueLimit * queueTagLimit * queueTagSnapshotLimit" :value="exportHistoryFilter.minRows" aria-label="导出记录最少行数" @input="exportHistoryFilter.minRows = Number(($event.target as HTMLInputElement).value)" /></label><button type="button" @click="exportHistoryFilter = emptyQueueTagExportFilter()">重置导出记录筛选</button><label>记录导出格式<select :value="exportHistoryFormat" aria-label="导出记录导出格式" @change="setExportHistoryFormat"><option value="json">JSON</option><option value="csv">CSV</option><option value="markdown">Markdown</option></select></label><a v-if="exportHistoryPayload" :href="exportHistoryDownload" :download="exportHistoryFilename" @click="exportHistoryClick">下载当前记录筛选 · {{ exportHistoryRows.length }} 条</a></div>
             <div class="actions">
               <button type="button" :disabled="!exportHistoryRows.length" @click="selectVisibleExportRequests">选择当前筛选记录</button>
               <button type="button" :disabled="!exportSelection.length" @click="clearExportSelection">清空导出选集</button>
@@ -1225,7 +1232,7 @@ onBeforeUnmount(() => {
             <p v-else>没有匹配的记录；不会回退显示全部记录。</p>
             <p role="status">{{ selectedExportNotice }}</p>
             <section v-if="selectedExportPreview" class="activity-state" role="group" aria-label="选中导出历史预检">
-              <p>版本化安全元数据选集：保留 {{ selectedExportPreview.retained }} 条，当前筛选命中 {{ selectedExportPreview.matched }} 条，明确选中 {{ selectedExportPreview.selected }} 条；聚合 {{ selectedExportPreview.summary.rows }} 行次、{{ selectedExportPreview.summary.characters }} 字符；JSON/CSV 实际编码 {{ selectedExportPreview.characters }} 字符（上限 {{ queueTagTrendExportLimit }}），分组 {{ selectedExportPreview.groups.length }} 组。</p>
+              <p>版本化安全元数据选集：保留 {{ selectedExportPreview.retained }} 条，当前筛选命中 {{ selectedExportPreview.matched }} 条，明确选中 {{ selectedExportPreview.selected }} 条；聚合 {{ selectedExportPreview.summary.rows }} 行次、{{ selectedExportPreview.summary.characters }} 字符；{{ selectedExportPreview.format.toUpperCase() }} 实际编码 {{ selectedExportPreview.characters }} 字符（上限 {{ queueTagTrendExportLimit }}），分组 {{ selectedExportPreview.groups.length }} 组。</p>
               <a :href="selectedExportHref" :download="selectedExportFilename" @click="selectedExportHandler">下载所选安全历史（不递归记录）</a>
               <button type="button" @click="clearSelectedExport">取消选集预检</button>
             </section>

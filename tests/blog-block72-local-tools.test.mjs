@@ -346,11 +346,14 @@ test('reading queue adds and reorders articles, then refreshes imported local pr
       const staleStatisticsFilename = staleStatisticsDownload.props.download
       statisticsMax.props.onInput({ target: { value: '2' } }); await vue.nextTick()
       const currentStatisticsDownload = nodes().find(node => node.type === 'a' && String(node.props.download ?? '').startsWith('tangwz-reading-queue-tags-'))
-      assert.equal(currentStatisticsDownload.props.href, staleStatisticsHref, 'the aggregate projection is unchanged')
+      const currentStatisticsPayload = JSON.parse(decodeURIComponent(currentStatisticsDownload.props.href.split(',')[1]))
+      const staleStatisticsPayload = JSON.parse(decodeURIComponent(staleStatisticsHref.split(',')[1]))
+      assert.deepEqual({ ...currentStatisticsPayload, generatedAt: '' }, { ...staleStatisticsPayload, generatedAt: '' },
+        'the aggregate projection is unchanged apart from its per-generation timestamp')
       staleStatisticsClick({ defaultPrevented: false, currentTarget: { getAttribute: key => key === 'href' ? staleStatisticsHref : staleStatisticsFilename } })
       await vue.nextTick()
-      assert.equal(nodes().some(node => node.type === 'ol' && node.props['aria-label'] === '阅读清单导出发起记录'), true,
-        'the captured link still matches the canonical projection; filter changes do not alter this payload')
+      assert.equal(nodes().some(node => node.type === 'ol' && node.props['aria-label'] === '阅读清单导出发起记录'), false,
+        'changing captured filters invalidates the old handler even when the aggregate projection is unchanged')
       statisticsMax.props.onInput({ target: { value: '0' } }); await vue.nextTick()
       const noRows = JSON.parse(decodeURIComponent(nodes().find(node => node.type === 'a' && String(node.props.download ?? '').startsWith('tangwz-reading-queue-tags-')).props.href.split(',')[1]))
       assert.deepEqual(noRows.rows, [], 'max=0 excludes all positive-count labels')
@@ -367,10 +370,10 @@ test('reading queue adds and reorders articles, then refreshes imported local pr
       assert.deepEqual(allStats.rows.map(row => row.tag), ['reading', 'feature'])
       assert.equal(JSON.stringify(allStats).includes('private-slug'), false)
       assert.equal(JSON.stringify(allStats).includes('Private title'), false)
-      const historyBeforePreventedClick = textOf(nodes().find(node => node.type === 'ol' && node.props['aria-label'] === '阅读清单导出发起记录'))
+      assert.equal(nodes().some(node => node.type === 'ol' && node.props['aria-label'] === '阅读清单导出发起记录'), false)
       download().props.onClick({ defaultPrevented: true, currentTarget: { getAttribute: key => key === 'href' ? download().props.href : download().props.download } })
       await vue.nextTick()
-      assert.equal(textOf(nodes().find(node => node.type === 'ol' && node.props['aria-label'] === '阅读清单导出发起记录')), historyBeforePreventedClick,
+      assert.equal(nodes().some(node => node.type === 'ol' && node.props['aria-label'] === '阅读清单导出发起记录'), false,
         'default-prevented links do not add an export history record')
       download().props.onClick({ defaultPrevented: false, currentTarget: { getAttribute: key => key === 'href' ? download().props.href : download().props.download } })
       await vue.nextTick()
@@ -452,7 +455,7 @@ test('reading queue adds and reorders articles, then refreshes imported local pr
         currentTarget: { getAttribute: key => key === 'href' ? comparisonDownload().props.href : comparisonDownload().props.download } })
       await vue.nextTick()
       assert.match(textOf(statsExportHistory()), /趋势比较/u)
-      assert.match(textOf(trends), /保留 3 次，当前显示 3 次/u)
+      assert.match(textOf(trends), /保留 2 次，当前显示 2 次/u)
       const exportKindFilter = nodes().find(node => node.type === 'select' && node.props['aria-label'] === '导出记录类型')
       exportKindFilter.props.onChange({ target: { value: 'series' } }); await vue.nextTick()
       assert.match(textOf(trends), /当前显示 0 次/u)
@@ -462,7 +465,7 @@ test('reading queue adds and reorders articles, then refreshes imported local pr
       const historyExport = nodes().find(node => node.type === 'a' && node.props.download === 'tangwz-reading-queue-export-requests.json')
       assert.ok(historyExport)
       const metaExport = JSON.parse(decodeURIComponent(historyExport.props.href.split(',')[1]))
-      assert.equal(metaExport.retained, 3)
+      assert.equal(metaExport.retained, 2)
       assert.equal(metaExport.summary.requests, 0)
       assert.equal(JSON.stringify(metaExport).includes('private-slug'), false)
       historyExport.props.onClick({ defaultPrevented: false, currentTarget: { getAttribute: key => key === 'href' ? historyExport.props.href : historyExport.props.download } })

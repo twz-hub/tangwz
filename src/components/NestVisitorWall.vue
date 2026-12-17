@@ -599,7 +599,9 @@ function replaceFavorites(cards: readonly VisitorWallFeaturedCard[]): void {
 }
 
 const status = ref('')
-const notes = ref<Array<VisitorWallEntry & { id: number }>>([])
+type PostedNote = Readonly<VisitorWallEntry & { id: number }>
+// Posted entries are immutable identities; adding/removing a note retires captured actions.
+const notes = shallowRef<readonly PostedNote[]>(Object.freeze([]))
 const full = computed(() => notes.value.length >= VISITOR_WALL_CAPACITY)
 const visitorStats = computed(() => {
   const templates: VisitorWallTemplate[] = [...VISITOR_WALL_TEMPLATES]
@@ -656,6 +658,279 @@ function resetNoteFilters() {
     noteFilter.value = Object.freeze({ template: null, reaction: 'all' })
   }
 }
+type VisitorStatsFilter = Readonly<{
+  template: VisitorWallTemplate | null; reaction: NoteReactionFilter; minimumCount: number; showEmpty: boolean
+}>
+function defaultVisitorStatsFilter(): VisitorStatsFilter {
+  return Object.freeze({ template: null, reaction: 'all', minimumCount: 0, showEmpty: false })
+}
+const visitorStatsFilter = shallowRef<VisitorStatsFilter>(defaultVisitorStatsFilter())
+const visitorStatsMinimums = Object.freeze(Array.from({ length: VISITOR_WALL_CAPACITY + 1 }, (_, count) => count))
+function canonicalVisitorTemplate(template: unknown): template is VisitorWallTemplate {
+  if (!template || typeof template !== 'object' || !('id' in template)) return false
+  return createVisitorWallEntry(template.id)?.template === template
+}
+function canonicalPostedNote(note: PostedNote): boolean {
+  return !!note && Number.isSafeInteger(note.id) && note.id >= 0 && Object.isFrozen(note)
+    && canonicalVisitorTemplate(note.template)
+    && (note.reaction === null || ['accepted', 'cooldown', 'unavailable'].includes(note.reaction))
+}
+const visitorStatsTemplates = computed(() => {
+  const templates: VisitorWallTemplate[] = [...VISITOR_WALL_TEMPLATES]
+  for (const note of notes.value) if (canonicalPostedNote(note) && !templates.includes(note.template)) templates.push(note.template)
+  const current = visitorStatsFilter.value.template
+  // Keep a removed featured type selectable, so a zero match never silently becomes "all".
+  if (current && !templates.includes(current)) templates.push(current)
+  return Object.freeze(templates)
+})
+type NoteAggregate = Readonly<{ count: number; none: number; accepted: number; cooldown: number; unavailable: number }>
+type NoteAggregateRow = NoteAggregate & Readonly<{ templateId: VisitorWallTemplate['id'] }>
+function countPostedNotes(source: readonly PostedNote[]): NoteAggregate {
+  return Object.freeze({ count: source.length,
+    none: source.filter(note => note.reaction === null).length,
+    accepted: source.filter(note => note.reaction === 'accepted').length,
+    cooldown: source.filter(note => note.reaction === 'cooldown').length,
+    unavailable: source.filter(note => note.reaction === 'unavailable').length,
+  })
+}
+const filteredVisitorStats = computed(() => {
+  const filter = visitorStatsFilter.value
+  const posted = notes.value.filter(canonicalPostedNote)
+  const scoped = posted.filter(note => (!filter.template || note.template === filter.template)
+    && (filter.reaction === 'all' || (note.reaction ?? 'none') === filter.reaction))
+  const rows = visitorStatsTemplates.value.filter(template => !filter.template || template === filter.template).map(template => {
+    const counts = countPostedNotes(scoped.filter(note => note.template === template))
+    return Object.freeze({ template, ...counts })
+  }).filter(row => row.count >= filter.minimumCount && (filter.showEmpty || row.count > 0))
+  const totals = rows.reduce((sum, row) => ({ count: sum.count + row.count, none: sum.none + row.none,
+    accepted: sum.accepted + row.accepted, cooldown: sum.cooldown + row.cooldown, unavailable: sum.unavailable + row.unavailable }),
+  { count: 0, none: 0, accepted: 0, cooldown: 0, unavailable: 0 })
+  return Object.freeze({ rows: Object.freeze(rows), totals: Object.freeze(totals), postedCount: posted.length, scopeCount: scoped.length })
+})
+const selectedPostedNotes = shallowRef<readonly PostedNote[]>(Object.freeze([]))
+type NoteRemovalProposal = Readonly<{
+  source: readonly PostedNote[]; selection: readonly PostedNote[]; filter: typeof noteFilter.value
+  revision: number; items: readonly PostedNote[]
+}>
+const noteRemovalProposal = shallowRef<NoteRemovalProposal>()
+const noteSelectionButton = ref<HTMLButtonElement>()
+const noteManagementStatus = ref('')
+let noteRemovalPreviewEvent: MouseEvent | null = null
+// Handler factories read this during render; even a canceled IME session must rebind them.
+const visitorActionRevision = ref(0)
+const VISITOR_STATS_EXPORT_LIMIT = 8192
+const VISITOR_STATS_ROW_LIMIT = 14 // Six standard and eight canonical featured types, not note identities.
+type VisitorStatsExport = Readonly<{
+  version: 1; kind: 'posted-note-statistics'
+  scope: Readonly<{ templateId: VisitorWallTemplate['id'] | null; reaction: NoteReactionFilter; minimumCount: number; showEmpty: boolean }>
+  postedCount: number; scopeCount: number; rows: readonly NoteAggregateRow[]; totals: NoteAggregate
+}>
+type VisitorStatsExportPreview = Readonly<{
+  source: readonly PostedNote[]; filter: VisitorStatsFilter; revision: number
+  format: 'json' | 'csv'; payload: VisitorStatsExport; contents: string
+}>
+const visitorStatsExportPreview = shallowRef<VisitorStatsExportPreview>()
+const visitorStatsJsonButton = ref<HTMLButtonElement>()
+const visitorStatsCsvButton = ref<HTMLButtonElement>()
+const visitorStatsExportStatus = ref('')
+let visitorStatsExportUrl = ''
+let visitorStatsPreviewEvent: MouseEvent | null = null
+function clearVisitorStatsExport(): void {
+  if (visitorStatsExportUrl) URL.revokeObjectURL(visitorStatsExportUrl)
+  visitorStatsExportUrl = ''
+  visitorStatsExportPreview.value = undefined
+  visitorStatsPreviewEvent = null
+  visitorStatsExportStatus.value = ''
+}
+function retireVisitorActions(clearSelection = false): void {
+  visitorActionRevision.value++
+  noteRemovalProposal.value = undefined
+  noteRemovalPreviewEvent = null
+  noteManagementStatus.value = ''
+  if (clearSelection && selectedPostedNotes.value.length) selectedPostedNotes.value = Object.freeze([])
+  clearVisitorStatsExport()
+}
+watch([notes, noteFilter], () => retireVisitorActions(true), { flush: 'sync' })
+watch([selectedPostedNotes, visitorStatsFilter, noteFilter, favoriteFilter, favoriteTrendFilter, selectedFavoriteTrendBaseline,
+  favoriteTrendRangeSelection, favoriteGroups, favoriteGroupNames, () => renameEdit.value?.draft,
+  () => renameEdit.value?.composing], () => retireVisitorActions(), { flush: 'sync' })
+function visitorStatsFilterChange(key: 'template' | 'reaction' | 'minimum' | 'empty') {
+  const filter = visitorStatsFilter.value, source = notes.value, revision = visitorActionRevision.value
+  return (event: Event): void => {
+    const value = (event?.target as HTMLSelectElement | null)?.value
+    if (!locked || closed || !panel.value?.open || document.hidden || !event || composing(event) || event.defaultPrevented
+      || event.type !== 'change' || event.isTrusted !== true || filter !== visitorStatsFilter.value || source !== notes.value
+      || revision !== visitorActionRevision.value || typeof value !== 'string') return
+    if (key === 'template') {
+      const template = value === 'all' ? null : visitorStatsTemplates.value.find(card => card.id === value && canonicalVisitorTemplate(card))
+      if (template !== undefined) visitorStatsFilter.value = Object.freeze({ ...filter, template })
+    } else if (key === 'reaction' && Object.hasOwn(NOTE_REACTIONS, value)) {
+      visitorStatsFilter.value = Object.freeze({ ...filter, reaction: value as NoteReactionFilter })
+    } else if (key === 'minimum' && /^[0-6]$/.test(value) && visitorStatsMinimums.includes(Number(value))) {
+      visitorStatsFilter.value = Object.freeze({ ...filter, minimumCount: Number(value) })
+    } else if (key === 'empty' && (value === 'posted' || value === 'all')) {
+      visitorStatsFilter.value = Object.freeze({ ...filter, showEmpty: value === 'all' })
+    }
+  }
+}
+function resetVisitorStatsFilters() {
+  const filter = visitorStatsFilter.value, source = notes.value, revision = visitorActionRevision.value
+  return (event: MouseEvent): void => {
+    if (!usable(event) || filter !== visitorStatsFilter.value || source !== notes.value || revision !== visitorActionRevision.value) return
+    visitorStatsFilter.value = defaultVisitorStatsFilter()
+  }
+}
+function selectPostedNote(note: PostedNote) {
+  const source = notes.value, revision = visitorActionRevision.value
+  return (event: MouseEvent): void => {
+    if (!usable(event) || source !== notes.value || revision !== visitorActionRevision.value
+      || !canonicalPostedNote(note) || !visibleNotes.value.includes(note)) return
+    selectedPostedNotes.value = Object.freeze(selectedPostedNotes.value.includes(note)
+      ? selectedPostedNotes.value.filter(item => item !== note) : [...selectedPostedNotes.value, note])
+  }
+}
+function selectPostedNotes(action: 'visible' | 'clear') {
+  const source = notes.value, filter = noteFilter.value, revision = visitorActionRevision.value
+  return (event: MouseEvent): void => {
+    if (!usable(event) || source !== notes.value || filter !== noteFilter.value || revision !== visitorActionRevision.value) return
+    if (action === 'clear') {
+      selectedPostedNotes.value = Object.freeze([])
+      restoreVisitorFocus(event, 'notes')
+    } else if (action === 'visible' && visibleNotes.value.length && visibleNotes.value.every(canonicalPostedNote)) {
+      selectedPostedNotes.value = Object.freeze([...visibleNotes.value])
+    }
+  }
+}
+function restoreVisitorFocus(event: MouseEvent, target: 'notes' | 'json' | 'csv', wasFocused = document.activeElement === event.currentTarget): void {
+  const button = event.currentTarget
+  if (!button || !wasFocused) return
+  const revision = visitorActionRevision.value
+  void nextTick(() => {
+    if (!usable(event) || revision !== visitorActionRevision.value
+      || (document.activeElement !== button && document.activeElement !== document.body)) return
+    const control = target === 'notes' ? noteSelectionButton.value
+      : target === 'json' ? visitorStatsJsonButton.value : visitorStatsCsvButton.value
+    if (control?.isConnected && !control.disabled) control.focus()
+    else if (target === 'notes') panel.value?.querySelector<HTMLSelectElement>('[data-visitor-note-template]')?.focus()
+  })
+}
+function noteRemovalClick(action: 'preview' | 'confirm' | 'cancel') {
+  const source = notes.value, selection = selectedPostedNotes.value, filter = noteFilter.value
+  const proposal = noteRemovalProposal.value, previewEvent = noteRemovalPreviewEvent, revision = visitorActionRevision.value
+  return (event: MouseEvent): void => {
+    if (!usable(event) || revision !== visitorActionRevision.value || source !== notes.value || selection !== selectedPostedNotes.value
+      || filter !== noteFilter.value) return
+    if (action === 'cancel') {
+      if (!proposal || proposal !== noteRemovalProposal.value) return
+      retireVisitorActions()
+      noteManagementStatus.value = '已取消取下预览，纸条未改变。'
+      restoreVisitorFocus(event, 'notes')
+      return
+    }
+    if (!selection.length || selection.length > VISITOR_WALL_CAPACITY || new Set(selection).size !== selection.length
+      || selection.some(note => !canonicalPostedNote(note) || !source.includes(note) || !visibleNotes.value.includes(note))) return
+    if (action === 'preview') {
+      retireVisitorActions()
+      noteRemovalProposal.value = Object.freeze({ source, selection, filter, revision: visitorActionRevision.value,
+        items: Object.freeze([...selection]) })
+      noteRemovalPreviewEvent = event
+      noteManagementStatus.value = '已冻结所选纸条的取下预览；尚未取下，仍需另一次明确确认。'
+      return
+    }
+    if (action !== 'confirm' || !proposal || proposal !== noteRemovalProposal.value || !previewEvent || event === previewEvent
+      || proposal.revision !== visitorActionRevision.value || proposal.source !== source || proposal.selection !== selection
+      || proposal.filter !== filter || proposal.items.length !== selection.length
+      || proposal.items.some((note, index) => note !== selection[index])) return
+    const removed = proposal.items.length
+    notes.value = Object.freeze(source.filter(note => !proposal.items.includes(note)))
+    noteManagementStatus.value = `已取下所选 ${removed} 张纸条；未招呼麦麦。`
+    restoreVisitorFocus(event, 'notes')
+  }
+}
+function removePostedNoteClick(note: PostedNote) {
+  const source = notes.value, revision = visitorActionRevision.value
+  return (event: MouseEvent): void => {
+    if (!usable(event) || source !== notes.value || revision !== visitorActionRevision.value
+      || !canonicalPostedNote(note) || !visibleNotes.value.includes(note)) return
+    remove(event, note.id)
+    restoreVisitorFocus(event, 'notes')
+  }
+}
+function visitorStatsCsv(payload: VisitorStatsExport): string {
+  const header = 'row_type,template_id,scope_template_id,reaction,minimum_count,show_empty,posted_count,scope_count,count,none,accepted,cooldown,unavailable'
+  const { scope } = payload
+  const row = (type: 'template' | 'total', templateId: string, counts: NoteAggregate) => [type, templateId,
+    scope.templateId ?? 'all', scope.reaction, scope.minimumCount, scope.showEmpty, payload.postedCount, payload.scopeCount,
+    counts.count, counts.none, counts.accepted, counts.cooldown, counts.unavailable].join(',')
+  // Every cell is a fixed enum, boolean or bounded integer; no names, text or spreadsheet formulas.
+  return [header, ...payload.rows.map(counts => row('template', counts.templateId, counts)), row('total', '', payload.totals)].join('\r\n') + '\r\n'
+}
+function projectVisitorStats(): VisitorStatsExport | null {
+  const filter = visitorStatsFilter.value, source = notes.value, stats = filteredVisitorStats.value
+  if (source.length > VISITOR_WALL_CAPACITY || !source.every(canonicalPostedNote) || new Set(source.map(note => note.id)).size !== source.length
+    || !Object.hasOwn(NOTE_REACTIONS, filter.reaction) || !visitorStatsMinimums.includes(filter.minimumCount)
+    || typeof filter.showEmpty !== 'boolean' || (filter.template && !canonicalVisitorTemplate(filter.template))) return null
+  const rows = stats.rows.map(({ template, ...counts }) => Object.freeze({ templateId: template.id, ...counts }))
+  if (rows.length > VISITOR_STATS_ROW_LIMIT || rows.some(row => row.count !== row.none + row.accepted + row.cooldown + row.unavailable)) return null
+  return Object.freeze({ version: 1, kind: 'posted-note-statistics',
+    scope: Object.freeze({ templateId: filter.template?.id ?? null, reaction: filter.reaction,
+      minimumCount: filter.minimumCount, showEmpty: filter.showEmpty }),
+    postedCount: stats.postedCount, scopeCount: stats.scopeCount, rows: Object.freeze(rows), totals: stats.totals,
+  })
+}
+function visitorStatsExportClick(action: 'preview' | 'confirm' | 'cancel', format: 'json' | 'csv' = 'json') {
+  const source = notes.value, filter = visitorStatsFilter.value, revision = visitorActionRevision.value
+  const preview = visitorStatsExportPreview.value, previewEvent = visitorStatsPreviewEvent
+  return (event: MouseEvent): void => {
+    if (!usable(event) || revision !== visitorActionRevision.value || source !== notes.value || filter !== visitorStatsFilter.value
+      || (format !== 'json' && format !== 'csv')) return
+    if (action === 'cancel') {
+      if (!preview || preview !== visitorStatsExportPreview.value || preview.format !== format) return
+      retireVisitorActions()
+      restoreVisitorFocus(event, format)
+      return
+    }
+    if (action === 'preview') {
+      const payload = projectVisitorStats()
+      if (!payload) return
+      const contents = format === 'json' ? JSON.stringify(payload) : visitorStatsCsv(payload)
+      // Projection contains ASCII allowlists only, so this is also the UTF-8 byte limit.
+      if (contents.length > VISITOR_STATS_EXPORT_LIMIT) return
+      retireVisitorActions()
+      visitorStatsExportPreview.value = Object.freeze({ source, filter, revision: visitorActionRevision.value, format, payload, contents })
+      visitorStatsPreviewEvent = event
+      visitorStatsExportStatus.value = `已准备 ${format.toUpperCase()} 聚合预览；尚未下载。`
+      return
+    }
+    if (action !== 'confirm' || !preview || preview !== visitorStatsExportPreview.value || preview.format !== format
+      || preview.revision !== visitorActionRevision.value || preview.source !== source || preview.filter !== filter
+      || !previewEvent || event === previewEvent || JSON.stringify(projectVisitorStats()) !== JSON.stringify(preview.payload)) return
+    clearVisitorStatsExport()
+    const restoreFocus = document.activeElement === event.currentTarget
+    try {
+      const url = URL.createObjectURL(new Blob([preview.contents], { type: format === 'json' ? 'application/json;charset=utf-8' : 'text/csv;charset=utf-8' }))
+      visitorStatsExportUrl = url
+      const anchor = document.createElement('a')
+      anchor.href = url
+      anchor.download = `maimai-posted-note-statistics-v1.${format}`
+      anchor.click()
+      if (!usable(event) || revision !== visitorActionRevision.value || source !== notes.value || filter !== visitorStatsFilter.value) {
+        if (visitorStatsExportUrl === url) clearVisitorStatsExport()
+        return
+      }
+      visitorActionRevision.value++
+      visitorStatsExportStatus.value = `已发起 ${format.toUpperCase()} 下载；仅含当前筛选的固定纸条类型与招呼聚合，不含纸条身份或内容。`
+      restoreVisitorFocus(event, format)
+    } catch {
+      clearVisitorStatsExport()
+      visitorActionRevision.value++
+      if (usable(event)) {
+        visitorStatsExportStatus.value = '未能导出纸条聚合统计，请重新预览后重试。'
+        restoreVisitorFocus(event, format, restoreFocus)
+      }
+    }
+  }
+}
 const greeting = computed(() => visitorMoods.find(option => option.value === selected.value?.card.mood)?.label)
 let nextId = 0
 let closed = false
@@ -676,12 +951,15 @@ function showPreview(card?: VisitorWallTemplate): void {
 
 function reset(): void {
   showPreview()
-  notes.value = []
+  retireVisitorActions(true)
+  notes.value = Object.freeze([])
   noteFilter.value = Object.freeze({ template: null, reaction: 'all' })
+  visitorStatsFilter.value = defaultVisitorStatsFilter()
   noteFilterRevision++
 }
 
 function release(): void {
+  retireVisitorActions(true)
   clearFavoriteExport()
   // Clearing posted notes is independent of the dialog's private bookmarks.
   replaceFavorites([])
@@ -714,7 +992,8 @@ function composing(event: Event): boolean {
 }
 
 function usable(event: MouseEvent): boolean {
-  return locked && !closed && !!panel.value?.open && !document.hidden && event?.type === 'click' && event.isTrusted === true && !composing(event)
+  return locked && !closed && !!panel.value?.open && !document.hidden && event?.type === 'click'
+    && event.isTrusted === true && !event.defaultPrevented && !composing(event)
 }
 
 function select(event: MouseEvent, card: typeof VISITOR_WALL_TEMPLATES[number]): void {
@@ -851,14 +1130,15 @@ function postClick(preview: Preview, greet = false) {
     showPreview()
     const entry = createVisitorWallEntry(preview.card.id, greet ? props.react : undefined)
     if (!entry || closed || document.hidden) return
-    notes.value.unshift({ ...entry, id: nextId++ })
+    notes.value = Object.freeze([Object.freeze({ ...entry, id: nextId++ }), ...notes.value])
     status.value = `「${entry.template.label}」已贴上。${entry.reaction ? visitorWallReactionText(entry.reaction) : ''}`
   }
 }
 
 function remove(event: MouseEvent, noteId: number): void {
-  if (!usable(event)) return
-  notes.value = notes.value.filter(note => note.id !== noteId)
+  const note = notes.value.find(item => item.id === noteId)
+  if (!usable(event) || !note || !canonicalPostedNote(note) || !visibleNotes.value.includes(note)) return
+  notes.value = Object.freeze(notes.value.filter(item => item !== note))
   status.value = '已取下纸条。'
 }
 
@@ -898,6 +1178,7 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   closed = true
+  retireVisitorActions(true)
   clearFavoriteTrendExport()
   reset()
   release()
@@ -1140,11 +1421,72 @@ onBeforeUnmount(() => {
           </ul>
           <small>显式招呼结果：触发 {{ visitorStats.greetings.accepted }} 次 · 冷却 {{ visitorStats.greetings.cooldown }} 次 · 不可用 {{ visitorStats.greetings.unavailable }} 次。未触发招呼的纸条不计入此项。</small>
         </section>
+        <section class="visitor-aggregate" :aria-labelledby="`${id}-visitor-aggregate-title`" data-visitor-aggregate>
+          <h3 :id="`${id}-visitor-aggregate-title`">按条件查看纸条聚合</h3>
+          <p>独立筛选当前已贴的固定纸条，不改变纸条墙筛选、容量、收藏或招呼；没有访客人数统计。</p>
+          <div class="form-row visitor-controls" role="group" aria-label="筛选纸条聚合统计" :aria-describedby="`${id}-visitor-aggregate-note`">
+            <label :for="`${id}-stats-template`">统计纸条类型</label>
+            <select :id="`${id}-stats-template`" data-visitor-stats-template :value="visitorStatsFilter.template?.id ?? 'all'" :onChange="visitorStatsFilterChange('template')">
+              <option value="all">全部固定类型</option>
+              <option v-for="card in visitorStatsTemplates" :key="card.id" :value="card.id">{{ card.label }}</option>
+            </select>
+            <label :for="`${id}-stats-reaction`">统计招呼结果</label>
+            <select :id="`${id}-stats-reaction`" data-visitor-stats-reaction :value="visitorStatsFilter.reaction" :onChange="visitorStatsFilterChange('reaction')">
+              <option v-for="(label, value) in NOTE_REACTIONS" :key="value" :value="value">{{ label }}</option>
+            </select>
+            <label :for="`${id}-stats-minimum`">每种至少（张）</label>
+            <select :id="`${id}-stats-minimum`" data-visitor-stats-minimum :value="visitorStatsFilter.minimumCount" :onChange="visitorStatsFilterChange('minimum')">
+              <option v-for="count in visitorStatsMinimums" :key="count" :value="count">{{ count }}</option>
+            </select>
+            <label :for="`${id}-stats-empty`">零张类型</label>
+            <select :id="`${id}-stats-empty`" data-visitor-stats-empty :value="visitorStatsFilter.showEmpty ? 'all' : 'posted'" :onChange="visitorStatsFilterChange('empty')">
+              <option value="posted">隐藏零张类型</option><option value="all">显示零张类型（仍需满足最少张数）</option>
+            </select>
+            <button type="button" data-visitor-stats-reset :onClick="resetVisitorStatsFilters()">重置统计筛选</button>
+          </div>
+          <p :id="`${id}-visitor-aggregate-note`" data-visitor-stats-summary role="status" aria-live="polite" aria-atomic="true">
+            {{ visitorStatsFilter.template?.label ?? '全部固定类型' }} · {{ NOTE_REACTIONS[visitorStatsFilter.reaction] }} · 每种至少 {{ visitorStatsFilter.minimumCount }} 张 · {{ visitorStatsFilter.showEmpty ? '允许零张类型' : '隐藏零张类型' }}。
+            显示 {{ filteredVisitorStats.rows.length }} 种，行合计 {{ filteredVisitorStats.totals.count }} 张；类型与招呼条件内 {{ filteredVisitorStats.scopeCount }} 张 / 全墙当前 {{ filteredVisitorStats.postedCount }} 张。
+          </p>
+          <p v-if="!filteredVisitorStats.rows.length" class="empty" data-visitor-stats-empty-state>当前统计筛选没有匹配类型，行合计为 0；不会改用全部纸条。可调整条件或重置统计筛选。</p>
+          <p v-else-if="!filteredVisitorStats.totals.count" class="empty" data-visitor-stats-zero-state>当前显示的类型均为零张，没有符合条件的已贴纸条；零行不是访客。</p>
+          <div class="favorite-comparison-scroll" role="region" :aria-labelledby="`${id}-visitor-aggregate-table-title`" tabindex="0">
+            <table class="favorite-comparison visitor-aggregate-table" data-visitor-stats-table :aria-describedby="`${id}-visitor-aggregate-note ${id}-visitor-aggregate-denominator`">
+              <caption :id="`${id}-visitor-aggregate-table-title`">当前筛选的固定纸条类型与招呼结果（张）</caption>
+              <thead><tr><th scope="col">固定类型</th><th scope="col">张数</th><th scope="col">未招呼</th><th scope="col">已触发</th><th scope="col">冷却中</th><th scope="col">暂不可用</th></tr></thead>
+              <tbody>
+                <tr v-for="row in filteredVisitorStats.rows" :key="row.template.id" :data-visitor-stats-row="row.template.id">
+                  <th scope="row">{{ row.template.label }}</th><td>{{ row.count }}</td><td>{{ row.none }}</td><td>{{ row.accepted }}</td><td>{{ row.cooldown }}</td><td>{{ row.unavailable }}</td>
+                </tr>
+              </tbody>
+              <tfoot><tr data-visitor-stats-total><th scope="row">可见行合计</th><td>{{ filteredVisitorStats.totals.count }}</td><td>{{ filteredVisitorStats.totals.none }}</td><td>{{ filteredVisitorStats.totals.accepted }}</td><td>{{ filteredVisitorStats.totals.cooldown }}</td><td>{{ filteredVisitorStats.totals.unavailable }}</td></tr></tfoot>
+            </table>
+          </div>
+          <small :id="`${id}-visitor-aggregate-denominator`">每张纸条只属于一种固定类型和一种招呼结果；分母仅为当前已贴纸条张数。最少张数与零张选项只筛选统计行，合计只加当前可见行；不推算访客、历史访问或累计招呼。</small>
+          <section class="visitor-export" :aria-labelledby="`${id}-visitor-stats-export-title`">
+            <h4 :id="`${id}-visitor-stats-export-title`">分享纸条聚合文件</h4>
+            <p :id="`${id}-visitor-stats-export-note`">仅导出上表可见行、行合计、条件与当前纸条分母，最多 {{ VISITOR_STATS_ROW_LIMIT }} 种、{{ VISITOR_STATS_EXPORT_LIMIT }} 字节。仅含固定模板 ID 与招呼数量，不含纸条身份、正文、名称、会话、时间、口令或收藏。空筛选导出空行与零合计。</p>
+            <div class="form-row" role="group" aria-label="预览纸条聚合导出" :aria-describedby="`${id}-visitor-stats-export-note`">
+              <button ref="visitorStatsJsonButton" type="button" data-visitor-stats-preview-json :aria-expanded="visitorStatsExportPreview?.format === 'json'" :aria-controls="visitorStatsExportPreview?.format === 'json' ? `${id}-visitor-stats-export-preview` : undefined" :onClick="visitorStatsExportClick('preview', 'json')">预览统计 JSON</button>
+              <button ref="visitorStatsCsvButton" type="button" data-visitor-stats-preview-csv :aria-expanded="visitorStatsExportPreview?.format === 'csv'" :aria-controls="visitorStatsExportPreview?.format === 'csv' ? `${id}-visitor-stats-export-preview` : undefined" :onClick="visitorStatsExportClick('preview', 'csv')">预览统计 CSV</button>
+            </div>
+            <div v-if="visitorStatsExportPreview" :id="`${id}-visitor-stats-export-preview`" class="visitor-proposal" data-visitor-stats-export-proposal :aria-labelledby="`${id}-visitor-stats-export-preview-title`">
+              <h4 :id="`${id}-visitor-stats-export-preview-title`">{{ visitorStatsExportPreview.format.toUpperCase() }} 冻结预览 · 尚未下载</h4>
+              <p data-visitor-stats-export-summary>{{ visitorStatsExportPreview.payload.rows.length }} 种可见类型 · 行合计 {{ visitorStatsExportPreview.payload.totals.count }} 张 · 条件内 {{ visitorStatsExportPreview.payload.scopeCount }} / 全墙 {{ visitorStatsExportPreview.payload.postedCount }} 张。变更条件、纸条或重命名后此预览失效。</p>
+              <pre class="visitor-export-source" tabindex="0" :aria-label="`待下载的 ${visitorStatsExportPreview.format.toUpperCase()} 聚合文件内容`" data-visitor-stats-export-source>{{ visitorStatsExportPreview.contents }}</pre>
+              <div class="form-row">
+                <button type="button" data-visitor-stats-export-cancel :onClick="visitorStatsExportClick('cancel', visitorStatsExportPreview.format)">取消统计预览</button>
+                <button type="button" data-visitor-stats-export-confirm :aria-describedby="`${id}-visitor-stats-export-note`" :onClick="visitorStatsExportClick('confirm', visitorStatsExportPreview.format)">确认下载统计 {{ visitorStatsExportPreview.format.toUpperCase() }}</button>
+              </div>
+            </div>
+            <p v-if="visitorStatsExportStatus" data-visitor-stats-export-status role="status" aria-live="polite">{{ visitorStatsExportStatus }}</p>
+          </section>
+        </section>
         <div class="form-row">
           <strong>纸条墙 · {{ visitorStats.total }} / {{ VISITOR_WALL_CAPACITY }}</strong>
           <button v-if="notes.length" type="button" @click="usable($event) && reset()">清空纸条</button>
         </div>
-        <div class="form-row" role="group" :aria-describedby="`${id}-note-filter-summary`" aria-label="筛选已贴纸条">
+        <div class="form-row visitor-controls" role="group" :aria-describedby="`${id}-note-filter-summary`" aria-label="筛选已贴纸条">
           <label :for="`${id}-note-template`">纸条类型</label>
           <select :id="`${id}-note-template`" data-visitor-note-template :value="noteFilter.template?.id ?? 'all'" :onChange="noteFilterChange('template')">
             <option value="all">全部纸条</option>
@@ -1157,13 +1499,38 @@ onBeforeUnmount(() => {
           <button v-if="noteFilter.template || noteFilter.reaction !== 'all'" type="button" data-visitor-note-reset :onClick="resetNoteFilters()">重置纸条筛选</button>
         </div>
         <p :id="`${id}-note-filter-summary`" data-visitor-note-summary role="status" aria-live="polite" aria-atomic="true">显示 {{ visibleNotes.length }} / {{ notes.length }} 张 · {{ noteFilter.template?.label ?? '全部纸条' }} · {{ NOTE_REACTIONS[noteFilter.reaction] }}。筛选仅影响展示，不改变容量、统计或招呼结果。</p>
+        <section class="visitor-note-management" :aria-labelledby="`${id}-note-management-title`" data-visitor-note-management>
+          <h3 :id="`${id}-note-management-title`">管理已贴纸条</h3>
+          <p :id="`${id}-note-selection-note`">仅选择当前可见的已贴纸条；选择与预览不会取下或招呼麦麦。筛选、纸条变化会清除选择，重命名或输入法组合会取消旧预览；批量取下仍需另一次明确确认。</p>
+          <div class="form-row" role="group" aria-label="选择要管理的已贴纸条" :aria-describedby="`${id}-note-selection-note ${id}-note-selection-summary`">
+            <button ref="noteSelectionButton" type="button" data-visitor-notes-select-visible :disabled="!visibleNotes.length" :onClick="selectPostedNotes('visible')">选择当前可见 {{ visibleNotes.length }} 张</button>
+            <button type="button" data-visitor-notes-clear-selection :disabled="!selectedPostedNotes.length" :onClick="selectPostedNotes('clear')">清除纸条选择</button>
+            <button type="button" data-visitor-notes-remove-preview :disabled="!selectedPostedNotes.length" :aria-expanded="!!noteRemovalProposal" :aria-controls="noteRemovalProposal ? `${id}-note-removal-proposal` : undefined" :onClick="noteRemovalClick('preview')">预览取下所选</button>
+          </div>
+          <p :id="`${id}-note-selection-summary`" data-visitor-notes-selection-summary role="status" aria-live="polite" aria-atomic="true">已选 {{ selectedPostedNotes.length }} / 当前可见 {{ visibleNotes.length }} 张 · 全墙 {{ notes.length }} / {{ VISITOR_WALL_CAPACITY }} 张。</p>
+          <div v-if="noteRemovalProposal" :id="`${id}-note-removal-proposal`" class="visitor-proposal" data-visitor-notes-remove-proposal :aria-labelledby="`${id}-note-removal-title`">
+            <h4 :id="`${id}-note-removal-title`">取下所选 {{ noteRemovalProposal.items.length }} 张 · 尚未执行</h4>
+            <ul aria-label="冻结的待取下纸条">
+              <li v-for="note in noteRemovalProposal.items" :key="note.id">第 {{ noteRemovalProposal.source.indexOf(note) + 1 }} 张 · {{ note.template.label }} · {{ NOTE_REACTIONS[note.reaction ?? 'none'] }}</li>
+            </ul>
+            <p :id="`${id}-note-removal-note`">只取下这里列出的当前规范纸条，不影响未选择纸条、收藏或麦麦。条件变化后必须重新选择和预览。</p>
+            <div class="form-row">
+              <button type="button" data-visitor-notes-remove-cancel :onClick="noteRemovalClick('cancel')">取消取下预览</button>
+              <button type="button" data-visitor-notes-remove-confirm :aria-describedby="`${id}-note-removal-note`" :onClick="noteRemovalClick('confirm')">确认取下所选 {{ noteRemovalProposal.items.length }} 张</button>
+            </div>
+          </div>
+          <p v-if="noteManagementStatus" data-visitor-notes-management-status role="status" aria-live="polite">{{ noteManagementStatus }}</p>
+        </section>
         <p v-if="full">墙已满，取下一张就能贴新的。</p>
         <ol v-if="visibleNotes.length" class="notes" aria-label="仅你可见的本机留言">
           <li v-for="note in visibleNotes" :key="note.id" :data-visitor-note="note.id">
             <strong>{{ note.template.label }}</strong>
             <p class="message">{{ note.template.text }}</p>
             <small v-if="note.reaction">{{ visitorWallReactionText(note.reaction) }}</small>
-            <button type="button" :aria-label="`取下第 ${notes.indexOf(note) + 1} 张纸条`" @click="remove($event, note.id)">取下</button>
+            <div class="form-row">
+              <button type="button" :data-visitor-note-select="note.id" :aria-pressed="selectedPostedNotes.includes(note)" :aria-label="`${selectedPostedNotes.includes(note) ? '已选择 · 再点取消' : '选择这张纸条'} · 第 ${notes.indexOf(note) + 1} 张纸条 · ${note.template.label}`" :aria-describedby="`${id}-note-selection-note`" :onClick="selectPostedNote(note)">{{ selectedPostedNotes.includes(note) ? '已选择 · 再点取消' : '选择这张纸条' }}</button>
+              <button type="button" :aria-label="`取下第 ${notes.indexOf(note) + 1} 张纸条`" :onClick="removePostedNoteClick(note)">取下</button>
+            </div>
           </li>
         </ol>
         <p v-else-if="notes.length" class="empty" data-visitor-note-empty>没有符合条件的纸条。可重置筛选查看全部，隐藏的纸条仍占用墙面容量。</p>
@@ -1179,7 +1546,7 @@ onBeforeUnmount(() => {
 header { display: flex; align-items: center; gap: 8px; padding: 10px 10px 10px 20px; border-bottom: 1px solid #ffffff26; }
 h2 { margin: 0; font: 500 19px/1.5 'Songti SC', SimSun, serif; }
 button { min-height: 44px; min-width: 44px; max-width: 100%; padding: 8px 10px; border: 1px solid #ffffff40; border-radius: 6px; background: transparent; color: #fff; font: inherit; cursor: pointer; touch-action: manipulation; overflow-wrap: anywhere; }
-button:focus-visible, summary:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+button:focus-visible, summary:focus-visible, .visitor-export-source:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 button:hover { background: #ffffff12; } button:disabled { opacity: .55; cursor: default; }
 .close { display: grid; place-items: center; margin-left: auto; flex: 0 0 44px; border: 0; }
 .wall-content { padding: 16px 20px; font-size: 14px; line-height: 1.65; }
@@ -1190,6 +1557,8 @@ button:hover { background: #ffffff12; } button:disabled { opacity: .55; cursor: 
 .notes li:nth-child(even) { background: #deeadf; }
 .notes li::before { content: ''; position: absolute; top: -5px; left: calc(50% - 22px); width: 44px; height: 12px; background: #dec48bd9; transform: rotate(-4deg); }
 .notes small, .notes button { color: inherit; } .notes button { border: 0; text-decoration: underline; }
+.notes button[aria-pressed='true'] { color: #fff; }
+.notes button:focus-visible { outline-color: #253a32; }
 .message { margin: 6px 0; overflow-wrap: anywhere; font: 500 16px/1.6 'Songti SC', SimSun, serif; }
 fieldset { padding: 0; margin: 0 0 16px; border: 0; min-width: 0; } legend { margin-bottom: 8px; }
 .templates { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
@@ -1200,7 +1569,20 @@ fieldset { padding: 0; margin: 0 0 16px; border: 0; min-width: 0; } legend { mar
 .favorite-distribution li span:last-child { flex: 0 0 auto; color: #e0e8df; font-variant-numeric: tabular-nums; }
 .favorite-trend { margin: 12px 0 16px; }
 .favorite-trend h3, .visitor-statistics h3 { margin: 0 0 6px; font-size: 14px; font-weight: 650; }
-.favorite-trend h4 { margin: 12px 0 6px; font-size: 13px; font-weight: 650; }
+.favorite-trend h4, .visitor-aggregate h4 { margin: 12px 0 6px; font-size: 13px; font-weight: 650; }
+.visitor-note-management, .visitor-aggregate { margin: 14px 0; padding: 12px; border: 1px solid #ffffff26; border-radius: 8px; background: #ffffff08; }
+.visitor-note-management h3, .visitor-aggregate h3 { margin: 0 0 6px; font-size: 15px; font-weight: 650; }
+.visitor-note-management p, .visitor-aggregate p { margin: 4px 0 8px; }
+.visitor-note-management .form-row, .visitor-aggregate .form-row { align-items: center; }
+.visitor-controls label { flex: 0 0 auto; font-size: 12px; color: #e0e8df; }
+.visitor-controls select { flex: 1 1 10em; min-width: min(9em, 100%); min-height: 44px; padding: 8px 26px 8px 10px; border: 1px solid #ffffff55; border-radius: 6px; background: #0c1c18; color: #fff; font: inherit; }
+.visitor-controls select:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.visitor-proposal { margin: 10px 0; padding: 12px; border-inline-start: 3px solid #dec48b; background: #ffffff0c; }
+.visitor-proposal h4 { margin-top: 0; }
+.visitor-proposal ul { margin: 6px 0; padding-inline-start: 1.5em; }
+.visitor-aggregate-table { min-width: 520px; }
+.visitor-export-source { max-height: 14em; overflow: auto; padding: 10px; border: 1px solid #ffffff30; border-radius: 6px; background: #0c1c18; color: #fff; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; }
+.visitor-export > p { overflow-wrap: anywhere; }
 .favorite-trend p { margin: 0 0 6px; }
 .retained-range { margin-top: 14px; padding: 12px; border: 1px solid #ffffff26; border-radius: 8px; background: #ffffff08; }
 .retained-range-controls { align-items: center; }

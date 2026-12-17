@@ -13,11 +13,12 @@ const { outputText } = ts.transpileModule(content, { compilerOptions: { module: 
 const config = { bgPosterDay: 'day.webp', bgPoster: 'night.webp', bgVideoDay: 'day.mp4', bgVideo: 'night.mp4' }
 const flush = () => new Promise(resolve => setImmediate(resolve))
 
-function mount({ reduced = false, hidden = false, onPlay } = {}) {
+function mount({ reduced = false, hidden = false, onPlay, routeName = 'home' } = {}) {
   let now = new Date(2026, 5, 10, 18, 58).valueOf(), nextId = 0, mountHook, unmountHook
   const timers = new Map(), frames = new Map(), idles = new Map()
   const eventState = data => Object.assign(new EventTarget(), data)
   const document = eventState({ hidden }), motion = eventState({ matches: reduced }), connection = eventState({ saveData: false })
+  const route = vue.reactive({ name: routeName })
   const window = {
     matchMedia: () => motion,
     setTimeout(callback, delay) { timers.set(++nextId, { callback, at: now + delay }); return nextId },
@@ -29,7 +30,7 @@ function mount({ reduced = false, hidden = false, onPlay } = {}) {
   }
   const imports = {
     vue: { ...vue, onMounted: fn => { mountHook = fn }, onUnmounted: fn => { unmountHook = fn } },
-    'vue-router': { useRoute: () => ({}) }, '@/config': { backgroundConfig: config }, '@/nest/garden-time': gardenTime,
+    'vue-router': { useRoute: () => route }, '@/config': { backgroundConfig: config }, '@/nest/garden-time': gardenTime,
   }
   const module = { exports: {} }
   vm.runInNewContext(outputText, { module, exports: module.exports, require: id => imports[id], window, document,
@@ -50,7 +51,7 @@ function mount({ reduced = false, hidden = false, onPlay } = {}) {
   state.videoA.value = video(0); state.videoB.value = video(1)
   mountHook()
   return {
-    state, plays, resets, timers, frames, idles,
+    state, plays, resets, timers, frames, idles, route,
     async ready() {
       for (const queue of [frames, idles]) for (const [id, fn] of queue) { queue.delete(id); fn() }
       await flush()
@@ -79,6 +80,30 @@ function mount({ reduced = false, hidden = false, onPlay } = {}) {
     unmount: () => unmountHook(),
   }
 }
+
+test('ordinary routes darken the bright night wallpaper while Nest retains its original background', async () => {
+  const { descriptor } = parse(source)
+  const root = descriptor.template.content
+  assert.match(root, /'is-readable': readable/)
+  const style = descriptor.styles.find(item => item.scoped)?.content ?? ''
+  assert.match(style, /\.backdrop\.is-readable:not\(\.is-day\)::after/)
+  assert.match(style, /background:\s*rgb\(5 8 20 \/ \.36\)/)
+  assert.match(style, /\.backdrop\s*\{[^}]*z-index:\s*0/s)
+  const regular = mount({ routeName: 'blog' })
+  try {
+    assert.equal(regular.state.readable.value, true)
+    for (const name of ['home', 'love', 'about', 'guestbook']) {
+      regular.route.name = name
+      assert.equal(regular.state.readable.value, true, `${name} keeps night contrast`)
+    }
+    regular.route.name = 'nest'
+    assert.equal(regular.state.readable.value, false)
+    regular.route.name = 'blog'
+    assert.equal(regular.state.readable.value, true, 'SPA return restores contrast')
+    await regular.advance(120_000)
+    assert.equal(regular.state.phase.value, 'night')
+  } finally { regular.unmount() }
+})
 
 test('wallpaper starts at its poster; passing a minute does not restart playback; the dusk crossfade retains both films and posters', async () => {
   const p = mount()
