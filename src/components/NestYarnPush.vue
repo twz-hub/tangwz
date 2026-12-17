@@ -21,6 +21,13 @@ import {
   type YarnPushReplayStepSize,
 } from '@/nest/yarn-push-replay-memory'
 
+import {
+  YARN_PUSH_REPLAY_TRAIL_FILTERS, compareYarnPushReplayFrames, createYarnPushReplayTrail,
+  isYarnPushReplayTrailFilter, yarnPushReplaySegment, yarnPushReplayTrailNeighbours,
+  yarnPushReplayTrailPage, yarnPushReplayTrailTarget,
+  type YarnPushReplayTrailFilter,
+} from '@/nest/yarn-push-replay-trail'
+
 const props = withDefaults(defineProps<{ available?: boolean; ready?: boolean; isCurrent?: () => boolean }>(), { available: true, ready: true, isCurrent: () => true })
 const emit = defineEmits<{
   'replay-keepsake': [boardId: YarnPushBoardId, report: (result: 'added' | 'duplicate' | 'full' | 'invalid' | 'disposed') => void]
@@ -45,6 +52,20 @@ const replaySurface = ref<HTMLDivElement | null>(null)
 const recordsSurface = ref<HTMLDetailsElement | null>(null)
 const replayId = `yarn-push-replay-${useId()}`
 const replayDescriptionId = `yarn-push-replay-description-${useId()}`
+const trailId = `yarn-push-trail-${useId()}`
+const trailSummaryId = `yarn-push-trail-summary-${useId()}`
+const trailSurface = ref<HTMLDetailsElement | null>(null)
+const trailOpen = ref(false)
+const trailFilter = ref<YarnPushReplayTrailFilter>('all')
+const trailPage = ref(0)
+const trailAnchor = ref<number | null>(null)
+const replayTrail = computed(() => createYarnPushReplayTrail(replay.value))
+const visibleTrail = computed(() => yarnPushReplayTrailPage(replayTrail.value, trailFilter.value, trailPage.value))
+const trailComparison = computed(() => trailAnchor.value === null ? null
+  : compareYarnPushReplayFrames(replayTrail.value, trailAnchor.value, replayIndex.value))
+const trailSegment = computed(() => trailAnchor.value === null ? null
+  : yarnPushReplaySegment(replayTrail.value, trailAnchor.value, replayIndex.value))
+const trailNeighbours = computed(() => yarnPushReplayTrailNeighbours(replayTrail.value, trailFilter.value, replayIndex.value))
 const replayCurrentFrame = computed(() => yarnPushReplayFrame(replay.value, replayIndex.value))
 const replayNavigation = computed(() => yarnPushReplayNavigation(replay.value, replayIndex.value))
 const replayStatus = computed(() => yarnPushReplayStatus(replay.value, replayIndex.value))
@@ -100,7 +121,80 @@ function boardKeys(): (event: KeyboardEvent) => void {
   const expected = revision, snapshot = round.value
   return event => { if (expected === revision && snapshot === round.value) keyboard(event) }
 }
+function clearTrail(restoreFocus = false): void {
+  const focused = trailSurface.value?.contains(document.activeElement) === true
+  trailOpen.value = false
+  trailFilter.value = 'all'
+  trailPage.value = 0
+  trailAnchor.value = null
+  if (restoreFocus && focused) trailSurface.value?.querySelector('summary')?.focus()
+}
+function trailDisclosure(event: Event): void {
+  const target = event.currentTarget as HTMLDetailsElement | null
+  if (!target || target !== trailSurface.value) return
+  if (!target.open) { if (trailOpen.value) replayEpoch++; clearTrail(true); return }
+  if (!usable() || !replay.value || !replayTrail.value) { target.open = false; return }
+  if (trailOpen.value) return
+  replayEpoch++
+  trailOpen.value = true
+}
+function trailAction(callback: () => void): (event: MouseEvent) => void {
+  const expected = replayEpoch, source = round.value, snapshot = replay.value
+  const filter = trailFilter.value, page = trailPage.value, cursor = replayIndex.value
+  return event => {
+    refresh()
+    if (!trailOpen.value || !trailSurface.value?.open || !snapshot || !replayTrail.value
+      || expected !== replayEpoch || source !== round.value || snapshot !== replay.value
+      || cursor !== replayIndex.value || filter !== trailFilter.value || page !== trailPage.value
+      || event.type !== 'click' || !trusted(event)) return
+    callback()
+  }
+}
+function filterTrail(filter: YarnPushReplayTrailFilter): void {
+  if (!isYarnPushReplayTrailFilter(filter) || filter === trailFilter.value) return
+  replayEpoch++
+  trailFilter.value = filter
+  trailPage.value = 0
+}
+function pageTrail(delta: -1 | 1): void {
+  const next = trailPage.value + delta
+  if (!yarnPushReplayTrailPage(replayTrail.value, trailFilter.value, next)) return
+  replayEpoch++
+  trailPage.value = next
+}
+function visitTrail(index: number): void {
+  const target = yarnPushReplayTrailTarget(replayTrail.value, trailFilter.value, trailPage.value, index)
+  if (target === null || target === replayIndex.value) return
+  replayEpoch++
+  replayIndex.value = target
+  replayNotice.value = `已手动跳到目录第 ${target} 步；没有应用到当前棋盘。`
+  persistReplayPosition()
+}
+function visitTrailNeighbour(direction: 'previous' | 'next'): void {
+  const target = trailNeighbours.value?.[direction]
+  if (target === null || target === undefined) return
+  const projection = yarnPushReplayTrailPage(replayTrail.value, trailFilter.value, 0)
+  if (!projection) return
+  let page = 0
+  while (page < projection.pageCount && yarnPushReplayTrailTarget(replayTrail.value, trailFilter.value, page, target) === null) page++
+  if (page >= projection.pageCount) return
+  trailPage.value = page
+  visitTrail(target)
+}
+function pinTrail(): void {
+  if (!replayTrail.value || !replayCurrentFrame.value || trailAnchor.value === replayIndex.value) return
+  replayEpoch++
+  trailAnchor.value = replayIndex.value
+  replayNotice.value = `已在本次回放夹住第 ${replayIndex.value} 步，用于只读位置对照；不写入本机记忆。`
+}
+function unpinTrail(): void {
+  if (trailAnchor.value === null) return
+  replayEpoch++
+  trailAnchor.value = null
+  replayNotice.value = '已移除本次回放的位置对照。'
+}
 function clearReplay(restoreFocus = false): void {
+  clearTrail()
   const wasOpen = replay.value !== null
   const records = recordsSurface.value
   const focusInsideReplay = wasOpen && replaySurface.value?.contains(document.activeElement) === true
@@ -501,6 +595,49 @@ onBeforeUnmount(() => {
           <button type="button" data-yarn-push-replay-fast="forward" :disabled="replayFastDisabled(1)"
             :onClick="replayAction(() => navigateReplayBy(replayStepSize))">快进 {{ replayStepSize }} 步</button>
         </div>
+        <details ref="trailSurface" class="yarn-push-trail" data-yarn-push-trail
+          :aria-describedby="trailOpen ? trailSummaryId : undefined" @toggle="trailDisclosure">
+          <summary>已走步骤目录与位置对照（只读，展开不跳步）</summary>
+          <template v-if="trailOpen && visibleTrail">
+            <p :id="trailSummaryId" role="status" aria-live="polite" aria-atomic="true" data-yarn-push-trail-summary>{{ visibleTrail.summary }}</p>
+            <div class="yarn-push-replay-actions" role="group" aria-label="筛选已走步骤目录" :aria-describedby="trailSummaryId">
+              <button v-for="option in YARN_PUSH_REPLAY_TRAIL_FILTERS" :key="option.id" type="button"
+                :data-yarn-push-trail-filter="option.id" :aria-pressed="trailFilter === option.id"
+                :disabled="!enabled" :onClick="trailAction(() => filterTrail(option.id))">{{ option.label }}</button>
+            </div>
+            <ol v-if="visibleTrail.entries.length" :id="trailId" :aria-describedby="trailSummaryId" data-yarn-push-trail-list>
+              <li v-for="entry in visibleTrail.entries" :key="entry.index">
+                <button type="button" :data-yarn-push-trail-step="entry.index" :disabled="!enabled"
+                  :aria-current="replayIndex === entry.index ? 'step' : undefined"
+                  :onClick="trailAction(() => visitTrail(entry.index))">{{ entry.label }}{{ replayIndex === entry.index ? '（当前回看）' : '' }}</button>
+                <p>{{ entry.detail }}</p>
+              </li>
+            </ol>
+            <p v-else data-yarn-push-trail-empty>本局已走路径没有这一类步骤；筛选不会生成走法或要求重新游玩。</p>
+            <div class="yarn-push-replay-actions" role="group" aria-label="已走步骤目录分页" :aria-describedby="trailSummaryId">
+              <button type="button" data-yarn-push-trail-page="previous" :disabled="!enabled || !visibleTrail.canPrevious"
+                :onClick="trailAction(() => pageTrail(-1))">上一页目录</button>
+              <button type="button" data-yarn-push-trail-page="next" :disabled="!enabled || !visibleTrail.canNext"
+                :onClick="trailAction(() => pageTrail(1))">下一页目录</button>
+            </div>
+            <p v-if="trailNeighbours">{{ trailNeighbours.summary }}</p>
+            <div class="yarn-push-replay-actions" role="group" aria-label="手动跳到相邻同类步骤">
+              <button type="button" data-yarn-push-trail-neighbour="previous" :disabled="!enabled || trailNeighbours?.previous == null"
+                :onClick="trailAction(() => visitTrailNeighbour('previous'))">前一处同类步骤</button>
+              <button type="button" data-yarn-push-trail-neighbour="next" :disabled="!enabled || trailNeighbours?.next == null"
+                :onClick="trailAction(() => visitTrailNeighbour('next'))">后一处同类步骤</button>
+            </div>
+            <button type="button" data-yarn-push-trail-pin :disabled="!enabled" :onClick="trailAction(pinTrail)">夹住当前第 {{ replayIndex }} 步作对照</button>
+            <div v-if="trailComparison" data-yarn-push-trail-comparison>
+              <p role="status" aria-live="polite" aria-atomic="true">{{ trailComparison.summary }}</p>
+              <p>{{ trailComparison.player }} {{ trailComparison.placed }}</p>
+              <p v-if="trailSegment">{{ trailSegment.summary }} {{ trailSegment.boundary }}</p>
+              <p>不再占箱的位置：{{ trailComparison.vacated.join('、') || '无' }}；新增占箱的位置：{{ trailComparison.occupied.join('、') || '无' }}；仍占箱的位置 {{ trailComparison.unchanged }} 处。</p>
+              <button type="button" data-yarn-push-trail-unpin :disabled="!enabled" :onClick="trailAction(unpinTrail)">移除第 {{ trailComparison.anchor }} 步对照</button>
+            </div>
+            <p>目录只含本局已走步骤，不解题、不代走。夹页仅在当前展开的回放内存，收起目录、回放失效或关闭即清除；本机书签不保存夹页。</p>
+          </template>
+        </details>
         <p>本机仅记忆每道固定题的路径指纹、回看位置和步长，不保存棋局。关闭玩法后须重新走出相同路径才可恢复该位置；不同路径从起点开始。</p>
         <button v-if="replayKeepsakeAvailable" type="button" data-yarn-push-replay-keepsake :disabled="!enabled"
           :onClick="replayKeepsakeAction()">确认完成回放，留下本页纪念贴纸</button>
@@ -561,6 +698,13 @@ onBeforeUnmount(() => {
 .yarn-push-replay-step select { min-height: 44px; max-width: 100%; padding: 7px 9px; border: 1px solid #ffffff50; border-radius: 7px; background: #192723cc; color: inherit; font: inherit; }
 .yarn-push-replay-step select:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 .yarn-push-replay:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+.yarn-push-trail { min-width: 0; border-top: 1px dashed #ffffff38; }
+.yarn-push-trail > :not(summary) { margin-top: 8px; }
+.yarn-push-trail ol { display: grid; gap: 8px; margin-block: 0; min-width: 0; }
+.yarn-push-trail li { min-width: 0; }
+.yarn-push-trail li button { width: 100%; text-align: start; font-size: 12px; overflow-wrap: anywhere; }
+.yarn-push-trail [aria-current="step"] { outline: 1px solid currentColor; outline-offset: -3px; }
+.yarn-push-trail [data-yarn-push-trail-comparison] { display: grid; gap: 6px; min-width: 0; }
 @media (max-width: 360px) {
   .yarn-push-lazy-actions button { min-width: 64px; padding-inline: 6px; }
   .yarn-push-replay { padding: 8px; }

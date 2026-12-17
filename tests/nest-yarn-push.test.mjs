@@ -8,6 +8,7 @@ import * as vue from 'vue'
 import * as game from '../src/nest/yarn-push.ts'
 import * as replay from '../src/nest/yarn-push-replay.ts'
 import * as replayMemory from '../src/nest/yarn-push-replay-memory.ts'
+import * as replayTrail from '../src/nest/yarn-push-replay-trail.ts'
 
 const date = value => new Date(`${value}T12:00:00`)
 const plans = {
@@ -301,6 +302,7 @@ function component(today = '2026-12-17', storage = { get: () => null, set: () =>
       if (id === '@/nest/yarn-push') return game
       if (id === '@/nest/yarn-push-replay') return replay
       if (id === '@/nest/yarn-push-replay-memory') return replayMemory
+      if (id === '@/nest/yarn-push-replay-trail') return replayTrail
       if (id === '@/utils') return { safeStorage: storage }
       throw new Error(`Unexpected yarn-push dependency ${id}`)
     },
@@ -353,6 +355,7 @@ function renderedComponent() {
       if (id === '@/nest/yarn-push') return game
       if (id === '@/nest/yarn-push-replay') return replay
       if (id === '@/nest/yarn-push-replay-memory') return replayMemory
+      if (id === '@/nest/yarn-push-replay-trail') return replayTrail
       if (id === '@/utils') return { safeStorage: { get: () => null, set: () => true } }
       throw new Error(`Unexpected rendered yarn-push dependency ${id}`)
     },
@@ -511,6 +514,105 @@ test('PageUp and PageDown use the selected manual stride without intercepting ne
   c.unmount()
 })
 
+test('step directory clicks are trusted, epoch-scoped, local-only, and clear temporary comparison on collapse', () => {
+  const c = component(), s = c.setup
+  s.start(click())
+  for (const direction of plans[s.round.value.boardId]) s.moveClick(direction, click())
+  const live = s.round.value, scores = s.scores.value
+  s.openReplay(click())
+  assert.ok(s.replay.value, 'valid played path opens replay')
+  assert.ok(s.replayTrail.value, 'validated replay produces a trail')
+  assert.equal(s.enabled.value, true)
+  const summary = { focused: 0, focus() { this.focused++ } }
+  const surface = vue.markRaw({ open: true,
+    contains: target => target === c.document.activeElement, querySelector: () => summary })
+  s.trailSurface.value = surface
+  s.trailDisclosure({ currentTarget: surface })
+  assert.equal(s.trailOpen.value, true)
+  const oldFilter = s.trailAction(() => s.filterTrail('push'))
+  oldFilter(click({ isTrusted: false }))
+  assert.equal(s.trailFilter.value, 'all')
+  const acceptedFilter = s.trailAction(() => s.filterTrail('push'))
+  acceptedFilter(click())
+  assert.equal(s.trailFilter.value, 'push')
+  assert.deepEqual(s.visibleTrail.value.entries.map(entry => entry.index), [1, 5])
+  const filteredStale = s.trailAction(() => s.filterTrail('placed'))
+  const allFilter = s.trailAction(() => s.filterTrail('all'))
+  allFilter(click())
+  filteredStale(click())
+  assert.equal(s.trailFilter.value, 'all', 'changing filter invalidates previously rendered controls')
+  s.trailAction(() => s.visitTrail(999))(click())
+  assert.equal(s.replayIndex.value, 0, 'nonmember step cannot be selected')
+  const goToThree = s.trailAction(() => s.visitTrail(3))
+  goToThree(click())
+  assert.equal(s.replayIndex.value, 3)
+  assert.equal(s.round.value, live)
+  assert.equal(s.scores.value, scores)
+  assert.deepEqual(c.events, [], 'browsing never emits the explicit keepsake request')
+  s.trailAction(s.pinTrail)(click())
+  assert.equal(s.trailAnchor.value, 3)
+  assert.ok(s.trailComparison.value)
+  const staleJump = s.trailAction(() => s.visitTrail(4))
+  s.replayAction(() => s.navigateReplay('first'))(click())
+  staleJump(click())
+  assert.equal(s.replayIndex.value, 0, 'cursor change invalidates old directory handlers')
+  c.document.activeElement = {}
+  surface.open = false
+  s.trailDisclosure({ currentTarget: surface })
+  assert.equal(s.trailOpen.value, false)
+  assert.equal(s.trailAnchor.value, null)
+  assert.equal(s.trailFilter.value, 'all')
+  assert.equal(s.trailPage.value, 0)
+  assert.equal(summary.focused, 1, 'collapsing a focused directory restores focus to its summary')
+  c.unmount()
+})
+
+test('directory paging never moves playback, hidden-page targets expire, and only explicit jumps write the existing bookmark', () => {
+  const saved = new Map(), writes = []
+  const c = component('2026-12-17', { get: key => saved.get(key) ?? null,
+    set(key, value) { saved.set(key, value); writes.push([key, value]); return true } }), s = c.setup
+  s.start(click())
+  assert.equal(s.round.value.boardId, 'porch')
+  for (let i = 0; i < 100; i++) s.moveClick(i % 2 ? 'up' : 'down', click())
+  const live = s.round.value
+  s.openReplay(click())
+  const surface = vue.markRaw({ open: true, contains() { return false } })
+  s.trailSurface.value = surface
+  s.trailDisclosure({ currentTarget: surface })
+  const oldPageJump = s.trailAction(() => s.visitTrail(1))
+  s.trailAction(() => s.pageTrail(1))(click())
+  assert.equal(s.trailPage.value, 1)
+  assert.equal(s.replayIndex.value, 0)
+  assert.deepEqual(s.visibleTrail.value.entries.map(entry => entry.index), [6, 7, 8, 9, 10, 11])
+  oldPageJump(click())
+  assert.equal(s.replayIndex.value, 0)
+  s.trailAction(s.pinTrail)(click())
+  assert.equal(writes.length, 0, 'opening, filtering, paging and clipping have no persistence side effects')
+  s.trailAction(() => s.visitTrail(6))(click())
+  assert.equal(s.replayIndex.value, 6)
+  assert.equal(writes.length, 1)
+  assert.equal(writes[0][0], replayMemory.YARN_PUSH_REPLAY_MEMORY_KEY)
+  const memory = JSON.parse(writes[0][1])
+  assert.deepEqual(Object.keys(memory.boards.porch).sort(), ['cursor', 'fingerprint', 'stepSize'])
+  assert.equal(memory.boards.porch.cursor, 6)
+  s.trailAction(() => s.visitTrailNeighbour('previous'))(click())
+  assert.equal(s.replayIndex.value, 5)
+  assert.equal(s.trailPage.value, 0, 'an explicit neighbour jump finds its filtered page')
+  s.trailAction(() => s.filterTrail('push'))(click())
+  assert.equal(s.visibleTrail.value.count, 0)
+  s.trailAction(() => s.visitTrailNeighbour('next'))(click())
+  assert.equal(s.replayIndex.value, 5, 'no invented pushes appear in a walk-only path')
+  assert.equal(s.round.value, live)
+  assert.equal(s.scores.value.length, 0)
+  assert.equal(c.events.length, 0)
+  const oldJump = s.trailAction(() => s.filterTrail('all'))
+  c.props.isCurrent = () => false
+  oldJump(click())
+  assert.equal(s.replay.value, null)
+  assert.equal(s.trailAnchor.value, null)
+  c.unmount()
+})
+
 test('only an explicit trusted final-frame confirmation emits the isolated replay keepsake', () => {
   const c = component(), s = c.setup
   s.start(click())
@@ -591,6 +693,12 @@ test('replay is cleared on source replacement, local-day rollover, hidden page, 
     for (const direction of plans[s.round.value.boardId].slice(0, 2)) s.moveClick(direction, click())
     s.openReplay(click())
     assert.ok(s.replay.value, reason)
+    s.trailSurface.value = vue.markRaw({ open: true, contains() { return false } })
+    s.trailDisclosure({ currentTarget: s.trailSurface.value })
+    s.trailAction(s.pinTrail)(click())
+    assert.equal(s.trailOpen.value, true)
+    assert.equal(s.trailAnchor.value, 0)
+    const oldTrailAction = s.trailAction(() => s.visitTrail(1))
     const oldAction = s.replayAction(() => s.navigateReplay('last'))
     if (reason === 'move') s.round.value = game.moveYarnPush(s.round.value, plans[s.round.value.boardId][2])
     if (reason === 'undo') s.round.value = game.undoYarnPush(s.round.value)
@@ -600,6 +708,11 @@ test('replay is cleared on source replacement, local-day rollover, hidden page, 
     if (reason === 'composition') s.compositionStart()
     if (reason === 'unmount') c.unmount()
     assert.equal(s.replay.value, null, reason)
+    assert.equal(s.trailAnchor.value, null, reason)
+    assert.equal(s.trailOpen.value, false, reason)
+    assert.equal(s.trailPage.value, 0, reason)
+    oldTrailAction(click())
+    assert.equal(s.trailAnchor.value, null)
     oldAction(click())
     assert.equal(s.replay.value, null, `old replay callback stays invalid after ${reason}`)
     if (reason === 'undo') {
@@ -624,10 +737,12 @@ test('compiled template keeps replay inside existing collapsed records and actua
   records.props.onToggle({ currentTarget: records })
   ui.find('data-yarn-push-lazy-start').props.onClick(click())
   await vue.nextTick()
-  const direction = plans[game.dailyYarnPushBoard(date('2026-12-17')).id][0]
-  const move = ui.all().find(item => item.props['data-yarn-push-lazy-move'] === direction)
-  move.props.onClick(click())
-  await vue.nextTick()
+  const selectedBoard = game.dailyYarnPushBoard(date('2026-12-17')).id
+  for (const direction of plans[selectedBoard]) {
+    const move = ui.all().find(item => item.props['data-yarn-push-lazy-move'] === direction)
+    move.props.onClick(click())
+    await vue.nextTick()
+  }
   const opener = ui.find('data-yarn-push-replay-open')
   assert.equal(opener.parent, records, 'there is no new top-level visitor button')
   const before = ui.text(ui.find('data-yarn-push-lazy-status'))
@@ -665,6 +780,53 @@ test('compiled template keeps replay inside existing collapsed records and actua
   opener.props.onClick(click())
   await vue.nextTick()
   assert.ok(ui.find('data-yarn-push-replay'))
+  const trailDisclosure = ui.find('data-yarn-push-trail')
+  assert.ok(trailDisclosure)
+  assert.equal(trailDisclosure.props.open, undefined, 'the step directory stays collapsed until requested')
+  assert.equal(ui.find('data-yarn-push-trail-list'), undefined)
+  trailDisclosure.open = true
+  trailDisclosure.props.onToggle({ currentTarget: trailDisclosure })
+  await vue.nextTick()
+  const trailSummary = ui.find('data-yarn-push-trail-summary')
+  assert.match(ui.text(trailSummary), /全部位置/)
+  assert.equal(trailDisclosure.props['aria-describedby'], trailSummary.props.id)
+  assert.equal(trailDisclosure.props.onToggle != null, true)
+  const filters = ui.all().filter(item => Object.hasOwn(item.props, 'data-yarn-push-trail-filter'))
+  assert.equal(filters.length, 3)
+  assert.equal(filters[0].props['aria-pressed'], true)
+  filters[1].props.onClick(click())
+  await vue.nextTick()
+  assert.match(ui.text(ui.find('data-yarn-push-trail-summary')), /推动毛线箱/)
+  const pushSteps = ui.all().filter(item => Object.hasOwn(item.props, 'data-yarn-push-trail-step'))
+  assert.deepEqual(pushSteps.map(item => Number(item.props['data-yarn-push-trail-step'])), [1, 5])
+  assert.equal(Number(pushSteps[0].props['data-yarn-push-trail-step']), 1, 'the first crate placement is also a push')
+  pushSteps[0].props.onClick(click())
+  await vue.nextTick()
+  assert.equal(ui.find('data-yarn-push-replay').props['aria-label'], '本局步骤复盘（只读）')
+  assert.equal(ui.all().find(item => Number(item.props['data-yarn-push-trail-step']) === 1).props['aria-current'], 'step')
+  assert.equal(ui.find('data-yarn-push-trail-pin').props.disabled, false)
+  ui.find('data-yarn-push-trail-pin').props.onClick(click())
+  await vue.nextTick()
+  assert.ok(ui.find('data-yarn-push-trail-comparison'))
+  ui.find('data-yarn-push-trail-pin').props.onClick(click())
+  await vue.nextTick()
+  trailDisclosure.props.onToggle({ currentTarget: trailDisclosure })
+  await vue.nextTick()
+  const step5 = ui.all().find(item => Number(item.props['data-yarn-push-trail-step']) === 5)
+  step5.props.onClick(click())
+  await vue.nextTick()
+  assert.match(ui.text(ui.find('data-yarn-push-trail-comparison')), /第 1 步与当前第 5 步/)
+  trailDisclosure.open = false
+  trailDisclosure.props.onToggle({ currentTarget: trailDisclosure })
+  await vue.nextTick()
+  assert.equal(ui.find('data-yarn-push-trail-list'), undefined, 'collapsing clears all directory details')
+  assert.equal(ui.find('data-yarn-push-trail-comparison'), undefined, 'the temporary comparison is cleared')
+  trailDisclosure.open = true
+  trailDisclosure.props.onToggle({ currentTarget: trailDisclosure })
+  await vue.nextTick()
+  assert.match(ui.text(ui.find('data-yarn-push-trail-summary')), /全部位置/)
+  assert.equal(ui.all().find(item => Number(item.props['data-yarn-push-trail-step']) === 5).props['aria-current'], 'step')
+  assert.equal(ui.find('data-yarn-push-trail-unpin'), undefined)
   ui.setDay('2026-12-18')
   const midnight = ui.timers.values().next().value
   assert.equal(typeof midnight, 'function')
@@ -796,6 +958,10 @@ test('optional lazy entry does not join canonical score/completion or use storag
   assert.match(source, /data-yarn-push-replay-open/)
   assert.match(source, /data-yarn-push-replay-move/)
   assert.match(source, /data-yarn-push-replay-close/)
+  assert.match(source, /data-yarn-push-trail/)
+  assert.match(source, /data-yarn-push-trail-filter/)
+  assert.match(source, /data-yarn-push-trail-step/)
+  assert.match(source, /data-yarn-push-trail-comparison/)
   assert.match(source, /createYarnPushReplay\(round\.value\)/)
   assert.match(source, /yarnPushReplayStatus/)
   assert.doesNotMatch(source, /setInterval|requestAnimationFrame/)

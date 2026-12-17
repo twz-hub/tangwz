@@ -325,7 +325,16 @@ Shared project backlog. Agents should update this file when an item is completed
 
 ## Nest Cartoon Redesign (2026-12-12, Branch Only)
 
-### 第一百零四块 Nest：回放进度记忆、快进快退与贴纸纪念（2026-12-18，本地工程验收完成，交付核验见外部 STATUS）
+### 第一百零五块 Nest：回放步骤目录与临时夹页对照（2026-12-18，本地工程验收完成，交付核验见外部 STATUS）
+- 从保留工作树继续，未丢弃脏区；本块开始已以指定 origin key fresh fetch 并 `merge --ff-only origin/main`，结果 Already up to date，基线 `HEAD=346943848fb5d2b884c53f089daa467996a0669b`、`origin/main=802a15971e083b5e72401a4256a9b894bd95d2ae`。严格仅改 `NestYarnPush.vue`、新增 `yarn-push-replay-trail.ts`、两份相应 Nest 测试与本 TODO，共5路径；实现非空新增 **310**、删除 **0**、净增 **310** 行（不含测试／注释）。本块共两名串行只读子代理（规划、审查），续验未再启动代理。
+- [x] 在已有只读回放内默认折叠已走步骤目录：全部／推动／本步归位筛选，每页最多6项；显式点击或同类前后跳转才移动回看位置，不解题、不代走。目录与筛选不新增游戏或贴纸事件。路径重新经过 canonical 回放校验，忽略外部显示注解，损坏／稀疏／错序／超限帧拒绝投影，不另造游戏规则。
+- [x] 当前步骤可夹为临时只读对照，显示麦麦、箱子占位与目标垫数量差异及按时间正序统计的区间行走／推动／归位事件；不认定箱子个体、最优路线或游戏成绩。夹页不写本机记忆，收起／失效／隐藏／关闭清理；本机书签v1与贴纸册契约不变。可信点击、cursor/filter/page/epoch及原场景会话守卫拒绝旧处理器；同一步重复夹页不使后续控件失效。
+- [x] 访客简约自查：沿用既有折叠本局记录→只读回放→默认折叠步骤目录，不新增访客首屏显眼面板／顶层按钮或站主入口；无新持久化schema、网络、路由、计时器／rAF或Three.js资源。最多渲染6条目录，100步上限对应最多101帧。记录 `output/nest-hundredfifth/visitor-simplicity-audit.json`；仅源码／编译模板，不冒充浏览器视觉或读屏验收。
+- [x] 最终合并聚焦 **71/71**，0失败／取消／跳过／todo；自行轮询 ps 确认无匹配验证进程且 MemAvailable >700 MiB 后串行执行实际 fresh **`npm run check`**，退出0：Node **3,107 总／3,100 pass／7 个既有 build-gated skip／0 fail／0 cancelled／0 todo**，Worker／Functions／Vue类型、fresh Vite生产构建、资源与原性能预算通过。单CPU0、测试并发1，Vue heap1536 MiB、其余Node768 MiB，package脚本未改；逐阶段点时门槛，无连续60秒要求，不等待其他lane释放通知，也未停止／干预其他工作树进程。同一fresh构建六个既有Home／Blog显式门控 **24/24**、0失败／取消／跳过／todo，覆盖构建前skip；门控前后 **225** 个产物哈希一致。
+- [x] 未放宽预算：Nest壳gzip **1,683 B**＋延迟体验 **48,511 B**＝**50,194 B**（≤54,000 B目标、<57,000 B硬上限）；毛线推箱独立chunk **13,856 B**。壳静态闭包gzip JS/CSS **55,912/4,534 B**，体验静态闭包 **269,629/10,755 B**，首包 **54,229/3,826 B**；壳与体验之和不冒充完整依赖闭包，Node zlib估算不代表线上传输、GPU显存或FPS。冻结源码范围、**757** 个保护文件哈希与新增凭据模式检查通过（0命中，非完整secret audit）。完整证据 `output/nest-hundredfifth/fresh-final/`，最终日志 `/home/hatch/workspace/agent-runs/nest-hundredfifth-serial-final-rerun.log`；此前只写WAIT且未进入验收的停止轮不计通过。Ego不可用，未运行真实浏览器／Axe／WebGL／桌面窄屏横屏／实体设备验收。
+- 交付按单一署名提交、origin／alt各使用专用SSH key与指定known-hosts推送一次，并以`ls-remote`核对完整SHA；最终提交与远端核验只回填外部STATUS，不为回填SHA追加提交／推送。不合并main、不部署、不执行迁移或生产／D1／Cloudflare操作。
+
+### 第一百零四块 Nest：回放进度记忆、快进快退与贴纸纪念（2026-12-18，已评审通过3469438）
 - 从保留工作树继续，未丢弃脏区；以指定 origin key fresh fetch 并 `merge --ff-only origin/main`，结果 Already up to date，基线 `HEAD=29a038c1c18172d18fca212b07152183f45c6ced`、`origin/main=802a15971e083b5e72401a4256a9b894bd95d2ae`。改动严格限 12 个路径：`NestYarnPush.vue`、`NestCatGames.vue`、`NestExperience.vue`、`NestVisitorActivity.vue` 四组件，`yarn-push-replay.ts`、新增 `yarn-push-replay-memory.ts`、`visitor-activity.ts`、`visitor-activity-album.ts` 四模型，三份对应 Nest 测试及 TODO；保留第一百零三块已评审状态更新。实现非空新增 **399**、删除 **15**、净增 **384** 行（不含测试／注释）。本块共两名串行只读子代理（规划、审查），续验未再启动代理。
 - [x] 本机回放书签按 `porch/window/alcove` 固定题目隔离，只存路径指纹、位置和 1/5/10 手动步长，v1 JSON 上限 4,096 UTF-8 字节；不存棋盘、撤回历史、成绩或完成状态。指纹不含日期，相同题目重新走出相同路径后可跨日恢复回看位置，但不恢复旧局。损坏、错版、超限或禁用存储只提示无法恢复／保存，不阻断当次游玩。
 - [x] 原逐步／起末点导航新增手动快退快进与步长选择，左右键单步、Home/End 到边界、PageUp/PageDown 使用所选步长；保留键盘范围、IME、焦点恢复与 aria 进度播报。速度控制明确为每次手动跳转步数，无自动播放／计时器／rAF。只读帧不应用到实玩棋盘、不重记成绩，不写成长、徽章、记忆胜局或排行。
