@@ -47,7 +47,9 @@ function component({ available = true, result = 'accepted', silentFailure = fals
   })
   let reactionResult = result
   const props = { available, react: (...args) => { calls.push(args); return reactionResult } }
-  const state = module.exports.default.setup(props, { expose() {}, emit: (...args) => events.push(args) })
+  // Mirror the setup scope supplied by Vue to each component instance.
+  const scope = vue.effectScope()
+  const state = scope.run(() => module.exports.default.setup(props, { expose() {}, emit: (...args) => events.push(args) }))
   const cache = []
   function render() {
     const root = module.exports.render({}, cache, props, vue.proxyRefs(state))
@@ -81,7 +83,7 @@ function component({ available = true, result = 'accepted', silentFailure = fals
     state.select(click, card)
     return state.postClick(state.selected.value, greet)
   }
-  return { state, props, setReactionResult(value) { reactionResult = value }, calls, events, unmount, app, doc, opener, choose, listeners, render, blobs, downloads, revoked, get mountedPanel() { return state.panel.value } }
+  return { state, props, setReactionResult(value) { reactionResult = value }, calls, events, unmount() { unmount(); scope.stop() }, app, doc, opener, choose, listeners, render, blobs, downloads, revoked, get mountedPanel() { return state.panel.value } }
 }
 
 test('only frozen allowlisted template IDs resolve; untrusted text and lookalikes never reach the scene', () => {
@@ -2603,6 +2605,627 @@ test('favorite-count export confirmation is independent, trusted, freshness-guar
     assert.equal(downloads.length, 1)
     assert.ok(revoked.includes(url))
   } finally { fixture.unmount() }
+})
+
+// Unlike the setup-only fixtures above, this host keeps Vue's real render effect and lifecycle.
+// Reading its tree never calls render(), so non-reactive action revisions cannot be masked.
+function mountedVisitorWall() {
+  const listeners = new Map(), app = { inert: false }, module = { exports: {} }
+  const downloads = []
+  let failUrlCreation = false
+  const URL = {
+    createObjectURL(blob) { if (failUrlCreation) throw Error('URL denied'); downloads.push(blob); return `blob:mounted-${downloads.length}` },
+    revokeObjectURL() {},
+  }
+  const doc = {
+    body: null, hidden: false, activeElement: null,
+    getElementById: () => app,
+    addEventListener(name, callback) { listeners.set(name, callback) },
+    removeEventListener(name, callback) { if (listeners.get(name) === callback) listeners.delete(name) },
+  }
+  // Native DOM nodes are not reactive proxies; keep host identities raw as well.
+  const node = (type, text = '') => vue.markRaw(Object.assign(new FakeHTMLElement(), {
+    type, text, props: {}, children: [], parent: null, isConnected: true, value: '',
+    focus() { doc.activeElement = this },
+    querySelector(selector) {
+      if (selector === '[data-visitor-note-template]') return find(value => value.props['data-visitor-note-template'] !== undefined)
+      return null
+    },
+    ...(type === 'dialog' ? { open: false, showModal() { this.open = true }, close() { this.open = false } } : {}),
+  }))
+  doc.activeElement = node('opener')
+  const body = node('body'), root = node('root')
+  body.style = { overflow: 'scroll' }
+  doc.body = body
+  const renderer = vue.createRenderer({
+    createElement: type => node(type), createText: text => node('#text', text), createComment: text => node('#comment', text),
+    insertStaticContent(content, parent, anchor = null) {
+      const value = node('#static', content)
+      value.parent = parent
+      const index = anchor ? parent.children.indexOf(anchor) : -1
+      if (index < 0) parent.children.push(value); else parent.children.splice(index, 0, value)
+      return [value, value]
+    },
+    setText(value, text) { value.text = text },
+    setElementText(value, text) { value.text = text; value.children = [] },
+    parentNode: value => value.parent,
+    nextSibling(value) { const siblings = value.parent?.children ?? []; return siblings[siblings.indexOf(value) + 1] ?? null },
+    patchProp(value, key, previous, next) { value.props[key] = next; if (key === 'value') value.value = next },
+    insert(value, parent, anchor = null) {
+      if (value.parent) value.parent.children.splice(value.parent.children.indexOf(value), 1)
+      value.parent = parent
+      const index = anchor ? parent.children.indexOf(anchor) : -1
+      if (index < 0) parent.children.push(value); else parent.children.splice(index, 0, value)
+    },
+    remove(value) {
+      if (value.parent) value.parent.children.splice(value.parent.children.indexOf(value), 1)
+      value.parent = null; value.isConnected = false
+      if (doc.activeElement === value) doc.activeElement = body
+    },
+    querySelector(selector) {
+      if (selector === 'body') return body
+      if (selector === '[data-visitor-note-template]') return find(value => value.props['data-visitor-note-template'] !== undefined)
+      assert.fail(`Unexpected mounted dialog query: ${selector}`)
+    },
+  })
+  doc.createElement = type => {
+    assert.equal(type, 'a')
+    return { href: '', download: '', click() { downloads.push({ href: this.href, download: this.download }) } }
+  }
+  vm.runInNewContext(compiled, {
+    module, exports: module.exports, document: doc, HTMLElement: FakeHTMLElement, URL,
+    Blob: class TestBlob { constructor(parts, options) { this.parts = parts; this.type = options?.type } },
+    Date: class extends Date { constructor() { super(2026, 3, 15) } },
+    require(id) {
+      if (id === 'vue') return { ...vue, useId: () => 'mounted-wall' }
+      if (id === '@/nest/visitor-reaction') return visitor
+      if (id === '@/nest/visitor-wall') return wall
+      throw Error(`Unexpected mounted visitor dependency: ${id}`)
+    },
+  })
+  const Component = module.exports.default
+  Component.render = module.exports.render
+  renderer.render(vue.h(Component, { available: true, react: () => 'accepted' }), root)
+  function all() {
+    const result = []
+    const walk = value => { result.push(value); value.children.forEach(walk) }
+    walk(body)
+    return result
+  }
+  const text = value => value.text + value.children.map(text).join('')
+  const find = predicate => all().find(predicate)
+  async function press(button) {
+    assert.ok(button)
+    button.props.onClick({ ...click, currentTarget: button })
+    await vue.nextTick()
+  }
+  return { doc, find, text, press, downloads, failNextUrlCreation() { failUrlCreation = true },
+    button: label => find(value => value.type === 'button' && text(value).trim() === label),
+    unmount() { renderer.render(null, root) },
+  }
+}
+
+function visitorDataSelect(fixture, marker, value, options = {}) {
+  const control = fixture.render().selects.find(item => item[marker] !== undefined)
+  assert.ok(control, `rendered select ${marker}`)
+  control.onChange({ type: 'change', isTrusted: true, defaultPrevented: false, target: { value }, ...options })
+  return control
+}
+
+function visitorTableRows(table) {
+  const found = []
+  const text = node => typeof node === 'string' ? node : !node ? '' : Array.isArray(node.children)
+    ? node.children.map(text).join('') : node.children ?? node.text ?? ''
+  const visit = node => {
+    if (!node || typeof node === 'string') return
+    if (node.type === 'tr' && node.props?.['data-visitor-stats-row'] !== undefined) {
+      found.push({ id: node.props['data-visitor-stats-row'], cells: Array.from(node.children.slice(0, 6), cell => text(cell)) })
+      return
+    }
+    node.children?.forEach(visit)
+  }
+  visit(table?.node?.children?.find(node => node?.type === 'tbody'))
+  return found
+}
+
+test('visitor aggregate table renders native independent filters, exact row totals and an explicit empty result', t => {
+  const fixture = component()
+  const other = component({ uid: 'wall-other' })
+  t.after(() => { fixture.unmount(); other.unmount() })
+  const { state, choose, render } = fixture
+  const table = () => render().tables.find(({ props }) => props['data-visitor-stats-table'] !== undefined)
+  const totalRow = () => table().node.children.find(node => node?.type === 'tfoot')?.children.find(node => node?.props?.['data-visitor-stats-total'] !== undefined)
+  assert.ok(table(), 'visitor aggregate uses a native table with a caption and header scopes')
+  assert.match(table().text, /当前筛选的固定纸条类型与招呼结果/)
+  assert.equal(render().elements.find(item => item.props['data-visitor-stats-template'] !== undefined).props.id,
+    'wall-test-stats-template')
+  assert.notEqual(other.render().elements.find(item => item.props['data-visitor-stats-template'] !== undefined).props.id,
+    'wall-test-stats-template', 'each dialog instance has independent control IDs')
+  assert.match(render().text, /没有访客人数统计/)
+  assert.ok(render().elements.some(item => item.props['data-visitor-stats-empty-state'] !== undefined))
+  assert.equal(render().elements.some(item => item.props['data-visitor-stats-zero-state'] !== undefined), false)
+
+  choose(cards[0], true)(click)
+  fixture.setReactionResult('cooldown')
+  choose(cards[0], true)(click)
+  choose(cards[1], false)(click)
+  visitorDataSelect(fixture, 'data-visitor-stats-reaction', 'accepted')
+  visitorDataSelect(fixture, 'data-visitor-stats-minimum', '2')
+  assert.equal(state.filteredVisitorStats.value.rows.length, 0, 'minimum applies to each type after scope selection')
+  assert.equal(state.filteredVisitorStats.value.scopeCount, 1)
+  assert.equal(state.filteredVisitorStats.value.totals.count, 0)
+  assert.ok(render().elements.some(item => item.props['data-visitor-stats-empty-state'] !== undefined))
+  assert.deepEqual(visitorTableRows(table()), [])
+  assert.match(render().text, /行合计 0 张/)
+  assert.match(render().text, /不会改用全部纸条/)
+
+  visitorDataSelect(fixture, 'data-visitor-stats-minimum', '1')
+  const rows = visitorTableRows(table())
+  assert.deepEqual(rows, [{ id: 'sun', cells: ['晒太阳', '1', '0', '1', '0', '0'] }])
+  assert.equal(totalRow().children[1].children, '1')
+  assert.equal(state.visitorStats.value.total, 3, 'independent statistics filters never change the canonical wall')
+  assert.equal(state.full.value, false)
+  assert.equal(state.notes.value.length, 3)
+  assert.match(render().text, /每种至少 1 张/)
+
+  visitorDataSelect(fixture, 'data-visitor-stats-template', 'paws')
+  visitorDataSelect(fixture, 'data-visitor-stats-minimum', '0')
+  visitorDataSelect(fixture, 'data-visitor-stats-empty', 'all')
+  assert.deepEqual(visitorTableRows(table()), [{ id: 'paws', cells: ['碰个爪', '0', '0', '0', '0', '0'] }],
+    'show-empty returns a truthful zero row inside the selected type, not a visitor row')
+  assert.equal(state.filteredVisitorStats.value.totals.count, 0)
+  assert.ok(render().elements.some(item => item.props['data-visitor-stats-zero-state'] !== undefined))
+  assert.doesNotMatch(render().text, /访客数.*1/)
+  visitorDataSelect(fixture, 'data-visitor-stats-reaction', 'unavailable')
+  assert.deepEqual(visitorTableRows(table()), [{ id: 'paws', cells: ['碰个爪', '0', '0', '0', '0', '0'] }])
+  visitorDataSelect(fixture, 'data-visitor-stats-empty', 'posted')
+  assert.deepEqual(visitorTableRows(table()), [], 'hiding zero rows keeps the filtered result genuinely empty')
+  assert.equal(state.filteredVisitorStats.value.totals.unavailable, 0)
+  const stale = render().selects.find(item => item['data-visitor-stats-template'] !== undefined).onChange
+  render().buttons.get('重置统计筛选').onClick(click)
+  stale({ type: 'change', isTrusted: true, target: { value: 'moon' } })
+  assert.equal(state.visitorStatsFilter.value.template, null)
+  assert.equal(state.visitorStatsFilter.value.reaction, 'all')
+  assert.equal(state.visitorStatsFilter.value.minimumCount, 0)
+  assert.equal(state.visitorStatsFilter.value.showEmpty, false)
+})
+
+test('posted-note selection is visible-only, frozen, separately confirmed and cannot invoke scene reactions', () => {
+  const fixture = component()
+  const { state, choose, render, calls } = fixture
+  try {
+    choose(cards[0], true)(click)
+    choose(cards[1], false)(click)
+    fixture.setReactionResult('cooldown')
+    choose(cards[2], true)(click)
+    const selectVisible = () => render().buttons.get('选择当前可见 3 张').onClick
+    assert.ok(render().elements.some(item => item.props['data-visitor-note-management'] !== undefined))
+    const selectButton = render().elements.find(item => item.props['data-visitor-note-select'] !== undefined)
+    const visibleLabel = selectButton.text
+    assert.ok(selectButton.props['aria-label'].startsWith(visibleLabel), 'accessible name begins with the full visible button label')
+    assert.match(descriptor.styles[0].content, /\.notes button\[aria-pressed='true'\] \{ color: #fff; \}/)
+    assert.match(descriptor.styles[0].content, /\.notes button:focus-visible \{ outline-color: #253a32; \}/)
+    assert.match(render().text, /仅选择当前可见的已贴纸条/)
+    const oldSelect = selectVisible()
+    oldSelect({ ...click, isTrusted: false })
+    oldSelect({ ...click, defaultPrevented: true })
+    oldSelect({ ...click, isComposing: true })
+    assert.equal(state.selectedPostedNotes.value.length, 0)
+
+    selectVisible()(click)
+    const selectedButton = render().elements.find(item => item.props['data-visitor-note-select'] !== undefined)
+    assert.ok(selectedButton.props['aria-label'].startsWith(selectedButton.text), 'selected-state accessible name still begins with its visible label')
+    assert.ok(Object.isFrozen(state.selectedPostedNotes.value))
+    assert.deepEqual(Array.from(state.selectedPostedNotes.value, note => note.template.id), ['leaf', 'paws', 'sun'])
+    const preview = render().buttons.get('预览取下所选').onClick
+    const visible = state.visibleNotes.value
+    const notesBefore = state.notes.value
+    preview({ ...click })
+    assert.equal(state.notes.value, notesBefore, 'proposal does not mutate the posted wall')
+    assert.ok(Object.isFrozen(state.noteRemovalProposal.value))
+    assert.ok(Object.isFrozen(state.noteRemovalProposal.value.items))
+    assert.deepEqual(state.noteRemovalProposal.value.items, state.selectedPostedNotes.value)
+    assert.equal(render().elements.find(item => item.props['data-visitor-notes-remove-confirm'] !== undefined).props.disabled, undefined)
+    assert.match(render().text, /尚未执行/)
+    assert.equal(render().buttons.has('确认取下所选 3 张'), true)
+    assert.ok(state.visibleNotes.value.every(note => visible.includes(note)))
+
+    const staleConfirm = render().buttons.get('确认取下所选 3 张').onClick
+    const wrongConfirm = state.noteRemovalClick('confirm')
+    wrongConfirm({ ...click, isTrusted: false })
+    wrongConfirm({ ...click, defaultPrevented: true })
+    wrongConfirm({ ...click, isComposing: true })
+    wrongConfirm({ ...click, keyCode: 229 })
+    assert.equal(state.notes.value.length, 3)
+    const confirmEvent = { ...click }
+    staleConfirm(confirmEvent)
+    assert.equal(state.notes.value.length, 0)
+    assert.equal(state.visitorStats.value.total, 0)
+    assert.equal(state.full.value, false)
+    assert.equal(state.selectedPostedNotes.value.length, 0)
+    assert.equal(state.noteRemovalProposal.value, undefined)
+    assert.match(state.noteManagementStatus.value, /已取下所选 3 张/)
+    assert.match(state.noteManagementStatus.value, /未招呼麦麦/)
+    assert.deepEqual(calls, [[cards[0].mood], [cards[2].mood]], 'removing notes never makes another scene request')
+
+    const cancelPost = choose(cards[3], true)
+    cancelPost(click)
+    const posted = state.notes.value[0]
+    const singleSelection = render().buttons.get('选择这张纸条').onClick
+    singleSelection(click)
+    render().buttons.get('预览取下所选').onClick({ ...click })
+    render().buttons.get('取消取下预览').onClick({ ...click })
+    assert.equal(state.notes.value[0], posted)
+    assert.equal(state.noteRemovalProposal.value, undefined)
+    assert.match(state.noteManagementStatus.value, /已取消取下预览/)
+  } finally { fixture.unmount() }
+})
+
+test('mounted wall rebinds current note and statistics controls after an unchanged IME composition', async t => {
+  const c = mountedVisitorWall()
+  t.after(() => c.unmount())
+  await vue.nextTick()
+  await c.press(c.button(cards[0].label))
+  await c.press(c.button('只贴纸条'))
+  const featured = c.find(node => node.props.class === 'featured')
+  await c.press(featured)
+  await c.press(c.find(node => node.type === 'button' && /^收藏「/.test(c.text(node))))
+  await c.press(c.button('陪伴 0'))
+  await c.press(c.button('重命名分组「陪伴」'))
+  const input = c.find(node => node.type === 'input')
+  assert.equal(input.value, '陪伴')
+  const selectVisible = c.find(node => node.props['data-visitor-notes-select-visible'] !== undefined)
+  const statsReaction = c.find(node => node.props['data-visitor-stats-reaction'] !== undefined)
+  const notesBeforeComposition = c.text(c.find(node => node.props['data-visitor-notes-selection-summary'] !== undefined))
+  const staleSelect = selectVisible.props.onClick
+  const staleFilter = statsReaction.props.onChange
+  const staleExport = c.find(node => node.props['data-visitor-stats-preview-json'] !== undefined).props.onClick
+  input.props.onCompositionstart({ type: 'compositionstart', currentTarget: input })
+  await vue.nextTick()
+  input.props.onCompositionend({ type: 'compositionend', currentTarget: input })
+  await vue.nextTick()
+  assert.equal(input.value, '陪伴', 'canceling composition leaves the draft and all source data unchanged')
+  const reboundSelect = c.find(node => node.props['data-visitor-notes-select-visible'] !== undefined)
+  const reboundFilter = c.find(node => node.props['data-visitor-stats-reaction'] !== undefined)
+  const reboundExport = c.find(node => node.props['data-visitor-stats-preview-json'] !== undefined)
+  assert.notEqual(reboundSelect.props.onClick, staleSelect, 'the real render effect refreshes factories without a manual render')
+  assert.notEqual(reboundFilter.props.onChange, staleFilter)
+  assert.notEqual(reboundExport.props.onClick, staleExport)
+  assert.equal(c.text(c.find(node => node.props['data-visitor-notes-selection-summary'] !== undefined)), notesBeforeComposition)
+  staleSelect({ ...click }); staleFilter({ type: 'change', isTrusted: true, target: { value: 'accepted' } }); staleExport({ ...click })
+  await vue.nextTick()
+  assert.match(c.text(c.find(node => node.props['data-visitor-notes-selection-summary'] !== undefined)), /已选 0/)
+  assert.equal(reboundFilter.props.value, 'all')
+  assert.equal(c.find(node => node.props['data-visitor-stats-export-proposal'] !== undefined), undefined)
+  reboundFilter.props.onChange({ type: 'change', isTrusted: true, target: { value: 'none' } })
+  await vue.nextTick()
+  assert.equal(reboundFilter.props.value, 'none', 'freshly rebound native selectors still work')
+  const selectedControl = c.find(node => node.props['data-visitor-note-select'] !== undefined)
+  await c.press(selectedControl)
+  assert.ok(selectedControl.props['aria-label'].startsWith(c.text(selectedControl)))
+  assert.match(c.text(c.find(node => node.props['data-visitor-notes-selection-summary'] !== undefined)), /已选 1/)
+  await c.press(c.find(node => node.props['data-visitor-stats-preview-json'] !== undefined))
+  assert.ok(c.find(node => node.props['data-visitor-stats-export-proposal'] !== undefined), 'fresh export controls are not left stale')
+  await c.press(c.find(node => node.props['data-visitor-stats-export-cancel'] !== undefined))
+  await c.press(c.find(node => node.props['data-visitor-notes-remove-preview'] !== undefined))
+  await c.press(c.find(node => node.props['data-visitor-notes-remove-confirm'] !== undefined))
+  assert.match(c.text(c.find(node => node.props['data-visitor-notes-selection-summary'] !== undefined)), /全墙 0/)
+})
+
+test('note and aggregate filter changes, IME rename and stale selection callbacks retire destructive proposals', () => {
+  const fixture = component()
+  const { state, choose, render, doc } = fixture
+  try {
+    choose(cards[0])(click); choose(cards[1])(click)
+    const selected = render().buttons.get('选择当前可见 2 张').onClick
+    selected(click)
+    render().buttons.get('预览取下所选').onClick({ ...click })
+    const staleConfirm = render().buttons.get('确认取下所选 2 张').onClick
+    visitorDataSelect(fixture, 'data-visitor-note-template', 'sun')
+    assert.equal(state.noteRemovalProposal.value, undefined)
+    assert.equal(state.selectedPostedNotes.value.length, 0)
+    staleConfirm({ ...click })
+    assert.equal(state.notes.value.length, 2, 'note-list filter changes cannot replay the frozen removal')
+
+    visitorDataSelect(fixture, 'data-visitor-note-template', 'all')
+    render().buttons.get('选择当前可见 2 张').onClick(click)
+    render().buttons.get('预览取下所选').onClick({ ...click })
+    const staleStats = render().buttons.get('确认取下所选 2 张').onClick
+    visitorDataSelect(fixture, 'data-visitor-stats-reaction', 'accepted')
+    assert.equal(state.noteRemovalProposal.value, undefined)
+    staleStats({ ...click })
+    assert.equal(state.notes.value.length, 2, 'statistics filter changes retire removal proposals too')
+
+    visitorDataSelect(fixture, 'data-visitor-stats-reaction', 'all')
+    render().buttons.get('选择当前可见 2 张').onClick(click)
+    render().buttons.get('预览取下所选').onClick({ ...click })
+    const staleRename = render().buttons.get('确认取下所选 2 张').onClick
+    saveFeatured(fixture)
+    render().buttons.get('陪伴 0').onClick(click)
+    const rename = render().buttons.get('重命名分组「陪伴」').onClick
+    rename(click)
+    render().buttons.get('预览取下所选').onClick({ ...click })
+    const staleIme = render().buttons.get('确认取下所选 2 张').onClick
+    assert.ok(state.noteRemovalProposal.value, 'rename without composition still allows a new explicit proposal')
+    const input = render().inputs[0]
+    state.renameInput.value = { value: '陪伴', focus() {} }
+    input.onCompositionstart({ type: 'compositionstart', currentTarget: state.renameInput.value })
+    assert.equal(state.noteRemovalProposal.value, undefined, 'IME composition invalidates the outstanding destructive preview')
+    input.onCompositionend({ type: 'compositionend', currentTarget: state.renameInput.value })
+    staleRename({ ...click }); staleIme({ ...click })
+    assert.equal(state.notes.value.length, 2)
+
+    const validRemove = render().buttons.get('选择当前可见 2 张').onClick
+    validRemove(click)
+    render().buttons.get('预览取下所选').onClick({ ...click })
+    const lifecycleConfirm = render().buttons.get('确认取下所选 2 张').onClick
+    doc.hidden = true
+    fixture.listeners.get('visibilitychange')()
+    doc.hidden = false
+    lifecycleConfirm({ ...click })
+    assert.equal(state.notes.value.length, 0, 'hidden lifecycle already clears this dialog, never a subsequent one')
+    assert.equal(state.noteRemovalProposal.value, undefined)
+  } finally { fixture.unmount() }
+})
+
+test('JSON and CSV share exact visible aggregate projection, zero scopes never fall back, and object URLs are retired', () => {
+  const fixture = component()
+  const { state, choose, render, blobs, downloads, revoked } = fixture
+  try {
+    choose(cards[0], true)(click)
+    fixture.setReactionResult('cooldown'); choose(cards[0], true)(click)
+    fixture.setReactionResult('unavailable'); choose(cards[1], true)(click)
+    choose(cards[2], false)(click)
+    visitorDataSelect(fixture, 'data-visitor-stats-reaction', 'accepted')
+    visitorDataSelect(fixture, 'data-visitor-stats-minimum', '1')
+    const rowsFromTable = () => visitorTableRows(render().tables.find(({ props }) => props['data-visitor-stats-table'] !== undefined))
+    assert.deepEqual(rowsFromTable(), [{ id: 'sun', cells: ['晒太阳', '1', '0', '1', '0', '0'] }])
+    const previewJson = () => render().buttons.get('预览统计 JSON').onClick
+    const previewCsv = () => render().buttons.get('预览统计 CSV').onClick
+    previewJson()({ ...click })
+    assert.equal(blobs.length, 0, 'preview only renders a bounded, read-only projection')
+    const proposal = state.visitorStatsExportPreview.value
+    assert.ok(proposal)
+    assert.equal(proposal.payload.kind, 'posted-note-statistics')
+    assert.deepEqual({ ...proposal.payload.scope }, { templateId: null, reaction: 'accepted', minimumCount: 1, showEmpty: false })
+    assert.equal(proposal.payload.postedCount, 4)
+    assert.equal(proposal.payload.scopeCount, 1)
+    assert.deepEqual(Array.from(proposal.payload.rows, row => ({ ...row })), [{ templateId: 'sun', count: 1, none: 0, accepted: 1, cooldown: 0, unavailable: 0 }])
+    assert.deepEqual({ ...proposal.payload.totals }, { count: 1, none: 0, accepted: 1, cooldown: 0, unavailable: 0 })
+    const json = JSON.parse(proposal.contents)
+    assert.deepEqual(json, JSON.parse(JSON.stringify(proposal.payload)))
+    assert.deepEqual(Array.from(proposal.payload.rows, row => [row.templateId, row.count, row.none, row.accepted, row.cooldown, row.unavailable]),
+      rowsFromTable().map(row => [row.id, ...row.cells.slice(1).map(Number)]), 'JSON rows exactly match the visible native table')
+    assert.equal(proposal.payload.totals.count, proposal.payload.rows.reduce((sum, row) => sum + row.count, 0))
+    assert.doesNotMatch(proposal.contents, /text|label|mood|name|identity|visitorId|session|timestamp|auth|password|https?:/i)
+    assert.ok(proposal.contents.length < 8192)
+    const staleJsonConfirm = render().buttons.get('确认下载统计 JSON').onClick
+    staleJsonConfirm({ ...click })
+    assert.equal(blobs[0].type, 'application/json;charset=utf-8')
+    assert.equal(blobs[0].parts.join(''), proposal.contents)
+    assert.equal(downloads[0].download, 'maimai-posted-note-statistics-v1.json')
+    assert.equal(state.visitorStatsExportPreview.value, undefined)
+    staleJsonConfirm({ ...click })
+    assert.equal(downloads.length, 1, 'confirmation consumes its one-use preview')
+
+    previewCsv()({ ...click })
+    const csvProposal = state.visitorStatsExportPreview.value
+    assert.equal(csvProposal.format, 'csv')
+    const csvRows = csvProposal.contents.trimEnd().split('\r\n').map(line => line.split(','))
+    assert.deepEqual(csvRows[0], ['row_type', 'template_id', 'scope_template_id', 'reaction', 'minimum_count', 'show_empty', 'posted_count', 'scope_count', 'count', 'none', 'accepted', 'cooldown', 'unavailable'])
+    assert.deepEqual(csvRows[1], ['template', 'sun', 'all', 'accepted', '1', 'false', '4', '1', '1', '0', '1', '0', '0'])
+    assert.deepEqual(csvRows[2], ['total', '', 'all', 'accepted', '1', 'false', '4', '1', '1', '0', '1', '0', '0'])
+    assert.equal(csvRows.length, csvProposal.payload.rows.length + 2, 'CSV contains each projected row and one visible-row total')
+    const staleCsvConfirm = render().buttons.get('确认下载统计 CSV').onClick
+    staleCsvConfirm({ ...click })
+    assert.equal(blobs[1].type, 'text/csv;charset=utf-8')
+    assert.equal(blobs[1].parts.join(''), csvProposal.contents)
+    assert.equal(downloads[1].download, 'maimai-posted-note-statistics-v1.csv')
+    assert.ok(revoked.includes(downloads[0].href), 'a later file supersedes and revokes the prior object URL')
+
+    visitorDataSelect(fixture, 'data-visitor-stats-template', 'moon')
+    visitorDataSelect(fixture, 'data-visitor-stats-empty', 'posted')
+    previewJson()({ ...click })
+    const empty = state.visitorStatsExportPreview.value.payload
+    assert.equal(empty.rows.length, 0)
+    assert.deepEqual({ ...empty.totals }, { count: 0, none: 0, accepted: 0, cooldown: 0, unavailable: 0 })
+    assert.equal(empty.scopeCount, 0)
+    assert.doesNotMatch(JSON.stringify(empty), /sun|paws|text|label|name|session|time/i)
+    const zeroConfirm = render().buttons.get('确认下载统计 JSON').onClick
+    zeroConfirm({ ...click })
+    assert.deepEqual(JSON.parse(blobs.at(-1).parts.join('')).rows, [], 'a zero-match scope exports no hidden/all rows')
+    const zeroUrl = downloads.at(-1).href
+    visitorDataSelect(fixture, 'data-visitor-stats-empty', 'all')
+    assert.ok(revoked.includes(zeroUrl), 'filter changes release a previously downloaded URL')
+    assert.equal(state.visitorStatsExportPreview.value, undefined)
+    assert.equal(state.notes.value.length, 4)
+  } finally { fixture.unmount() }
+  assert.deepEqual(revoked, downloads.map(download => download.href), 'unmount releases every remaining download URL')
+})
+
+test('aggregate controls and export confirmation reject prevented, untrusted, composing, hidden and stale callbacks', t => {
+  const fixture = component()
+  t.after(() => fixture.unmount())
+  const { state, choose, render, doc, blobs, downloads } = fixture
+  choose(cards[0], true)(click)
+  const invalid = [null, { ...click, type: 'keydown' }, { ...click, isTrusted: false }, { ...click, isTrusted: 1 },
+    { ...click, defaultPrevented: true }, { ...click, isComposing: true }, { ...click, keyCode: 229 }]
+  const exportControl = () => render().buttons.get('预览统计 JSON').onClick
+  const previewEvent = { ...click }
+  for (const event of invalid) exportControl()(event)
+  doc.hidden = true; exportControl()(click); doc.hidden = false
+  state.panel.value.open = false; exportControl()(click); state.panel.value.open = true
+  assert.equal(state.visitorStatsExportPreview.value, undefined)
+  assert.equal(blobs.length, 0)
+
+  const aggregateSelect = render().selects.find(control => control['data-visitor-stats-reaction'] !== undefined).onChange
+  for (const event of [{ isTrusted: false }, { isTrusted: 1 }, { defaultPrevented: true }, { isComposing: true }, { keyCode: 229 }]) {
+    aggregateSelect({ type: 'change', isTrusted: true, target: { value: 'none' }, ...event })
+  }
+  assert.equal(state.visitorStatsFilter.value.reaction, 'all')
+  visitorDataSelect(fixture, 'data-visitor-stats-reaction', 'bogus')
+  visitorDataSelect(fixture, 'data-visitor-stats-template', 'constructor')
+  for (const value of ['-1', '7', '1.0', '01', '', 'NaN']) visitorDataSelect(fixture, 'data-visitor-stats-minimum', value)
+  visitorDataSelect(fixture, 'data-visitor-stats-empty', 'true')
+  assert.equal(state.visitorStatsFilter.value.reaction, 'all')
+  assert.equal(state.visitorStatsFilter.value.template, null)
+  assert.equal(state.visitorStatsFilter.value.minimumCount, 0)
+  assert.equal(state.visitorStatsFilter.value.showEmpty, false)
+
+  exportControl()(previewEvent)
+  const confirmation = render().buttons.get('确认下载统计 JSON').onClick
+  confirmation(previewEvent)
+  for (const event of invalid) confirmation(event)
+  doc.hidden = true; confirmation({ ...click }); doc.hidden = false
+  state.panel.value.open = false; confirmation({ ...click }); state.panel.value.open = true
+  assert.equal(downloads.length, 0, 'confirmation needs a separate trusted visible click')
+  render().buttons.get('取消统计预览').onClick({ ...click })
+  confirmation({ ...click })
+  assert.equal(downloads.length, 0)
+
+  const stalePreview = exportControl()
+  choose(cards[1])(click)
+  stalePreview({ ...click })
+  assert.equal(state.visitorStatsExportPreview.value, undefined, 'posting retires captured export entry points')
+  exportControl()({ ...click })
+  const filteredConfirm = render().buttons.get('确认下载统计 JSON').onClick
+  visitorDataSelect(fixture, 'data-visitor-note-template', 'sun')
+  filteredConfirm({ ...click })
+  assert.equal(state.visitorStatsExportPreview.value, undefined, 'list-only filters also retire a pending download')
+  assert.equal(downloads.length, 0)
+  assert.equal(state.visitorStats.value.total, 2)
+})
+
+test('removal proposals reject same-event confirmation, replaced identities and selections outside the visible scope', t => {
+  const fixture = component()
+  t.after(() => fixture.unmount())
+  const { state, choose, render, calls } = fixture
+  choose(cards[0])(click); choose(cards[1])(click); choose(cards[2])(click)
+  visitorDataSelect(fixture, 'data-visitor-note-template', 'sun')
+  assert.equal(render().buttons.get('选择当前可见 1 张').disabled, false)
+  state.selectPostedNote({ ...state.notes.value[0] })(click)
+  assert.equal(state.selectedPostedNotes.value.length, 0, 'copied note objects cannot enter selection')
+  state.selectPostedNote(state.notes.value[0])(click)
+  assert.equal(state.selectedPostedNotes.value.length, 0, 'a canonical but hidden note cannot be selected')
+  render().buttons.get('选择当前可见 1 张').onClick(click)
+  assert.deepEqual(Array.from(state.selectedPostedNotes.value, note => note.template.id), ['sun'])
+  const previewEvent = { ...click }
+  render().buttons.get('预览取下所选').onClick(previewEvent)
+  const confirmation = render().buttons.get('确认取下所选 1 张').onClick
+  confirmation(previewEvent)
+  assert.equal(state.notes.value.length, 3, 'one event cannot both preview and confirm')
+  const original = state.notes.value
+  state.notes.value = Object.freeze(original.map(note => Object.freeze({ ...note })))
+  confirmation({ ...click })
+  assert.equal(state.notes.value.length, 3, 'canonical note replacements retire prior object identities')
+  assert.equal(state.noteRemovalProposal.value, undefined)
+  assert.equal(state.selectedPostedNotes.value.length, 0)
+  render().buttons.get('选择当前可见 1 张').onClick(click)
+  const chosen = state.selectedPostedNotes.value[0]
+  render().buttons.get('预览取下所选').onClick({ ...click })
+  render().buttons.get('确认取下所选 1 张').onClick({ ...click })
+  assert.equal(state.notes.value.length, 2)
+  assert.equal(state.notes.value.includes(chosen), false)
+  assert.equal(state.visibleNotes.value.length, 0)
+  assert.equal(state.visitorStats.value.total, 2, 'removing one selected type never clears other hidden notes')
+  assert.equal(state.noteFilter.value.template, cards[0])
+  assert.deepEqual(calls, [])
+})
+
+test('visitor removal and export focus restoration follows surviving controls without stealing newer focus', async () => {
+  for (const reason of ['restore', 'new-focus', 'close', 'hide', 'unmount']) {
+    const fixture = component()
+    const { state, choose, render, doc, listeners } = fixture
+    try {
+      choose(cards[0])(click)
+      const focused = []
+      state.noteSelectionButton.value = { isConnected: true, disabled: false, focus() { focused.push('notes') } }
+      state.visitorStatsJsonButton.value = { isConnected: true, disabled: false, focus() { focused.push('json') } }
+      render().buttons.get('选择当前可见 1 张').onClick(click)
+      render().buttons.get('预览取下所选').onClick({ ...click })
+      const removalCancel = render().buttons.get('取消取下预览').onClick
+      const cancelButton = { isConnected: false }
+      doc.activeElement = cancelButton
+      removalCancel({ ...click, currentTarget: cancelButton })
+      if (reason === 'new-focus') doc.activeElement = { isConnected: true }
+      else if (reason === 'close') state.close()
+      else if (reason === 'hide') { doc.hidden = true; listeners.get('visibilitychange')(); doc.hidden = false }
+      else if (reason === 'unmount') fixture.unmount()
+      await vue.nextTick()
+      assert.deepEqual(focused, reason === 'restore' ? ['notes'] : [], `${reason} guards a queued note-management focus`)
+      if (reason !== 'restore') continue
+      render().buttons.get('预览统计 JSON').onClick({ ...click })
+      const confirmButton = { isConnected: false }
+      doc.activeElement = confirmButton
+      render().buttons.get('确认下载统计 JSON').onClick({ ...click, currentTarget: confirmButton })
+      await vue.nextTick()
+      assert.deepEqual(focused, ['notes', 'json'])
+      assert.match(descriptor.styles[0].content, /\.visitor-controls select \{[^}]*min-height: 44px/)
+      assert.match(descriptor.styles[0].content, /button \{[^}]*min-height: 44px/)
+    } finally { fixture.unmount() }
+  }
+})
+
+test('clearing selection and export failure restore focus only to surviving controls', async () => {
+  const clearFixture = component()
+  try {
+    const { state, choose, render, doc } = clearFixture
+    choose(cards[0])(click)
+    const focused = []
+    state.noteSelectionButton.value = { isConnected: true, disabled: false, focus() { focused.push('select') } }
+    render().buttons.get('选择当前可见 1 张').onClick(click)
+    const clear = render().buttons.get('清除纸条选择').onClick
+    const clearButton = { isConnected: false }
+    doc.activeElement = clearButton
+    clear({ ...click, currentTarget: clearButton })
+    doc.activeElement = doc.body // Native focus falls back to body when the focused control becomes disabled.
+    await vue.nextTick()
+    assert.deepEqual(focused, ['select'], 'clearing selection moves focus off the newly disabled button')
+    assert.equal(state.selectedPostedNotes.value.length, 0)
+  } finally { clearFixture.unmount() }
+
+  const failedFixture = mountedVisitorWall()
+  try {
+    await vue.nextTick()
+    await failedFixture.press(failedFixture.button(cards[0].label))
+    await failedFixture.press(failedFixture.button('只贴纸条'))
+    failedFixture.failNextUrlCreation()
+    const preview = failedFixture.find(node => node.props['data-visitor-stats-preview-json'] !== undefined)
+    await failedFixture.press(preview)
+    const confirm = failedFixture.find(node => node.props['data-visitor-stats-export-confirm'] !== undefined)
+    failedFixture.doc.activeElement = confirm
+    confirm.props.onClick({ ...click, currentTarget: confirm })
+    await vue.nextTick()
+    assert.match(failedFixture.text(failedFixture.find(node => node.props['data-visitor-stats-export-status'] !== undefined)), /未能导出/)
+    assert.equal(failedFixture.doc.activeElement, failedFixture.find(node => node.props['data-visitor-stats-preview-json'] !== undefined),
+      'allocation failure returns focus to the surviving JSON preview trigger')
+  } finally { failedFixture.unmount() }
+})
+
+test('export previews and frozen removals are discarded on close, hidden page and unmount', () => {
+  for (const reason of ['close', 'hide', 'unmount']) {
+    const fixture = component()
+    const { state, choose, render, doc, listeners, unmount, downloads, revoked } = fixture
+    choose(cards[0])(click); choose(cards[1])(click)
+    render().buttons.get('选择当前可见 2 张').onClick(click)
+    render().buttons.get('预览取下所选').onClick({ ...click })
+    const staleRemove = render().buttons.get('确认取下所选 2 张').onClick
+    render().buttons.get('预览统计 JSON').onClick({ ...click })
+    const staleExport = render().buttons.get('确认下载统计 JSON').onClick
+    staleExport({ ...click })
+    const downloadedUrl = downloads[0]?.href
+    if (reason === 'hide') { doc.hidden = true; listeners.get('visibilitychange')(); doc.hidden = false }
+    else if (reason === 'unmount') unmount()
+    else state.close()
+    staleRemove({ ...click }); staleExport({ ...click })
+    assert.equal(state.notes.value.length, 0)
+    assert.equal(state.noteRemovalProposal.value, undefined)
+    assert.equal(state.visitorStatsExportPreview.value, undefined)
+    assert.equal(state.selectedPostedNotes.value.length, 0)
+    assert.equal(downloads.length, 1, `${reason} cannot replay or download another file`)
+    assert.ok(revoked.includes(downloadedUrl), `${reason} releases the export object URL`)
+    if (reason !== 'unmount') unmount()
+  }
 })
 
 test('wall compiles with fixed stationery, bounded rename input, no persistence or network APIs', () => {

@@ -61,10 +61,27 @@ function shareScopeMatches(row: WallRow, scope: ShareScopeFilter): boolean {
   return scope === 'all' || recordScope(row) === scope
 }
 function shareNameMatches(row: WallRow): boolean {
-  // Search only authored names, never scores, board contents or parent input.
+  // Search only fixed authored names, never scores, board contents or parent input.
   const name = `${catalog[row.id].label} ${catalog[row.id].badge}`.normalize('NFC').toLowerCase()
   return shareFilter.value.query.normalize('NFC').trim().toLowerCase().split(/\s+/).every(term => name.includes(term))
 }
+// Scope and status filtering are projections over the full canonical achievement wall.
+// A zero-row projection stays empty; it is never replaced with all earned rows.
+const visibleShareScopeSummary = computed(() => {
+  const rows = visibleShareRows.value
+  return Object.freeze({ rows, count: rows.length, recorded: rows.filter(row => row.best !== null).length,
+    temporary: rows.filter(row => recordScope(row) === 'temporary').length,
+    local: rows.filter(row => recordScope(row) === 'local').length,
+    noRecord: rows.filter(row => recordScope(row) === 'none').length,
+    badges: Object.freeze(rows.map(row => Object.freeze({ game: catalog[row.id].label, badge: catalog[row.id].badge }))),
+  })
+})
+const shareScopeStatus = computed(() => {
+  const shown = visibleShareScopeSummary.value
+  const scope = SHARE_SCOPE_FILTERS.find(option => option.value === shareFilter.value.scope)?.label ?? '全部成绩范围'
+  const game = SHARE_GAME_FILTERS.find(option => option.value === shareFilter.value.game)?.label ?? '全部游戏'
+  return `${game} · ${scope}：显示 ${shown.count} 枚 / 全部已获 ${wall.value.earnedCount} 枚；可见有纪录 ${shown.recorded}（本机 ${shown.local}，临时 ${shown.temporary}，无纪录 ${shown.noRecord}）。`
+})
 const visibleShareRows = computed(() => wall.value.earnedRows.filter(row => (shareFilter.value.game === 'all' || row.id === shareFilter.value.game)
   && shareScopeMatches(row, shareFilter.value.scope) && shareNameMatches(row)))
 const showShareMemoryNotes = computed(() => (shareFilter.value.game === 'all' || shareFilter.value.game === 'memory')
@@ -124,40 +141,221 @@ function shareQueryCompositionEnd() {
   }
 }
 watch([wall, shareFilter, ready, composing, () => props.available], () => { shareFilterRevision++ }, { flush: 'sync' })
+type ShareReportFormat = 'json' | 'csv'
+type ShareReportRow = Readonly<{ id: PanelGameId; badge: string; recorded: boolean; scope: Exclude<ShareScopeFilter, 'all'> }>
+type ShareReport = Readonly<{
+  version: 1; kind: 'game-badge-share'
+  rows: readonly ShareReportRow[]
+  summary: Readonly<{ shownEarned: number; totalEarned: number; totalGames: number }>
+}>
+type ShareReportPreview = Readonly<{ format: ShareReportFormat; payload: ShareReport; contents: string }>
+const shareReportPreview = ref<ShareReportPreview | null>(null)
+const shareReportStatus = ref('')
+let shareReportUrl = ''
+let shareReportRevision = 0
+let shareReportPreviewEvent: MouseEvent | null = null
+const SHARE_REPORT_CHARACTER_LIMIT = 12_000
+function clearShareReport(): void {
+  shareReportRevision++
+  if (shareReportUrl) URL.revokeObjectURL(shareReportUrl)
+  shareReportUrl = ''
+  shareReportPreviewEvent = null
+  shareReportPreview.value = null
+  shareReportStatus.value = ''
+}
+function shareReportContents(payload: ShareReport, format: ShareReportFormat): string {
+  if (format === 'json') return JSON.stringify(payload, null, 2)
+  // Every cell is a fixed catalog label, enum, boolean or bounded count, never the name query.
+  const cell = (value: string | number | boolean) => `"${String(value).replaceAll('"', '""')}"`
+  return '﻿' + [
+    ['rowType', 'gameId', 'badge', 'recorded', 'scope', 'shownEarned', 'totalEarned', 'totalGames'],
+    ...payload.rows.map(row => ['badge', row.id, row.badge, row.recorded, row.scope, '', '', '']),
+    ['summary', '', '', '', '', payload.summary.shownEarned, payload.summary.totalEarned, payload.summary.totalGames],
+  ].map(row => row.map(cell).join(',')).join('\r\n') + '\r\n'
+}
+function shareReportClick(action: 'preview' | 'cancel' | 'confirm', format: ShareReportFormat = 'json') {
+  const snapshot = wall.value, filter = shareFilter.value, rows = visibleShareRows.value
+  const revision = shareReportRevision, existing = shareReportPreview.value
+  const previewEvent = shareReportPreviewEvent
+  return (event: MouseEvent & { isComposing?: boolean; keyCode?: number }): void => {
+    if (!usable() || !props.isCurrentGame() || snapshot !== wall.value || filter !== shareFilter.value
+      || rows !== visibleShareRows.value || revision !== shareReportRevision
+      || event?.type !== 'click' || event.isTrusted !== true || event.defaultPrevented || event.isComposing || event.keyCode === 229) return
+    if (action === 'cancel') {
+      if (existing && existing === shareReportPreview.value) clearShareReport()
+      return
+    }
+    if (action === 'preview') {
+      if (format !== 'json' && format !== 'csv') return
+      clearShareReport()
+      const reportRows = Object.freeze(rows.map(row => Object.freeze({ id: row.id, badge: catalog[row.id].badge,
+        recorded: row.best !== null, scope: recordScope(row) })))
+      const payload: ShareReport = Object.freeze({ version: 1, kind: 'game-badge-share', rows: reportRows,
+        summary: Object.freeze({ shownEarned: reportRows.length, totalEarned: snapshot.earnedCount, totalGames: snapshot.rows.length }) })
+      const contents = shareReportContents(payload, format)
+      if (contents.length > SHARE_REPORT_CHARACTER_LIMIT) { shareReportStatus.value = '分享报告超出本地文件上限，未准备下载。'; return }
+      shareReportPreview.value = Object.freeze({ format, payload, contents })
+      shareReportPreviewEvent = event
+      shareReportStatus.value = `已准备 ${reportRows.length} 枚可见徽章的 ${format.toUpperCase()} 预览；尚未下载。`
+      return
+    }
+    if (action !== 'confirm' || !existing || existing !== shareReportPreview.value || existing.format !== format
+      || !previewEvent || event === previewEvent || existing.contents.length > SHARE_REPORT_CHARACTER_LIMIT) return
+    if (shareReportUrl) URL.revokeObjectURL(shareReportUrl)
+    shareReportUrl = ''
+    try {
+      shareReportUrl = URL.createObjectURL(new Blob([existing.contents], { type: format === 'json' ? 'application/json;charset=utf-8' : 'text/csv;charset=utf-8' }))
+      const anchor = document.createElement('a')
+      anchor.href = shareReportUrl
+      anchor.download = `maimai-badge-share-v1.${format}`
+      anchor.click()
+      if (!usable() || !props.isCurrentGame() || existing !== shareReportPreview.value || revision !== shareReportRevision) { clearShareReport(); return }
+      shareReportPreview.value = null
+      shareReportPreviewEvent = null
+      shareReportRevision++
+      shareReportStatus.value = `已发起 ${existing.payload.rows.length} 枚可见徽章的 ${format.toUpperCase()} 下载，不代表浏览器已经保存文件。`
+    } catch {
+      clearShareReport()
+      if (usable()) shareReportStatus.value = '未能发起分享报告下载，请重试。'
+    }
+  }
+}
+watch([wall, shareFilter, ready, composing, () => props.available], clearShareReport, { flush: 'sync' })
 type AchievementAggregate = Readonly<{ earnedCount: number; bestCount: number }>
 const ACHIEVEMENT_TREND_LIMIT = 12
 const achievementTrend = ref<readonly AchievementAggregate[]>(Object.freeze([]))
 const selectedAchievementTrendBaseline = ref<AchievementAggregate>()
 const achievementTrendHistoryTrimmed = ref(false)
+const achievementTrendSamplesOmitted = ref(false)
+const selectedAchievementTrendEnd = ref<AchievementAggregate>()
+const achievementTrendRangeChoices = Object.freeze([
+  Object.freeze({ value: 'all' as const, label: '全部留存' }),
+  Object.freeze({ value: 'recent-five' as const, label: '最近五份' }),
+  Object.freeze({ value: 'latest-pair' as const, label: '最近两份' }),
+])
+type AchievementTrendRange = typeof achievementTrendRangeChoices[number]['value'] | 'custom'
+type AchievementTrendMetric = keyof AchievementAggregate
+const achievementTrendMetrics = Object.freeze([
+  Object.freeze({ key: 'earnedCount' as const, label: '已获徽章（枚）' }),
+  Object.freeze({ key: 'bestCount' as const, label: '有最佳纪录（款）' }),
+])
+const achievementTrendRelations = Object.freeze([
+  Object.freeze({ value: 'all' as const, label: '全部样本' }),
+  Object.freeze({ value: 'higher' as const, label: '高于起点' }),
+  Object.freeze({ value: 'same' as const, label: '等于起点' }),
+  Object.freeze({ value: 'lower' as const, label: '低于起点' }),
+])
+type AchievementTrendRelation = typeof achievementTrendRelations[number]['value']
+type AchievementTrendEvent = Event & { isComposing?: boolean; keyCode?: number }
+const achievementTrendRange = ref<AchievementTrendRange>('all')
+const achievementTrendMetric = ref<AchievementTrendMetric>('earnedCount')
+const achievementTrendRelation = ref<AchievementTrendRelation>('all')
+const achievementTrendRangeNotice = ref('')
 const achievementTrendBaselineIndex = computed(() => {
+  if (achievementTrendRange.value === 'recent-five') return Math.max(0, achievementTrend.value.length - 5)
+  if (achievementTrendRange.value === 'latest-pair') return Math.max(0, achievementTrend.value.length - 2)
   const index = selectedAchievementTrendBaseline.value ? achievementTrend.value.indexOf(selectedAchievementTrendBaseline.value) : -1
   return index >= 0 ? index : 0
 })
+const achievementTrendEndIndex = computed(() => {
+  const index = selectedAchievementTrendEnd.value ? achievementTrend.value.indexOf(selectedAchievementTrendEnd.value) : -1
+  return index >= 0 ? index : Math.max(0, achievementTrend.value.length - 1)
+})
 const achievementTrendBaselineOptions = computed(() => achievementTrend.value.map((_, index) =>
   index === 0 ? (achievementTrendHistoryTrimmed.value ? '清理后起点' : '打开时样本') : `留存样本 ${index + 1}`))
-const achievementTrendBaselineLabel = computed(() => selectedAchievementTrendBaseline.value
-  ? achievementTrendBaselineOptions.value[achievementTrendBaselineIndex.value] ?? '打开时样本'
-  : achievementTrendHistoryTrimmed.value
-    ? `清理后起点${achievementTrend.value.length > 1 ? '（默认）' : ''}`
-    : `打开时样本${achievementTrend.value.length > 1 ? '（默认）' : ''}`)
+const achievementTrendBaselineLabel = computed(() => {
+  const label = achievementTrendBaselineOptions.value[achievementTrendBaselineIndex.value] ?? '打开时样本'
+  if (achievementTrendRange.value === 'recent-five' || achievementTrendRange.value === 'latest-pair') return `${label}（随最新留存移动）`
+  return selectedAchievementTrendBaseline.value ? label : `${label}${achievementTrend.value.length > 1 ? '（默认）' : ''}`
+})
+const achievementTrendEndLabel = computed(() => selectedAchievementTrendEnd.value
+  ? `${achievementTrendBaselineOptions.value[achievementTrendEndIndex.value]}（固定）`
+  : '最新一份（随数量样本更新）')
+const achievementTrendStartOptions = computed(() => Object.freeze(achievementTrendBaselineOptions.value
+  .map((label, index) => Object.freeze({ label, index }))
+  .filter(option => option.index <= achievementTrendEndIndex.value)))
+const achievementTrendEndOptions = computed(() => Object.freeze(achievementTrendBaselineOptions.value
+  .map((label, index) => Object.freeze({ label, index }))
+  .filter(option => option.index >= achievementTrendBaselineIndex.value)))
 let achievementTrendBaselineRevision = 0
-function achievementTrendBaselineChange(samples: readonly AchievementAggregate[]) {
+function acceptsAchievementTrendEvent(event: AchievementTrendEvent, samples: readonly AchievementAggregate[], revision: number, type: 'click' | 'change'): boolean {
+  return usable() && props.isCurrentGame() && samples === achievementTrend.value && revision === achievementTrendBaselineRevision
+    && event?.type === type && event.isTrusted === true && !event.defaultPrevented && !event.isComposing && event.keyCode !== 229
+}
+function achievementTrendControlChange(control: 'start' | 'end' | 'metric' | 'relation', samples: readonly AchievementAggregate[]) {
   const revision = achievementTrendBaselineRevision
-  return (event: Event & { isComposing?: boolean; keyCode?: number }) => {
-    const target = event.target as HTMLSelectElement | null
-    if (!ready.value || closed || document.hidden || !panel.value?.open || !props.isCurrentGame() || composing.value
-      || samples !== achievementTrend.value || revision !== achievementTrendBaselineRevision || event.defaultPrevented || event.isComposing || event.keyCode === 229
-      || event.type !== 'change' || event.isTrusted !== true || !target || typeof target.value !== 'string' || !/^\d+$/.test(target.value)) return
-    const index = Number(target.value)
-    if (!Number.isSafeInteger(index) || index < 0 || index >= samples.length) return
-    selectedAchievementTrendBaseline.value = samples[index]
+  return (event: AchievementTrendEvent): void => {
+    if (!acceptsAchievementTrendEvent(event, samples, revision, 'change')) return
+    const value = (event.target as HTMLSelectElement | null)?.value
+    if (typeof value !== 'string') return
+    if (control === 'metric') {
+      const metric = achievementTrendMetrics.find(option => option.key === value)
+      if (!metric) return
+      achievementTrendMetric.value = metric.key
+    } else if (control === 'relation') {
+      const relation = achievementTrendRelations.find(option => option.value === value)
+      if (!relation) return
+      achievementTrendRelation.value = relation.value
+    } else {
+      const followsLatest = control === 'end' && value === 'latest'
+      if (!followsLatest && !/^\d+$/.test(value)) return
+      const index = followsLatest ? samples.length - 1 : Number(value)
+      if (!Number.isSafeInteger(index) || index < 0 || index >= samples.length) return
+      if (control === 'start') {
+        if (index > achievementTrendEndIndex.value) return
+        selectedAchievementTrendBaseline.value = samples[index]
+      } else {
+        if (index < achievementTrendBaselineIndex.value) return
+        // Capture a moving preset's current start before switching to a fixed range.
+        selectedAchievementTrendBaseline.value = samples[achievementTrendBaselineIndex.value]
+        selectedAchievementTrendEnd.value = followsLatest ? undefined : samples[index]
+      }
+      achievementTrendRange.value = 'custom'
+    }
+    achievementTrendRangeNotice.value = ''
   }
+}
+function achievementTrendBaselineChange(samples: readonly AchievementAggregate[]) {
+  return achievementTrendControlChange('start', samples)
+}
+function achievementTrendEndChange(samples: readonly AchievementAggregate[]) {
+  return achievementTrendControlChange('end', samples)
+}
+function achievementTrendMetricChange(samples: readonly AchievementAggregate[]) {
+  return achievementTrendControlChange('metric', samples)
+}
+function achievementTrendRelationChange(samples: readonly AchievementAggregate[]) {
+  return achievementTrendControlChange('relation', samples)
+}
+function achievementTrendRangeClick(value: Exclude<AchievementTrendRange, 'custom'> | 'reset') {
+  const samples = achievementTrend.value, revision = achievementTrendBaselineRevision
+  return (event: AchievementTrendEvent): void => {
+    if (!acceptsAchievementTrendEvent(event, samples, revision, 'click') || !samples.length
+      || (value !== 'reset' && !achievementTrendRangeChoices.some(choice => choice.value === value))) return
+    selectedAchievementTrendBaseline.value = undefined
+    selectedAchievementTrendEnd.value = undefined
+    achievementTrendRange.value = value === 'reset' ? 'all' : value
+    achievementTrendRangeNotice.value = ''
+    if (value === 'reset') {
+      achievementTrendMetric.value = 'earnedCount'
+      achievementTrendRelation.value = 'all'
+    }
+  }
+}
+function clearAchievementTrendControls(): void {
+  selectedAchievementTrendBaseline.value = undefined
+  selectedAchievementTrendEnd.value = undefined
+  achievementTrendRange.value = 'all'
+  achievementTrendMetric.value = 'earnedCount'
+  achievementTrendRelation.value = 'all'
+  achievementTrendRangeNotice.value = ''
 }
 function achievementAggregate(): AchievementAggregate {
   return Object.freeze({ earnedCount: wall.value.earnedCount, bestCount: wall.value.bestCount })
 }
 function beginAchievementTrend(): void {
-  selectedAchievementTrendBaseline.value = undefined
+  clearAchievementTrendControls()
+  achievementTrendSamplesOmitted.value = false
   achievementTrendHistoryTrimmed.value = false
   achievementTrend.value = Object.freeze([achievementAggregate()])
 }
@@ -166,11 +364,12 @@ function clearAchievementTrendHistory() {
   const current = samples.at(-1)
   const revision = achievementTrendBaselineRevision
   return (event: MouseEvent & { isComposing?: boolean; keyCode?: number }): void => {
-    if (!usable() || !props.isCurrentGame() || event?.type !== 'click' || event.isTrusted !== true || event.isComposing || event.keyCode === 229
+    if (!usable() || !props.isCurrentGame() || event?.type !== 'click' || event.isTrusted !== true || event.defaultPrevented || event.isComposing || event.keyCode === 229
       || samples !== achievementTrend.value || current !== achievementTrend.value.at(-1) || revision !== achievementTrendBaselineRevision
       || samples.length <= 1 || !current) return
     achievementTrendHistoryTrimmed.value = true
-    selectedAchievementTrendBaseline.value = undefined
+    achievementTrendSamplesOmitted.value = false
+    clearAchievementTrendControls()
     achievementTrend.value = Object.freeze([current])
   }
 }
@@ -180,29 +379,154 @@ function recordAchievementTrend(): void {
   const previous = achievementTrend.value.at(-1)
   if (previous && previous.earnedCount === next.earnedCount && previous.bestCount === next.bestCount) return
   const snapshots = [...achievementTrend.value, next]
-  if (snapshots.length > ACHIEVEMENT_TREND_LIMIT) snapshots.splice(1, snapshots.length - ACHIEVEMENT_TREND_LIMIT)
+  if (snapshots.length > ACHIEVEMENT_TREND_LIMIT) {
+    snapshots.splice(1, snapshots.length - ACHIEVEMENT_TREND_LIMIT)
+    achievementTrendSamplesOmitted.value = true
+  }
   if (selectedAchievementTrendBaseline.value && !snapshots.includes(selectedAchievementTrendBaseline.value)) {
     selectedAchievementTrendBaseline.value = undefined
+    selectedAchievementTrendEnd.value = undefined
+    achievementTrendRange.value = 'all'
+    achievementTrendRangeNotice.value = `固定起点已移出留存范围；已回到${achievementTrendHistoryTrimmed.value ? '清理后起点' : '打开时样本'}和最新终点。`
+  }
+  if (selectedAchievementTrendEnd.value && !snapshots.includes(selectedAchievementTrendEnd.value)) {
+    selectedAchievementTrendEnd.value = undefined
+    if (achievementTrendRange.value === 'custom') {
+      selectedAchievementTrendBaseline.value = undefined
+      achievementTrendRange.value = 'all'
+    }
+    achievementTrendRangeNotice.value = '固定终点已移出留存范围；终点已回到最新样本。'
   }
   achievementTrend.value = Object.freeze(snapshots)
 }
 const achievementTrendSummary = computed(() => {
   const start = achievementTrend.value[achievementTrendBaselineIndex.value] ?? { earnedCount: 0, bestCount: 0 }
-  const current = achievementTrend.value.at(-1) ?? start
+  const current = achievementTrend.value[achievementTrendEndIndex.value] ?? start
   return Object.freeze({
     start, current,
     earnedDelta: current.earnedCount - start.earnedCount,
     bestDelta: current.bestCount - start.bestCount,
   })
 })
-// Derive ranges from the existing aggregate samples, never scores or new progress.
-const retainedAchievementTrend = computed(() => Object.freeze([
-  { key: 'earnedCount' as const, label: '已获徽章（枚）' },
-  { key: 'bestCount' as const, label: '有最佳纪录（款）' },
-].map(({ key, label }) => {
-  const values = achievementTrend.value.map(sample => sample[key])
+const achievementTrendWindow = computed(() => Object.freeze(achievementTrend.value.slice(
+  achievementTrendBaselineIndex.value, achievementTrendEndIndex.value + 1)))
+// The retained anchor and latest suffix can have an evicted middle between them.
+// Compare endpoints, but never classify that missing boundary as an observed interval.
+const achievementTrendIntervals = computed(() => Object.freeze(achievementTrendWindow.value.slice(1).map((sample, offset) => {
+  const index = achievementTrendBaselineIndex.value + offset + 1
+  if (achievementTrendSamplesOmitted.value && index === 1) return null
+  return sample[achievementTrendMetric.value] - achievementTrendWindow.value[offset]![achievementTrendMetric.value]
+})))
+const achievementTrendMetricSummary = computed(() => {
+  const metric = achievementTrendMetric.value
+  const values = achievementTrendWindow.value.map(sample => sample[metric])
+  const first = values[0] ?? 0
+  let higherIntervals = 0, lowerIntervals = 0, unchangedIntervals = 0
+  for (const delta of achievementTrendIntervals.value) {
+    if (delta === null) continue
+    if (delta > 0) higherIntervals++
+    else if (delta < 0) lowerIntervals++
+    else unchangedIntervals++
+  }
+  return Object.freeze({ metric, first, current: values.at(-1) ?? first,
+    min: values.length ? Math.min(...values) : 0, max: values.length ? Math.max(...values) : 0,
+    higherIntervals, lowerIntervals, unchangedIntervals, observations: values.length,
+    higherFromStart: values.filter(value => value > first).length,
+    equalToStart: values.filter(value => value === first).length,
+    lowerFromStart: values.filter(value => value < first).length })
+})
+const matchingAchievementTrendSamples = computed(() => {
+  const start = achievementTrendWindow.value[0] ?? { earnedCount: 0, bestCount: 0 }
+  const metric = achievementTrendMetric.value
+  const rows = achievementTrendWindow.value.map((sample, offset) => {
+    const index = achievementTrendBaselineIndex.value + offset
+    const relation = sample[metric] - start[metric]
+    const omittedBoundary = achievementTrendSamplesOmitted.value && index === 1 && achievementTrendBaselineIndex.value === 0
+    const matches = achievementTrendRelation.value === 'all'
+      || (achievementTrendRelation.value === 'higher' && relation > 0)
+      || (achievementTrendRelation.value === 'same' && relation === 0)
+      || (achievementTrendRelation.value === 'lower' && relation < 0)
+    return matches ? Object.freeze({ index, label: achievementTrendBaselineOptions.value[index] ?? `留存样本 ${index + 1}`,
+      sample, earnedDelta: sample.earnedCount - start.earnedCount, bestDelta: sample.bestCount - start.bestCount,
+      metricDelta: relation, omittedBoundary }) : null
+  }).filter((row): row is NonNullable<typeof row> => row !== null)
+  return Object.freeze(rows)
+})
+const achievementTrendShape = computed(() => {
+  const values = achievementTrendWindow.value.map(sample => sample[achievementTrendMetric.value])
+  const changes = achievementTrendIntervals.value
+  let reversals = 0
+  let previousDirection = 0
+  let flatRun = 0
+  let flatStart = 0
+  let longestFlatIntervals = 0
+  let longestFlatStart = -1
+  for (const [offset, delta] of changes.entries()) {
+    if (delta === null) { previousDirection = 0; flatRun = 0; continue }
+    const direction = Math.sign(delta)
+    if (direction !== 0 && previousDirection !== 0 && direction !== previousDirection) reversals++
+    if (direction !== 0) {
+      previousDirection = direction
+      flatRun = 0
+    } else {
+      if (!flatRun) flatStart = offset
+      flatRun++
+      if (flatRun > longestFlatIntervals) {
+        longestFlatIntervals = flatRun
+        longestFlatStart = flatStart
+      }
+    }
+  }
+  const start = achievementTrendBaselineIndex.value
+  const flatFromIndex = longestFlatStart < 0 ? -1 : start + longestFlatStart
+  const flatToIndex = flatFromIndex < 0 ? -1 : flatFromIndex + longestFlatIntervals
+  const minimum = values.length ? Math.min(...values) : 0
+  const maximum = values.length ? Math.max(...values) : 0
+  const minAt = values.flatMap((value, offset) => value === minimum ? [start + offset] : [])
+  const maxAt = values.flatMap((value, offset) => value === maximum ? [start + offset] : [])
+  return Object.freeze({
+    largestObservedRise: Math.max(0, ...changes.filter((delta): delta is number => delta !== null)),
+    largestObservedDrop: Math.abs(Math.min(0, ...changes.filter((delta): delta is number => delta !== null))),
+    reversals,
+    distinctValues: new Set(values).size,
+    intervalCount: changes.filter(delta => delta !== null).length,
+    omittedBoundaries: changes.filter(delta => delta === null).length,
+    netChange: (values.at(-1) ?? 0) - (values[0] ?? 0),
+    longestFlatIntervals,
+    longestFlatSamples: longestFlatIntervals ? longestFlatIntervals + 1 : 0,
+    longestFlatFrom: flatFromIndex < 0 ? '' : achievementTrendBaselineOptions.value[flatFromIndex] ?? `留存样本 ${flatFromIndex + 1}`,
+    longestFlatTo: flatToIndex < 0 ? '' : achievementTrendBaselineOptions.value[flatToIndex] ?? `留存样本 ${flatToIndex + 1}`,
+    minLabels: minAt.map(index => achievementTrendBaselineOptions.value[index] ?? `留存样本 ${index + 1}`),
+    maxLabels: maxAt.map(index => achievementTrendBaselineOptions.value[index] ?? `留存样本 ${index + 1}`),
+  })
+})
+const achievementTrendDistribution = computed(() => {
+  const samples = achievementTrendWindow.value
+  const counts = new Map<number, { value: number; observations: number; firstIndex: number; lastIndex: number }>()
+  samples.forEach((sample, offset) => {
+    const value = sample[achievementTrendMetric.value]
+    const index = achievementTrendBaselineIndex.value + offset
+    const existing = counts.get(value)
+    if (existing) {
+      existing.observations++
+      existing.lastIndex = index
+    } else {
+      counts.set(value, { value, observations: 1, firstIndex: index, lastIndex: index })
+    }
+  })
+  return Object.freeze([...counts.values()].sort((left, right) => left.value - right.value).map(row => Object.freeze({
+    ...row,
+    percent: samples.length ? Math.round(row.observations / samples.length * 100) : 0,
+    firstLabel: achievementTrendBaselineOptions.value[row.firstIndex] ?? `留存样本 ${row.firstIndex + 1}`,
+    lastLabel: achievementTrendBaselineOptions.value[row.lastIndex] ?? `留存样本 ${row.lastIndex + 1}`,
+  })))
+})
+// Ranges and interval directions derive only from retained aggregate snapshots.
+const retainedAchievementTrend = computed(() => Object.freeze(achievementTrendMetrics.map(({ key, label }) => {
+  const values = achievementTrendWindow.value.map(sample => sample[key])
   const current = values.at(-1) ?? 0, previous = values.at(-2) ?? current
-  return Object.freeze({ key, label, previous, current, delta: current - previous,
+  const omittedBoundary = achievementTrendSamplesOmitted.value && achievementTrendBaselineIndex.value === 0 && values.length === 2
+  return Object.freeze({ key, label, previous, current, delta: omittedBoundary ? null : current - previous,
     min: values.length ? Math.min(...values) : 0, max: values.length ? Math.max(...values) : 0 })
 })))
 // Four-pair records and badges can be cleared separately. Only filter the list,
@@ -579,7 +903,10 @@ const badgeProgress = computed(() => {
 const keepsake = computed(() => sequenceKeepsake(sequence.value))
 const keepsakeOpen = ref(false)
 const roundGeneration = ref(0)
-watch([achievementTrend, selectedAchievementTrendBaseline, composing], () => { achievementTrendBaselineRevision++ }, { flush: 'sync' })
+watch([
+  achievementTrend, selectedAchievementTrendBaseline, selectedAchievementTrendEnd,
+  achievementTrendRange, achievementTrendMetric, achievementTrendRelation, composing,
+], () => { achievementTrendBaselineRevision++ }, { flush: 'sync' })
 watch([wallFilter, achievementManagement, roundGeneration, ready, () => props.available, composing],
   () => { wallFilterRevision++ }, { flush: 'sync' })
 watch(statisticsManagement, () => { statisticsManagementRevision++ }, { flush: 'sync' })
@@ -888,7 +1215,8 @@ function release(): void {
 }
 function clear(): void {
   ready.value = false
-  selectedAchievementTrendBaseline.value = undefined
+  clearShareReport()
+  clearAchievementTrendControls()
   priorLevels = []
   clearAchievementExport()
   wallFilter.value = { badge: null, best: null, scope: 'all', game: 'all', state: 'all' }
@@ -900,6 +1228,7 @@ function clear(): void {
   shareFilter.value = Object.freeze({ game: 'all', scope: 'all', query: '' })
   statisticsManagement.value = { section: 'both', empty: 'show', order: 'scope' }
   achievementTrend.value = Object.freeze([])
+  achievementTrendSamplesOmitted.value = false
   achievementTrendHistoryTrimmed.value = false
   clearWallStatisticsExport()
   invalidateRound()
@@ -976,31 +1305,85 @@ onBeforeUnmount(() => {
           <summary :id="`${id}-wall`">游戏成就墙 · 有纪录 {{ wall.bestCount }} / {{ wall.rows.length }} · 已获徽章 {{ wall.earnedCount }} / {{ wall.rows.length }}{{ unsaved.size ? '（含本弹窗成绩）' : '' }}</summary>
           <p data-game-badge-progress>{{ badgeProgress }}</p>
           <p :id="`${id}-wall-note`">筛选不打断游戏。游戏按钮数量按其余筛选统计，只查看成就，不切换或开始游戏。临时保留包括仅限本弹窗的成绩和本页尚未确认保存的成绩。记忆搭档沿用访客徽章，与四对最佳分别记录。其余徽章随最佳显示，不另存，也不计入访客成就。</p>
-          <p data-game-achievement-trend role="status" aria-live="polite" aria-atomic="true">本次打开游戏弹窗：已获徽章 {{ achievementTrendSummary.start.earnedCount }} → {{ achievementTrendSummary.current.earnedCount }}（净变化 {{ achievementTrendSummary.earnedDelta >= 0 ? '+' : '' }}{{ achievementTrendSummary.earnedDelta }}）；有最佳纪录 {{ achievementTrendSummary.start.bestCount }} → {{ achievementTrendSummary.current.bestCount }}（净变化 {{ achievementTrendSummary.bestDelta >= 0 ? '+' : '' }}{{ achievementTrendSummary.bestDelta }}）。比较起点：{{ achievementTrendBaselineLabel }}。仅当前弹窗聚合，不含时间戳或历史。</p>
-          <label v-if="achievementTrend.length > 1" :for="`${id}-achievement-trend-baseline`">成就趋势比较起点</label>
-          <select v-if="achievementTrend.length > 1" :id="`${id}-achievement-trend-baseline`" data-game-achievement-trend-baseline :value="achievementTrendBaselineIndex" :onChange="achievementTrendBaselineChange(achievementTrend)">
-            <option v-for="(label, index) in achievementTrendBaselineOptions" :key="index" :value="index">{{ label }}</option>
-          </select>
-          <details data-game-retained-trend>
-            <summary>成就数量留存样本 · {{ achievementTrend.length }}/{{ ACHIEVEMENT_TREND_LIMIT }}</summary>
-            <p :id="`${id}-retained-trend-note`">按全部七款游戏统计，不随筛选变化。最多保留打开时与最近 {{ ACHIEVEMENT_TREND_LIMIT - 1 }} 份聚合数量变化；最低/最高仅指留存范围，旧样本移出或清理后可能变化，不是全程极值或完整历史。最近两份不是时间区间，不推断频率、累计增减或胜局数。徽章与最佳纪录独立，不混合各游戏分数或单位；关闭、切到后台或离开即清空。</p>
-            <div v-if="achievementTrend.length > 1" class="form-row">
-              <button type="button" data-game-trend-clear-history :aria-describedby="`${id}-retained-trend-note`" :disabled="!ready || !available || composing" :onClick="clearAchievementTrendHistory()">清除旧样本，仅保留最新</button>
+          <section class="achievement-trend-tools" :aria-labelledby="`${id}-achievement-trend-title`" :aria-describedby="`${id}-achievement-trend-note`" data-game-achievement-trend-tools>
+            <h3 :id="`${id}-achievement-trend-title`">本次打开的成就趋势</h3>
+            <p v-if="achievementTrend.length > 1" class="score-note" data-game-trend-opening-note>{{ achievementTrendHistoryTrimmed ? '清理时的最新样本' : '开弹窗时的真实样本' }}作为固定参照，不补造更早的样本。</p>
+            <p data-game-achievement-trend role="status" aria-live="polite" aria-atomic="true">比较起点：{{ achievementTrendBaselineLabel }}；比较终点：{{ achievementTrendEndLabel }}。已获徽章 {{ achievementTrendSummary.start.earnedCount }} → {{ achievementTrendSummary.current.earnedCount }}（净变化 {{ achievementTrendSummary.earnedDelta >= 0 ? '+' : '' }}{{ achievementTrendSummary.earnedDelta }}）；有最佳纪录 {{ achievementTrendSummary.start.bestCount }} → {{ achievementTrendSummary.current.bestCount }}（净变化 {{ achievementTrendSummary.bestDelta >= 0 ? '+' : '' }}{{ achievementTrendSummary.bestDelta }}）。仅当前弹窗聚合，不含时间戳或历史。</p>
+            <p :id="`${id}-achievement-trend-note`">趋势只观察本次弹窗留存的真实汇总样本；切换起点、终点和查看范围不会改变徽章、成绩或游戏。{{ achievementTrendHistoryTrimmed ? '清理后起点' : '打开时样本' }}保留为固定参照，另留最近 {{ ACHIEVEMENT_TREND_LIMIT - 1 }} 份真实数量变化；滚出后固定选择会回退。没有按时间记录，样本间可能跨过多次变化；间隔方向是相邻已观察数量的比较，不代表发生次数、频率或每一局结果。占比分母仅为当前选择的样本份数并四舍五入，不能代表时间或访客比例。</p>
+            <div class="trend-range-controls" role="group" aria-label="成就趋势留存范围" data-game-achievement-trend-ranges>
+              <button v-for="choice in achievementTrendRangeChoices" :key="choice.value" type="button" :data-game-trend-range="choice.value" :aria-pressed="achievementTrendRange === choice.value" :disabled="!ready || !available || composing || achievementTrend.length < 2" :onClick="achievementTrendRangeClick(choice.value)">{{ choice.label }}</button>
+              <button type="button" data-game-trend-reset :disabled="!ready || !available || composing" :onClick="achievementTrendRangeClick('reset')">重置趋势分析</button>
             </div>
-            <p v-if="achievementTrendHistoryTrimmed" data-game-trend-management-status role="status" aria-live="polite">旧样本已清除，仅保留最新样本作为新比较起点。</p>
-            <p v-if="achievementTrend.length < 2" data-game-retained-empty>尚不足两份数量样本；前后相同，净变化按 0 计。</p>
-            <div class="wall-stats-scroll" role="region" tabindex="0" :aria-labelledby="`${id}-retained-trend-caption`">
-              <table data-game-retained-table :aria-describedby="`${id}-retained-trend-note`">
-                <caption :id="`${id}-retained-trend-caption`">全部游戏的留存数量范围与最近两份比较</caption>
-                <thead><tr><th scope="col">统计项</th><th scope="col">留存最低</th><th scope="col">留存最高</th><th scope="col">前一份</th><th scope="col">最新一份</th><th scope="col">最近净变化</th></tr></thead>
-                <tbody>
-                  <tr v-for="row in retainedAchievementTrend" :key="row.key" :data-game-retained-row="row.key">
-                    <th scope="row">{{ row.label }}</th><td>{{ row.min }}</td><td>{{ row.max }}</td><td>{{ row.previous }}</td><td>{{ row.current }}</td><td>{{ row.delta > 0 ? '+' : '' }}{{ row.delta }}</td>
-                  </tr>
-                </tbody>
-              </table>
+            <div v-if="achievementTrend.length > 1" class="trend-selectors">
+              <label :for="`${id}-achievement-trend-baseline`">比较起点</label>
+              <select :id="`${id}-achievement-trend-baseline`" data-game-achievement-trend-baseline :value="achievementTrendBaselineIndex" :disabled="!ready || !available || composing" :onChange="achievementTrendBaselineChange(achievementTrend)">
+                <option v-for="option in achievementTrendStartOptions" :key="option.index" :value="option.index">{{ option.label }}</option>
+              </select>
+              <label :for="`${id}-achievement-trend-end`">比较终点</label>
+              <select :id="`${id}-achievement-trend-end`" data-game-achievement-trend-end :value="selectedAchievementTrendEnd ? achievementTrendEndIndex : 'latest'" :disabled="!ready || !available || composing" :onChange="achievementTrendEndChange(achievementTrend)">
+                <option value="latest">最新留存样本</option>
+                <option v-for="option in achievementTrendEndOptions" :key="option.index" :value="option.index">{{ option.label }}</option>
+              </select>
             </div>
-          </details>
+            <p v-if="achievementTrendRangeNotice" data-game-trend-range-notice role="status" aria-live="polite">{{ achievementTrendRangeNotice }}</p>
+            <details data-game-retained-trend>
+              <summary>成就数量留存样本 · {{ achievementTrend.length }}/{{ ACHIEVEMENT_TREND_LIMIT }} · 分析 {{ achievementTrendWindow.length }} 份</summary>
+              <p :id="`${id}-retained-trend-note`">此处只显示所选当前区间，不随筛选变化；全部留存和预设窗口只切换读取范围。最低/最高仅指当前区间，旧样本移出后可能变化，不是全程极值或完整历史。徽章与最佳纪录独立，不混合各游戏分数或单位；最近两份不是时间区间。</p>
+              <div v-if="achievementTrend.length > 1" class="form-row">
+                <button type="button" data-game-trend-clear-history :aria-describedby="`${id}-retained-trend-note`" :disabled="!ready || !available || composing" :onClick="clearAchievementTrendHistory()">清除旧样本，仅保留最新</button>
+              </div>
+              <p v-if="achievementTrendHistoryTrimmed" data-game-trend-management-status role="status" aria-live="polite">旧样本已清除，仅保留清理时的最新样本作为新比较起点；之后的真实数量变化仍会留存。</p>
+              <div class="trend-selectors">
+                <label :for="`${id}-achievement-trend-metric`">分析数量</label>
+                <select :id="`${id}-achievement-trend-metric`" data-game-trend-metric :value="achievementTrendMetric" :disabled="!ready || !available || composing" :onChange="achievementTrendMetricChange(achievementTrend)">
+                  <option v-for="metric in achievementTrendMetrics" :key="metric.key" :value="metric.key">{{ metric.label }}</option>
+                </select>
+                <label :for="`${id}-achievement-trend-relation`">筛选相对起点</label>
+                <select :id="`${id}-achievement-trend-relation`" data-game-trend-relation :value="achievementTrendRelation" :disabled="!ready || !available || composing" :onChange="achievementTrendRelationChange(achievementTrend)">
+                  <option v-for="relation in achievementTrendRelations" :key="relation.value" :value="relation.value">{{ relation.label }}</option>
+                </select>
+              </div>
+              <p v-if="achievementTrendShape.omittedBoundaries" data-game-trend-gap-note role="status">有 {{ achievementTrendShape.omittedBoundaries }} 处跨已淘汰样本的边界，未计入相邻变化、方向反转或持平区间；端点净差仍仅表示现存两端数量之差。</p>
+              <p data-game-trend-metric-summary aria-live="polite" aria-atomic="true">{{ achievementTrendMetrics.find(metric => metric.key === achievementTrendMetric)?.label }}：区间 {{ achievementTrendMetricSummary.first }} → {{ achievementTrendMetricSummary.current }}，范围 {{ achievementTrendMetricSummary.min }}–{{ achievementTrendMetricSummary.max }}；观察 {{ achievementTrendMetricSummary.observations }} 份样本，相邻区间数量上升 {{ achievementTrendMetricSummary.higherIntervals }}、下降 {{ achievementTrendMetricSummary.lowerIntervals }}、相同 {{ achievementTrendMetricSummary.unchangedIntervals }}；高于／等于／低于区间起点的样本 {{ achievementTrendMetricSummary.higherFromStart }} / {{ achievementTrendMetricSummary.equalToStart }} / {{ achievementTrendMetricSummary.lowerFromStart }}。观测形态：{{ achievementTrendShape.intervalCount }} 个相邻样本区间，最大单段增加 {{ achievementTrendShape.largestObservedRise }}、最大单段减少 {{ achievementTrendShape.largestObservedDrop }}，方向反转 {{ achievementTrendShape.reversals }} 次，出现 {{ achievementTrendShape.distinctValues }} 种数量值，端点净变化 {{ achievementTrendShape.netChange >= 0 ? '+' : '' }}{{ achievementTrendShape.netChange }}。最长数量持平 {{ achievementTrendShape.longestFlatIntervals }} 个相邻区间／{{ achievementTrendShape.longestFlatSamples }} 份样本（{{ achievementTrendShape.longestFlatFrom || '无' }} 至 {{ achievementTrendShape.longestFlatTo || '无' }}）；区间低值样本 {{ achievementTrendShape.minLabels.join('、') || '无' }}，高值样本 {{ achievementTrendShape.maxLabels.join('、') || '无' }}。</p>
+              <div class="wall-stats-scroll" role="region" tabindex="0" :aria-labelledby="`${id}-trend-distribution-caption`">
+                <table data-game-trend-distribution :aria-describedby="`${id}-retained-trend-note`">
+                  <caption :id="`${id}-trend-distribution-caption`">所选数量指标在留存区间内的观测分布</caption>
+                  <thead><tr><th scope="col">观测数量</th><th scope="col">样本份数</th><th scope="col">区间占比</th><th scope="col">首次出现</th><th scope="col">最近出现</th></tr></thead>
+                  <tbody>
+                    <tr v-for="row in achievementTrendDistribution" :key="row.value" :data-game-trend-distribution="row.value">
+                      <th scope="row">{{ row.value }}</th><td>{{ row.observations }}</td><td>{{ row.percent }}%</td><td>{{ row.firstLabel }}</td><td>{{ row.lastLabel }}</td>
+                    </tr>
+                    <tr v-if="!achievementTrendDistribution.length"><td colspan="5">当前没有留存样本。</td></tr>
+                  </tbody>
+                </table>
+              </div>
+              <p v-if="achievementTrend.length < 2" data-game-retained-empty>尚不足两份数量样本；前后相同，净变化按 0 计。</p>
+              <div class="wall-stats-scroll" role="region" tabindex="0" :aria-labelledby="`${id}-retained-trend-caption`">
+                <table data-game-retained-table :aria-describedby="`${id}-retained-trend-note`">
+                  <caption :id="`${id}-retained-trend-caption`">所选区间的留存数量范围与最近相邻样本比较</caption>
+                  <thead><tr><th scope="col">统计项</th><th scope="col">区间最低</th><th scope="col">区间最高</th><th scope="col">前一份</th><th scope="col">最新一份</th><th scope="col">最近净变化</th></tr></thead>
+                  <tbody>
+                    <tr v-for="row in retainedAchievementTrend" :key="row.key" :data-game-retained-row="row.key">
+                      <th scope="row">{{ row.label }}</th><td>{{ row.min }}</td><td>{{ row.max }}</td><td>{{ row.previous }}</td><td>{{ row.current }}</td><td>{{ row.delta === null ? '未比较（中间已淘汰）' : `${row.delta > 0 ? '+' : ''}${row.delta}` }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <p class="trend-samples-caption">筛选结果 {{ matchingAchievementTrendSamples.length }} / {{ achievementTrendWindow.length }} 份。每行只列现有样本及相对区间起点净变化；这些不是新增记录或独立游戏结果。</p>
+              <div class="wall-stats-scroll" role="region" tabindex="0" :aria-labelledby="`${id}-trend-samples-caption`">
+                <table data-game-trend-samples :aria-describedby="`${id}-retained-trend-note`">
+                  <caption :id="`${id}-trend-samples-caption`">{{ achievementTrendMetricSummary.observations }} 份所选区间样本的数量比较</caption>
+                  <thead><tr><th scope="col">留存样本</th><th scope="col">已获徽章</th><th scope="col">有最佳纪录</th><th scope="col">选定指标净变化</th></tr></thead>
+                  <tbody>
+                    <tr v-for="row in matchingAchievementTrendSamples" :key="row.index" :data-game-trend-sample="row.index">
+                      <th scope="row">{{ row.label }}{{ row.omittedBoundary ? ' · 前序样本已淘汰' : '' }}</th><td>{{ row.sample.earnedCount }}（{{ row.earnedDelta > 0 ? '+' : '' }}{{ row.earnedDelta }}）</td><td>{{ row.sample.bestCount }}（{{ row.bestDelta > 0 ? '+' : '' }}{{ row.bestDelta }}）</td><td>{{ row.metricDelta > 0 ? '+' : '' }}{{ row.metricDelta }}</td>
+                    </tr>
+                    <tr v-if="!matchingAchievementTrendSamples.length"><td colspan="4">当前区间没有符合条件的留存样本；更改比较指标、相对起点筛选或范围。</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </details>
+          </section>
           <div v-for="filter in wallFilters" :key="filter.key" class="wall-filter" role="group" :aria-label="filter.label">
             <button v-for="choice in filter.choices" :key="choice.label" type="button"
               :aria-pressed="wallFilter[filter.key] === choice.value" :disabled="!ready || !available || composing"
@@ -1107,6 +1490,11 @@ onBeforeUnmount(() => {
             <button type="button" data-game-share-reset :disabled="!ready || !available || composing" :onClick="shareFilterClick('reset')">重置分享筛选</button>
           </div>
           <p data-game-share-filter-summary role="status" aria-live="polite" aria-atomic="true">分享卡显示 {{ visibleShareRows.length }} / {{ wall.earnedRows.length }} 枚已获徽章 · {{ SHARE_GAME_FILTERS.find(option => option.value === shareFilter.game)?.label }} · {{ SHARE_SCOPE_FILTERS.find(option => option.value === shareFilter.scope)?.label }} · {{ activeShareFilters.length ? `${activeShareFilters.length} 项筛选` : '未筛选' }}{{ shareFilter.query ? ` · 名称“${shareFilter.query.slice(0, 40)}”` : '' }}。上方徽章和纪录总数保持全局统计。</p>
+          <p :id="`${id}-share-scope-summary`" data-game-share-scope-summary role="status" aria-live="polite" aria-atomic="true">{{ shareScopeStatus }} 名称搜索只检查固定游戏与徽章标签，不按成绩筛选或读取自定义文本。</p>
+          <ul class="share-scope-breakdown" aria-label="当前分享可见徽章名称" data-game-share-scope-rows>
+            <li v-for="row in visibleShareScopeSummary.badges" :key="row.badge">{{ row.game }} · {{ row.badge }}</li>
+            <li v-if="!visibleShareScopeSummary.count" data-game-share-scope-empty>当前筛选没有可见徽章名称；不回退显示其它项目。</li>
+          </ul>
           <article class="share-card" data-game-share-card :aria-labelledby="`${id}-share-title`">
             <svg viewBox="0 0 128 40" width="128" height="40" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M46 28q-3-5 0-12L45 5l11 6q8-3 16 0l11-6-1 11q3 7 0 12M53 19q2 3 5 0m12 0q2 3 5 0M60 24q2 3 4 0 2 3 4 0" />
@@ -1127,6 +1515,24 @@ onBeforeUnmount(() => {
               <small v-if="wall.memory.scope && wall.memory.scope !== '本机'">四对最佳成绩暂留本页，尚未确认保存。</small>
             </template>
           </article>
+          <section class="share-report" :aria-labelledby="`${id}-share-report-title`" :aria-describedby="`${id}-share-report-note`" data-game-share-report>
+            <h4 :id="`${id}-share-report-title`">当前分享卡的徽章报告</h4>
+            <p :id="`${id}-share-report-note`">只导出上方分享卡实际显示的已获徽章、固定游戏 ID、是否有纪录及保存范围，不含最佳分数、名称筛选文字、牌局、身份、日期或图片。空筛选报告保留 0 枚，不改为全部；总徽章数仍明确标为全部游戏。只在本机生成，不会上传或调用系统分享。</p>
+            <div class="form-row">
+              <button type="button" data-game-share-report-preview="json" :aria-expanded="shareReportPreview?.format === 'json'" :disabled="!ready || !available || composing" :onClick="shareReportClick('preview', 'json')">预览分享 JSON</button>
+              <button type="button" data-game-share-report-preview="csv" :aria-expanded="shareReportPreview?.format === 'csv'" :disabled="!ready || !available || composing" :onClick="shareReportClick('preview', 'csv')">预览分享 CSV</button>
+              <button v-if="shareReportPreview" type="button" data-game-share-report-cancel :disabled="!ready || !available || composing" :onClick="shareReportClick('cancel')">取消分享预览</button>
+            </div>
+            <div v-if="shareReportPreview" data-game-share-report-proposal>
+              <p>待导出 {{ shareReportPreview.format.toUpperCase() }} · 显示 {{ shareReportPreview.payload.summary.shownEarned }} 枚／全部已获 {{ shareReportPreview.payload.summary.totalEarned }} 枚，全部 {{ shareReportPreview.payload.summary.totalGames }} 款游戏；正文 {{ shareReportPreview.contents.length }}／{{ SHARE_REPORT_CHARACTER_LIMIT }} 字符。</p>
+              <ul v-if="shareReportPreview.payload.rows.length" aria-label="分享文件中的徽章">
+                <li v-for="row in shareReportPreview.payload.rows" :key="row.id" :data-game-share-report-row="row.id">{{ row.badge }} · {{ row.recorded ? '有纪录' : '无纪录' }} · {{ SHARE_SCOPE_FILTERS.find(option => option.value === row.scope)?.label }}</li>
+              </ul>
+              <p v-else data-game-share-report-empty>当前分享条件没有已获徽章；文件仅包含空列表和明确的数量摘要。</p>
+              <button type="button" data-game-share-report-confirm :disabled="!ready || !available || composing" :aria-describedby="`${id}-share-report-note`" :onClick="shareReportClick('confirm', shareReportPreview.format)">确认下载分享 {{ shareReportPreview.format.toUpperCase() }}</button>
+            </div>
+            <p v-if="shareReportStatus" data-game-share-report-status role="status" aria-live="polite">{{ shareReportStatus }}</p>
+          </section>
         </details>
         <p class="score-note">本机最佳取最低分。排序和归筐按连续三关合计；重开本关会作废本次合计，可切换游戏后从第一关重试。每日熄灯跨日期比较。切换游戏会清空当前棋局。</p>
         <p v-if="unsaved.size" class="score-note" data-puzzle-fallback>保存失败，标有「本弹窗」的成绩只保留到关闭。</p>
@@ -1306,7 +1712,27 @@ p { margin: 0 0 14px; overflow-wrap: anywhere; }
 .wall-feedback button { flex: 0 1 auto; min-height: 40px; font-size: 13px; }
 .share-name-filter { box-sizing: border-box; width: 100%; min-height: 44px; padding: 8px; margin-bottom: 8px; border: 1px solid #ffffff55; border-radius: 6px; background: #15221e; color: inherit; font: inherit; }
 .share-name-filter:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.share-scope-breakdown { margin: 0 0 8px; padding-inline-start: 1.5em; font-size: 12px; }
+.share-scope-breakdown:empty { display: none; }
+.share-report { margin-bottom: 12px; padding-top: 8px; border-top: 1px dashed #ffffff40; }
+.share-report h4 { margin: 0 0 6px; font-size: 14px; }
+.share-report p, .share-report li { font-size: 12px; overflow-wrap: anywhere; }
+.share-report .form-row > button { flex: 1 1 8em; }
+.share-report ul { padding-inline-start: 1.5em; margin-block: 8px; }
 .game-wall .achievement-export-rows li { display: block; padding-block: 6px; font-size: 12px; }
+.achievement-trend-tools { margin: 8px 0 12px; padding: 10px; border: 1px dashed #ffffff45; border-radius: 6px; background: #10221b55; }
+.achievement-trend-tools h3 { margin: 0 0 6px; font: 500 15px/1.5 'Songti SC', SimSun, serif; }
+.achievement-trend-tools > p { margin-bottom: 8px; color: #d3dfd6; font-size: 12px; }
+.achievement-trend-tools [role="status"] { color: #f2f5e8; }
+.trend-range-controls, .trend-selectors { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0 10px; }
+.trend-range-controls button { flex: 1 1 7em; min-height: 44px; font-size: 12px; }
+.trend-range-controls button[aria-pressed="true"] { background: #385445; border-style: dashed; }
+.trend-selectors label { flex: 0 0 auto; font-size: 12px; color: #e0e8df; }
+.trend-selectors select { flex: 1 1 9em; min-width: 0; min-height: 44px; padding: 6px; border: 1px solid #ffffff55; border-radius: 6px; background: #192b27; color: #fff; font: inherit; }
+.trend-selectors select:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.trend-selectors select:disabled, .trend-range-controls button:disabled { opacity: .55; }
+.trend-samples-caption { font-size: 12px; color: #d3dfd6; }
+.achievement-trend-tools .wall-stats-scroll { border-top: 1px solid #ffffff20; }
 .wall-stats-scroll { max-width: 100%; overflow-x: auto; margin-bottom: 10px; }
 .wall-stats-scroll:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 .wall-stats-scroll table { width: 100%; min-width: 450px; border-collapse: collapse; font-size: 12px; text-align: end; }
