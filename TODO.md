@@ -4,6 +4,42 @@ Status checked: 2026-12-17 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
+## C lane — Yearbook 结构化私密导出深化（2026-12-17，最终工程验收通过，交付核验见外部 STATUS）
+
+- [x] 为手动选中并生成预览的最多 20 条记录实现 JSON／CSV 导出摘要、来源／作者／月份分布、文本／照片字节核算、最大单条提示、可配置 250 KB–1.5 MB 上限及 1.5 MB 硬封顶；JSON／CSV 均在分块序列化时限制输出，下载前以确切文本字节与 Blob 大小再次复核。
+- [x] JSON 默认只保留经过 MIME、base64 签名和 400,000 字符验证的离线图片；关闭照片后会同时省略 caption、图片 data URL，且绝不携带远程 URL。CSV 永远不带图片字节，可选择去掉说明列；以 BOM／CRLF、正确引号转义与公式前缀保护导入电子表格。
+- [x] 文件名清理路径、控制／双向覆盖字符，保护 Windows 保留设备名并按 Unicode 码点截断。导出仅引用预览快照，不扩大私密记录读取；下载状态只称“发起”，预览清除和卸载会清理 Blob URL。新增纯函数、预览／下载状态回归及专用 scoped CSS；旧 HTML 导出兼容性保持。
+- [x] 最终冻结树串行定向 Yearbook 回归 **34/34** 通过。随后单 CPU0、Node 堆 1,536 MiB、`MALLOC_ARENA_MAX=2`、Node 测试并发 1 的 fresh `npm run check` 退出 0：Node **2,924 项／2,917 通过／7 个既有构建门控 skip／0 失败／0 取消／0 todo**；Worker／Functions API 类型、Vue 类型、生产构建、资源完整性及既有 gzip 预算均通过。资源检查为 **205 个引用／115 个扫描文件／缺失与孤儿 0**。首包 gzip JS/CSS **54,241/3,793 B**、Nest **50,811 B**、Three **159,441 B**；Yearbook 冷路由闭包 **88,854/90,000 B JS**、**10,172/14,000 B CSS**，未放宽预算。
+- [x] 同一 fresh `site-dist` 补跑 Stage4、Stage5、Stage6、BlogList Stage10、BlogPost Stage10 与 Home Stage10 门控，**24/24** 通过，0 失败／取消／跳过／todo；BlogPost 冷闭包 gzip JS/CSS **69,163/6,396 B**，Home 冷 JS **74,773 B**，所有原门槛通过。两轮验证精确源码与产物指纹一致。构建仅保留本机 `%VITE_API_BASE%` 未设置警告及既有 `INEFFECTIVE_DYNAMIC_IMPORT`、`PLUGIN_TIMINGS` 提示。
+- [x] 证据位于 `output/agy-yearbook-final-20261216/`（定向／全量／补充门控日志、阶段预算、源码及产物指纹、范围审计）。本块仅 7 个 agy 路径，174 个受保护文件无更改，新增凭证模式命中 0，错误迁移 `0005_auth_rate_limit.sql` 不存在；pattern scan 不是完整 secret audit。`git diff --check` 最终复核通过。指定 key fetch 后确认 `origin/main` 已是当前 HEAD 的祖先；未合并 main。
+- **共享窗口顺序如实说明**：C 启动时 `ps` 快照未见其它 lane 的 check/build 进程；随后 B lane 同伴报告其 corrected fresh full check 尚未完成。因此不宣称 B→C 的明确释放顺序已满足。C 最终验证已成功退出；后续 lane 状态以实际进程与外部协调消息为准。
+- 流程偏差：累计至少 7 次代理执行（此前至少 3 次，本次续作误启动 4 个）；运行中的任务均已停止，完成的等待代理未提供可采用的审查结果，本次 4 个任务未采用。违反总子代理 ≤2 与串行限制，如实披露；本轮未再启动代理。
+- 未做 Ego／浏览器／真机／辅助技术／真实文件下载验收；纯函数和测试结果不代表真实下载保存。本地提交 SHA、origin／alt 双推与 `ls-remote` 核验、最终干净工作区状态记录于外部 STATUS。未部署、不合 main、不操作生产。
+
+## C lane 代修 — Hub/About/Couple/Travel/Yearbook 与 Windows 路径回归（2026-12-16，本地验收通过，交付核验见外部 STATUS）
+
+- [x] Hub 数据卡用 `<article>` 容器和独立标题 `RouterLink` 导航，置顶／排序按钮是链接外的同级控件；卡片全区伪元素扩大点击面，动作按钮保持在链接覆盖层上方。通知筛选胶囊使用真实 button 与 `aria-pressed`，不再把可操作控件标成 status。
+- [x] About 四个熟练度进度条均有技能名称构成的可访问标签；可交互拓扑 SVG 改为 `role="group"`，保留节点原生键盘／按钮行为和独立静态雷达图的 `role="img"`。Couple 里程碑用有序列表及 `li` 包裹按钮。
+- [x] Travel 跨页联动提示改为不透明浅底、深色文字及明确深色关闭按钮；`TravelView.css` 正式由页面 `<style scoped src>` 挂载。Yearbook 移除未解析 `YearbookPreviewStyles` 标签，两个样式表以页面 scoped style source 加载。对修改到的 Travel/Yearbook 页面样式恢复统一 12px 卡片圆角，测试直接检查内联组件样式，避免遗漏外置样式。
+- [x] Windows 文件 URL／子进程路径测试改用 `fileURLToPath`，覆盖 Windows drive、UNC、Unicode 与空格路径，并真实用 `execFile` 启动 Unicode 空格路径脚本。Travel 聚合首页提示使用 canonical `DestinationCluster.count` 字段，新增测试防止错用 `totalCount`。
+- [x] fetch 并 ff-only 合并最新 `origin/main`，基线与 main 均为 `b6980fbb9d680f334323d1e83ecba9c79eaf0edf`；同步前先备份并哈希核对 16 个原始 dirty 路径，合并后全部字节未变。最终范围为 19 个 agy 页面／专属组件／回归测试路径；未改 Home、Blog 页面源码、`src/style.css`、`App.vue`、Nest 源码、Worker、Admin、依赖或数据库迁移。
+- [x] 七个初始聚焦测试文件在样式 fixture 修正后 **39/39** 通过；其后另跑三个相关文件组成的 Travel cluster／样式子集 **11/11** 通过（两批有重复文件与测试，不相加声称 50 条独立用例）；加上 `travel-map-aggregation.test.mjs`，最终触及 8 个测试文件。`git diff --check` 通过。fresh `npm run check` 单 CPU、Node 堆 1,536 MiB、测试并发 1，最终退出 0：Node **2,906 项／2,899 通过／7 项既有构建门控 skip／0 失败／0 取消／0 todo**；Worker／Functions API 类型、Vue 类型、生产构建、资源完整性与现有性能预算全部通过。日志 `/tmp/claude-0/-home-hatch-workspace-projects-tangwz-c/bed9130f-ac69-4d1d-844c-0032bd366028/tasks/bgotiu2m4.output`。资源检查 **205 个引用／115 个扫描文件／缺失孤儿 0**。现有 gzip 预算未放宽：首包 JS/CSS **54,235／3,793 B**、Nest **50,815 B**、Three **159,441 B**；Travel 路由 JS/CSS **80,438／10,580 B**，Yearbook **83,830／9,692 B**，全路由预算通过。构建保留本机 `%VITE_API_BASE%` 未设置及既有 `INEFFECTIVE_DYNAMIC_IMPORT`／`PLUGIN_TIMINGS` 提示；这不是线上构建或部署验收。
+- [x] 失败重跑如实记录：第一次串行 Node 完整套件 2,887 项中有 1 项旧视觉一致性回归失败，因为测试只读取内联 CSS、未检查新外置 style source；测试读取范围修正后聚焦测试通过。第二轮完整测试 2,905 项全过，但 Vue 类型暴露旅行聚合字段名错误（`totalCount` → canonical `count`）；增加回归并再次 fresh 完整检查退出 0。两轮失败均不计绿色结果。未经授权启动的独立审查流程触发了额外 reviewer 子任务，总代理数超过最多 2 个限制；本块停止继续启动代理，未将 reviewer 结果冒充人工复审。
+- [ ] 创建单一署名提交；origin／alt 各显式使用专用 SSH key 与指定 known-hosts 推送一次并 `ls-remote` 核对完整 SHA。更新外部 STATUS、确认工作树干净后停等评审；不合 main、不部署、不操作生产。
+- 未进行 Ego／浏览器／真机／辅助技术手工验收；本地结构和单元测试不代表真实屏幕阅读器或触控端体验。
+
+## B lane Block89 — 趋势筛选、队列管理、分享统计与历史导出深化（2026-12-17，本地工程验收通过，提交／双推待完成）
+
+- [x] 趋势筛选深化：只比较实际保留手动观察，增加绝对变化上限及起点／终点篇数闭区间；表格／摘要／JSON／CSV 复用同一投影，不造首点差值、不跨隐藏观察拼接或推断连续活动。
+- [x] 队列管理：沿用 canonical 完整队列、明确预览／独立确认与原存储 CAS，陈旧操作不得更改新清单，不自动扩大筛选范围。
+- [x] 分享统计：预览后才允许单独显式复制数字汇总；不保留标签名、查询、文章身份、载荷或剪贴板内容，不声称已送达或保存成功。
+- [x] 历史导出深化：只可从当前筛选命中的安全请求元数据中明确选择；JSON／CSV 先精确预检，空选集、陈旧数据和筛选／格式变化均不扩大为全部，自身导出不递归记账，载荷大小有界。
+- [x] 冻结源码后的 fresh 全量工程检查及同构建六门控通过。此前失败／中断／OOM 轮次均保留且不计通过；最终单 CPU0、测试并发 1，Vue 类型／生产构建使用 Node 最大堆 1,536 MiB，fresh 完整流水线退出 **0**。Node **2,960 项／2,953 通过／7 项既有构建门控 skip／0 失败／0 取消／0 todo**；Worker／Functions 类型、Vue 类型、fresh 生产构建、资源完整性（205 引用／115 扫描文件，缺失／孤儿 0）及未变更普通 gzip 预算均通过。日志 `output/block89-final/check-fresh-1536.log`；本机 `%VITE_API_BASE%` 未设置提示保留。
+- [x] 同一 fresh `site-dist` 的 Stage4、Stage5、Stage6、BlogList Stage10、Post Stage10、Home Stage10 全部通过 **83/83**（7／24／42／3／4／3），无失败／取消／跳过／todo；源码与构建产物 SHA-256 指纹门前门后相同。BlogList 冷闭包 gzip JS/CSS **73,577／6,989 B**，JS 在不变 74,500 B 上限下余 923 B；文章闭包 **69,164／6,396 B**。报告 `output/block89-final/stage6-final.json`，门控日志 `gates-runner-1536.log`。本地 gzip 不代表网络传输或设备性能。
+- [x] 最终范围／凭证／受保护文件与两条生产 TODO／历史文档审计通过：仅 7 个预期路径，全 diff +637／−42，源实现 +349／−37（净 +312）；139 个受保护跟踪文件无变化，较早文档段落和两条生产 TODO 原文不变，无意外／非忽略未跟踪路径，错误迁移不存在，新增凭证模式命中 0，`git diff --check` 通过。审计 `output/block89-final/scope-audit-final.json`。子代理总数曾超用户上限 4 次，已如实记录，不声称符合限制；不再启动代理。完整工程验收已通过，剩余单一署名提交、双端推送与 ls-remote 核验待完成。P4 星空压文字留到下一块。
+- 起点为已评审 Block88 `347d0c557ce78b44e3e2fd4231071d3620800fd0`。续作安全保留未提交 TODO 后，以 origin key fetch `origin/main` 并 ff-only 跟进至 `de7dc7249b03006b25c3c08e672ca336019014c5`；main 保持为其基线，不把 B 分支并入 main。上游唯一与 B 脏文件重叠的是 TODO：已保存原始 B89 TODO patch 与哈希后恢复上游完成行，再重写本 B89 节；其他 B dirty 文件哈希核实保持不变。审计基线已更新到 latest main。用户硬限总子代理 2，但之前实际 4 次（一个只读 scout workflow 加三额外代理）；额外结果未采用且不再启动代理。
+- 不改 Nest、Worker／Functions、管理／情侣／旅行／回忆册／待办页面、依赖、路由或配置；两条生产 TODO、错误 `0005_auth_rate_limit.sql` 不动不执行。不改生产数据、Cloudflare，不部署。
+
 ## B lane Block88 — 深化清单筛选分享、手动趋势区间与导出分组（2026-12-17，本地工程验收完成，提交／双推待完成）
 
 - [x] 阅读队列在包含标签／标题／分组条件之外增加任一排除标签及完整清单原始序号区间，按 canonical 原序号过滤并与已有条件组合；清空结果不扩展、筛选不重排或写存储。

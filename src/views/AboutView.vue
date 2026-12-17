@@ -283,7 +283,7 @@ onMounted(() => {
               <span class="skill-bar-name">{{ skill.name }}</span>
               <span class="skill-bar-group">{{ skill.group }} · {{ skill.level }}%</span>
             </div>
-            <div class="skill-bar-track" role="progressbar" :aria-valuenow="skill.level" aria-valuemin="0" aria-valuemax="100">
+            <div class="skill-bar-track" role="progressbar" :aria-label="`${skill.name}熟练度`" :aria-valuenow="skill.level" aria-valuemin="0" aria-valuemax="100">
               <div class="skill-bar-fill" :style="{ width: `${skill.level}%` }" />
             </div>
           </div>

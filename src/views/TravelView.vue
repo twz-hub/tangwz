@@ -899,6 +899,8 @@ onBeforeUnmount(() => { alive = false; clearPrivate(); window.removeEventListene
   </div>
 </template>
 
+<style scoped src="./TravelView.css"></style>
+
 <style scoped>
 .travel-linkage-banner {
   display: flex;
@@ -909,18 +911,21 @@ onBeforeUnmount(() => { alive = false; clearPrivate(); window.removeEventListene
   padding: 10px 14px;
   margin-bottom: 12px;
   font-size: 0.875rem;
-  background: rgba(217, 119, 6, 0.12);
-  border: 1px solid rgba(217, 119, 6, 0.45);
-  color: #78350f;
+  background: #fffbeb;
+  border: 1px solid #b45309;
+  color: #431407;
+}
+.travel-linkage-banner button {
+  color: #431407;
 }
 .travel-linkage-close {
   min-height: 44px;
   min-width: 44px;
   padding: 0 12px;
   border-radius: 8px;
-  border: 1px solid rgba(120, 53, 15, 0.35);
+  border: 1px solid #9a3412;
   background: transparent;
-  color: #78350f;
+  color: #431407;
   cursor: pointer;
 }
 .is-linkage-highlight {

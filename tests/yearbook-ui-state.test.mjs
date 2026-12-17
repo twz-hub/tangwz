@@ -24,10 +24,11 @@ class HttpError extends Error {
 }
 function fixture(api = {}) {
   const storage = new Map()
+  const downloadTextLimits = []
   const module = { exports: {} }
   const unmounts = []
   const imports = {
-    vue: { ...vue, onMounted: noop, onBeforeUnmount: fn => unmounts.push(fn) },
+    vue: { ...vue, useId: () => 'test-instance', onMounted: noop, onBeforeUnmount: fn => unmounts.push(fn) },
     '@/lib/api': { coupleCheckAuth: api.coupleCheckAuth ?? (async () => 'tangwz') },
     '@/composables/useCoupleProfile': { useCoupleProfile: () => vue.ref(null) },
     '@/lib/yearbook': yearbook,
@@ -55,16 +56,46 @@ function fixture(api = {}) {
     },
     'vue-router': { useRoute: () => ({ query: {} }) },
   }
+  const downloads = []
+  const revokedUrls = []
+  const objectUrls = []
+  class TestBlob {
+    constructor(parts, options = {}) {
+      this.content = parts.map(String).join('')
+      this.type = options.type ?? ''
+      this.size = yearbook.countYearbookUtf8Bytes(this.content) + (api.blobSizeDelta ?? 0)
+    }
+    text() { return Promise.resolve(this.content) }
+  }
+  const timers = new Map()
+  let nextTimer = 0
+  let nextObjectUrl = 0
+  const fakeUrl = {
+    __blobText: new Map(),
+    createObjectURL: blob => { const url = `blob:test-${++nextObjectUrl}`; objectUrls.push(url); fakeUrl.__blobText.set(url, blob); return url },
+    revokeObjectURL: url => revokedUrls.push(url),
+  }
+  const fakeDocument = {
+    querySelector: () => null,
+    createElement: () => ({ click() {
+      downloads.push({ name: this.download, href: this.href })
+      const blob = this.href ? fakeUrl.__blobText.get(this.href) : undefined
+      if (blob) downloadTextLimits.push(blob.size)
+    }, remove() {} }),
+    body: { append() {} },
+  }
   vm.runInNewContext(compiled, {
-    module, exports: module.exports, AbortController, URL, URLSearchParams, Blob, Date,
-    setTimeout, clearTimeout, document: { querySelector: () => null },
+    module, exports: module.exports, AbortController, URL: fakeUrl, URLSearchParams, Blob: TestBlob, Date,
+    TextEncoder, setTimeout: fn => { const id = ++nextTimer; timers.set(id, fn); return id },
+    clearTimeout: id => timers.delete(id), document: fakeDocument, downloads,
     require(id) {
       if (id.endsWith('.vue')) return {}
       assert.ok(Object.hasOwn(imports, id), `Missing dependency: ${id}`)
       return imports[id]
     },
   })
-  return { state: module.exports.default.setup({}, { expose: noop }), storage, unmount: () => unmounts.forEach(fn => fn()) }
+  const flushTimers = () => { for (const [id, fn] of [...timers]) { timers.delete(id); fn() } }
+  return { state: module.exports.default.setup({}, { expose: noop }), storage, downloads, downloadTextLimits, objectUrls, revokedUrls, readBlobText: url => fakeUrl.__blobText.get(url).text(), flushTimers, unmount: () => unmounts.forEach(fn => fn()) }
 }
 const entry = (id, patch = {}) => ({
   id, book: 'diary', title: `Memory ${id}`, entry_date: '2026-11-18', mood: '', author: 'tangwz',
@@ -158,6 +189,108 @@ test('an expired preview locks and clears private memories without reading remai
   assert.equal(state.previewLoading.value, false)
   assert.equal(storage.has('tangwz:couple-token'), false)
   assert.match(state.authError.value, /失效/)
+})
+
+test('structured export stays scoped to preview selections and refuses stale or oversized files', async () => {
+  const { state, downloads, downloadTextLimits, objectUrls, revokedUrls, readBlobText, flushTimers } = fixture({
+    listJournalEntries: async (_token, book) => ({ entries: book === 'diary' ? [entry(1), entry(2)] : [], hasMore: false }),
+    getJournalEntry: async (_token, id) => entry(id, {
+      content: `Private content ${id}`,
+      photos: [{ dataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l1cAAAAASUVORK5CYII=', caption: 'only-preview-caption' }],
+    }),
+  })
+  await state.login('test-token')
+  state.year.value = 2026
+  await vue.nextTick()
+  await state.loadDirectory()
+  state.selection.value = new Set(['diary:2'])
+  await state.generatePreview()
+  assert.deepEqual(state.previewRecords.value.map(item => item.key), ['diary:2'])
+  assert.equal(state.exportSummary.value.recordCount, 1)
+  assert.equal(state.exportOptionsOpen.value, false)
+  state.exportOptionsOpen.value = true
+  await state.downloadStructuredExport()
+  assert.equal(downloads.length, 1)
+  assert.equal(downloadTextLimits.length, 1)
+  assert.match(state.notice.value, /是否保存由浏览器决定/)
+  assert.equal(state.exportCompleted.value, true)
+  const firstUrl = objectUrls[0]
+  const firstJson = JSON.parse(await readBlobText(firstUrl))
+  assert.equal(firstJson.records.length, 1)
+  assert.equal(firstJson.records[0].key, 'diary:2')
+  assert.equal(firstJson.records[0].photos[0].caption, 'only-preview-caption')
+  assert.equal(firstJson.records[0].photos[0].includedOffline, true)
+  assert.equal(revokedUrls.includes(firstUrl), false)
+  await state.downloadStructuredExport()
+  const secondUrl = objectUrls[1]
+  assert.ok(revokedUrls.includes(firstUrl), 'starting another export revokes its predecessor URL')
+  flushTimers()
+  assert.ok(revokedUrls.includes(secondUrl), 'the latest timer revokes only the latest URL')
+  assert.equal(revokedUrls.filter(url => url === secondUrl).length, 1)
+  assert.equal(downloadTextLimits.length, 2)
+  state.exportFormat.value = 'csv'
+  await vue.nextTick()
+  assert.equal(state.exportSummary.value.textBytes > 0, true)
+  await state.downloadStructuredExport()
+  const csvText = await readBlobText(objectUrls[2])
+  assert.equal(state.selectedExportBuild.value.bytes, new TextEncoder().encode(csvText).length)
+  assert.equal(csvText.startsWith('﻿'), true)
+  state.exportByteLimit.value = 128
+  await vue.nextTick()
+  assert.equal(state.exportTooLarge.value, true)
+  assert.equal(state.exportReady.value, false)
+  const objectUrlCount = objectUrls.length
+  await state.downloadStructuredExport()
+  assert.equal(objectUrls.length, objectUrlCount, 'oversized output does not create a Blob URL')
+  state.exportByteLimit.value = 250_000
+  state.exportFormat.value = 'json'
+  state.exportIncludePhotos.value = false
+  await vue.nextTick()
+  assert.equal(state.exportTooLarge.value, false)
+  await state.downloadStructuredExport()
+  const noPhotoJson = JSON.parse(await readBlobText(objectUrls[3]))
+  assert.equal(noPhotoJson.records[0].photos[0].dataUrl, null)
+  assert.equal(noPhotoJson.records[0].photos[0].caption, '')
+  state.clearPreview()
+  assert.ok(revokedUrls.includes(secondUrl), 'clearing preview revokes any current object URL')
+  assert.ok(revokedUrls.includes(objectUrls[2]), 'starting the photo-free export revokes the prior CSV URL')
+  assert.ok(revokedUrls.includes(objectUrls[3]), 'clearing preview revokes the photo-free export URL too')
+  assert.equal(state.previewRecords.value.length, 0)
+  assert.equal(state.exportReady.value, false)
+  assert.equal(state.exportOptionsOpen.value, false)
+  assert.equal(downloads.length, 4)
+})
+
+test('structured export blocks a Blob size mismatch before creating its URL', async () => {
+  const { state, downloads, objectUrls } = fixture({
+    blobSizeDelta: 1,
+    listJournalEntries: async (_token, book) => ({ entries: book === 'diary' ? [entry(1)] : [], hasMore: false }),
+    getJournalEntry: async (_token, id) => entry(id),
+  })
+  await state.login('test-token')
+  state.year.value = 2026
+  await vue.nextTick()
+  await state.loadDirectory()
+  state.selection.value = new Set(['diary:1'])
+  await state.generatePreview()
+  state.exportOptionsOpen.value = true
+  await state.downloadStructuredExport()
+  assert.equal(objectUrls.length, 0)
+  assert.equal(downloads.length, 0)
+  assert.match(state.error.value, /预检未通过/)
+  assert.equal(state.exportCompleted.value, false)
+})
+
+test('structured export panel is accessible, explains privacy and applies the selected size limit', () => {
+  assert.match(source, /aria-controls="`\$\{exportInstanceId\}-panel`"/)
+  assert.match(source, /aria-labelledby="`\$\{exportInstanceId\}-heading`"/)
+  assert.match(source, /仅包含本次明确选择并已生成预览/)
+  assert.match(source, /不会携带 URL/)
+  assert.match(source, /:disabled="!exportReady"/)
+  assert.match(source, /buildYearbookCsvExport\(exportOptions\.value, exportIncludePhotos\.value, exportByteLimit\.value\)/)
+  assert.match(source, /超限下界/)
+  assert.match(source, /selectedExportByteLabel/)
+  assert.match(source, /YearbookStructuredExport\.css/)
 })
 
 test('unmounting a yearbook cancels an active directory and suppresses late private data', async () => {

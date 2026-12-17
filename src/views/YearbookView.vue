@@ -1,6 +1,6 @@
 
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import PageNav from '@/components/PageNav.vue'
 import Lightbox from '@/components/Lightbox.vue'
@@ -48,9 +48,13 @@ import { getJournalEntry, listJournalEntries, type JournalBook, type JournalSumm
 import { useCoupleProfile } from '@/composables/useCoupleProfile'
 import { fetchJson, HttpError, safeStorage } from '@/utils'
 import {
-  buildYearbookHtml, createDefaultYearbookFilters, extractYearbookSearchSuggestions, filterYearbookTimelineAndWall,
-  hasActiveYearbookFilters, isInlineYearbookPhoto, searchYearbookCandidates,
-  sortYearbookRecords, YEARBOOK_SELECTION_LIMIT, yearbookSourceLabels,
+  buildYearbookCsvExport, buildYearbookExportSummary, buildYearbookHtml, buildYearbookJsonExport, countYearbookUtf8Bytes,
+  measureYearbookCsvExportBytes,
+  measureYearbookJsonExportBytes,
+  createDefaultYearbookFilters, extractYearbookSearchSuggestions, filterYearbookTimelineAndWall,
+  hasActiveYearbookFilters, isInlineYearbookPhoto, sanitizeYearbookFilenamePart, searchYearbookCandidates,
+  sortYearbookRecords, YEARBOOK_SELECTION_LIMIT, YEARBOOK_STRUCTURED_EXPORT_LIMIT_BYTES,
+  YearbookExportTooLargeError, yearbookSourceLabels,
   type YearbookRecord, type YearbookSortMode, type YearbookSource,
 } from '@/lib/yearbook'
 import {
@@ -109,6 +113,7 @@ const onlyWithPhotos = ref(false)
 const searchQuery = ref('')
 const searchSortMode = ref<YearbookSortMode>('date-desc')
 const viewMode = ref<'timeline' | 'album' | 'report' | 'map'>('timeline')
+const timelineOrder = ref<'desc' | 'asc'>('desc')
 const lightbox = ref<{ images: string[]; index: number } | null>(null)
 const selection = ref(new Set<string>())
 const previewRecords = ref<YearbookRecord[]>([])
@@ -146,6 +151,18 @@ let previewRevision = 0
 let previewController: AbortController | undefined
 let downloadUrl: string | undefined
 let downloadTimer: ReturnType<typeof setTimeout> | undefined
+const MAX_EXPORT_BYTES = YEARBOOK_STRUCTURED_EXPORT_LIMIT_BYTES
+const exportBusy = ref(false)
+const exportOptionsOpen = ref(false)
+const exportFormat = ref<'json' | 'csv'>('json')
+const exportIncludePhotos = ref(true)
+const exportByteLimit = ref(MAX_EXPORT_BYTES)
+const exportCompleted = ref(false)
+const EXPORT_BYTE_LIMITS = [250_000, 500_000, 1_000_000, MAX_EXPORT_BYTES] as const
+const exportSources = ['diary', 'daily', 'album', 'moment'] as const
+const exportInstanceId = `yb-export-${useId()}`
+const exportPreviewSnapshot = ref(0)
+const structuredExportRevision = ref(0)
 const controllers = new Set<AbortController>()
 const currentYear = new Date().getFullYear()
 const filterTabs: Array<{ key: 'all' | YearbookSource; label: string }> = [
@@ -260,7 +277,7 @@ const filteredCandidates = computed(() => {
     month: monthFilter.value,
     onlyWithPhotos: onlyWithPhotos.value,
   })
-  return searchYearbookCandidates(
+  const searched = searchYearbookCandidates(
     shared.map((entry) => ({
       ...entry,
       content: entry.moment?.content ?? entry.excerpt,
@@ -269,6 +286,7 @@ const filteredCandidates = computed(() => {
     searchQuery.value,
     { sort: searchSortMode.value },
   )
+  return timelineOrder.value === 'asc' ? [...searched].reverse() : searched
 })
 
 function resetYearbookFilters(): void {
@@ -406,6 +424,47 @@ const preview = computed(() => previewRecords.value.map((record) => {
   return { ...record, inlinePhotos, omittedPhotos: record.photos.length - inlinePhotos.length }
 }))
 
+const exportOptions = computed(() => ({ year: year.value, title: title.value, names: names.value, records: previewRecords.value }))
+const exportSummary = computed(() => previewRecords.value.length
+  ? buildYearbookExportSummary(exportOptions.value, {
+      includeInlinePhotos: exportFormat.value === 'json' && exportIncludePhotos.value,
+      includePhotoCaptions: exportIncludePhotos.value,
+    })
+  : null)
+const exportPhotoPolicyLabel = computed(() => exportFormat.value === 'json'
+  ? (exportIncludePhotos.value ? '可离线图片会嵌入 JSON；其他图片只保留省略标记。' : 'JSON 不携带图片 data URL 或说明文字。')
+  : (exportIncludePhotos.value ? 'CSV 仅包含照片数量和说明文字，不携带图片 data URL。' : 'CSV 仅包含照片数量，不携带图片 data URL 或说明文字。'))
+const selectedExportBuild = computed(() => {
+  if (!previewRecords.value.length) return { bytes: 0, tooLarge: false, summary: null }
+  const summary = exportSummary.value!
+  try {
+    const bytes = exportFormat.value === 'json'
+      ? measureYearbookJsonExportBytes(exportOptions.value, exportIncludePhotos.value, exportByteLimit.value)
+      : measureYearbookCsvExportBytes(exportOptions.value, exportIncludePhotos.value, exportByteLimit.value)
+    return { bytes, tooLarge: false, summary }
+  } catch (cause) {
+    if (cause instanceof YearbookExportTooLargeError) {
+      return { bytes: cause.observedBytes, tooLarge: true, summary: cause.summary ?? summary }
+    }
+    throw cause
+  }
+})
+const selectedExportBytes = computed(() => selectedExportBuild.value.bytes)
+const exportTooLarge = computed(() => selectedExportBuild.value.tooLarge || selectedExportBytes.value > exportByteLimit.value)
+function buildSelectedExportText(): string {
+  const result = exportFormat.value === 'csv'
+    ? buildYearbookCsvExport(exportOptions.value, exportIncludePhotos.value, exportByteLimit.value)
+    : buildYearbookJsonExport(exportOptions.value, exportIncludePhotos.value, exportByteLimit.value)
+  if (countYearbookUtf8Bytes(result) !== selectedExportBuild.value.bytes) throw new Error('导出大小复核不一致')
+  return result
+}
+const visibleExportSummary = computed(() => selectedExportBuild.value.summary ?? exportSummary.value)
+const selectedExportByteLabel = computed(() => selectedExportBuild.value.tooLarge ? '超限下界' : '当前文件大小')
+const exportReady = computed(() => Boolean(
+  previewRecords.value.length && !exportBusy.value && !exportTooLarge.value,
+))
+const selectedExportFileName = computed(() => `${sanitizeYearbookFilenamePart(title.value || `${year.value} 年度回忆册`)}-${year.value}`)
+
 function localDate(timestamp: number): string {
   const date = new Date(timestamp)
   return Number.isFinite(date.getTime())
@@ -418,6 +477,12 @@ function disposeDownload(): void {
   downloadUrl = undefined
 }
 
+function scheduleDownloadCleanup(url: string): void {
+  downloadTimer = setTimeout(() => {
+    if (downloadUrl === url) disposeDownload()
+  }, 1000)
+}
+
 function clearPreview(): void {
   previewRevision++
   previewController?.abort()
@@ -427,6 +492,11 @@ function clearPreview(): void {
   printDocument.value = ''
   printing.value = false
   previewLoading.value = false
+  exportBusy.value = false
+  exportCompleted.value = false
+  exportOptionsOpen.value = false
+  exportPreviewSnapshot.value = 0
+  structuredExportRevision.value++
   disposeDownload()
 }
 
@@ -678,7 +748,7 @@ async function generatePreview(): Promise<void> {
         if (!alive || current !== session || revision !== previewRevision) return
         if (!entry.entry_date.startsWith(`${selectedYear}-`)) throw new Error('有一页的日期已经变化，请重新读取目录再选。')
         records.push({
-          key: candidate.key, source: entry.book, title: entry.title, date: entry.entry_date,
+          key: `${entry.book}:${entry.id}`, source: entry.book, title: entry.title, date: entry.entry_date,
           author: authorName(entry.author), content: entry.content,
           photos: entry.photos.map((photo) => ({ dataUrl: photo.dataUrl, caption: photo.caption })),
         })
@@ -687,6 +757,7 @@ async function generatePreview(): Promise<void> {
     if (!alive || current !== session || revision !== previewRevision) return
     const html = buildYearbookHtml({ year: selectedYear, title: title.value, names: names.value, records })
     previewRecords.value = sortYearbookRecords(records)
+    exportPreviewSnapshot.value = previewRevision
     previewHtml.value = html
     notice.value = '预览已整理好。'
     await nextTick()
@@ -712,7 +783,59 @@ function download(): void {
   document.body.append(anchor)
   anchor.click()
   anchor.remove()
-  downloadTimer = setTimeout(disposeDownload, 1000)
+  scheduleDownloadCleanup(downloadUrl)
+}
+
+async function downloadStructuredExport(): Promise<void> {
+  if (!exportReady.value) {
+    if (exportTooLarge.value) error.value = '导出内容超过当前本机文件大小上限，请提高上限或改用回忆册 HTML。'
+    return
+  }
+  const revision = previewRevision
+  const optionsRevision = structuredExportRevision.value
+  if (exportPreviewSnapshot.value !== revision) {
+    error.value = '当前预览已变化，请重新生成后再导出。'
+    return
+  }
+  exportBusy.value = true
+  exportCompleted.value = false
+  error.value = ''
+  try {
+    // Build only on this explicit download action; do not cache private output in a computed ref.
+    const text = buildSelectedExportText()
+    const bytes = countYearbookUtf8Bytes(text)
+    if (!text || bytes > exportByteLimit.value || bytes > MAX_EXPORT_BYTES) {
+      if (revision === previewRevision && optionsRevision === structuredExportRevision.value && alive) error.value = '当前导出内容超过所选或绝对大小上限；未生成文件。'
+      return
+    }
+    const mime = exportFormat.value === 'json' ? 'application/json;charset=utf-8' : 'text/csv;charset=utf-8'
+    const blob = new Blob([text], { type: mime })
+    if (blob.size !== bytes || blob.size > exportByteLimit.value || blob.size > MAX_EXPORT_BYTES || revision !== previewRevision || optionsRevision !== structuredExportRevision.value || !alive) {
+      if (revision === previewRevision && optionsRevision === structuredExportRevision.value && alive) error.value = '导出预检未通过；尚未生成文件。'
+      return
+    }
+    disposeDownload()
+    const url = URL.createObjectURL(blob)
+    try {
+      downloadUrl = url
+      const anchor = document.createElement('a')
+      anchor.href = url
+      anchor.download = `${selectedExportFileName.value}.${exportFormat.value}`
+      anchor.rel = 'noopener'
+      document.body.append(anchor)
+      try { anchor.click() } finally { anchor.remove() }
+      scheduleDownloadCleanup(downloadUrl)
+    } catch (cause) {
+      disposeDownload()
+      throw cause
+    }
+    exportCompleted.value = true
+    notice.value = `已发起 ${exportFormat.value.toUpperCase()} 下载；是否保存由浏览器决定。`
+  } catch (cause) {
+    if (revision === previewRevision && optionsRevision === structuredExportRevision.value && alive) error.value = cause instanceof Error ? cause.message : '导出失败，请重试。'
+  } finally {
+    if (revision === previewRevision && optionsRevision === structuredExportRevision.value && alive) exportBusy.value = false
+  }
 }
 
 function printYearbook(): void {
@@ -827,6 +950,11 @@ async function exportPoster() {
 
 watch(year, () => { clearSelection(); title.value = `${year.value || ''} 年度回忆册` })
 watch(title, () => { clearPreview(); notice.value = '' })
+watch([exportFormat, exportIncludePhotos, exportByteLimit], () => {
+  structuredExportRevision.value++
+  exportCompleted.value = false
+  error.value = ''
+}, { flush: 'sync' })
 onMounted(() => { if (token.value) void login(token.value) })
 onBeforeUnmount(() => {
   alive = false
@@ -838,7 +966,6 @@ onBeforeUnmount(() => {
 <template>
   <div class="yearbook-page" data-private-surface>
     <main class="yearbook-container">
-      <YearbookPreviewStyles v-if="currentStep === 3" />
       <PageNav back-to="/love" back-label="返回情侣空间" />
       <header class="yearbook-header">
         <div><p class="yearbook-eyebrow">{{ names[0] }} &amp; {{ names[1] }}</p><h1>年度回忆册</h1></div>
@@ -934,6 +1061,7 @@ onBeforeUnmount(() => {
               <button type="button" class="yb-chip" :class="{ active: monthFilter === 'all' }" :aria-pressed="monthFilter === 'all'" @click="monthFilter = 'all'">全部月份 {{ sourceCounts[sourceFilter] }}</button>
               <button v-for="m in monthTimeline" :key="m.month" type="button" class="yb-chip" :class="{ active: monthFilter === m.month }" :aria-pressed="monthFilter === m.month" @click="monthFilter = monthFilter === m.month ? 'all' : m.month">{{ m.label }} {{ m.count }}</button>
               <button type="button" class="yb-chip" :class="{ active: onlyWithPhotos }" :aria-pressed="onlyWithPhotos" @click="onlyWithPhotos = !onlyWithPhotos">仅看有图</button>
+              <button type="button" class="yb-chip" :class="{ active: timelineOrder === 'asc' }" :aria-pressed="timelineOrder === 'asc'" @click="timelineOrder = timelineOrder === 'desc' ? 'asc' : 'desc'">{{ timelineOrder === 'desc' ? '最新优先' : '最早优先' }}</button>
             </div>
             <button class="yb-text-button" type="button" :disabled="!filteredCandidates.length || previewLoading || loading" @click="selectVisible">一键全选当前（最多 {{ YEARBOOK_SELECTION_LIMIT }} 条）</button>
             <button class="yb-text-button" type="button" :disabled="!candidates.length || previewLoading || loading" @click="autoSelectHighlights">自动精选年度亮点</button>
@@ -1066,7 +1194,29 @@ onBeforeUnmount(() => {
         </section>
 
         <section v-if="previewRecords.length" class="yearbook-preview" tabindex="-1" aria-label="回忆册预览">
-          <header class="yearbook-section-header preview-actions"><h2>这一年，留在这里</h2><div><button class="yb-button" type="button" :disabled="!preview.length" @click="slideshowOpen = true">幻灯片</button><button class="yb-button" type="button" @click="showPrintStudio = !showPrintStudio"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.print" /></svg>{{ showPrintStudio ? '收起装帧' : '印前装帧' }}</button><button class="yb-button" type="button" @click="share"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.share" /></svg>分享</button><button class="yb-button" type="button" :disabled="exportingPoster" @click="exportPoster"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.download" /></svg>{{ exportingPoster ? '正在生成海报…' : '导出年鉴海报' }}</button><button class="yb-button" type="button" @click="download"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.download" /></svg>下载回忆册</button><button class="yb-button" type="button" :disabled="printing" @click="print"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.print" /></svg>{{ printing ? '准备打印…' : '打印' }}</button></div></header>
+          <header class="yearbook-section-header preview-actions"><h2>这一年，留在这里</h2><div><button class="yb-button" type="button" :disabled="!preview.length" @click="slideshowOpen = true">幻灯片</button><button class="yb-button" type="button" :aria-expanded="exportOptionsOpen" :aria-controls="`${exportInstanceId}-panel`" @click="exportOptionsOpen = !exportOptionsOpen">{{ exportOptionsOpen ? '收起数据导出' : '导出数据' }}</button><button class="yb-button" type="button" @click="showPrintStudio = !showPrintStudio"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.print" /></svg>{{ showPrintStudio ? '收起装帧' : '印前装帧' }}</button><button class="yb-button" type="button" @click="share"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.share" /></svg>分享</button><button class="yb-button" type="button" :disabled="exportingPoster" @click="exportPoster"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.download" /></svg>{{ exportingPoster ? '正在生成海报…' : '导出年鉴海报' }}</button><button class="yb-button" type="button" @click="download"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.download" /></svg>下载回忆册</button><button class="yb-button" type="button" :disabled="printing" @click="print"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.print" /></svg>{{ printing ? '准备打印…' : '打印' }}</button></div></header>
+          <section v-if="exportOptionsOpen" :id="`${exportInstanceId}-panel`" class="yb-export-panel" :aria-labelledby="`${exportInstanceId}-heading`">
+            <header class="yb-export-heading"><div><h3 :id="`${exportInstanceId}-heading`">导出已选回忆数据</h3><p>仅包含本次明确选择并已生成预览的 {{ previewRecords.length }} 条记录，不会导出整个私密目录。</p></div><button class="yb-button" type="button" @click="exportOptionsOpen = false">收起</button></header>
+            <div class="yb-export-controls" role="group" aria-label="结构化导出选项">
+              <label class="yb-export-field" :for="`${exportInstanceId}-format`">文件格式<select :id="`${exportInstanceId}-format`" v-model="exportFormat" class="yb-field"><option value="json">JSON（含可离线保存照片）</option><option value="csv">CSV（表格文本，不含图片）</option></select></label>
+              <label class="yb-export-field" :for="`${exportInstanceId}-limit`">本次最大文件大小<select :id="`${exportInstanceId}-limit`" v-model.number="exportByteLimit" class="yb-field"><option v-for="limit in EXPORT_BYTE_LIMITS" :key="limit" :value="limit">{{ limit >= 1_000_000 ? `${(limit / 1_000_000).toFixed(limit % 1_000_000 ? 2 : 0)} MB` : `${Math.round(limit / 1000)} KB` }}</option></select></label>
+              <label class="yb-export-check"><input v-model="exportIncludePhotos" type="checkbox" /><span>{{ exportFormat === 'csv' ? '纳入照片说明文字' : '纳入可离线照片数据与说明' }}</span></label>
+            </div>
+            <p class="yb-export-policy"><strong>{{ exportPhotoPolicyLabel }}</strong><br />{{ exportFormat === 'json' ? 'JSON 只嵌入通过格式签名与大小校验的内嵌照片；远程、不支持或过大的照片不会携带 URL。' : 'CSV 不包含图片 data URL；可选导出照片说明文字与本地照片计数，避免表格文件暴涨。' }}</p>
+            <div v-if="visibleExportSummary" class="yb-export-summary">
+              <div class="yb-export-kpis" aria-label="本次导出摘要">
+                <p><strong>{{ visibleExportSummary.recordCount }}</strong><span>条回忆</span></p><p><strong>{{ visibleExportSummary.totalPhotos }}</strong><span>张照片</span></p><template v-if="exportFormat === 'json'"><p><strong>{{ visibleExportSummary.inlinePhotoCount }}</strong><span>张将离线嵌入</span></p><p><strong>{{ visibleExportSummary.omittedPhotoCount }}</strong><span>张将省略</span></p></template>
+              </div>
+              <div class="yb-export-breakdowns">
+                <section :aria-labelledby="`${exportInstanceId}-sources`"><h4 :id="`${exportInstanceId}-sources`">来源分布</h4><ul><li v-for="source in exportSources" :key="source"><span>{{ yearbookSourceLabels[source] }}</span><strong>{{ visibleExportSummary.sourceCounts[source] }}</strong></li></ul></section>
+                <section :aria-labelledby="`${exportInstanceId}-authors`"><h4 :id="`${exportInstanceId}-authors`">作者分布</h4><ul><li v-for="entry in visibleExportSummary.authorCounts" :key="entry.author"><span>{{ entry.author }}</span><strong>{{ entry.count }}</strong></li></ul></section>
+                <section :aria-labelledby="`${exportInstanceId}-months`"><h4 :id="`${exportInstanceId}-months`">月份分布</h4><ul><li v-for="entry in visibleExportSummary.monthCounts" :key="entry.month"><span>{{ entry.label }}</span><strong>{{ entry.count }} 条 · {{ entry.photoCount }} 张</strong></li></ul></section>
+              </div>
+              <p class="yb-export-size" role="status" aria-live="polite"><span>{{ selectedExportByteLabel }}</span><strong>{{ selectedExportBytes.toLocaleString() }}{{ selectedExportBuild.tooLarge ? '+' : '' }} / {{ exportByteLimit.toLocaleString() }} B</strong><small>标题、日期、作者、正文与说明 {{ visibleExportSummary.textBytes.toLocaleString() }} B · {{ exportFormat === 'json' ? `图片数据 ${visibleExportSummary.inlinePhotoBytes.toLocaleString()} B` : 'CSV 不包含图片数据' }} · 最大记录内容 {{ visibleExportSummary.largestRecordBytes.toLocaleString() }} B</small></p>
+            </div>
+            <p v-if="exportCompleted" class="yb-export-complete" role="status">下载已发起；浏览器是否保存成功由你确认。</p>
+            <button class="yb-button primary yb-export-download" type="button" :disabled="!exportReady" @click="downloadStructuredExport"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.download" /></svg>{{ exportBusy ? '正在准备…' : exportTooLarge ? '文件超出大小上限' : `导出 ${exportFormat.toUpperCase()}` }}</button>
+          </section>
           <YearbookPrintPanel v-if="showPrintStudio" :year="year" :title="title" :names="names" :records="previewRecords" :printing="printing" @update-html="previewHtml = $event" @trigger-download="previewHtml = $event; download()" @trigger-print="previewHtml = $event; print()" />
           <div class="yearbook-paper">
             <header class="yearbook-cover"><p class="yb-cover-year">{{ year }}</p><h3>{{ title || `${year} 年度回忆册` }}</h3><p class="yb-cover-names">{{ names[0] }} &amp; {{ names[1] }}</p><small>{{ preview.length }} 段一起走过的时光</small></header>
@@ -1095,6 +1245,10 @@ onBeforeUnmount(() => {
     />
   </div>
 </template>
+
+<style scoped src="./YearbookStyles.css"></style>
+<style scoped src="./YearbookPreview.css"></style>
+<style scoped src="./YearbookStructuredExport.css"></style>
 
 <style scoped>
 .yb-linkage-banner {
