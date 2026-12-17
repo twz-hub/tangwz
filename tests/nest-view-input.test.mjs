@@ -29,7 +29,7 @@ import * as ambienceFavorites from '../src/nest/room-ambience-favorites.ts'
 import * as routineReminder from '../src/nest/routine-reminder.ts'
 import * as ambienceRotation from '../src/nest/room-ambience-rotation.ts'
 
-const { descriptor } = parse(readFileSync(new URL('../src/views/NestView.vue', import.meta.url), 'utf8'))
+const { descriptor } = parse(readFileSync(new URL('../src/components/NestExperience.vue', import.meta.url), 'utf8'))
 const script = compileScript(descriptor, { id: 'nest-view-input' }).content.replaceAll('import.meta.env.DEV', 'false')
 const compiled = ts.transpileModule(script, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
 

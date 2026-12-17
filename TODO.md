@@ -4,6 +4,14 @@ Status checked: 2026-12-17 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
+## C lane — Guestbook 当前筛选主留言选择性离线导出（2026-12-17，本地实现完成，等待 fresh 全量验收）
+
+- [x] 新增 Guestbook 公开留言墙按需加载的 JSON／CSV 导出面板，仅接收当前审核可见、筛选命中且按页面实际顺序排列的根留言；精选／置顶先于普通根留言，回复即使命中搜索也不会进入候选或导出正文，隐藏根／隐藏祖先分支不能被重新提升。面板不读取更多 API 数据，不写入网络、存储、数据库或生产内容；不加入既有 `asyncPanels.ts` 汇总，直接从 `GuestbookView.vue` 懒加载。
+- [x] 导出只允许昵称、正文及显式选择的访客本地创建日期；不含回复、ID／parent ID、审核状态、本机回应／置顶／已读、搜索与筛选条件、URL 参数、草稿或任意未知字段。版本化 JSON、UTF-8 BOM／CRLF CSV、完整引号转义与控制／双向／不可见字符后的公式前缀保护；源最多 2,000 条、明确选择 1–500 条，100／250／500 KB 可选且 500,000 字节硬上限，精确 UTF-8 字节计算并拒绝不完整／陈旧／重复／越界数据，不静默裁切或扩大空选择。
+- [x] 面板先明确勾选并生成预览，再由独立可信点击下载；本地每页 20 条，重新构建并比较精确序列化和 Blob 大小后才创建下载 URL。源内容／ID／parent／顺序／筛选／审核或显示模式变化清空选择，格式／大小／日期字段变化作废预览；关闭、刷新、切视图、隐藏、卸载清理临时状态、计时器、监听器和 Blob URL。无 fetch、clipboard、storage、HTML／Markdown 执行副作用。
+- [x] 已完成纯函数、编译 SFC／VM 生命周期、GuestbookView 真实筛选／审核投影及父级懒加载 wiring 回归：聚焦 **31/31** 通过；scope audit 仅含本块 6 个预期路径，源码净增 **529** 行，760 个受保护文件指纹未变，`git diff --check` 通过，凭证模式命中 0，错误迁移 `worker/migrations/0005_auth_rate_limit.sql` 不存在。最终 fresh 串行 `npm run check`、单一署名提交及 origin／alt 双推尚未开始；不把聚焦通过当作全量验收。
+- [ ] 用户于 2026-12-17 22:27 覆盖此前 Guestbook 访客页新增入口方向，已选择不继续部署/交付该公开导出面板；保留脏区仅作恢复备份，合并和功能冻结完成后将删除面板／纯函数／测试及 GuestbookView 接线。fresh check 只在按新指令回退未交付半成品后运行；本节验证记录为历史状态，不作为当前树验收。未删留言、未部署或操作生产／Cloudflare。
+
 ## C lane — Todos 当前筛选清单选择性离线导出（2026-12-17，实现完成，等待串行工程验收）
 
 - [x] 新增清单视图按需加载的 JSON／CSV 导出面板，仅从当前实际筛选及显示顺序手动勾选；导出选择独立于只允许本人未完成项的写入批量选择，可选当前可读的对方／已完成事项。候选每页 20 项，本地翻页不发请求；筛选源最多 2,000 项，明确选择 1–500 项，空选／陈旧 ID／重复身份／非法字段与超量均拒绝，不扩大为全部、不静默裁切正文或截取来源。
@@ -44,7 +52,17 @@ Shared project backlog. Agents should update this file when an item is completed
 - [x] 全量构建后资源完整性检查：205 引用／115 文件，缺失与孤儿 0；既有 gzip 性能预算所有检查通过且未放宽。性能 JSON `output/couple-moment-archive-20261217/performance-budget-restart-final.json`；构建与检查完整输出在 `check-restart2-20261217.log`。预算 gzip 为本机估算，不代表线上传输、真实浏览器或设备性能。
 - [x] 恢复交付后再次执行唯一串行 fresh `npm run check`：2026-12-17 13:57:47–14:05:01 +08:00 退出 **0**；启动前独立连续 60.02 秒无匹配 validator、MemAvailable 全程 >800 MiB（即时复核 1,489,524 KiB），CPU 0、Node heap 1,536 MiB、测试并发 1、最长 120 分钟。Node **3,011 总／3,004 pass／7 个既有 build-gated skip／0 fail／0 cancelled／0 todo**；Worker／Functions API 类型、Vue 类型、Vite 生产构建、资源与既有性能预算通过。资源 **205 引用／115 文件／缺失与孤儿 0**，Couple gzip JS/CSS **77,570／10,200 B**，原预算 **90,000／15,000 B** 未放宽；源码 710 项指纹前后相同，当前只有本节 TODO 文档差异。证据 `output/couple-moment-archive-20261217/recovery3-{gate.jsonl,result.json,check-recovery3-20261217.log,scope-audit-recovery3.json}`；本机 gzip 不代表线上／浏览器／设备性能。
 - [x] 单一提交 `712a6fd3d533c9c090ed3c5f9a87b62b5e391428`（`feat(couple): add loaded moment archive filters`），含上述 7 个预期路径。按用户于本会话直接确认的公开仓库授权，origin／alt 各用指定 SSH key 与 known-hosts 推送一次，`git ls-remote` 两端 feature SHA 均核实为 `712a6fd3d533c9c090ed3c5f9a87b62b5e391428`；两端 main 均维持 `f32c153a446e94ae8ddebfdc3fd14b31fa575f0c`，未合并 main。2026-12-17 本次恢复时再次认证核实以上双端 SHA；发现提交后仍有本节两行收尾文档未提交，因此此前“最终工作区干净”声明不成立。本次只处理该 TODO 差异，重新串行 fresh 全量验收后按用户授权单独提交／双推；新 SHA 和最终工作区状态仅记录于外部 STATUS。未做 Ego、浏览器、真机或屏幕阅读器手验；工程验收不代表视觉／设备验收。不部署、不删留言、不执行迁移或操作生产。
-## B lane Block91 — 段落摘录安全备份与预览合并（2026-12-17，本地工程验收通过，交付发布受仓库可见性冲突阻塞）
+## B lane Block92 — 文章编辑后的摘录锚点精确修复（2026-12-17，本地工程验收通过，交付核验见外部 STATUS）
+
+- [x] 在原按需加载的段落摘录面板中，为失效定位提供显式精确修复：仅扫描当前渲染文章安全段落的精确原文，不做模糊匹配、自动迁移或首个候选默认。搜索字符／段落／候选及上下文均有界；排除代码、图片、说明文字、控件、隐藏区域及文章正文之外的内容；重复项由访客核对上下文并选择。
+- [x] 候选选择先生成不可变只读预览，另需可信确认；确认只更新段落 ID 与 UTF-16 字符偏移，保持摘录、附言、ID、时间不变。取消、无匹配、陈旧 DOM／记录、删除、页面／文章／面板生命周期变化和重复使用计划均不写入；容量不足不得清理旧记录。localStorage 不提供跨标签页原子 CAS，不作该保证。
+- [x] 最新冻结源纯 Node DOM/helper 与编译组件聚焦 **46/46**（0 失败／取消／跳过／todo）。覆盖移动摘录、重复及重叠文本、嵌套 inline、排除区域／CSS 隐藏／折叠隐藏、UTF-16、扫描上限、只读预览、存储／DOM 陈旧守卫、一次可信确认与字段保持；超 256 层祖先检查只对当前未知路径失败关闭，不把不完整结论缓存到祖先而误屏蔽可见兄弟正文。旧 mock／中间修复失败与被中止的检查不计通过，详情及保留证据见外部 STATUS。未做 Ego／浏览器／辅助技术／真机／Axe 验收。
+- [x] 唯一 CPU0 串行 runner、Node 测试并发 1、堆上限 1,536 MiB 及受限线程池完成 fresh `npm run check` **退出 0**：Node **3,046 总／3,039 pass／7 个既有 build-gated skip／0 fail／0 cancelled／0 todo**，Worker／Functions／Vue 类型、fresh 生产构建、**205 资源引用／115 扫描文件／缺失与孤儿 0**及原性能预算通过。各阶段启动前单次轮询均无匹配验证进程且 MemAvailable >700 MiB，不等待 handoff 或连续门槛；全量构建期间其他工作区验证进入，可用内存最低观察到 **472 MiB**，未停止其他 lane 进程，不声称全程独占。
+- [x] 同一 fresh 构建 Stage4／5／6 与 BlogList／Post／Home Stage10 六门控 **83/83**（7／24／42／3／4／3），0 失败／取消／跳过／todo；runner 于 **2026-12-17 20:38:37 +08:00** 总体退出 0。708 个源码／配置／测试与 218 个产物指纹门前／门后相同且复核匹配磁盘。冷闭包 gzip JS／CSS：入口 **54,256／3,826 B**、Home **74,799／10,678 B**、BlogList **73,596／7,022 B**、文章 **69,179／6,429 B**；BlogList 距不变 **74,500 B** 上限余 **904 B**，未调预算。保留本机 `%VITE_API_BASE%` 未设置及既有 Vite 告警；gzip 不代表线上传输或设备性能。证据 `output/block92-final/{focused-final.log,check-fresh.log,gates-final.log,stage6-final.json,serial-acceptance-result.json}`。
+- [x] 五个预期路径范围复核通过：两份文档、段落摘录组件／helper 及新增 670 行测试；实现源码 **+507／−21，净 +486 行**。141 个受保护跟踪文件、两条生产 TODO 不变；旧文档除既有 Block91 标题状态更正外保持原样。无意外非忽略文件、错误迁移或新增凭证 pattern 命中，`git diff --check` 通过；pattern scan 不是完整 secret audit。最终提交前审计 `output/block92-final/scope-audit-final.json`。
+- 流程偏差：本块此前累计至少 4 次代理执行尝试（含 workflow 与恢复），已超过总子代理 ≤2 硬限；未再新增代理／工作流代理，不宣称独立最终审查通过。仓库公开已有授权，不作为阻塞，未改可见性。全绿及最终审计后仅一个署名提交、origin／alt 各显式指定 key 与 known-hosts 推一次并用 `ls-remote` 核实，结果与最终 SHA 仅写外部 STATUS，然后停等评审。不合 main、不部署、不改后端／Nest／依赖／路由／配置、不操作生产数据或 Cloudflare，不执行错误迁移。
+
+## B lane Block91 — 段落摘录安全备份与预览合并（2026-12-17，已提交双推，停等评审）
 
 - [x] 仅在文章按需打开的段落摘录工具内增加版本化 JSON 本机备份／导入：可选单篇或全部导出、手动保存预览和显式下载；严格有界读取、完整字段／长度／时间戳验证、逐项重复／冲突／容量预览；确认时使用不覆盖、不淘汰旧摘录的快照计划；关闭、离页、标签变化、可见性及存储变化均清理临时预览与 Blob URL。导出为明文，不上传、不加密；不声称 localStorage 提供跨标签原子 CAS，也不把下载发起说成已保存。
 - [x] 最新冻结源的聚焦 `tests/blog-stage7-annotations.test.mjs` **25/25** 通过（0 失败／取消／跳过／todo），日志 `output/block91-final/focused-final.log`。早期实现的 19/19 是旧源码，初轮 fixture／断言失败也保留且不计最终通过。真实浏览器文件下载、真机、Axe、视觉及辅助技术验收未做。
@@ -354,6 +372,12 @@ Shared project backlog. Agents should update this file when an item is completed
 - 边界：仅 B 本地实现；上游合并带入其他 lane 既有功能，不在这些文件中另作实现。未向 main 合并、未部署、未操作生产／Cloudflare／D1／Worker；原始 IP 保留与状态缓存两条 TODO、错误 `0005_auth_rate_limit.sql` 不动。未做 Ego／浏览器／真机／Axe 验收；四区窄屏与真实键盘视觉待验。
 
 ## Nest Cartoon Redesign (2026-12-12, Branch Only)
+
+### 第一百零二块 Nest：本次访问足迹贴纸册（2026-12-17，本地工程验收完成，交付待评审）
+- 从 `848133eb878155a2413a80332fa113f8cdc9feab` 的保留工作树继续；基线 `origin/main=0166744fbec050885d99318ba3a5355059cf8300` 是当前 HEAD 祖先，未合并 main。改动严格限 `src/nest/visitor-activity-album.ts`、`src/components/NestVisitorActivity.vue`、两份既有 Nest 测试、一个 Nest 集成测试与本 TODO 条目；源码冻结新增 403、删除 30、净增 373 个实现非空行，满足 300 行门槛。只读验证了 origin/alt 功能分支均停在 `848133e…`、两端 main 均为 `0166744…`。
+- 将既有四类、最多 12 条的 visit-local 足迹呈现为只读贴纸册：固定筛选及类别计数、固定绘图/说明、当前筛选内上一张/下一张；投影仅接受真实 ID/category 并以 authored 数据渲染。浏览不产生记录或 canonical 完成/成长/成就变化；无自由文字、网络、持久化、照片、新路由或 Three.js 资源。保留隐藏/关闭/父级收起/log 替换/卸载清理、可信点击及旧处理器失效、键盘与读屏说明、44px 控件、窄屏和 forced-colors 样式。
+- 最终聚焦 28/28；fresh 全量 Node 3,059 项，3,052 通过、0 失败、0 取消、7 个既有构建前跳过、0 todo。API/Functions 类型、clean-dist、Vue 类型（1536 MiB heap）、fresh Vite build、私有 manifest、资源完整性与原性能预算全部通过；资源 212 引用／119 扫描文件，缺失／孤儿 0/0。随后同一 fresh build 的显式门控 24/24、0 失败／取消／跳过／todo；门控前后 225 个构建文件哈希一致。完整整链在每阶段独立满足无其他验证进程且 MemAvailable >800 MiB 后串行运行，最终 `FINAL_SERIAL_EXIT=0`。
+- 同次构建 Nest route 壳 gzip 1,685 B，延迟体验 47,972 B，壳与体验合计 49,657 B（≤54,000 B 目标，<57,000 B 硬上限）；原 Nest 静态闭包 JS/CSS gzip 55,898/4,534 B，首包 54,213/3,826 B，Three 159,441 B，既有预算未放宽。Node zlib 为本地 gzip 估算，不代表真实传输/GPU/FPS。751 个保护文件 SHA256、6 个授权文件哈希、旧 TODO 边界和 `git diff --check` 均通过；新增凭据模式命中 0（非完整 secret 审计）。Ego 不可用，未做浏览器/Axe/WebGL/视觉/实体设备验收；未部署或执行生产操作。验证日志和 JSON 证据位于忽略目录 `output/nest-hundredsecond/fresh-final/`，串行日志为 `/home/hatch/workspace/agent-runs/nest-album-fresh-final-rerun4.log`。
 
 ### 第八十六块 Nest（2026-12-15，本地工程验收完成，交付核验见外部 STATUS）
 - 基于当前分支基线 `719b47b`，按要求 fetch/merge `origin/main`；远端 `origin/main` 同为 `719b47b399f4a5bc51fd3d2b1f1a917807676980`，merge 为 Already up to date，未合回 main。严格使用本块既有两名实现子代理，续验未新增；仅改 4 个 Nest 源码文件和 3 个 Nest 回归文件，另有本块 TODO 与 4 份精简证据，未改共享依赖/配置/预算、Worker/Functions、B lane、生产 TODO、subhub-worker 或错误 `0005_auth_rate_limit.sql`。

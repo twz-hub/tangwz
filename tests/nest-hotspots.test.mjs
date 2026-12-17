@@ -41,14 +41,14 @@ function compile(path) {
   return { script: transpile(script.content), template: transpile(template.code) }
 }
 const hotspotCode = compile('../src/components/NestHotspots.vue')
-const viewCode = compile('../src/views/NestView.vue')
+const viewCode = compile('../src/components/NestExperience.vue')
 // Keep lazy dependencies explicit: an unregistered future import must still fail.
 const lazyViewComponents = [
   'NestHotspots', 'NestAudioControls', 'NestJournal', 'NestReadingBook', 'NestObjectAtlas',
   'NestCatDiary', 'NestPhotoMode', 'NestVisitorWall', 'NestVisitorPhotos', 'NestCatGames',
   'NestCatOutfits', 'NestRoomFestivals', 'NestAchievements', 'NestCatStatus',
   'NestVoiceBubbles', 'NestFurnitureEditor', 'NestVisitorLeaderboard', 'NestCatGrowth', 'NestCatCollection', 'NestVisitorBoard',
-  'NestCatDiaryLane13', 'NestVisitorActivity', 'NestDecorationPlanner', 'NestWeatherPreview', 'NestCatInteractionCards', 'NestAchievementWall',
+  'NestCatDiaryLane13', 'NestVisitorActivity', 'NestDecorationPlanner', 'NestWeatherPreview', 'NestCatInteractionCards', 'NestAchievementWall', 'NestYarnPush',
 ]
 
 function fixture(t, code = hotspotCode, initial = {}) {
