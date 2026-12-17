@@ -66,12 +66,16 @@ function parseCsv(text) {
   return rows
 }
 
-test('CoupleView mounts export beside the local archive projection without adding a request path', () => {
-  assert.match(coupleViewSource, /import CoupleMomentExport from ['"]@\/components\/CoupleMomentExport\.vue['"]/
-  )
-  assert.match(coupleViewSource, /<CoupleMomentExport[\s\S]*:moments="visibleMoments"/)
-  assert.match(coupleViewSource, /:loaded-count="moments\.length"/)
-  assert.match(coupleViewSource, /:invalid-filter="Boolean\(momentArchive\.error\)"/)
+test('public CoupleView keeps browsing while export exists only in authenticated management tools', () => {
+  const toolsSource = readFileSync(new URL('../src/components/guestbook/AdminVisitorTools.vue', import.meta.url), 'utf8')
+  assert.doesNotMatch(coupleViewSource, /CoupleMomentExport|导出当前命中动态|去管理台/)
+  assert.match(coupleViewSource, /<CoupleMomentArchive/)
+  assert.match(coupleViewSource, /<section v-reveal class="moments glass liquid-glass">[\s\S]*<section v-reveal class="album glass liquid-glass" aria-labelledby="couple-album-title">/)
+  assert.match(toolsSource, /v-if="authenticated"/)
+  assert.match(toolsSource, /<div v-if="momentsOpen"/)
+  assert.match(toolsSource, /<CoupleMomentExport[\s\S]*:moments="momentArchive\.visible"/)
+  assert.match(toolsSource, /:loaded-count="moments\.length"/)
+  assert.match(toolsSource, /:invalid-filter="Boolean\(momentArchive\.error\)"/)
   assert.doesNotMatch(exportComponentSource, /coupleListMomentsPaged|fetchJson|localStorage|safeStorage|\/api\//)
   assert.match(exportComponentSource, /不会自动加载历史、读取私密手账或访问服务器/)
   assert.match(exportComponentSource, /不包含照片 URL、图片字节、搜索词、筛选条件或口令/)

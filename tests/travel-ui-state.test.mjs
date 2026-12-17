@@ -55,16 +55,30 @@ const trip = (id) => ({
   status: 'completed', itinerary: [], checklist: [], author: 'tangwz', journal_id: null, version: 1,
 })
 
-test('locked Trips view constrains the shell and aligns the Memories shortcut with its lock card', () => {
+test('Trips keeps a full-width shell and independently sizes the lock card and shortcut', () => {
   const template = descriptor.template.content
   const style = `${descriptor.styles.map((item) => item.content).join('\n')}\n${readFileSync(new URL('../src/views/TravelView.css', import.meta.url), 'utf8')}`
   assert.match(template, /class="travel-page" :class="\{ 'is-locked': !author \}"/)
   assert.match(template, /class="travel-heading"/)
-  assert.match(style, /\.travel-page\.is-locked \.travel-container\s*\{[^}]*max-width:\s*440px/)
+  assert.match(style, /\.travel-container\s*\{[^}]*width:\s*min\(1080px,\s*100%\)/)
+  assert.match(style, /\.travel-page\.is-locked \.travel-container\s*\{[^}]*width:\s*min\(1080px,\s*100%\)/)
+  assert.match(style, /\.travel-page\.is-locked \.travel-unlock\s*\{[^}]*width:\s*min\(560px,\s*100%\)/)
+  assert.match(style, /\.travel-unlock \.form-row\s*\{[^}]*flex-wrap:\s*wrap/)
+  assert.match(style, /\.travel-header-actions\s*\{[^}]*flex-wrap:\s*wrap/)
+  assert.doesNotMatch(style, /\.travel-page\.is-locked \.travel-container\s*\{[^}]*max-width:\s*440px/)
   assert.match(style, /\.travel-page\.is-locked \.travel-heading\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/)
+  assert.doesNotMatch(style, /\.travel-page\.is-locked \.travel-heading\s*\{[^}]*width:/)
   assert.match(style, /\.travel-page\.is-locked \.travel-heading > div:first-child\s*\{[^}]*display:\s*none/)
   assert.match(style, /\.travel-page\.is-locked \.travel-header-actions\s*\{[^}]*justify-content:\s*flex-start/)
   assert.match(style, /\.travel-page\.is-locked \.travel-header-actions a\s*\{[^}]*border:\s*1px solid/)
+})
+
+test('a linked-city banner spans both workspace columns instead of displacing the detail into the index track', () => {
+  const style = readFileSync(new URL('../src/views/TravelView.css', import.meta.url), 'utf8')
+  assert.match(descriptor.template.content, /class="travel-workspace">\s*<div v-if="linkedCity !== 'all'" class="travel-linkage-banner"/)
+  assert.match(style, /\.travel-workspace > \.travel-linkage-banner\s*\{[^}]*grid-column:\s*1\s*\/\s*-1/)
+  assert.match(style, /\.travel-detail-heading\s*\{[^}]*flex-wrap:\s*wrap/)
+  assert.match(style, /\.travel-detail-tools\s*\{[^}]*flex-wrap:\s*wrap/)
 })
 
 test('locking while login waits for the first trip page permits a new login and ignores the old page', async () => {

@@ -593,8 +593,8 @@ function formatDate(ts: number): string {
         </header>
 
         <details class="admin-hub-tools-section glass enter" :open="adminToolsOpen" @toggle="onAdminToolsToggle">
-          <summary class="admin-hub-tools-summary">共同主页工具</summary>
-          <AdminHubTools v-if="loggedIn && adminToolsOpen" />
+          <summary class="admin-hub-tools-summary">共同主页与访客页工具</summary>
+          <AdminHubTools v-if="loggedIn && adminToolsOpen" :token="token" :can-delete-guestbook="myAuthor === 'all' && !authenticating" />
         </details>
 
         <p v-if="message" class="message enter" role="status">{{ message }}</p>

@@ -142,7 +142,7 @@ onBeforeUnmount(() => {
         只使用当前可见的 {{ props.moments.length }} 条已加载命中记录（共已加载 {{ loadedCount }} 条）；不会自动加载历史、读取私密手账或访问服务器。
         {{ hasMore ? '更早记录须先经原分页控件手动读取。' : '本次分页没有更多记录。' }}
       </p>
-      <p class="export-note">JSON／CSV 仅含访客本地日期、作者、正文和照片数量，不包含照片 URL、图片字节、搜索词、筛选条件或口令；文件会保存在本地设备，可能包含私密正文。</p>
+      <p class="export-note">JSON／CSV 仅含访客本地日期、作者、正文和照片数量，不包含照片 URL、图片字节、搜索词、筛选条件或口令；导出动作本身不会再次请求服务器。文件会保存在本地设备，可能包含私密正文。</p>
       <div class="form-row export-controls" role="group" :aria-label="`${id} 导出设置`">
         <label :for="`${id}-format`">格式
           <select :id="`${id}-format`" v-model="format" class="field">

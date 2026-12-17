@@ -93,6 +93,8 @@ const toolsScript = ts.transpileModule(compileScript(parse(toolsSource).descript
 
 function toolsFixture(initial = [], storageBlocked = false) {
   const storage = new Map(initial)
+  const props = vue.reactive({ token: 'admin-fixture-token' })
+  const watchStops = []
   const reads = [], writes = [], lazyComponents = [], mounts = []
   const module = { exports: {} }
   const imports = {
@@ -114,14 +116,23 @@ function toolsFixture(initial = [], storageBlocked = false) {
       if (id === 'vue') return {
         ...vue,
         onMounted: callback => mounts.push(callback),
+        watch: (source, callback, options) => {
+          const stop = vue.watch(source, callback, options)
+          watchStops.push(stop)
+          return stop
+        },
         defineAsyncComponent: options => { lazyComponents.push(options); return options },
       }
       assert.ok(Object.hasOwn(imports, id), `Unexpected eager tool import: ${id}`)
       return imports[id]
     },
   })
-  const state = module.exports.default.setup({}, { expose() {} })
-  return { state, reads, writes, lazyComponents, mount: () => mounts.forEach(callback => callback()) }
+  const state = module.exports.default.setup(props, { expose() {} })
+  const outer = { open: false }
+  state.onVisitorToolsToggle({ currentTarget: outer })
+  const toggleVisitorTools = open => { outer.open = open; state.onVisitorToolsToggle({ currentTarget: outer }) }
+  const setToken = value => { props.token = value }
+  return { state, reads, writes, lazyComponents, mount: () => mounts.forEach(callback => callback()), toggleVisitorTools, setToken }
 }
 
 const plain = value => JSON.parse(JSON.stringify(value))
@@ -137,8 +148,10 @@ test('management preferences and child tools stay idle until the disclosure moun
   assert.deepEqual(writes, [])
   assert.deepEqual(plain(state.widgetCards.value), [])
   assert.deepEqual(plain(state.favoriteEntries.value), [])
-  assert.equal(lazyComponents.length, 3)
+  assert.equal(lazyComponents.length, 4)
   for (const component of lazyComponents) assert.equal(typeof component.loader, 'function')
+  assert.equal(state.visitorToolsMounted.value, false)
+  assert.deepEqual(reads, [], 'the management disclosure is closed before any visitor data is read')
   mount()
   assert.deepEqual(reads, [cardsKey, favoritesKey])
   assert.equal(state.widgetCards.value[0].id, 'command-bar')
@@ -163,6 +176,26 @@ test('corrupt or unavailable local preferences fall back independently without w
   const invalidFavorites = toolsFixture([[favoritesKey, '{invalid']])
   invalidFavorites.mount()
   assert.deepEqual(plain(invalidFavorites.state.favoriteEntries.value), [])
+})
+
+test('visitor management panel mounts only on disclosure, unloads on collapse, and closes on token change', async () => {
+  const { state, toggleVisitorTools, setToken } = toolsFixture()
+  assert.equal(state.visitorToolsOpen.value, false)
+  assert.equal(state.visitorToolsMounted.value, false)
+  toggleVisitorTools(true)
+  assert.equal(state.visitorToolsOpen.value, true)
+  assert.equal(state.visitorToolsMounted.value, true)
+  toggleVisitorTools(false)
+  assert.equal(state.visitorToolsOpen.value, false)
+  assert.equal(state.visitorToolsMounted.value, false)
+  toggleVisitorTools(true)
+  assert.equal(state.visitorToolsOpen.value, true)
+  assert.equal(state.visitorToolsMounted.value, true)
+  setToken('new-token')
+  await Promise.resolve()
+  assert.equal(state.visitorToolsOpen.value, false)
+  assert.equal(state.visitorToolsMounted.value, false)
+  toggleVisitorTools(false)
 })
 
 test('authenticated tool actions persist existing presets, visibility, order and favorites', () => {

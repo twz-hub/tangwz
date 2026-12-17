@@ -32,7 +32,6 @@ import {
   hasMomentArchiveControls,
   projectMomentArchive,
 } from '@/lib/couple-moment-archive'
-import CoupleMomentExport from '@/components/CoupleMomentExport.vue'
 import { useCoupleProfile } from '@/composables/useCoupleProfile'
 import { useSiteSettings } from '@/composables/useSiteSettings'
 import { usePausableInterval } from '@/composables/usePausableInterval'
@@ -650,7 +649,7 @@ function timeAgo(ts: number): string {
           心愿加载失败。
           <button class="btn ghost" type="button" @click="loadWishes">重试</button>
         </p>
-        <p v-else-if="wishes.length === 0" class="empty">还没有心愿，去管理台立一条吧。</p>
+        <p v-else-if="wishes.length === 0" class="empty">还没有写下心愿。</p>
         <p v-else-if="pendingWishes.length === 0" class="empty">心愿都实现啦，去立新的吧。</p>
         <ul v-else class="wish-list">
           <li v-for="wish in pendingWishes" :key="wish.id" class="wish-item spotlight">
@@ -756,7 +755,7 @@ function timeAgo(ts: number): string {
           <button class="btn ghost" type="button" @click="loadMoments">重试</button>
         </p>
         <p v-else-if="momentsLoading && moments.length === 0" class="empty" role="status">动态加载中…</p>
-        <EmptyState v-else-if="moments.length === 0" text="还没有动态，去管理台记一笔吧" />
+        <EmptyState v-else-if="moments.length === 0" text="还没有动态，故事会慢慢留下来" />
         <template v-else>
           <CoupleMomentArchive
             v-model="momentArchiveControls"
@@ -769,12 +768,6 @@ function timeAgo(ts: number): string {
             @clear-author="clearMomentArchiveAuthor"
             @clear-photos="clearMomentArchivePhotos"
             @reset="resetMomentArchive"
-          />
-          <CoupleMomentExport
-            :moments="visibleMoments"
-            :loaded-count="moments.length"
-            :has-more="hasMore"
-            :invalid-filter="Boolean(momentArchive.error)"
           />
           <p v-if="momentsLoading" class="empty" role="status">更新动态中；上一批已加载记录与条件仍保留…</p>
           <div v-if="visibleMomentCount === 0" class="archive-empty">
@@ -886,7 +879,7 @@ function timeAgo(ts: number): string {
         </div>
 
         <p v-if="momentsLoading" class="empty" role="status">相册加载中…</p>
-        <EmptyState v-else-if="allAlbumPhotos.length === 0" text="还没有照片，去管理台发一条带图动态吧" />
+        <EmptyState v-else-if="allAlbumPhotos.length === 0" text="还没有照片，期待下一次相聚" />
         <p v-else-if="visibleAlbumPhotos.length === 0" class="empty" role="status">
           {{ hasMore ? '已加载的动态里还没有 TA 的照片。' : '还没有 TA 的照片。' }}
         </p>

@@ -76,7 +76,6 @@ function isGuestbookLinkageMatch(message: { id?: string | number; nickname?: str
 }
 watch([linkagePlace, linkageDate, linkageHighlight], () => { linkageDismissed.value = false })
 
-const GuestbookModerationPanel = defineAsyncComponent(() => import('@/components/guestbook/asyncPanels').then((m) => m.GuestbookModerationPanel))
 const GuestbookThreadNode = defineAsyncComponent(() => import('@/components/guestbook/asyncPanels').then((m) => m.GuestbookThreadNode))
 const GuestbookStickerPopover = defineAsyncComponent(() => import('@/components/guestbook/asyncPanels').then((m) => m.GuestbookStickerPopover))
 
@@ -255,21 +254,6 @@ function loadModerationMap(): ModerationStateMap {
 const moderationMap = ref<ModerationStateMap>(loadModerationMap())
 const hideFlaggedOnWall = ref<boolean>(safeStorage.get(MODERATION_HIDE_WALL_STORAGE_KEY) !== '0')
 
-function updateModerationMap(next: ModerationStateMap): void {
-  moderationMap.value = next
-  safeStorage.set(MODERATION_STATE_STORAGE_KEY, JSON.stringify(next))
-}
-
-function updateHideFlagged(val: boolean): void {
-  hideFlaggedOnWall.value = val
-  safeStorage.set(MODERATION_HIDE_WALL_STORAGE_KEY, val ? '1' : '0')
-}
-
-function onModeratedDeleted(ids: number[]): void {
-  const idSet = new Set(ids)
-  messages.value = messages.value.filter((m) => !idSet.has(m.id))
-}
-
 function isPinned(id: number): boolean {
   return pinnedIds.value.includes(id)
 }
@@ -319,7 +303,7 @@ const replyFacets = [
   { id: 'with-replies', label: '有可见回复' },
   { id: 'without-replies', label: '无可见回复' },
 ] as const
-const wallTab = ref<'all' | 'hot' | 'moderation'>('all')
+const wallTab = ref<'all' | 'hot'>('all')
 const hotTimeRange = ref<HotTimeRange>('all')
 const hotLimit = ref(5)
 const sortOrder = ref<'newest' | 'oldest'>('newest')
@@ -627,6 +611,7 @@ usePausableInterval(() => {
 async function loadMessages(): Promise<boolean> {
   const id = ++loadId
   loading.value = messages.value.length === 0
+  loadFailed.value = false
   refreshing.value = true
   try {
     const result = await fetchGuestbook()
@@ -842,10 +827,10 @@ function timeAgo(ts: number): string {
       </section>
 
       <!-- 留言墙 -->
-      <section ref="wallSection" v-reveal class="wall glass" :aria-busy="refreshing">
+      <section ref="wallSection" class="wall glass" aria-label="公开留言" :aria-busy="refreshing">
         <div class="wall-title">
           <div class="wall-heading-group">
-            <h2>{{ wallTab === 'hot' ? '留言热榜' : wallTab === 'moderation' ? '留言审核' : '最近留言' }}</h2>
+            <h2>{{ wallTab === 'hot' ? '留言热榜' : '最近留言' }}</h2>
             <div v-if="messages.length > 0" class="wall-tabs" role="tablist" aria-label="留言视图切换">
               <button
                 type="button"
@@ -867,20 +852,10 @@ function timeAgo(ts: number): string {
               >
                 留言热榜
               </button>
-              <button
-                type="button"
-                role="tab"
-                class="wall-tab"
-                :class="{ 'is-active': wallTab === 'moderation' }"
-                :aria-selected="wallTab === 'moderation'"
-                @click="wallTab = 'moderation'"
-              >
-                留言审核
-              </button>
             </div>
           </div>
           <div class="wall-actions">
-            <span v-if="wallTab !== 'moderation' && !loading && (!loadFailed || messages.length)" class="count">
+            <span v-if="!loading && (!loadFailed || messages.length)" class="count">
               {{ wallTab === 'hot' ? `Top ${hotLimit}` : `已筛出 ${filteredMessages.length} / 已加载 ${groupedMessages.topLevel.length} 个根留言线程` }}
             </span>
             <template v-if="!loading && messages.length > 0">
@@ -955,7 +930,7 @@ function timeAgo(ts: number): string {
             </button>
           </div>
         </div>
-        <div v-if="!loading && messages.length > 0 && wallTab !== 'moderation'" class="wall-search">
+        <div v-if="!loading && messages.length > 0" class="wall-search">
           <input
             v-model="filterQuery"
             class="field search-field"
@@ -987,7 +962,7 @@ function timeAgo(ts: number): string {
           </button>
           <button v-if="filterQuery" class="clear-btn" type="button" @click="filterQuery = ''">清除</button>
         </div>
-        <div v-if="!loading && messages.length > 0 && wallTab !== 'moderation'" class="wall-filters" aria-label="留言组合筛选">
+        <div v-if="!loading && messages.length > 0" class="wall-filters" aria-label="留言组合筛选">
           <div class="wall-date-range">
             <label class="filter-label" for="guestbook-date-from">主留言日期从</label>
             <DatePicker
@@ -1013,8 +988,8 @@ function timeAgo(ts: number): string {
             <option v-for="facet in replyFacets" :key="facet.id" :value="facet.id">{{ facet.label }}</option>
           </select>
           <p id="guestbook-date-range-help" class="filter-semantics">
-            已加载 {{ groupedMessages.topLevel.length }} 个根留言线程，审核筛选后当前显示 {{ visibleThreads.topLevel.length }} 个；当前筛选显示 {{ filteredMessages.length }} 个主留言线程。
-            日期按访客浏览器本地日历筛选主留言发布时间（起止日均包含，不按回复日期筛选）；仅当前审核显示范围内的回复参与搜索、回复状态和未读数。
+            已加载 {{ groupedMessages.topLevel.length }} 个根留言线程，本浏览器显示范围内有 {{ visibleThreads.topLevel.length }} 个；当前筛选显示 {{ filteredMessages.length }} 个主留言线程。
+            日期按访客浏览器本地日历筛选主留言发布时间（起止日均包含，不按回复日期筛选）；仅本浏览器当前可见的回复参与搜索、回复状态和未读数。
             置顶、精选与表情回应仅保存在此浏览器。
           </p>
           <p v-if="!dateRange.valid" class="error" role="alert">{{ dateRange.error }}</p>
@@ -1033,7 +1008,7 @@ function timeAgo(ts: number): string {
             <button type="button" class="clear-btn reset-filters-btn" @click="clearAllFilters">清除全部筛选</button>
           </div>
         </div>
-        <div v-if="!loading && messages.length > 0 && wallTab !== 'moderation' && searchHistory.length > 0" class="wall-search-history" aria-label="最近搜索">
+        <div v-if="!loading && messages.length > 0 && searchHistory.length > 0" class="wall-search-history" aria-label="最近搜索">
           <span class="search-history-label">最近搜索：</span>
           <span v-for="item in searchHistory" :key="item" class="search-history-chip">
             <button type="button" class="search-history-btn" @click="filterQuery = item; activeMatchIndex = 0">
@@ -1050,7 +1025,7 @@ function timeAgo(ts: number): string {
           </span>
           <button type="button" class="clear-btn search-history-clear" @click="clearSearchHistory">清空历史</button>
         </div>
-        <div v-if="loading" class="sk-list" aria-label="留言加载中">
+        <div v-if="loading" class="sk-list" aria-hidden="true">
           <div v-for="n in 3" :key="n" class="sk-card" aria-hidden="true">
             <div class="sk-head">
               <span class="skeleton sk-av"></span>
@@ -1327,16 +1302,6 @@ function timeAgo(ts: number): string {
           </li>
         </ul>
         </template>
-        <GuestbookModerationPanel
-          v-else-if="wallTab === 'moderation'"
-          :messages="messages"
-          :moderation-map="moderationMap"
-          :hide-flagged-on-wall="hideFlaggedOnWall"
-          @update:moderation-map="updateModerationMap"
-          @update:hide-flagged-on-wall="updateHideFlagged"
-          @deleted="onModeratedDeleted"
-          @refresh="loadMessages"
-        />
       </section>
 
       <PageFooter class="enter" style="--d: 0.3s" />
@@ -1388,7 +1353,7 @@ textarea.field{resize:vertical;line-height:1.7}
 .sk-list{display:grid;gap:10px}
 .sk-card,.message{min-width:0;padding:14px 16px;border-radius:var(--radius-chip);background:rgba(8,14,32,.3);border:1px solid rgba(255,255,255,.08)}
 .sk-card{display:grid;gap:10px}
-.guestbook-page-loading{margin:10px 0;padding:10px 12px;border-radius:12px;border:1px solid rgba(129,140,248,.34);background:rgba(99,102,241,.14);color:var(--text-strong);font-size:.9rem;line-height:1.6}
+.guestbook-page-loading{margin:0;padding:8px 0;color:var(--text-strong);font-size:.9rem;line-height:1.6}
 .sk-head{display:flex;align-items:center;gap:10px}
 .sk-av{width:28px;height:28px;border-radius:50%}
 .sk-name{width:96px;height:14px}

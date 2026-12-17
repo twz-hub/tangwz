@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, h, onMounted, ref } from 'vue'
+import { computed, defineAsyncComponent, h, onMounted, ref, watch } from 'vue'
 import { coupleConfig } from '@/config'
 import { useCoupleProfile } from '@/composables/useCoupleProfile'
 import {
@@ -15,6 +15,32 @@ import {
   type HubWidgetCardId,
 } from '@/lib/hubWidgetsConfig'
 import { safeStorage } from '@/utils'
+
+const props = defineProps<{ token?: string; canDeleteGuestbook?: boolean }>()
+const visitorToolsOpen = ref(false)
+const visitorToolsMounted = ref(false)
+const visitorToolsGeneration = ref(0)
+const AdminVisitorTools = defineAsyncComponent({
+  loader: () => import('@/components/guestbook/AdminVisitorTools.vue'),
+  loadingComponent: { render: () => h('p', { role: 'status' }, '访客页工具加载中…') },
+  errorComponent: { render: () => h('p', { role: 'alert' }, '访客页工具未加载，请刷新管理页后重试。') },
+})
+function onVisitorToolsToggle(event: Event): void {
+  const details = event.currentTarget as HTMLDetailsElement
+  visitorToolsOpen.value = Boolean(props.token?.trim()) && details.open
+  if (!visitorToolsOpen.value) {
+    details.open = false
+    visitorToolsMounted.value = false
+  } else if (!visitorToolsMounted.value) {
+    visitorToolsGeneration.value++
+    visitorToolsMounted.value = true
+  }
+}
+watch(() => props.token, () => {
+  visitorToolsOpen.value = false
+  visitorToolsMounted.value = false
+  visitorToolsGeneration.value++
+}, { flush: 'sync' })
 
 // These existing utilities are mounted only inside the authenticated admin disclosure.
 const HubCommandBar = defineAsyncComponent({
@@ -122,6 +148,10 @@ onMounted(loadToolPreferences)
 
 <template>
   <div class="admin-hub-tools">
+    <details :open="visitorToolsOpen" @toggle="onVisitorToolsToggle">
+      <summary>留言审核与动态归档</summary>
+      <AdminVisitorTools v-if="props.token && visitorToolsMounted" :key="visitorToolsGeneration" :token="props.token" :can-delete-guestbook="props.canDeleteGuestbook" />
+    </details>
     <p class="tool-hint">原共同主页工具仅在此处使用；配置只影响本机管理工具，不改变公开双人门户。</p>
     <div class="tool-actions">
       <button type="button" class="btn ghost" :aria-expanded="showWidgetConfig" @click="showWidgetConfig = !showWidgetConfig">
