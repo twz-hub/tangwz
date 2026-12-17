@@ -12,8 +12,11 @@ export const VISITOR_ACTIVITY_EVENT_SOURCES = Object.freeze({
   care: 'care',
   play: 'play',
   keepsake: 'keepsake',
+  yarnPushReplay: 'yarn-push-replay',
 } as const)
 export type VisitorActivityEventSource = typeof VISITOR_ACTIVITY_EVENT_SOURCES[keyof typeof VISITOR_ACTIVITY_EVENT_SOURCES]
+export const VISITOR_ACTIVITY_REPLAY_BOARD_IDS = Object.freeze(['porch', 'window', 'alcove'] as const)
+export type VisitorActivityReplayBoardId = typeof VISITOR_ACTIVITY_REPLAY_BOARD_IDS[number]
 
 export interface VisitorActivityDefinition {
   readonly kind: VisitorActivityKind
@@ -32,14 +35,21 @@ export interface VisitorActivityEntry {
   readonly id: number
   readonly kind: VisitorActivityKind
   readonly label: string
+  /** Only the authored replay bridge may set these provenance fields. */
+  readonly source?: 'yarn-push-replay'
+  readonly replayBoardId?: VisitorActivityReplayBoardId
 }
 
-export type VisitorActivityRecordResult = 'added' | 'full' | 'invalid' | 'disposed'
+export type VisitorActivityRecordResult = 'added' | 'full' | 'invalid' | 'disposed' | 'duplicate'
 
 const emptyEntries: readonly VisitorActivityEntry[] = Object.freeze([])
 
 export function isVisitorActivityKind(value: unknown): value is VisitorActivityKind {
   return VISITOR_ACTIVITY_KINDS.some(kind => kind === value)
+}
+
+export function isVisitorActivityReplayBoardId(value: unknown): value is VisitorActivityReplayBoardId {
+  return typeof value === 'string' && VISITOR_ACTIVITY_REPLAY_BOARD_IDS.some(board => board === value)
 }
 
 export function visitorActivityDefinition(kind: unknown): VisitorActivityDefinition | undefined {
@@ -66,6 +76,20 @@ export function createVisitorActivityLog() {
       if (!definition) return 'invalid'
       if (entries.value.length >= VISITOR_ACTIVITY_CAPACITY) return 'full'
       const entry = Object.freeze({ id: nextId++, kind: definition.kind, label: definition.label })
+      entries.value = Object.freeze([...entries.value, entry])
+      return 'added'
+    },
+    /** Record one fixed replay keepsake per authored board for this page visit. */
+    recordReplayKeepsake(boardId: unknown): VisitorActivityRecordResult {
+      if (disposed) return 'disposed'
+      if (!isVisitorActivityReplayBoardId(boardId)) return 'invalid'
+      if (entries.value.some(entry => entry.source === 'yarn-push-replay' && entry.replayBoardId === boardId)) return 'duplicate'
+      if (entries.value.length >= VISITOR_ACTIVITY_CAPACITY) return 'full'
+      const definition = visitorActivityDefinition('keepsake')!
+      const entry = Object.freeze({
+        id: nextId++, kind: definition.kind, label: definition.label,
+        source: 'yarn-push-replay' as const, replayBoardId: boardId,
+      })
       entries.value = Object.freeze([...entries.value, entry])
       return 'added'
     },

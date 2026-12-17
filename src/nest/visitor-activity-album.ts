@@ -3,8 +3,10 @@ import {
   VISITOR_ACTIVITY_DEFINITIONS,
   VISITOR_ACTIVITY_KINDS,
   isVisitorActivityKind,
+  isVisitorActivityReplayBoardId,
   type VisitorActivityEntry,
   type VisitorActivityKind,
+  type VisitorActivityReplayBoardId,
 } from './visitor-activity.ts'
 
 export type VisitorActivityAlbumFilter = 'all' | VisitorActivityKind
@@ -26,6 +28,8 @@ export interface VisitorActivityAlbumItem {
   readonly path: string
   readonly mark: string
   readonly position: number
+  readonly source?: 'yarn-push-replay'
+  readonly replayBoardId?: VisitorActivityReplayBoardId
 }
 
 export interface VisitorActivityAlbumSummary {
@@ -88,8 +92,31 @@ export const VISITOR_ACTIVITY_STICKER_ART: Readonly<Record<VisitorActivityKind, 
   }),
 })
 
+/** A single authored replay variation stays inside the existing keepsake category. */
+export const VISITOR_ACTIVITY_REPLAY_STICKER_ART: VisitorActivityStickerArt = Object.freeze({
+  kind: 'keepsake',
+  title: '推箱回放章',
+  caption: '这枚贴纸表示你在本次访问中明确确认完成了一次毛线推箱只读回放；它不是游戏成绩，也不会保存牌局。',
+  path: 'M4 5h16v14H4zM7 8h4v4H7zm6 0h4v4h-4zm-6 6h10v2H7z',
+  mark: 'm8 15 2-3 2 1.5 2-4 2 5.5H8Z',
+})
+
+const REPLAY_BOARD_LABELS: Readonly<Record<VisitorActivityReplayBoardId, string>> = Object.freeze({
+  porch: '门廊归位', window: '窗边转弯', alcove: '休息角',
+})
 const definitions = new Map(VISITOR_ACTIVITY_DEFINITIONS.map(definition => [definition.kind, definition]))
 const validFilters = new Set<VisitorActivityAlbumFilter>(VISITOR_ACTIVITY_ALBUM_FILTERS.map(item => item.value))
+
+function stickerArtForEntry(entry: VisitorActivityEntry): VisitorActivityStickerArt {
+  if (entry.kind === 'keepsake' && entry.source === 'yarn-push-replay' && isVisitorActivityReplayBoardId(entry.replayBoardId)) {
+    const boardLabel = REPLAY_BOARD_LABELS[entry.replayBoardId]
+    return Object.freeze({
+      ...VISITOR_ACTIVITY_REPLAY_STICKER_ART,
+      caption: `${VISITOR_ACTIVITY_REPLAY_STICKER_ART.caption}固定题目「${boardLabel}」。`,
+    })
+  }
+  return VISITOR_ACTIVITY_STICKER_ART[entry.kind]
+}
 
 export function isVisitorActivityAlbumFilter(value: unknown): value is VisitorActivityAlbumFilter {
   return typeof value === 'string' && validFilters.has(value as VisitorActivityAlbumFilter)
@@ -110,7 +137,7 @@ export function visitorActivityAlbumItems(
     if (filter !== 'all' && entry.kind !== filter) continue
     const kind = entry.kind as VisitorActivityKind
     const definition = definitions.get(kind)
-    const art = VISITOR_ACTIVITY_STICKER_ART[kind]
+    const art = stickerArtForEntry(entry)
     if (!definition || !art) continue
     items.push(Object.freeze({
       id: entry.id,
@@ -121,6 +148,8 @@ export function visitorActivityAlbumItems(
       path: art.path,
       mark: art.mark,
       position: items.length + 1,
+      ...(entry.source === 'yarn-push-replay' && isVisitorActivityReplayBoardId(entry.replayBoardId)
+        ? { source: entry.source, replayBoardId: entry.replayBoardId } : {}),
     }))
   }
   return Object.freeze(items)

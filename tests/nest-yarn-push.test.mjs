@@ -7,6 +7,7 @@ import ts from 'typescript'
 import * as vue from 'vue'
 import * as game from '../src/nest/yarn-push.ts'
 import * as replay from '../src/nest/yarn-push-replay.ts'
+import * as replayMemory from '../src/nest/yarn-push-replay-memory.ts'
 
 const date = value => new Date(`${value}T12:00:00`)
 const plans = {
@@ -74,6 +75,51 @@ test('manual replay navigation clamps at boundaries and rejects stale indices/ac
   assert.equal(replay.yarnPushReplayNavigation(snapshot, -1), null)
   assert.equal(replay.yarnPushReplayFrame(snapshot, 1.5), null)
   assert.equal(replay.yarnPushReplayCellLabel(snapshot, 1, -1), '')
+})
+
+test('replay memory is versioned, bounded, immutable and isolated by authored board and path', () => {
+  const porch = replay.createYarnPushReplay(solvedMoves(game.createYarnPushRound('porch'), plans.porch))
+  const windowReplay = replay.createYarnPushReplay(solvedMoves(game.createYarnPushRound('window'), plans.window))
+  assert.ok(porch && windowReplay)
+  const porchMemory = replayMemory.rememberYarnPushReplayPosition(replayMemory.emptyYarnPushReplayMemory(), porch, 3, 5)
+  assert.ok(porchMemory)
+  const both = replayMemory.rememberYarnPushReplayPosition(porchMemory, windowReplay, 2, 10)
+  assert.ok(both)
+  assert.ok(Object.isFrozen(both) && Object.isFrozen(both.boards) && Object.isFrozen(both.boards.porch))
+  const raw = replayMemory.serializeYarnPushReplayMemory(both)
+  assert.ok(raw.length < replayMemory.YARN_PUSH_REPLAY_MEMORY_MAX_BYTES)
+  const parsed = replayMemory.parseYarnPushReplayMemory(raw)
+  assert.equal(parsed.status, 'valid')
+  assert.deepEqual(replayMemory.lookupYarnPushReplayBookmark(parsed.memory, porch), { status: 'restored', cursor: 3, stepSize: 5 })
+  assert.deepEqual(replayMemory.lookupYarnPushReplayBookmark(parsed.memory, windowReplay), { status: 'restored', cursor: 2, stepSize: 10 })
+  const changed = replay.createYarnPushReplay(solvedMoves(game.createYarnPushRound('porch'), ['down', 'up']))
+  assert.ok(changed)
+  assert.equal(replayMemory.lookupYarnPushReplayBookmark(parsed.memory, changed).status, 'path-mismatch')
+  for (const rawInvalid of [
+    '{"version":2,"boards":{}}', '{"version":1,"boards":{"unknown":{"fingerprint":"v1-00000000","cursor":0,"stepSize":1}}}',
+    '{"version":1,"boards":{"porch":{"fingerprint":"wrong","cursor":0,"stepSize":1}}}',
+    '{"version":1,"boards":{"porch":{"fingerprint":"v1-00000000","cursor":101,"stepSize":1}}}',
+    'x'.repeat(replayMemory.YARN_PUSH_REPLAY_MEMORY_MAX_BYTES + 1), '{not-json}',
+  ]) assert.equal(replayMemory.parseYarnPushReplayMemory(rawInvalid).status, 'invalid')
+  assert.equal(replayMemory.parseYarnPushReplayMemory(null).status, 'missing')
+  const oversizedUtf8 = JSON.stringify({ version: 1, boards: {}, note: '麦'.repeat(1400) })
+  assert.ok(oversizedUtf8.length < replayMemory.YARN_PUSH_REPLAY_MEMORY_MAX_BYTES)
+  assert.equal(replayMemory.parseYarnPushReplayMemory(oversizedUtf8).status, 'invalid', 'the parser enforces encoded bytes rather than UTF-16 code units')
+  assert.equal(replayMemory.rememberYarnPushReplayPosition(both, porch, 999, 1), null)
+  assert.equal(replayMemory.rememberYarnPushReplayPosition(both, porch, 1, 2), null)
+})
+
+test('manual fast replay movement clamps without creating a second gameplay pose', () => {
+  const initial = game.createYarnPushRound('porch')
+  const round = solvedMoves(initial, plans.porch.slice(0, 4))
+  const snapshot = replay.createYarnPushReplay(round)
+  assert.ok(snapshot)
+  assert.equal(replay.moveYarnPushReplayBy(snapshot, 1, 5), 4)
+  assert.equal(replay.moveYarnPushReplayBy(snapshot, 4, -10), 0)
+  assert.equal(replay.moveYarnPushReplayBy(snapshot, 2, 0), 2)
+  assert.equal(replay.moveYarnPushReplayBy(snapshot, 2, 1.5), null)
+  assert.equal(initial.moves, 0)
+  assert.equal(round.moves, 4)
 })
 
 test('replay projections cover each authored board and reveal only fixed one-step diffs', () => {
@@ -241,26 +287,28 @@ const script = compileScript(sfc, { id: 'yarn-push-test' })
 const template = compileTemplate({ source: sfc.template.content, filename: filename.pathname, id: 'yarn-push-test', compilerOptions: { bindingMetadata: script.bindings } })
 assert.deepEqual(template.errors, [])
 const js = ts.transpileModule(script.content, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
-function component(today = '2026-12-17') {
-  const mounted = [], unmounted = [], listeners = new Map(), timers = new Map(), props = vue.reactive({ available: true, ready: true, isCurrent: () => true })
+function component(today = '2026-12-17', storage = { get: () => null, set: () => true }) {
+  const mounted = [], unmounted = [], listeners = new Map(), timers = new Map(), events = [], props = vue.reactive({ available: true, ready: true, isCurrent: () => true })
   let clock = date(today), uid = 0, timerId = 0
   class TestDate extends Date { constructor(...args) { super(...(args.length ? args : [clock.getTime()])) } }
   const document = { hidden: false, addEventListener: (name, callback) => listeners.set(name, callback), removeEventListener: name => listeners.delete(name) }
   const module = { exports: {} }, scope = vue.effectScope()
-  vm.runInNewContext(js, { module, exports: module.exports, document, Date: TestDate,
+  vm.runInNewContext(js, { module, exports: module.exports, document, window: { localStorage: { getItem: key => storage.get(key) } }, Date: TestDate,
     setTimeout(callback, delay) { const id = ++timerId; timers.set(id, { callback, delay }); return id },
     clearTimeout(id) { timers.delete(id) },
     require(id) {
       if (id === 'vue') return { ...vue, useId: () => `test-${uid++}`, onMounted: fn => mounted.push(fn), onBeforeUnmount: fn => unmounted.push(fn) }
       if (id === '@/nest/yarn-push') return game
       if (id === '@/nest/yarn-push-replay') return replay
+      if (id === '@/nest/yarn-push-replay-memory') return replayMemory
+      if (id === '@/utils') return { safeStorage: storage }
       throw new Error(`Unexpected yarn-push dependency ${id}`)
     },
 
   })
-  const setup = scope.run(() => module.exports.default.setup(props, { expose() {} }))
+  const setup = scope.run(() => module.exports.default.setup(props, { expose() {}, emit: (...args) => events.push(args) }))
   mounted.forEach(fn => fn())
-  return { setup, props, document, listeners, timers, setDay: day => { clock = date(day) },
+  return { setup, props, events, document, listeners, timers, setDay: day => { clock = date(day) },
     fireMidnight() { const [id, timer] = timers.entries().next().value; assert.ok(timer); timers.delete(id); timer.callback() },
     unmount() { unmounted.forEach(fn => fn()); scope.stop() } }
 }
@@ -298,12 +346,14 @@ function renderedComponent() {
   })
   class TestDate extends Date { constructor(...args) { super(...(args.length ? args : [currentDate.getTime()])) } }
   const module = { exports: {} }
-  vm.runInNewContext(inlineJs, { module, exports: module.exports, document, Date: TestDate,
+  vm.runInNewContext(inlineJs, { module, exports: module.exports, document, window: { localStorage: { getItem: () => null } }, Date: TestDate,
     setTimeout(callback) { const id = ++timerId; timers.set(id, callback); return id }, clearTimeout(id) { timers.delete(id) },
     require(id) {
       if (id === 'vue') return vue
       if (id === '@/nest/yarn-push') return game
       if (id === '@/nest/yarn-push-replay') return replay
+      if (id === '@/nest/yarn-push-replay-memory') return replayMemory
+      if (id === '@/utils') return { safeStorage: { get: () => null, set: () => true } }
       throw new Error(`Unexpected rendered yarn-push dependency ${id}`)
     },
   })
@@ -350,6 +400,141 @@ test('component opens an immutable, trusted-click replay without applying frames
   assert.equal(s.replay.value, null)
   assert.equal(s.round.value, before)
   assert.equal(focus.count, 1)
+  c.unmount()
+})
+
+test('replay remembers only a matching cursor and step size, while canonical play remains untouched', () => {
+  let raw = null
+  const storage = {
+    get: () => raw,
+    set: (_key, value) => { raw = value; return true },
+    getItem: () => raw,
+  }
+  const c = component('2026-12-17', storage), s = c.setup
+  s.start(click())
+  const direction = plans[s.round.value.boardId][0]
+  s.moveClick(direction, click())
+  const before = s.round.value
+  s.openReplay(click())
+  assert.equal(s.replayIndex.value, 0)
+  s.navigateReplayBy(1)
+  const stored = JSON.parse(raw)
+  assert.equal(stored.version, 1)
+  assert.equal(stored.boards[s.replay.value.boardId].cursor, 1)
+  s.replayStepChange()({ type: 'change', isTrusted: true, defaultPrevented: false, target: { value: '5' } })
+  assert.equal(s.replayStepSize.value, 5)
+  s.closeReplay()
+  const laterDate = ['2026-12-18', '2026-12-19', '2026-12-20', '2026-12-21'].find(value => game.dailyYarnPushBoard(date(value)).id === before.boardId)
+  assert.ok(laterDate)
+  assert.equal(s.round.value, before)
+  assert.equal(s.scores.value.length, 0)
+  c.unmount()
+  const later = component(laterDate, storage), restored = later.setup
+  assert.equal(restored.selectedBoard.value, before.boardId, 'a later date selects the same authored fixed board')
+  assert.equal(restored.round.value, null, 'the bookmark cannot restore a game board')
+  restored.start(click())
+  restored.moveClick(direction, click())
+  const freshRound = restored.round.value
+  assert.notEqual(freshRound, before)
+  assert.notEqual(freshRound.day, before.day)
+  restored.openReplay(click())
+  assert.equal(restored.replayIndex.value, 1)
+  assert.match(restored.replayNotice.value, /已恢复/)
+  assert.equal(restored.replayStepSize.value, 5)
+  assert.equal(restored.round.value, freshRound)
+  assert.equal(restored.scores.value.length, 0)
+  restored.navigateReplayBy(10)
+  assert.equal(restored.replayIndex.value, 1)
+  later.unmount()
+})
+
+test('corrupt or denied replay memory degrades in the replay status and never blocks play', () => {
+  let raw = '{"version":99,"boards":{}}'
+  const storage = { get: () => raw, getItem: () => raw, set: () => false }
+  const c = component('2026-12-17', storage), s = c.setup
+  s.start(click())
+  s.moveClick(plans[s.round.value.boardId][0], click())
+  const before = s.round.value
+  s.openReplay(click())
+  assert.equal(s.replayIndex.value, 0)
+  assert.match(s.replayNotice.value, /内容无效/)
+  assert.match(s.replayNotice.value, /本机回看记忆/)
+  raw = JSON.stringify({ version: 1, boards: {} })
+  s.navigateReplay('next')
+  assert.equal(s.replayIndex.value, 1)
+  assert.match(s.replayNotice.value, /无法写入/)
+  s.closeReplay()
+  s.moveClick('down', click())
+  assert.notEqual(s.round.value, before)
+  c.unmount()
+})
+
+test('denied local replay reads remain usable and never overwrite unrelated saved state', () => {
+  let writes = 0
+  const c = component('2026-12-17', {
+    get() { throw new Error('storage is denied') },
+    set() { writes++; return false },
+  }), s = c.setup
+  s.start(click())
+  s.moveClick(plans[s.round.value.boardId][0], click())
+  const before = s.round.value
+  s.openReplay(click())
+  assert.match(s.replayNotice.value, /无法读取/)
+  s.navigateReplay('next')
+  assert.equal(s.replayIndex.value, 1)
+  assert.match(s.replayNotice.value, /无法读取/)
+  assert.equal(writes, 0)
+  assert.equal(s.round.value, before)
+  c.unmount()
+})
+
+test('PageUp and PageDown use the selected manual stride without intercepting nested controls', () => {
+  const c = component(), s = c.setup
+  s.start(click())
+  for (const direction of plans[s.round.value.boardId]) s.moveClick(direction, click())
+  const before = s.round.value
+  s.openReplay(click())
+  s.replayStepChange()({ type: 'change', isTrusted: true, defaultPrevented: false, target: { value: '5' } })
+  const surface = {}
+  const key = (name, target = surface) => ({ type: 'keydown', key: name, target, currentTarget: surface,
+    isTrusted: true, defaultPrevented: false, preventDefault() { this.defaultPrevented = true }, stopPropagation() {} })
+  const down = key('PageDown')
+  s.replayKeys()(down)
+  assert.equal(s.replayIndex.value, Math.min(5, before.moves))
+  assert.equal(down.defaultPrevented, true)
+  const nested = key('PageUp', {})
+  s.replayKeys()(nested)
+  assert.equal(nested.defaultPrevented, false, 'native select/button key handling remains available')
+  s.replayKeys()(key('PageUp'))
+  assert.equal(s.replayIndex.value, 0)
+  assert.equal(s.round.value, before)
+  c.unmount()
+})
+
+test('only an explicit trusted final-frame confirmation emits the isolated replay keepsake', () => {
+  const c = component(), s = c.setup
+  s.start(click())
+  for (const direction of plans[s.round.value.boardId]) s.moveClick(direction, click())
+  const before = s.round.value, scoreBefore = s.scores.value
+  s.openReplay(click())
+  s.navigateReplay('last')
+  assert.equal(s.replayFinished.value, true)
+  const untrusted = s.replayKeepsakeAction()
+  untrusted(click({ isTrusted: false }))
+  assert.deepEqual(c.events, [])
+  const confirm = s.replayKeepsakeAction()
+  confirm(click())
+  assert.equal(c.events[0][0], 'replay-keepsake')
+  assert.equal(c.events[0][1], before.boardId)
+  assert.equal(typeof c.events[0][2], 'function')
+  c.events[0][2]('full')
+  assert.match(s.replayNotice.value, /已满/)
+  assert.equal(s.replayKeepsakeSent.value, true, 'a final-frame attempt is single-use even when the existing album is full')
+  assert.equal(s.round.value, before)
+  assert.equal(s.scores.value, scoreBefore)
+  assert.equal(s.replayKeepsakeSent.value, true)
+  s.replayKeepsakeAction()(click())
+  assert.equal(c.events.length, 1, 'the same replay confirmation cannot be sent twice')
   c.unmount()
 })
 
@@ -602,7 +787,9 @@ test('optional lazy entry does not join canonical score/completion or use storag
   assert.match(parent, /<NestYarnPush\s+v-if="yarnPushOpen"/)
   assert.match(parent, /data-yarn-push-entry @toggle="yarnPushDisclosure"/)
   assert.doesNotMatch(parent, /PUZZLE_GAMES[^\n]*yarn-push/)
-  assert.doesNotMatch(source, /localStorage|sessionStorage|safeStorage|fetch\(|setInterval|defineEmits/)
+  assert.doesNotMatch(source, /sessionStorage|fetch\(|setInterval|requestAnimationFrame/)
+  assert.match(source, /localStorage\.getItem\(YARN_PUSH_REPLAY_MEMORY_KEY\)/)
+  assert.match(source, /defineEmits<[\s\S]*replay-keepsake/)
   assert.match(source, /setTimeout\(\(\) => \{ midnightTimer = null; refresh\(\) \}/)
   assert.match(source, /clearTimeout\(midnightTimer\)/)
   assert.match(source, /data-yarn-push-keyboard :onKeydown="boardKeys\(\)"/)

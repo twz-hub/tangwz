@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
+import { safeStorage } from '@/utils'
 import {
   YARN_PUSH_DIRECTIONS, YARN_PUSH_MAX_MOVES, createYarnPushRound, dailyYarnPushBoard,
   getYarnPushBoard, getYarnPushMoveGuide, moveYarnPush, rankYarnPushScores,
@@ -8,12 +9,22 @@ import {
   type YarnPushBoardId, type YarnPushDirection, type YarnPushRound, type YarnPushScore,
 } from '@/nest/yarn-push'
 import {
-  createYarnPushReplay, moveYarnPushReplay, yarnPushReplayCellLabel,
+  createYarnPushReplay, moveYarnPushReplay, moveYarnPushReplayBy, yarnPushReplayCellLabel,
   yarnPushReplayFrame, yarnPushReplayNavigation, yarnPushReplayStatus,
   type YarnPushReplay, type YarnPushReplayAction,
 } from '@/nest/yarn-push-replay'
+import {
+  YARN_PUSH_REPLAY_MEMORY_KEY, YARN_PUSH_REPLAY_STEP_SIZES,
+  lookupYarnPushReplayBookmark,
+  parseYarnPushReplayMemory, rememberYarnPushReplayPosition,
+  serializeYarnPushReplayMemory, yarnPushReplayMemoryStatus,
+  type YarnPushReplayStepSize,
+} from '@/nest/yarn-push-replay-memory'
 
 const props = withDefaults(defineProps<{ available?: boolean; ready?: boolean; isCurrent?: () => boolean }>(), { available: true, ready: true, isCurrent: () => true })
+const emit = defineEmits<{
+  'replay-keepsake': [boardId: YarnPushBoardId, report: (result: 'added' | 'duplicate' | 'full' | 'invalid' | 'disposed') => void]
+}>()
 const rulesId = `yarn-push-rules-${useId()}`
 const keysId = `yarn-push-keys-${useId()}`
 const round = ref<YarnPushRound | null>(null)
@@ -26,6 +37,9 @@ const composing = ref(false)
 const pendingRestart = ref<YarnPushRound | null>(null)
 const replay = ref<YarnPushReplay | null>(null)
 const replayIndex = ref(0)
+const replayStepSize = ref<YarnPushReplayStepSize>(1)
+const replayNotice = ref('')
+const replayKeepsakeSent = ref(false)
 const replayOpener = ref<HTMLButtonElement | null>(null)
 const replaySurface = ref<HTMLDivElement | null>(null)
 const recordsSurface = ref<HTMLDetailsElement | null>(null)
@@ -34,6 +48,9 @@ const replayDescriptionId = `yarn-push-replay-description-${useId()}`
 const replayCurrentFrame = computed(() => yarnPushReplayFrame(replay.value, replayIndex.value))
 const replayNavigation = computed(() => yarnPushReplayNavigation(replay.value, replayIndex.value))
 const replayStatus = computed(() => yarnPushReplayStatus(replay.value, replayIndex.value))
+const replayFinished = computed(() => !!replay.value && replay.value.moves > 0
+  && replayIndex.value === replay.value.frames.length - 1)
+const replayKeepsakeAvailable = computed(() => replayFinished.value && !replayKeepsakeSent.value)
 const replayChangeDescription = computed(() => {
   const frame = replayCurrentFrame.value
   const current = replay.value && getYarnPushBoard(replay.value.boardId)
@@ -44,6 +61,7 @@ const replayChangeDescription = computed(() => {
   const placed = frame.newlyPlaced.length ? `新归位 ${frame.newlyPlaced.length} 箱。` : ''
   return [push, placed].filter(Boolean).join(' ')
 })
+const replayAnnouncement = computed(() => [replayStatus.value, replayChangeDescription.value, replayNotice.value].filter(Boolean).join(' '))
 const replayRows = computed(() => {
   const current = replay.value && getYarnPushBoard(replay.value.boardId)
   return current ? Array.from({ length: current.height }, (_, y) =>
@@ -86,12 +104,21 @@ function clearReplay(restoreFocus = false): void {
   const wasOpen = replay.value !== null
   const records = recordsSurface.value
   const focusInsideReplay = wasOpen && replaySurface.value?.contains(document.activeElement) === true
-  if (!wasOpen) { replayIndex.value = 0; return }
+  if (!wasOpen) {
+    replayIndex.value = 0
+    replayStepSize.value = 1
+    replayNotice.value = ''
+    replayKeepsakeSent.value = false
+    return
+  }
   const opener = replayOpener.value
   replayEpoch++
   const expected = replayEpoch
   replay.value = null
   replayIndex.value = 0
+  replayStepSize.value = 1
+  replayNotice.value = ''
+  replayKeepsakeSent.value = false
   if (restoreFocus || focusInsideReplay) void nextTick(() => {
     if (disposed || expected !== replayEpoch || replay.value || !props.available || !props.ready
       || document.hidden || !props.isCurrent()) return
@@ -105,18 +132,56 @@ function recordsDisclosure(event: Event): void {
   const disclosure = event.currentTarget
   if (!(disclosure as HTMLDetailsElement | null)?.open) clearReplay(true)
 }
+function readReplayMemory() {
+  try {
+    const raw = window.localStorage.getItem(YARN_PUSH_REPLAY_MEMORY_KEY)
+    return { parsed: parseYarnPushReplayMemory(raw), unavailable: false }
+  } catch {
+    return { parsed: parseYarnPushReplayMemory(null), unavailable: true }
+  }
+}
+
+function persistReplayPosition(): void {
+  const snapshot = replay.value
+  if (!snapshot) return
+  const { parsed, unavailable } = readReplayMemory()
+  if (unavailable) {
+    replayNotice.value = yarnPushReplayMemoryStatus('unavailable')
+    return
+  }
+  if (parsed.status === 'invalid') {
+    replayNotice.value = yarnPushReplayMemoryStatus('invalid')
+    return
+  }
+  const memory = rememberYarnPushReplayPosition(parsed.memory, snapshot, replayIndex.value, replayStepSize.value)
+  if (!memory) return
+  if (!safeStorage.set(YARN_PUSH_REPLAY_MEMORY_KEY, serializeYarnPushReplayMemory(memory))) {
+    replayNotice.value = yarnPushReplayMemoryStatus('write-failed')
+  }
+}
+
 function openReplay(event: MouseEvent): void {
   if (!trusted(event) || event.type !== 'click') return
   refresh()
   if (!usable() || !round.value || replay.value || pendingRestart.value) return
   const snapshot = createYarnPushReplay(round.value)
   if (!snapshot) { status.value = '本局尚无可回看的有效步骤。'; return }
+  const memoryRead = readReplayMemory()
+  const parsed = memoryRead.parsed
+  const lookup = parsed.status === 'valid'
+    ? lookupYarnPushReplayBookmark(parsed.memory, snapshot)
+    : { status: 'none' as const, cursor: 0, stepSize: 1 as const }
+  replayNotice.value = memoryRead.unavailable ? yarnPushReplayMemoryStatus('unavailable')
+    : parsed.status === 'invalid' ? yarnPushReplayMemoryStatus('invalid')
+      : yarnPushReplayMemoryStatus(lookup.status)
   revision++
   replayEpoch++
   const expected = replayEpoch
   const source = round.value
   replay.value = snapshot
-  replayIndex.value = 0
+  replayIndex.value = lookup.cursor
+  replayStepSize.value = lookup.stepSize
+  replayKeepsakeSent.value = false
   void nextTick(() => {
     if (expected === replayEpoch && replay.value === snapshot && round.value === source && usable()) {
       replaySurface.value?.focus()
@@ -138,6 +203,54 @@ function navigateReplay(target: YarnPushReplayAction): void {
   if (next === null || next === replayIndex.value) return
   replayEpoch++
   replayIndex.value = next
+  replayNotice.value = target === 'first' ? '已回到回放起点。'
+    : target === 'previous' ? '已回退一步。' : target === 'next' ? '已前进一步。' : '已跳到回放末步。'
+  persistReplayPosition()
+}
+function navigateReplayBy(delta: number): void {
+  const next = moveYarnPushReplayBy(replay.value, replayIndex.value, delta)
+  if (next === null || next === replayIndex.value) return
+  replayEpoch++
+  replayIndex.value = next
+  replayNotice.value = delta < 0 ? `已快退 ${Math.abs(delta)} 步。` : `已快进 ${delta} 步。`
+  persistReplayPosition()
+}
+function replayFastDisabled(delta: -1 | 1): boolean {
+  const navigation = replayNavigation.value
+  if (!enabled.value || !navigation) return true
+  return delta < 0 ? !navigation.canPrevious : !navigation.canNext
+}
+function replayStepChange(): (event: Event) => void {
+  const expected = replayEpoch, source = round.value, snapshot = replay.value, index = replayIndex.value
+  return event => {
+    const value = (event.target as HTMLSelectElement | null)?.value
+    const step = Number(value)
+    if (event.type !== 'change' || !event.isTrusted || event.defaultPrevented || !snapshot
+      || expected !== replayEpoch || source !== round.value || snapshot !== replay.value
+      || index !== replayIndex.value || !Number.isSafeInteger(step)
+      || !YARN_PUSH_REPLAY_STEP_SIZES.includes(step as YarnPushReplayStepSize) || !trusted(event)) return
+    replayStepSize.value = step as YarnPushReplayStepSize
+    replayEpoch++
+    replayNotice.value = `手动快进／快退每次 ${step} 步。左右键仍为单步。`
+    persistReplayPosition()
+  }
+}
+function replayKeepsakeAction(): (event: MouseEvent) => void {
+  const expected = replayEpoch, source = round.value, snapshot = replay.value, index = replayIndex.value
+  return event => {
+    refresh()
+    if (event.type !== 'click' || !event.isTrusted || event.defaultPrevented || !snapshot
+      || expected !== replayEpoch || source !== round.value || snapshot !== replay.value
+      || index !== replayIndex.value || !replayFinished.value || replayKeepsakeSent.value || !trusted(event)) return
+    replayKeepsakeSent.value = true
+    emit('replay-keepsake', snapshot.boardId, result => {
+      if (!replay.value || replay.value !== snapshot) return
+      replayNotice.value = result === 'added' || result === 'duplicate'
+        ? '已确认本次回放纪念；可在既有足迹贴纸册中查看，本次确认不计游戏成绩。'
+        : result === 'full' ? '本次访问足迹册已满，未能增加回放纪念；当前回放不计游戏成绩。'
+          : '本次访问已结束或不可用，未留下回放纪念；当前游玩不受影响。'
+    })
+  }
 }
 function closeReplay(): void {
   revision++
@@ -158,12 +271,15 @@ function replayKeys(): (event: KeyboardEvent) => void {
       ArrowLeft: 'previous', ArrowRight: 'next', Home: 'first', End: 'last',
     }
     const target = directions[event.key]
-    if (!target && event.key !== 'Escape') return
+    const fastDelta = event.key === 'PageUp' ? -replayStepSize.value
+      : event.key === 'PageDown' ? replayStepSize.value : 0
+    if (!target && !fastDelta && event.key !== 'Escape') return
     event.preventDefault()
     event.stopPropagation()
     if (event.repeat) return
     if (event.key === 'Escape') closeReplay()
     else if (target) navigateReplay(target)
+    else navigateReplayBy(fastDelta)
   }
 }
 function replayDisabled(target: YarnPushReplayAction): boolean {
@@ -306,7 +422,7 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="yarn-push-lazy" data-yarn-push-lazy :aria-describedby="rulesId" @compositionstart="compositionStart" @compositionend="compositionEnd">
-    <p :id="rulesId">毛线推箱是独立的离线小玩法：每天按本地日期选择三道固定题之一，最多 {{ YARN_PUSH_MAX_MOVES }} 步。它不写本机存储、不访问网络、不计入成长、徽章或记忆胜局。</p>
+    <p :id="rulesId">毛线推箱是独立的离线小玩法：每天按本地日期选择三道固定题之一，最多 {{ YARN_PUSH_MAX_MOVES }} 步。不会保存棋盘、成绩或胜局；回看时只可选择性记住本题的回放位置和手动步进大小。不访问网络、不计入成长、徽章或记忆胜局。</p>
     <p>本地日期：{{ day ?? '不可用' }} · {{ board?.label ?? '题目待准备' }}。这不是在线每日竞赛。</p>
     <p>固定题目包括门廊归位、窗边转弯与休息角；按浏览器本地日历日选择，不生成新关卡。</p>
     <p role="status" aria-live="polite" aria-atomic="true" data-yarn-push-lazy-status>{{ status || '准备开始' }} {{ summary }}</p>
@@ -354,8 +470,8 @@ onBeforeUnmount(() => {
       <div v-if="replay && replayCurrentFrame && board" :id="replayId" ref="replaySurface" class="yarn-push-replay"
         role="region" tabindex="0" aria-label="本局步骤复盘（只读）"
         :aria-describedby="replayDescriptionId" data-yarn-push-replay :onKeydown="replayKeys()">
-        <p role="status" aria-live="polite" aria-atomic="true" data-yarn-push-replay-status>{{ replayStatus }} {{ replayChangeDescription }}</p>
-        <p :id="replayDescriptionId">仅回看尚未撤回的步骤，不代走、不改棋盘、不计成绩，无自动播放。聚焦此区后用左右键、Home／End 选步，Escape 返回当前棋盘。</p>
+        <p role="status" aria-live="polite" aria-atomic="true" data-yarn-push-replay-status>{{ replayAnnouncement }}</p>
+        <p :id="replayDescriptionId">仅回看尚未撤回的步骤，不代走、不改棋盘、不计成绩，无自动播放。聚焦此区后左右键单步、PageUp／PageDown 按所选步长快退／快进，Home／End 跳到边界，Escape 返回当前棋盘。</p>
         <div class="yarn-push-lazy-board" role="table" :aria-label="`${board.label}复盘第 ${replayIndex} 步，只读位置`">
           <div v-for="(row, y) in replayRows" :key="y" role="row" class="yarn-push-row">
             <span v-for="cell in row" :key="cell" role="cell" class="yarn-push-lazy-cell"
@@ -373,6 +489,22 @@ onBeforeUnmount(() => {
             :data-yarn-push-replay-move="option.id" :disabled="replayDisabled(option.id)"
             :onClick="replayAction(() => navigateReplay(option.id))">{{ option.label }}</button>
         </div>
+        <label class="yarn-push-replay-step">
+          <span>手动回放步长（无自动播放）</span>
+          <select data-yarn-push-replay-step-size :value="replayStepSize" :disabled="!enabled" :onChange="replayStepChange()">
+            <option v-for="size in YARN_PUSH_REPLAY_STEP_SIZES" :key="size" :value="size">每次 {{ size }} 步</option>
+          </select>
+        </label>
+        <div class="yarn-push-replay-actions" role="group" aria-label="按所选步长手动快退与快进">
+          <button type="button" data-yarn-push-replay-fast="back" :disabled="replayFastDisabled(-1)"
+            :onClick="replayAction(() => navigateReplayBy(-replayStepSize))">快退 {{ replayStepSize }} 步</button>
+          <button type="button" data-yarn-push-replay-fast="forward" :disabled="replayFastDisabled(1)"
+            :onClick="replayAction(() => navigateReplayBy(replayStepSize))">快进 {{ replayStepSize }} 步</button>
+        </div>
+        <p>本机仅记忆每道固定题的路径指纹、回看位置和步长，不保存棋局。关闭玩法后须重新走出相同路径才可恢复该位置；不同路径从起点开始。</p>
+        <button v-if="replayKeepsakeAvailable" type="button" data-yarn-push-replay-keepsake :disabled="!enabled"
+          :onClick="replayKeepsakeAction()">确认完成回放，留下本页纪念贴纸</button>
+        <p v-if="replayFinished">末步不代表游戏胜利或看过每一中间步；只有上方独立确认才请求本页纪念，不保存完成状态。贴纸沿用“更多互动 → 本次访问足迹贴纸”入口，关闭贴纸册、菜单、后台或离页会清空。若本次访问足迹已满，将说明未能加入。</p>
         <button type="button" data-yarn-push-replay-close :onClick="replayAction(closeReplay)">返回当前棋盘（不应用复盘）</button>
       </div>
     </details>
@@ -424,6 +556,10 @@ onBeforeUnmount(() => {
   min-width: 0;
 }
 .yarn-push-replay-actions button { min-width: 0; overflow-wrap: anywhere; }
+.yarn-push-replay-step { display: grid; gap: 5px; min-width: 0; color: #dcebe1; font-size: 12px; }
+.yarn-push-replay-step span { overflow-wrap: anywhere; }
+.yarn-push-replay-step select { min-height: 44px; max-width: 100%; padding: 7px 9px; border: 1px solid #ffffff50; border-radius: 7px; background: #192723cc; color: inherit; font: inherit; }
+.yarn-push-replay-step select:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 .yarn-push-replay:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
 @media (max-width: 360px) {
   .yarn-push-lazy-actions button { min-width: 64px; padding-inline: 6px; }

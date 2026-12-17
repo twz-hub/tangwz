@@ -178,6 +178,13 @@ export function moveYarnPushReplay(replay: YarnPushReplay | null, index: number,
   }
 }
 
+/** Move a bounded number of manual frames; it never creates or applies a game pose. */
+export function moveYarnPushReplayBy(replay: YarnPushReplay | null, index: number, delta: number): number | null {
+  const navigation = yarnPushReplayNavigation(replay, index)
+  if (!navigation || !Number.isSafeInteger(delta)) return null
+  return Math.max(navigation.first, Math.min(navigation.last, index + delta))
+}
+
 export function yarnPushReplayStatus(replay: YarnPushReplay | null, index: number): string {
   const frame = yarnPushReplayFrame(replay, index)
   if (!frame) return '没有可回看的本局步骤。'
