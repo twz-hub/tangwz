@@ -4,6 +4,15 @@ Status checked: 2026-12-17 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
+## B lane Block91 — 段落摘录安全备份与预览合并（2026-12-17，本地工程验收通过，交付发布受仓库可见性冲突阻塞）
+
+- [x] 仅在文章按需打开的段落摘录工具内增加版本化 JSON 本机备份／导入：可选单篇或全部导出、手动保存预览和显式下载；严格有界读取、完整字段／长度／时间戳验证、逐项重复／冲突／容量预览；确认时使用不覆盖、不淘汰旧摘录的快照计划；关闭、离页、标签变化、可见性及存储变化均清理临时预览与 Blob URL。导出为明文，不上传、不加密；不声称 localStorage 提供跨标签原子 CAS，也不把下载发起说成已保存。
+- [x] 最新冻结源的聚焦 `tests/blog-stage7-annotations.test.mjs` **25/25** 通过（0 失败／取消／跳过／todo），日志 `output/block91-final/focused-final.log`。早期实现的 19/19 是旧源码，初轮 fixture／断言失败也保留且不计最终通过。真实浏览器文件下载、真机、Axe、视觉及辅助技术验收未做。
+- [x] 单 CPU0、Node 测试并发 1、Node 堆上限 1,536 MiB、MALLOC arena／线程池受限的唯一 runner 完成 fresh `npm run check` **退出 0**：Node **3,025 总／3,018 pass／7 项既有 build-gated skip／0 fail／0 cancelled／0 todo**；Worker／Functions 与 Vue 类型、fresh 生产构建、205 项资源引用／115 扫描文件（缺失／孤儿 0）及现有性能预算通过。聚焦与 fresh check 启动前均满足各自门槛：间隔 30 秒连续两次无匹配验证进程，MemAvailable 分别高于 800／900 MiB。全量日志 `output/block91-final/check-fresh.log`。
+- [x] 同一 fresh `site-dist` 的 Stage4／5／6、BlogList／Post／Home Stage10 六门控 **83/83** 通过（7／24／42／3／4／3），0 失败／取消／跳过／todo；唯一串行 runner 总体退出 0。源码及产物 SHA-256 门前／门后指纹一致，且重新校验与磁盘文件相符。冷闭包 gzip JS／CSS：入口 **54,264／3,826 B**、Home **74,801／10,678 B**、BlogList **73,601／7,022 B**、文章 **69,186／6,429 B**；BlogList JS 低于不变的 **74,500 B** 上限 **899 B**，没有放宽预算。测量和六门控日志 `output/block91-final/{stage6-final.json,gates-final.log}`，串行记录 `serial-acceptance-result.json`。本机 gzip 不代表真实网络传输或设备性能；构建保留 `%VITE_API_BASE%` 未设置提示及既有警告。
+- [x] 最终范围审计 `output/block91-final/scope-audit-final.json` 通过：仅五个预期路径，整体 **856 增／41 删**；实现源码 **432 增／32 删，净 +400 行**。141 个受保护跟踪文件、两条生产 TODO 与旧文档均未改；无意外非忽略文件、错误迁移或新增凭证 pattern 命中，`git diff --check` 通过。pattern scan 不是完整 secret audit。独立只读审查无发现。硬限共 2 名代理（先前 scout＋本次审查），未再启动代理。
+- [x] 仓库可见性已由用户于 2026-12-13 明确授权改为公开；origin 的匿名 HTML Public 标记符合授权，不构成发布阻塞。未更改可见性设置。完整工程验收后创建单一署名提交并仅向 origin／alt 各推一次，以显式 per-remote key 和 known-hosts 执行推送及 `ls-remote` 核验；最终 SHA 与核验结果仅回填外部 STATUS。未合并 main、不部署、不迁移、不改后端／Nest／依赖／路由／配置、不操作生产数据或 Cloudflare。
+
 ## B lane Block90 — 星空文字对比、标签 Markdown 导出与本机清理预设（2026-12-17，本地工程验收通过，交付核验见外部 STATUS）
 
 - [x] 普通页面夜景增加全屏暗纱以减弱穿过透明玻璃的亮星干扰；保留 `.backdrop` z-index 0、白天效果、Nest 原背景和透明玻璃基类。源码断言已补，真实浏览器目检仍待验。
