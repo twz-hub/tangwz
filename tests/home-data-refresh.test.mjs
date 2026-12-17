@@ -134,6 +134,7 @@ test('a fresh guestbook visit skips shared profile requests; successive consumer
     '@/composables/usePausableInterval': { usePausableInterval() {} },
     '@/lib/guestbook-hot': { countMessageReactions: () => 0, scoreGuestbookMessage: () => 0, rankHotGuestbookMessages: (m) => m },
     '@/lib/guestbook-replies': { groupGuestbookReplies: (m) => ({ topLevel: m, repliesByParent: new Map() }), getRepliesFor: () => [], countRepliesFor: () => 0, applyGuestbookFilters: (m) => m, hasGuestbookSticker: () => false },
+    '@/lib/guestbook-filters': { filterGuestbookThreads: (m) => m, resolveGuestbookLocalDateRange: () => ({ valid: true, error: '', fromInclusive: null, toExclusive: null }), selectVisibleGuestbookThreads: (grouped) => ({ topLevel: grouped.topLevel, repliesByParent: grouped.repliesByParent, messages: grouped.topLevel }) },
     '@/lib/guestbook-moderation': { MODERATION_HIDE_WALL_STORAGE_KEY: 'tangwz:guestbook-hide-flagged', MODERATION_STATE_STORAGE_KEY: 'tangwz:guestbook-moderation', filterModeratedMessages: (m) => m },
     '@/lib/guestbook-stickers': { GUESTBOOK_STICKERS_V2: [], REACTION_PALETTE_V2: ['❤️'], parseGuestbookStickers: () => [], recordRecentSticker: (r) => r },
     '@/lib/api': {
@@ -180,6 +181,7 @@ test('guestbook send shortcut leaves composition and plain Enter alone, and subm
     '@/composables/usePausableInterval': { usePausableInterval() {} },
     '@/lib/guestbook-hot': { countMessageReactions: () => 0, scoreGuestbookMessage: () => 0, rankHotGuestbookMessages: (m) => m },
     '@/lib/guestbook-replies': { groupGuestbookReplies: (m) => ({ topLevel: m, repliesByParent: new Map() }), getRepliesFor: () => [], countRepliesFor: () => 0, applyGuestbookFilters: (m) => m, hasGuestbookSticker: () => false },
+    '@/lib/guestbook-filters': { filterGuestbookThreads: (m) => m, resolveGuestbookLocalDateRange: () => ({ valid: true, error: '', fromInclusive: null, toExclusive: null }), selectVisibleGuestbookThreads: (grouped) => ({ topLevel: grouped.topLevel, repliesByParent: grouped.repliesByParent, messages: grouped.topLevel }) },
     '@/lib/guestbook-moderation': { MODERATION_HIDE_WALL_STORAGE_KEY: 'tangwz:guestbook-hide-flagged', MODERATION_STATE_STORAGE_KEY: 'tangwz:guestbook-moderation', filterModeratedMessages: (m) => m },
     '@/lib/guestbook-stickers': { GUESTBOOK_STICKERS_V2: [], REACTION_PALETTE_V2: ['❤️'], parseGuestbookStickers: () => [], recordRecentSticker: (r) => r },
     '@/utils': { safeStorage: { get() { return null }, set() {} } },
