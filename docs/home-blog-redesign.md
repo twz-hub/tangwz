@@ -33,6 +33,14 @@
 
 保留原有入场设施、鼠标倾斜与明确的键盘焦点；动效用于一次性引导或交互反馈，不使用签名常驻流光。头像继续使用统一 Lightbox。保留减弱动态效果、触屏、长文本换行和外链提示。
 
+## Block98：阅读进度容量裁剪修复（2026-12-18，已完成本地验收，交付核验见外部 STATUS）
+
+- 本轮仅处理已评审的容量裁剪问题：`Map.set` 更新已有 slug 不改变迭代顺序，导致同 `updatedAt` 的已更新条目仍可能排在最前被裁掉。持久写入与 session-only 回退都改为先 delete 再 set；原时间戳升序及 stable tie 顺序、60 条／20,000 字符上限、storage key 与导出格式保持不变。
+- 回归构造 60 条、19,985 字符的合法快照，在同毫秒写入更长 ratio 后超过字符上限；持久化、读取受限退化和 quota 失败退化均验证目标文章保留于末尾、最旧其他文章被裁掉，且 session-only 不回写存储。另覆盖 60 条限制下先更新最早记录、再写新记录，只有更旧的其他文章被淘汰。对照 `0127a214` 的隔离基线灵敏度检查四条边界路径均会失败，当前修复版均通过。Node helper／SFC 验收不等同真实浏览器或设备验收。
+- fresh 冻结源码聚焦 **198 总／195 pass／3 个既有 build-gated skip／0 fail／0 cancelled／0 todo**。`npm run check` 退出 **0**：Node **3,133 总／3,126 pass／7 个既有 build-gated skip／0 fail／0 cancelled／0 todo**；Worker／Functions／Vue 类型、生产构建、**218 资源引用／123 扫描文件／缺失与孤儿 0**及原性能预算通过。同一 fresh 构建的 Stage4／5／6、BlogList／Post／Home Stage10 **96/96**（**7／24／55／3／4／3**），各门禁 0 fail／cancel／skip／todo。CPU0、并发1、heap1536 MiB，723 个源码指纹及231个产物指纹一致。BlogList 冷 gzip JS／CSS **74,038／7,119 B**，JS 距不变 74,500 B 上限余 **462 B**，无预算调整。保留 143 条既有 Vue fixture warnings、本机 `%VITE_API_BASE%` 警告和 Nest notices；本机 gzip 非线上或设备性能结论。
+- 最终范围严格四路径：本文件、`TODO.md`、`src/lib/blog-reading-memory.ts`、`tests/blog-stage6-reading.test.mjs`；实现增加4行、回归增加70行。范围外762个已跟踪文件、Block97 和更早历史及两条受保护生产 TODO 不变；无错误迁移、凭证模式新增命中、越界修改或 diff 错误。Pattern scan 不等于完整 secret audit。复审未报告 blocker；Block97 期间复审提及的续读等待写入与迟到 clear 事件两项不在本修复范围，未声称解决。
+- 流程偏差：显式启动一名 workflow reviewer 与一名第二 reviewer 已达到用户 2 人限制；第二 reviewer 调用 code-review skill 时意外触发一次空结果 fork，实际子代理执行共3次、超限1次。未再启动代理，相关过程已如实记录。指定 origin key fetch 后 `merge --ff-only origin/main` 显示 Already up to date，main 为 `802a15971e083b5e72401a4256a9b894bd95d2ae`；最终提交、每端单次推送、认证核验与干净状态见外部 STATUS。本轮不合并 B 到 main、不部署、不操作生产／Cloudflare，不改 Worker／Functions／Nest／A lane／subhub-worker，也不修改访客简约或站主管理入口。
+
 ## Block97：跨标签页阅读进度同步（2026-12-18，本地工程验收通过，交付核验见外部 STATUS）
 
 - 普通文章进度仍沿用 `tangwz:blog-reading-progress` 与 `[slug, { ratio, updatedAt }]`；每次健康读／写都重新读当前 localStorage，并以此快照作为唯一合并底稿，避免旧标签的模块 Map 擦掉顺序发生的其他文章进展。滚动节流样本携带仅在内存使用的一次性 checkpoint 和实际采样时间；写前若观察到同文章已变化或被移除，旧样本不覆盖新状态；若只有别文章变动，则保留样本并基于现有完整快照 rebase。清空整 key 可取消任何待写样本，避免 `pagehide` 恢复整段旧记录。

@@ -4,6 +4,14 @@ Status checked: 2026-12-18 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
+## B lane Block98 — 阅读进度容量裁剪保留刚更新文章（2026-12-18，本地工程验收通过，交付核验见外部 STATUS）
+
+- [x] 修复持久化与 session-only fallback：更新 slug 前先 delete 再 set，刷新 Map 插入顺序，使同一 `updatedAt` 的近期写入在 stable sort 和字符／记录数裁剪时保留。既有 `tangwz:blog-reading-progress` key、条目／导出格式、60 条和 20,000 字符限制不变。
+- [x] 增加两条容量回归：有效 60 条、19,985 字符快照上更新已存在 slug 后超过字符上限，覆盖持久化、读取被拒和 quota 失败 session-only；验证刚更新项末尾保留、最旧其他项被裁掉且 fallback 不写存储。另覆盖 60 条同时间戳下更新旧项再加入新项时只淘汰最旧的其他文章。回归灵敏度脚本验证这四种路径均在 Block97 提交基线失败、修复源码通过；基线失败仅作确定性缺陷复现，不计为源码验收失败。
+- [x] 修复源码聚焦 **198 总／195 pass／3 个既有 build-gated skip／0 fail／0 cancelled／0 todo**；fresh `npm run check` 退出 **0**：Node **3,133 总／3,126 pass／7 个既有 build-gated skip／0 fail／0 cancelled／0 todo**；Worker／Functions／Vue 类型、生产构建、**218 项资源引用／123 个扫描文件／缺失与孤儿 0**及原性能预算全部通过。Stage4／5／6／BlogList／Post／Home Stage10 同构建门禁 **96/96**（**7／24／55／3／4／3**），零失败／取消／跳过／todo。CPU0、Node 并发1、heap 1,536 MiB；指纹 **723 源／231 产物**一致且匹配磁盘。BlogList 冷 gzip JS／CSS **74,038／7,119 B**，JS 比不变 **74,500 B** 上限低 **462 B**。保留既有 143 条 Vue fixture warnings、本机 `%VITE_API_BASE%` 与 Nest 构建提示，不声称零 warning。Node／SFC 与本地 gzip 不代表线上、浏览器、视觉、Axe、读屏或设备验收。日志与审计位于 `output/block98-final/`。
+- [x] 严格四路径：本文件、博客设计文档、`src/lib/blog-reading-memory.ts` 与 `tests/blog-stage6-reading.test.mjs`；实现仅 **4 增加行**，回归 **70 增加行**。762 个范围外跟踪文件、Block97 及更早历史和两条受保护生产 TODO 原样；错误迁移 absent、凭证模式新增命中 0、diff 检查通过。范围外文档不变；pattern scan 不等于完整 secret audit。
+- [x] 单一只读审查结论无 blocker；流程偏差如实披露：显式工作流 reviewer 与第二只读 reviewer 已达用户 2 名硬限，其中第二 reviewer 调用 code-review skill 时意外触发一次空结果 fork，实际总执行 3 次（超限 1 次）；未再启动代理／工作流，结果不作为额外审查结论。指定 key fetch 显示 origin/main 已是当前提交祖先。最终署名提交／双端各推一次、认证 `ls-remote`、最终干净状态和停等评审仅以外部 STATUS 为准。未合并 main、未部署、未操作生产或 Cloudflare；未改 Worker／Functions／Nest／A lane／subhub-worker、预算或访客／站主管理结构。
+
 ## B lane Block97 — 跨标签页阅读进度同步（2026-12-18，本地工程验收通过，交付核验见外部 STATUS）
 
 - [x] 普通文章进度仍用既有 `tangwz:blog-reading-progress` key 和 `[slug, { ratio, updatedAt }]` 格式；每次健康读取与写入都从当前 localStorage 重读快照，绝不将旧模块 Map 全量写回。延迟滚动样本只携带内存 checkpoint 与用户采样时间，不写入记录或导出；同文章观察到的变动／删除拒绝旧样本，别的文章变化则基于当前完整快照 rebase。storage clear 会取消排队样本，避免 `pagehide` 恢复已清除的历史。

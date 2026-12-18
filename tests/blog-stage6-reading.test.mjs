@@ -104,6 +104,76 @@ test('reading memory validates records, bounds count/serialized characters, copi
   } finally { h.stop() }
 })
 
+test('same-timestamp updates survive character-cap pruning in persistent and session-only stores', async () => {
+  const { createReadingMemoryStore, MAX_READING_CHARACTERS } = await import('../src/lib/blog-reading-memory.ts')
+  const equalTimestamp = { ratio: .5, updatedAt: 1000 }
+  const longSlug = count => '"'.repeat(count)
+  const entries = [
+    ['target', equalTimestamp],
+    ...Array.from({ length: 58 }, (_, index) => [`article-${String(index).padStart(2, '0')}-${longSlug(145)}`, equalTimestamp]),
+    [`padding-${longSlug(176)}`, equalTimestamp],
+  ]
+  const original = JSON.stringify(entries)
+  const updatedRecord = { ratio: .12345678901234567, updatedAt: 1000 }
+  assert.equal(original.length, 19_985, 'fixture starts just below the serialized character limit')
+  assert.equal(entries.length, 60)
+  assert.ok(JSON.stringify(entries.map(([slug, record]) => [slug, slug === 'target' ? updatedRecord : record])).length > MAX_READING_CHARACTERS,
+    'updating the existing ratio alone forces character-cap pruning')
+
+  for (const mode of ['persistent', 'read-denied', 'quota']) {
+    let raw = original
+    let denyRead = false
+    const writes = []
+    const storage = {
+      getItem() { if (denyRead) throw new Error('blocked'); return raw },
+      setItem(_key, value) { if (mode === 'quota') throw new Error('quota'); raw = value; writes.push(value) },
+    }
+    const store = createReadingMemoryStore(() => storage, () => 5000)
+    assert.equal(store.read('target').record.ratio, .5, `${mode}: load the valid bounded snapshot first`)
+    denyRead = mode === 'read-denied'
+
+    const sessionOnly = store.write('target', updatedRecord.ratio, { observedAt: updatedRecord.updatedAt })
+
+    assert.equal(sessionOnly, mode !== 'persistent', mode)
+    assert.equal(writes.length, mode === 'persistent' ? 1 : 0, mode)
+    const exported = store.exported()
+    const saved = exported.entries.map(({ slug, ratio, updatedAt }) => [slug, { ratio, updatedAt }])
+    assert.ok(JSON.stringify(saved).length <= MAX_READING_CHARACTERS, mode)
+    assert.equal(saved.length, 59, `${mode}: the oldest other entry is pruned to meet the character cap`)
+    assert.equal(saved.at(-1)[0], 'target', `${mode}: the refreshed record is newest when timestamps tie`)
+    assert.deepEqual(saved.at(-1)[1], updatedRecord, mode)
+    assert.equal(store.read('target').record.ratio, updatedRecord.ratio, mode)
+    assert.equal(saved.some(([slug]) => slug === `article-00-${longSlug(145)}`), false, mode)
+    if (mode === 'persistent') {
+      assert.deepEqual(JSON.parse(raw), saved)
+      const reloaded = createReadingMemoryStore(() => storage, () => 5000)
+      assert.deepEqual(reloaded.read('target').record, updatedRecord, 'a fresh store reads the saved update')
+    } else {
+      assert.equal(raw, original, `${mode}: fallback does not replace the persisted snapshot`)
+    }
+  }
+})
+
+test('refreshing an equal-timestamp record also protects it at the record-count cap', async () => {
+  const { createReadingMemoryStore, MAX_READING_RECORDS } = await import('../src/lib/blog-reading-memory.ts')
+  let raw = JSON.stringify(Array.from({ length: MAX_READING_RECORDS }, (_, index) => [
+    `article-${index}`, { ratio: .5, updatedAt: 1000 },
+  ]))
+  const store = createReadingMemoryStore(() => ({
+    getItem: () => raw,
+    setItem(_key, value) { raw = value },
+  }), () => 5000)
+
+  store.write('article-0', .75, { observedAt: 1000 })
+  store.write('new-article', .25, { observedAt: 1000 })
+
+  const saved = JSON.parse(raw)
+  assert.equal(saved.length, MAX_READING_RECORDS)
+  assert.deepEqual(saved.slice(-2).map(([slug]) => slug), ['article-0', 'new-article'])
+  assert.equal(store.read('article-0').record.ratio, .75)
+  assert.equal(store.read('article-1').record, null, 'count bounding evicts the oldest other article')
+})
+
 test('corrupt, oversized and throwing storage retains bounded session reading positions', () => {
   for (const options of [{ raw: '{' }, { raw: '{}' }, { raw: 'x'.repeat(20001) }, { blockedRead: true }, { blockedWrite: true }]) {
     const h = harness(options)

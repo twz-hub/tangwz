@@ -174,6 +174,7 @@ export function createReadingMemoryStore(getStorage: () => ReadingStorage, clock
     // A delayed flush cannot roll back a more recent in-session observation either.
     if (current && current.updatedAt > observedAt) return
     const candidate = new Map(records)
+    candidate.delete(slug)
     candidate.set(slug, { ratio, updatedAt: observedAt })
     const bounded = boundedEntries(candidate)
     adopt(bounded.entries, lastRaw)
@@ -223,6 +224,9 @@ export function createReadingMemoryStore(getStorage: () => ReadingStorage, clock
       return false
     }
     const candidate = new Map(latest.entries)
+    // Map.set on an existing key preserves its position. Delete first so a fresh
+    // write is ordered newest when timestamps tie and character-cap pruning is needed.
+    candidate.delete(slug)
     candidate.set(slug, { ratio, updatedAt: observedAt })
     const bounded = boundedEntries(candidate)
     try {
