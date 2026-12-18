@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef, useId, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, useId, watch } from 'vue'
 import { RouterLink } from 'vue-router'
-import { readReadingMemory } from '@/lib/blog-reading-memory'
+import { readReadingMemory, READING_MEMORY_KEY } from '@/lib/blog-reading-memory'
 import { deriveBlogSeriesProgress } from '@/lib/blog-series-progress'
 
 const props = defineProps<{ posts: readonly { slug: string; title: string; isCurrent?: boolean }[] }>()
@@ -18,7 +18,17 @@ function changeView(event: Event): void {
 function refresh(): void {
   progress.value = deriveBlogSeriesProgress(props.posts, readReadingMemory)
 }
+function onStorage(event: StorageEvent): void {
+  if (event.key !== null && event.key !== READING_MEMORY_KEY) return
+  try {
+    if (event.storageArea !== window.localStorage) return
+  } catch { return }
+  // Read the current bounded snapshot via the existing reader, never the event payload.
+  refresh()
+}
 watch(() => props.posts, refresh, { immediate: true })
+onMounted(() => window.addEventListener('storage', onStorage))
+onBeforeUnmount(() => window.removeEventListener('storage', onStorage))
 const target = (slug: string) => ({ name: 'blog-post', params: { slug } })
 </script>
 

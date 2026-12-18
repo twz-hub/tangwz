@@ -397,6 +397,7 @@ test('parent ignores stale layout owners and cannot flush an intermediate reflow
     let readingTracking = true, disposed = false;
     const loading = { value: false }, restoringReading = { value: false }, lightbox = { value: null };
     const post = { value: { slug: 'essay' } }, markdownRef = { value: {} };
+    const readReadingMemory = () => ({ checkpoint: { raw: null } });
     const timers = new Map(), callbacks = [], READING_WRITE_DELAY = 100;
     const window = { innerHeight: 800, clearTimeout: id => timers.delete(id),
       setTimeout(fn) { callbacks.push(fn); timers.set(callbacks.length, fn); return callbacks.length } };

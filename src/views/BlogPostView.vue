@@ -5,7 +5,7 @@ import { useRoute, useRouter } from 'vue-router'
 import type { MarkdownIt as MarkdownItType } from 'markdown-it/browser'
 
 import type { PostFull, PostSummary } from '@/lib/api'
-import { bodyReadingRatio, bodyReadingTop, readReadingMemory, writeReadingMemory, waitForReadingLayout, READING_WRITE_DELAY, type ReadingRecord } from '@/lib/blog-reading-memory'
+import { bodyReadingRatio, bodyReadingTop, readReadingMemory, writeReadingMemory, waitForReadingLayout, READING_WRITE_DELAY, READING_MEMORY_KEY, type ReadingRecord, type ReadingMemoryWrite, type ReadingMemoryCheckpoint } from '@/lib/blog-reading-memory'
 import { articleMetadata, errorMetadata } from '@/lib/site-metadata'
 import { applyMetadata } from '@/lib/seo'
 import { useBlogBookmarks } from '@/composables/useBlogBookmarks'
@@ -227,7 +227,7 @@ const readingSessionOnly = ref(false)
 const restoringReading = ref(false)
 const readingNotice = ref('')
 let readingTimer: number | undefined
-let pendingReading: { slug: string; ratio: number } | undefined
+let pendingReading: { slug: string; ratio: number; context: ReadingMemoryWrite; checkpoint: ReadingMemoryCheckpoint } | undefined
 let readingRestore: AbortController | undefined
 let readingTracking = false
 let disposed = false
@@ -611,8 +611,50 @@ function flushReadingMemory(): void {
   if (readingTimer !== undefined) window.clearTimeout(readingTimer)
   readingTimer = undefined
   if (!pendingReading) return
-  readingSessionOnly.value = writeReadingMemory(pendingReading.slug, pendingReading.ratio)
+  readingSessionOnly.value = writeReadingMemory(pendingReading.slug, pendingReading.ratio, pendingReading.context)
   pendingReading = undefined
+}
+
+/** Cross-tab updates change only the explicit resume offer, never the viewport. */
+function refreshReadingOffer(): void {
+  const current = post.value
+  if (!current || loading.value || disposed) return
+  const latest = readReadingMemory(current.slug)
+  rememberedReading.value = latest.record
+  readingSessionOnly.value = latest.sessionOnly
+}
+
+function onReadingStorage(event: StorageEvent): void {
+  if (disposed || loading.value || (event.key !== READING_MEMORY_KEY && event.key !== null)) return
+  try {
+    if (event.storageArea !== window.localStorage) return
+  } catch { return }
+  const previous = rememberedReading.value
+  // Do not apply event.newValue: the event may arrive after another newer write.
+  refreshReadingOffer()
+  const current = rememberedReading.value
+  const changed = previous?.ratio !== current?.ratio || previous?.updatedAt !== current?.updatedAt
+  // Explicit clear/remove is destructive regardless of the currently displayed
+  // article. Do not let a throttled flush recreate the just-cleared history.
+  const cleared = event.key === null || event.newValue === null
+  if (changed) cancelReadingRestore()
+  let superseded = false
+  if (pendingReading) {
+    const latest = readReadingMemory(pendingReading.slug)
+    const before = pendingReading.checkpoint.record
+    const after = latest.record
+    const articleChanged = before?.ratio !== after?.ratio || before?.updatedAt !== after?.updatedAt
+    // A change to a different slug is safely rebased and leaves this sample
+    // intact. A later same-slug sample (or removal) wins; this tab's later
+    // observation is retained even when it represents a backwards reread.
+    superseded = articleChanged && (!after || after.updatedAt >= pendingReading.context.observedAt)
+  }
+  if (cleared) superseded = true
+  if (superseded) {
+    if (readingTimer !== undefined) window.clearTimeout(readingTimer)
+    readingTimer = undefined
+    pendingReading = undefined
+  }
 }
 
 function cancelReadingRestore(): void {
@@ -658,7 +700,17 @@ function onReadingVisibility(): void {
   if (document.hidden) {
     cancelReadingRestore()
     flushReadingMemory()
+    readingTracking = false
+  } else {
+    // Returning to a tab does not save a position or auto-resume. Require fresh
+    // reader input before tracking scroll again (including browser restoration).
+    refreshReadingOffer()
   }
+}
+
+function onReadingPageShow(): void {
+  readingTracking = false
+  refreshReadingOffer()
 }
 
 function onReadingScroll(): void {
@@ -669,7 +721,21 @@ function onReadingScroll(): void {
 
 function rememberReadingScroll(): void {
   if (!readingTracking || settingsReflow || disposed || loading.value || restoringReading.value || lightbox.value || !post.value || !markdownRef.value) return
-  pendingReading = { slug: post.value.slug, ratio: bodyReadingRatio(markdownRef.value, window.innerHeight) }
+  const slug = post.value.slug
+  // Timestamp the user-observed sample, not its later throttled/pagehide flush.
+  // A newer tab can legitimately have a *smaller* ratio after rereading backwards.
+  const observedAt = Date.now()
+  // Scroll events can be frequent: reuse the checkpoint captured for the first
+  // pending sample of this article, while still refreshing its sample time/ratio.
+  const checkpoint = pendingReading?.slug === slug
+    ? pendingReading.checkpoint
+    : readReadingMemory(slug).checkpoint ?? { raw: null, record: null }
+  pendingReading = {
+    slug,
+    ratio: bodyReadingRatio(markdownRef.value, window.innerHeight),
+    context: { observedAt, checkpoint },
+    checkpoint,
+  }
   if (readingTimer === undefined) {
     const reflowRevision = settingsReflowRevision
     readingTimer = window.setTimeout(() => {
@@ -685,8 +751,12 @@ function rememberReadingScroll(): void {
 
 async function continueReading(): Promise<void> {
   const body = markdownRef.value
+  if (!body || !post.value || loading.value || route.hash || disposed || restoringReading.value) return
+  // The offer may have been displayed before a tab updated/removed this record.
+  // Revalidate at the explicit click; a stale offer must never restore old data.
+  refreshReadingOffer()
   const record = rememberedReading.value
-  if (!body || !record || !post.value || loading.value || route.hash || disposed || restoringReading.value) return
+  if (!record) return
   const id = loadId
   const slug = post.value.slug
   const controller = new AbortController()
@@ -696,6 +766,15 @@ async function continueReading(): Promise<void> {
   try {
     const ready = await waitForReadingLayout(body, controller.signal, record.ratio)
     if (!ready || controller.signal.aborted || disposed || id !== loadId || post.value?.slug !== slug || markdownRef.value !== body || route.hash) return
+    // Storage events can be queued while fonts/images settle. Check once more
+    // without an async gap before moving; changed/deleted targets need a new click.
+    const latest = readReadingMemory(slug)
+    if (latest.record?.ratio !== record.ratio || latest.record?.updatedAt !== record.updatedAt) {
+      rememberedReading.value = latest.record
+      readingSessionOnly.value = latest.sessionOnly
+      readingNotice.value = '本机阅读位置已变化，请重新选择继续阅读。'
+      return
+    }
     const top = bodyReadingTop(body, record.ratio, window.innerHeight, window.scrollY)
     window.scrollTo({ top, behavior: 'instant' })
     readingTracking = true
@@ -758,6 +837,8 @@ onMounted(() => {
   window.addEventListener('resize', queueProgressUpdate, { passive: true })
   for (const type of ['wheel', 'touchstart', 'pointerdown', 'keydown']) window.addEventListener(type, beginReadingInput, { passive: true })
   window.addEventListener('pagehide', flushReadingMemory)
+  window.addEventListener('pageshow', onReadingPageShow)
+  window.addEventListener('storage', onReadingStorage)
   window.addEventListener('visibilitychange', onReadingVisibility, true)
   queueProgressUpdate()
 })
@@ -775,6 +856,8 @@ onUnmounted(() => {
   window.removeEventListener('resize', queueProgressUpdate)
   for (const type of ['wheel', 'touchstart', 'pointerdown', 'keydown']) window.removeEventListener(type, beginReadingInput)
   window.removeEventListener('pagehide', flushReadingMemory)
+  window.removeEventListener('pageshow', onReadingPageShow)
+  window.removeEventListener('storage', onReadingStorage)
   window.removeEventListener('visibilitychange', onReadingVisibility, true)
   if (progressFrame !== undefined) window.cancelAnimationFrame(progressFrame)
 })

@@ -33,6 +33,15 @@
 
 保留原有入场设施、鼠标倾斜与明确的键盘焦点；动效用于一次性引导或交互反馈，不使用签名常驻流光。头像继续使用统一 Lightbox。保留减弱动态效果、触屏、长文本换行和外链提示。
 
+## Block97：跨标签页阅读进度同步（2026-12-18，本地工程验收通过，交付核验见外部 STATUS）
+
+- 普通文章进度仍沿用 `tangwz:blog-reading-progress` 与 `[slug, { ratio, updatedAt }]`；每次健康读／写都重新读当前 localStorage，并以此快照作为唯一合并底稿，避免旧标签的模块 Map 擦掉顺序发生的其他文章进展。滚动节流样本携带仅在内存使用的一次性 checkpoint 和实际采样时间；写前若观察到同文章已变化或被移除，旧样本不覆盖新状态；若只有别文章变动，则保留样本并基于现有完整快照 rebase。清空整 key 可取消任何待写样本，避免 `pagehide` 恢复整段旧记录。
+- 对现有 storage key 的跨标签页事件不消费可能过时的 `event.newValue`，只重读当前值并更新已有续读摘要。显式打开的系列目录同步刷新且仅在挂载时监听、卸载时移除；不添加新面板或常驻读者工具。两个可见摘要更新不移动 viewport，不静默续读。旧恢复目标在可信按钮点击时重新校验，等待图片／字体排版后再次核对；页面隐藏与恢复、`pageshow` 只刷新说明并要求新的读者操作，不把浏览器恢复滚动写成阅读进度。
+- 阅读 key、条目 schema、导出 schema、60 条／20,000 字符限额及数据校验不变。存储不可读／不可写时保持本页 session-only 可用；存储恢复后，不会静默把旧 session Map 合并写回。显式导入只把用户选定 bundle 合并到最新 storage snapshot。没有增加网络、API、依赖、持久删除标记、锁、`BroadcastChannel`、轮询、路由、首页面板或站主管理入口。`localStorage` 没有 compare-and-swap，故真实重叠的 read/set 和未观察到的 remove/recreate ABA 不是本实现可提供的原子保证。
+- 最终冻结源码聚焦 **196 总／193 pass／3 个既有 build-gated skip／0 fail／0 cancelled／0 todo**；fresh `npm run check` 退出 **0**：Node **3,131 总／3,124 pass／7 个既有 build-gated skip／0 fail／0 cancelled／0 todo**，Worker／Functions／Vue 类型、生产构建、**218 项资源引用／123 扫描文件／缺失与孤儿 0**及原性能预算全过。CPU0、单 Node test worker、heap **1,536 MiB**，受限线程池串行。已有 full-suite Vue fixture warnings **143** 条及本机 `%VITE_API_BASE%` 和 Nest 构建 notices 保留，不声称零 warning。Node/SFC 回归不是真实浏览器、视觉、Axe、读屏或实体设备验收。
+- 同一 fresh `site-dist` 的 Stage4／Stage5／Stage6、BlogList／Post／Home Stage10 六门控 **94/94**（**7／24／53／3／4／3**），门控均无失败、取消、跳过或 todo；**723** 个源码／配置／测试文件和 **231** 个产物指纹全程一致且最终匹配磁盘。冷 gzip JS／CSS：入口 **54,265／3,826 B**、Home **69,896／8,845 B**、BlogList **74,050／7,119 B**、文章 **73,333／6,889 B**。BlogList JS 距不变 **74,500 B** 上限余 **450 B**，预算无放宽；本机 gzip 不是线上传输或设备性能结论。
+- 范围严格 **8 路径**，实现源码 **346 增／109 删，共 455 个 changed lines，净增 237**，另有 254 行跨标签页存储回归；这是 changed-line 门槛而非 300 行净新增。**758** 个范围外跟踪文件、旧 TODO／设计正文和两条受保护生产 TODO 未改；无意外非忽略文件、错误迁移、越界更改、新增凭证模式命中或 diff whitespace／冲突。Pattern scan 不等于完整 secret audit。较早缺类型的失败轮、系列监听接入前的绿轮，以及在其他工作树并发校验期间被 SIGTERM 中止、含 **127 取消**的整套轮均保留存档且排除；最终成功轮三个运行窗口无其他 validator，但不据此声称系统其余时间完全无并发。最终验收证据与范围审计在 `output/block97-final/`。
+
 ## Block96：博客阅读深化（2026-12-18，本地工程验收通过，交付核验见外部 STATUS）
 
 - 已评审基线为 Block95 `9b72d59`。仅在文章原标题和元信息下补紧凑的“本文进度”文字／细线摘要，继续使用既有正文 `progress`、当前目录标题和阅读分钟估算；普通阅读路径不增加工具面板或新按钮，主页面板／隐藏站主入口／默认收拢工具保持不变。

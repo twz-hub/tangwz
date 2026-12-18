@@ -115,6 +115,162 @@ test('corrupt, oversized and throwing storage retains bounded session reading po
   }
 })
 
+test('tab-scoped reading stores rebase sequential writes and reject stale same-article observations', async () => {
+  const originalWindow = globalThis.window
+  const values = new Map()
+  const storage = {
+    getItem(name) { return values.get(name) ?? null },
+    setItem(name, value) { values.set(name, String(value)) },
+    removeItem(name) { values.delete(name) },
+  }
+  globalThis.window = { localStorage: storage }
+  try {
+    const tabA = await import('../src/lib/blog-reading-memory.ts?block97-tab-a')
+    const tabB = await import('../src/lib/blog-reading-memory.ts?block97-tab-b')
+    const observedA = tabA.readReadingMemory('essay')
+    const observedB = tabB.readReadingMemory('essay')
+    assert.equal(observedA.checkpoint.raw, null)
+    assert.equal(observedB.checkpoint.raw, null)
+    assert.equal(tabA.writeReadingMemory('essay', .8, { observedAt: Date.now(), checkpoint: observedA.checkpoint }), false)
+    const firstRaw = storage.getItem(key)
+    assert.equal(JSON.parse(firstRaw)[0][1].ratio, .8)
+
+    const stale = tabB.writeReadingMemory('essay', .2, { observedAt: JSON.parse(firstRaw)[0][1].updatedAt - 1, checkpoint: observedB.checkpoint })
+    assert.equal(stale, false)
+    assert.equal(storage.getItem(key), firstRaw, 'stale buffered progress must not replace the newer same-article value')
+    assert.equal(tabB.readReadingMemory('essay').record.ratio, .8, 'a rejected write adopts the current shared snapshot')
+
+    const freshB = tabB.readReadingMemory('essay')
+    assert.equal(tabB.writeReadingMemory('essay', .35, { observedAt: Date.now() + 1, checkpoint: freshB.checkpoint }), false)
+    assert.equal(tabA.readReadingMemory('essay').record.ratio, .35)
+    const backwards = tabA.readReadingMemory('essay')
+    const backwardObserved = Date.now() + 10
+    assert.equal(tabA.writeReadingMemory('essay', .15, { observedAt: backwardObserved, checkpoint: backwards.checkpoint }), false,
+      'a later read can legitimately move backwards in the text')
+    assert.equal(tabB.readReadingMemory('essay').record.ratio, .15)
+  } finally {
+    if (originalWindow === undefined) delete globalThis.window
+    else globalThis.window = originalWindow
+  }
+})
+
+test('stale checkpoints preserve unrelated articles, but explicit clears cannot be undone by delayed flushes', async () => {
+  const originalWindow = globalThis.window
+  const values = new Map()
+  const storage = { getItem: name => values.get(name) ?? null, setItem: (name, value) => values.set(name, String(value)), removeItem: name => values.delete(name) }
+  globalThis.window = { localStorage: storage }
+  try {
+    const firstTab = await import('../src/lib/blog-reading-memory.ts?block97-other-a')
+    const secondTab = await import('../src/lib/blog-reading-memory.ts?block97-other-b')
+    const pending = firstTab.readReadingMemory('essay')
+    const other = secondTab.readReadingMemory('another')
+    secondTab.writeReadingMemory('another', .6, { observedAt: Date.now(), checkpoint: other.checkpoint })
+    firstTab.writeReadingMemory('essay', .25, { observedAt: Date.now(), checkpoint: pending.checkpoint })
+    const afterBoth = JSON.parse(storage.getItem(key))
+    assert.deepEqual(afterBoth.map(([slug]) => slug).sort(), ['another', 'essay'])
+
+    const beforeClear = firstTab.readReadingMemory('essay')
+    storage.removeItem(key) // A different tab deliberately cleared the complete history.
+    firstTab.writeReadingMemory('essay', .9, { observedAt: Date.now(), checkpoint: beforeClear.checkpoint })
+    assert.equal(storage.getItem(key), null, 'a buffered pagehide write cannot resurrect a cleared history')
+    assert.equal(firstTab.readReadingMemory('essay').record, null)
+  } finally {
+    if (originalWindow === undefined) delete globalThis.window
+    else globalThis.window = originalWindow
+  }
+})
+
+test('legacy writes rebase from current storage instead of replacing the full stale module snapshot', async () => {
+  const originalWindow = globalThis.window
+  const values = new Map()
+  const storage = { getItem: name => values.get(name) ?? null, setItem: (name, value) => values.set(name, String(value)) }
+  globalThis.window = { localStorage: storage }
+  try {
+    const tabA = await import('../src/lib/blog-reading-memory.ts?block97-legacy-a')
+    const tabB = await import('../src/lib/blog-reading-memory.ts?block97-legacy-b')
+    tabA.readReadingMemory('essay')
+    tabB.readReadingMemory('other')
+    tabA.writeReadingMemory('essay', .4)
+    tabB.writeReadingMemory('other', .7)
+    assert.deepEqual(JSON.parse(storage.getItem(key)).map(([slug]) => slug).sort(), ['essay', 'other'])
+  } finally {
+    if (originalWindow === undefined) delete globalThis.window
+    else globalThis.window = originalWindow
+  }
+})
+
+test('storage read failure degrades to bounded session-only writes and never overwrites recovered storage', async () => {
+  const originalWindow = globalThis.window
+  let stored = null
+  let deny = true
+  const storage = {
+    getItem() { if (deny) throw new Error('private mode'); return stored },
+    setItem(_name, value) { if (deny) throw new Error('private mode'); stored = String(value) },
+  }
+  globalThis.window = { localStorage: storage }
+  try {
+    const tab = await import('../src/lib/blog-reading-memory.ts?block97-denied')
+    assert.equal(tab.writeReadingMemory('essay', .4), true)
+    assert.equal(tab.readReadingMemory('essay').record.ratio, .4)
+    deny = false
+    assert.equal(tab.writeReadingMemory('other', .6), true, 'storage recovery does not silently migrate a session-only Map')
+    assert.equal(stored, null)
+    assert.equal(tab.readReadingMemory('essay').record.ratio, .4)
+    assert.equal(tab.readReadingMemory('other').record.ratio, .6)
+  } finally {
+    if (originalWindow === undefined) delete globalThis.window
+    else globalThis.window = originalWindow
+  }
+})
+
+test('explicit imports use current storage without resurrecting a removed tab snapshot, including equal timestamps', async () => {
+  const { createReadingMemoryStore, encodeReadingMemoryExport } = await import('../src/lib/blog-reading-memory.ts')
+  let raw = memory('removed', .7)
+  let writes = 0
+  const storage = {
+    getItem: () => raw,
+    setItem(_key, value) { raw = value; writes++ },
+  }
+  const store = createReadingMemoryStore(() => storage, () => 5000)
+  assert.equal(store.read('removed').record.ratio, .7)
+  raw = memory('current', .5)
+  const bundle = encodeReadingMemoryExport([
+    { slug: 'current', ratio: .9, updatedAt: 1000 },
+    { slug: 'imported', ratio: .3, updatedAt: 2000 },
+  ])
+  assert.equal(store.importExport(bundle).applied, true)
+  assert.deepEqual(JSON.parse(raw).map(([slug]) => slug), ['current', 'imported'])
+  assert.equal(store.read('current').record.ratio, .5, 'equal import timestamp cannot replace the current stored position')
+  assert.equal(store.read('removed').record, null)
+  assert.equal(writes, 1)
+  const exported = store.exported()
+  exported.entries[0].ratio = .1
+  assert.equal(store.read('current').record.ratio, .5, 'export callers cannot mutate the store')
+})
+
+test('validated duplicate records cannot crowd out distinct articles, and read-only storage errors can recover', async () => {
+  const { createReadingMemoryStore } = await import('../src/lib/blog-reading-memory.ts')
+  let raw = JSON.stringify([
+    ['unique', { ratio: .2, updatedAt: 0 }],
+    ...Array.from({ length: 80 }, (_, n) => ['duplicate', { ratio: n / 100, updatedAt: n + 1 }]),
+  ])
+  let deny = false
+  const store = createReadingMemoryStore(() => ({
+    getItem() { if (deny) throw new Error('transient'); return raw },
+    setItem(_key, value) { raw = value },
+  }), () => 5000)
+  assert.equal(store.exported().entries.length, 2)
+  assert.equal(store.read('duplicate').record.ratio, .79)
+  assert.equal(store.read('unique').record.ratio, .2)
+  deny = true
+  assert.equal(store.read('unique').record.ratio, .2, 'a failed read keeps the last known usable snapshot')
+  deny = false
+  raw = memory('recovered', .6)
+  assert.equal(store.read('unique').record, null)
+  assert.equal(store.read('recovered').record.ratio, .6)
+  assert.equal(store.read('recovered').sessionOnly, false)
+})
+
 test('multiline setext headings retain visible word boundaries in the outline and anchor', async () => {
   const h = harness({ fetchPost: async slug => ({ ...result(slug), post: {
     ...result(slug).post, content_md: 'First line\nSecond **line**\n-------------------\n\nBody',
@@ -161,6 +317,104 @@ test('late series lookup is aborted and cannot leak into replacement or unmounte
     pending.resolve({ posts: [summary('stale')], hasMore: true }); await settle()
     assert.deepEqual(Array.from(h.state.seriesPosts.value, item => item.slug), ['current'])
     h.stop(); assert.equal(calls[1].aborted, true)
+  } finally { h.stop() }
+})
+
+test('storage events refresh the resume offer, ignore irrelevant keys, and never move the reader automatically', async () => {
+  const h = harness({ raw: memory('essay', .4) })
+  try {
+    h.mount(); await h.navigate('essay'); h.tickFrames()
+    assert.equal(h.state.rememberedReading.value.ratio, .4)
+    h.store.set(key, JSON.stringify([['essay', { ratio: .55, updatedAt: Date.now() }]]))
+    h.emit('storage', { key: 'unrelated', storageArea: h.window.localStorage, newValue: null })
+    assert.equal(h.state.rememberedReading.value.ratio, .4, 'unrelated storage keys must be ignored')
+    const pendingImage = deferred()
+    h.images.push({ getBoundingClientRect: () => ({ top: 100 }), loading: 'lazy', decode: () => pendingImage.promise })
+    const restore = h.state.continueReading()
+    assert.equal(h.scrolls.length, 0)
+    const newer = JSON.stringify([['essay', { ratio: .8, updatedAt: Date.now() + 10 }]])
+    h.store.set(key, newer)
+    h.emit('storage', { key, storageArea: h.window.localStorage, newValue: 'intentionally stale event payload' })
+    assert.equal(h.state.rememberedReading.value.ratio, .8)
+    assert.equal(h.state.restoringReading.value, false)
+    pendingImage.resolve(); await settle(); h.tickFrames(); await restore
+    assert.equal(h.scrolls.length, 0, 'cross-tab synchronization is never an automatic restore')
+    assert.equal(h.writes.length, 0)
+  } finally { h.stop() }
+})
+
+test('resume revalidates changed or removed targets even before queued storage events arrive', async () => {
+  for (const replacement of [null, memory('essay', .2)]) {
+    const h = harness({ raw: memory('essay', .4) }), decode = deferred()
+    try {
+      h.mount(); await h.navigate('essay'); h.tickFrames()
+      h.images.push({ getBoundingClientRect: () => ({ top: 100 }), decode: () => decode.promise })
+      const pending = h.state.continueReading()
+      h.store.set(key, replacement)
+      decode.resolve(); await settle(); h.tickFrames(); h.tickFrames(); await pending
+      assert.equal(h.scrolls.length, 0, 'layout completion must not use the stale click target')
+      assert.equal(h.state.rememberedReading.value?.ratio ?? null, replacement === null ? null : .2)
+      assert.match(h.state.readingNotice.value, /位置已变化/)
+      assert.equal(h.state.restoringReading.value, false)
+      assert.equal(h.writes.length, 0)
+    } finally { h.stop() }
+  }
+})
+
+test('visibility and bfcache returns refresh quietly and require new input before saving restored scroll', async () => {
+  const h = harness({ raw: memory('essay', .4) })
+  try {
+    h.mount(); await h.navigate('essay'); h.tickFrames()
+    h.emit('wheel'); h.emit('scroll')
+    h.document.hidden = true; h.emit('visibilitychange')
+    const writes = h.writes.length
+    h.store.set(key, memory('essay', .75))
+    h.document.hidden = false; h.emit('visibilitychange')
+    assert.equal(h.state.rememberedReading.value.ratio, .75)
+    h.emit('scroll'); h.tickTimers()
+    assert.equal(h.writes.length, writes)
+    h.emit('wheel'); h.emit('scroll'); h.tickTimers()
+    assert.equal(h.writes.length, writes + 1)
+    h.store.set(key, memory('essay', .6)); h.emit('pageshow', { persisted: true })
+    assert.equal(h.state.rememberedReading.value.ratio, .6)
+    h.emit('scroll'); h.tickTimers()
+    assert.equal(h.writes.length, writes + 1)
+    assert.equal(h.scrolls.length, 0)
+  } finally { h.stop() }
+})
+
+test('a storage clear drops every pending flush so it cannot resurrect any article history', async () => {
+  const h = harness()
+  try {
+    h.mount(); await h.navigate('essay'); h.tickFrames()
+    h.emit('wheel'); h.emit('scroll')
+    assert.equal(h.timers.size, 1)
+    h.store.set(key, null)
+    h.emit('storage', { key, storageArea: h.window.localStorage, newValue: null })
+    assert.equal(h.timers.size, 0)
+    h.emit('pagehide')
+    h.tickTimers()
+    assert.equal(h.store.get(key), null)
+    assert.equal(h.writes.length, 0)
+  } finally { h.stop() }
+})
+
+test('pagehide delayed samples rebase unrelated changes and do not overwrite a newer same-article read', async () => {
+  const h = harness()
+  try {
+    h.mount(); await h.navigate('essay'); h.tickFrames()
+    h.emit('wheel')
+    h.setRect({ top: -560, height: 2800, bottom: 2240 }); h.emit('scroll')
+    const sampledAt = Date.now()
+    h.store.set(key, JSON.stringify([
+      ['another-article', { ratio: .3, updatedAt: sampledAt + 10 }],
+      ['essay', { ratio: .75, updatedAt: sampledAt + 10 }],
+    ]))
+    h.emit('pagehide')
+    const saved = JSON.parse(h.store.get(key))
+    assert.deepEqual(saved.map(([slug]) => slug).sort(), ['another-article', 'essay'])
+    assert.equal(saved.find(([slug]) => slug === 'essay')[1].ratio, .75)
+    assert.equal(h.helpers.readReadingMemory('another-article').record.ratio, .3)
   } finally { h.stop() }
 })
 

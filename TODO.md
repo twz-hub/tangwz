@@ -4,6 +4,16 @@ Status checked: 2026-12-18 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
+## B lane Block97 — 跨标签页阅读进度同步（2026-12-18，本地工程验收通过，交付核验见外部 STATUS）
+
+- [x] 普通文章进度仍用既有 `tangwz:blog-reading-progress` key 和 `[slug, { ratio, updatedAt }]` 格式；每次健康读取与写入都从当前 localStorage 重读快照，绝不将旧模块 Map 全量写回。延迟滚动样本只携带内存 checkpoint 与用户采样时间，不写入记录或导出；同文章观察到的变动／删除拒绝旧样本，别的文章变化则基于当前完整快照 rebase。storage clear 会取消排队样本，避免 `pagehide` 恢复已清除的历史。
+- [x] 新 storage 事件处理只重读当前快照、不信任迟到的 `event.newValue`；已有“继续上次阅读”状态与显式打开的系列目录状态安静刷新，不自动滚动。显式恢复点击前重读，并在图片／字体布局等待后再次校验；隐藏／恢复、`pageshow`、切文和卸载沿用有界清理。系列目录只为已挂载面板订阅既有 key，卸载撤监听；不增加新 key、schema、广播、轮询、锁、删除标记、Home 面板、API 或依赖。
+- [x] 导入仍显式合并最新 storage 快照，原 60 条／20,000 字符／slug／比率／时间戳校验及 session-only 退化保持。`localStorage` 无 compare-and-swap：真正重叠的 read/set 和未观察到的 remove/recreate ABA 仍非原子保证，不作并发原子性承诺。
+- [x] 冻结源码聚焦 **196 总／193 pass／3 个既有 build-gated skip／0 fail／0 cancelled／0 todo**；新增系列目录 storage/卸载回归 **10/10**。fresh `npm run check` 退出 **0**：Node **3,131 总／3,124 pass／7 个既有 build-gated skip／0 fail／0 cancelled／0 todo**；Worker／Functions／Vue 类型、生产构建、**218 项引用／123 个扫描文件／缺失与孤儿 0**、原性能预算均通过。CPU **0**、Node 并发 **1**、Node／vue-tsc heap 上限 **1,536 MiB**、受限线程池。既有 full-suite Vue fixture warnings **143** 条与本机 `%VITE_API_BASE%`／Nest 构建 notices 保留，不声称零 warning；定向 Node／SFC 验收不代表真实浏览器／视觉／Axe／读屏／设备验收。
+- [x] 同一 fresh `site-dist` 的 Stage4／Stage5／Stage6／BlogList／Post／Home Stage10 六门控 **94/94**（**7／24／53／3／4／3**），各门控 0 失败／取消／跳过／todo。**723** 个源码／配置／测试与 **231** 个构建产物 SHA-256 指纹跨阶段一致且复核匹配磁盘。冷 gzip JS／CSS：入口 **54,265／3,826 B**、Home **69,896／8,845 B**、BlogList **74,050／7,119 B**、Post **73,333／6,889 B**；BlogList JS 低于未变 **74,500 B** 限额 **450 B**，没有放宽预算。本机 gzip 不代表线上传输或设备性能。
+- [x] 最终审计为严格 **8 路径**，实现源码 **346 增／109 删，455 变更行，净增 237 行**（满足至少 300 个实现变更行；未声称净增 300）；另含既有测试调整和 **254 行**跨标签页回归。**758 个范围外跟踪文件**、旧 TODO／设计正文、两条受保护生产 TODO 均未改；无意外非忽略文件／越界修改、错误迁移 `worker/migrations/0005_auth_rate_limit.sql`、新增凭证模式命中或 whitespace／冲突问题。模式扫描不等于完整 secret audit。中断全量轮（SIGTERM，127 项取消）与更早的类型导入失败、系列监听接入前绿轮均单独存档并排除；最终成功轮的三次进程／内存采样无其他 validator，不表示整台共享机器始终独占。证据 `output/block97-final/`，含聚焦／fresh check／六门控日志、源和构建指纹、范围审计与 precommit 校验。
+- 用户要求的后续单次署名提交、origin／alt 各推一次、认证核对两个分支与 main、更新外部 STATUS、干净工作区停等评审，只有全部完成后才标记交付。未合并 B 到 main、未部署、未操作 Worker／D1／生产数据／Cloudflare；两条生产 TODO、Nest 与其他 lane 保持未触碰。
+
 ## B lane Block96 — 博客阅读深化（2026-12-18，本地工程验收通过，交付核验见外部 STATUS）
 
 - [x] 从已评审 Block95 `9b72d59` 继续，仅在 BlogPost 标题与元信息下增加紧凑“本文进度”文字／细线摘要，复用既有正文进度、当前目录标题和估算阅读时长，显示百分比、章节、剩余分钟与完成状态。保留顶部进度线、默认收拢阅读工具、隐藏站主入口；没有访客主页面板、新 API、存储字段、路由、依赖或站主管理控件。
