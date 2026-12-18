@@ -4,6 +4,16 @@ Status checked: 2026-12-17 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
+## B lane Block94 — 博客访客页简约审计与阅读工具收拢（2026-12-17，本地工程验收通过，交付核验见外部 STATUS）
+
+- [x] BlogList 保留搜索、已加载摘要筛选、标签／专栏发现、收藏、文章列表和已有 Blog→`/admin` 隐藏入口，不增加可见站主 CRUD。热门词／搜索历史／组合方案、阅读清单／离线搜索／订阅提醒、年度归档、本机年报与统计统一到默认收起的“更多本机工具与站点信息”；显式打开子工具才挂载。收起、桌面转关闭的手机侧栏或卸载清理面板并作废迟到 import；保留已启用日期筛选的 predicate，避免标签仍在却停止筛选。
+- [x] BlogPost 正文、阅读设置／模式、阅读位置、目录和收藏直接可用；分享卡、朗读、高级阅读工具、段落摘录、阅读反馈及本地笔记收进异步 `BlogToolDisclosure`。折叠同步作废 revision，迟到成功／失败／finally 均不能污染下一次打开；关闭卸载子面板。Escape 对 IME、编辑控件与嵌套模态让行，正常关闭回 summary；显式“回到正文”在折叠布局更新后才聚焦标题。隐藏、pagehide、切文与卸载清理，不重放旧状态。
+- [x] 最终聚焦 **114 总／111 pass／3 个既有 build-gated skip／0 fail／0 cancelled／0 todo**、Vue warning 0。唯一 CPU0 串行 runner、Node 测试并发 1、堆上限 **1,536 MiB**、受限线程池完成 fresh `npm run check`，于 **2026-12-17T23:58:51Z 退出 0**：Node **3,096 总／3,089 pass／7 个既有 build-gated skip／0 fail／0 cancelled／0 todo**；Worker／Functions／Vue 类型、fresh 构建、**218 项资源引用／123 个扫描文件／缺失与孤儿 0**及原普通预算通过。全量既有 Vue fixture warning **143** 条、本机 `%VITE_API_BASE%` 未设置及 Vite 提示保留，不声称零告警。
+- [x] 同一 fresh `site-dist` 六门控 **83/83**（Stage4／5／6、BlogList／Post／Home Stage10：**7／24／42／3／4／3**），0 失败／取消／跳过／todo，runner **2026-12-17T23:59:12Z 退出 0**。**720** 个源码／配置／测试文件与 **231** 个产物指纹全程一致并复核匹配磁盘。冷 gzip JS／CSS：入口 **54,246／3,826 B**、Home **69,811／8,845 B**、BlogList **74,001／7,119 B**、文章 **69,410／6,430 B**；BlogList 距不变 **74,500 B** 上限余 **499 B**，未放宽任何预算。本机 gzip 不代表线上传输或设备性能；证据 `output/block94-final/{evidence-summary.json,serial-acceptance-result.json,focused-final.log,check-fresh.log,gate-*.log,stage6-final.json,*-*.sha256}`。
+- [x] 范围审计仅 **6 个预期路径**；实现源码 **352 增／100 删，净 +252 行、452 变更行**，另新增 **332 行**生命周期与结构回归；迁移精简不为凑净增行数补访客功能。范围外 **757 个跟踪文件**、旧 TODO／设计记录及两条生产 TODO 不变；无意外非忽略文件、错误迁移或新增凭证 pattern 命中，`git diff --check` 通过。Pattern scan 不是完整 secret audit；最终提交前复核见 `output/block94-final/{scope-audit-final.json,precommit-verification.json}`。
+- 非最终证据：生命周期修复前的全绿 check 已标 stale；旧断言及 VM 未编译 TypeScript 的聚焦失败保留，修复后单文件 11/11、上述最终聚焦及 fresh 全量通过。首个 preflight 曾轮询外部验证进程而未启动测试，已停止自己的 waiter 并归档；最终 runner 仅记录实际进程／内存后直接串行执行，不等 handoff、不停其他工作区进程。全量期间存在外部验证，可用内存曾观察到约 **370–400 MiB**，不声称全程独占。
+- 本块两次只读代理尝试（列表返回、文章审计中止不计通过），后续验收 contract workflow 为 0 代理，续验未新增，不宣称独立最终源码审查。Node／SFC 断言不是 Ego／浏览器／视觉／Axe／真实屏幕阅读器／实体设备验收。最终指定 key fetch 及 `merge --ff-only origin/main` 为 Already up to date，main **`802a15971e083b5e72401a4256a9b894bd95d2ae`**；主页维持 Block93 线上清单，无新增面板。不合 B 到 main、不部署、不改 Home／Worker／Functions／Nest／依赖／路由／配置、不操作生产数据或 Cloudflare，错误迁移未创建／执行。文档推前完成，全绿与审计后单一署名提交、origin／alt 各专用 key＋指定 known-hosts 推一次及 `ls-remote` 核完整 SHA，最终交付只写外部 STATUS 后停等评审。
+
 ## B lane Block93 — 主页访客页精简与管理功能迁移（2026-12-17，本地工程验收通过，交付核验见外部 STATUS）
 
 - [x] /tangwz、/lixq 仅保留已核对的线上结构：顶部工具栏、人物信息与各自已配置社交（Tangwz 6 个，Lixq 当前无社交配置）、设备卡、时间天气卡、各自配置的 6 个站点入口及一行页脚。访客页无最新文章、时间线、外观／排序设置、可选工具、足迹或额外分区；人物名字本身链接既有 /admin，保留原展示及轻量 hover／键盘焦点提示，无新显眼管理按钮。

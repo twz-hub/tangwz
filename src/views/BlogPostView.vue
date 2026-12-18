@@ -18,6 +18,7 @@ const PageNav = defineAsyncComponent(() => import('@/components/PageNav.vue'))
 import BlogReadingSettings from '@/components/BlogReadingSettings.vue'
 const BlogArticleSearch = defineAsyncComponent(() => import('@/components/BlogArticleSearch.vue'))
 const BlogReadingMode = defineAsyncComponent(() => import('@/components/BlogReadingMode.vue'))
+const BlogToolDisclosure = defineAsyncComponent(() => import('@/components/BlogToolDisclosure.vue'))
 const BackTop = defineAsyncComponent<Component>(() => import('@/components/BackTop.vue').catch(() =>
   () => h('a', { href: '#main-content', class: 'back-top' }, '回到顶部'),
 ))
@@ -44,6 +45,7 @@ const interactionsLoading = ref(false)
 const interactionsError = ref('')
 async function toggleInteractions(): Promise<void> {
   if (!post.value || loading.value || interactionsLoading.value || disposed) return
+  const revision = readingToolsRevision
   if (interactionsPanel.value) {
     interactionsActivated.value = true
     interactionsOpen.value = !interactionsOpen.value
@@ -54,14 +56,14 @@ async function toggleInteractions(): Promise<void> {
   interactionsLoading.value = true
   try {
     const component = (await import('@/components/BlogPostInteractions.vue')).default
-    if (disposed || id !== loadId) return
+    if (disposed || id !== loadId || revision !== readingToolsRevision) return
     interactionsPanel.value = component
     interactionsActivated.value = true
     interactionsOpen.value = true
   } catch {
-    if (!disposed && id === loadId) interactionsError.value = '反馈与笔记加载失败，请重试。'
+    if (!disposed && id === loadId && revision === readingToolsRevision) interactionsError.value = '反馈与笔记加载失败，请重试。'
   } finally {
-    if (!disposed && id === loadId) interactionsLoading.value = false
+    if (!disposed && id === loadId && revision === readingToolsRevision) interactionsLoading.value = false
   }
 }
 const paragraphPanel = shallowRef<Component>()
@@ -76,21 +78,50 @@ const shareCardPanel = shallowRef<Component>()
 const shareCardOpen = ref(false)
 const shareCardLoading = ref(false)
 const shareCardError = ref('')
+const readingToolsOpen = ref(false)
+let readingToolsRevision = 0
+function openReadingTools(): void {
+  readingToolsRevision++
+  readingToolsOpen.value = true
+}
+function closeReadingTools(): void {
+  readingToolsRevision++
+  readingToolsOpen.value = false
+  articleToolRevision += 1
+  lightbox.value = null
+  articleTool.value = null
+  articleToolLoading.value = false
+  articleToolError.value = ''
+  paragraphPanelOpen.value = false
+  paragraphPanelLoading.value = false
+  paragraphPanelError.value = ''
+  readAloudOpen.value = false
+  readAloudLoading.value = false
+  readAloudError.value = ''
+  shareCardOpen.value = false
+  shareCardLoading.value = false
+  shareCardError.value = ''
+  interactionsOpen.value = false
+  interactionsActivated.value = false
+  interactionsLoading.value = false
+  interactionsError.value = ''
+}
 const shareMetadata = computed(() => post.value ? articleMetadata(route.path, post.value) : null)
 async function openShareCard(): Promise<void> {
   if (!post.value || loading.value || shareCardLoading.value || disposed) return
+  const revision = readingToolsRevision
   const id = loadId
   shareCardError.value = ''
   shareCardLoading.value = true
   try {
     const component = shareCardPanel.value ?? (await import('@/components/BlogShareCard.vue')).default
-    if (disposed || id !== loadId || document.hidden) return
+    if (disposed || id !== loadId || revision !== readingToolsRevision || document.hidden) return
     shareCardPanel.value = component
     shareCardOpen.value = true
   } catch {
-    if (!disposed && id === loadId) shareCardError.value = '分享卡加载失败，请重试。'
+    if (!disposed && id === loadId && revision === readingToolsRevision) shareCardError.value = '分享卡加载失败，请重试。'
   } finally {
-    if (!disposed && id === loadId) shareCardLoading.value = false
+    if (!disposed && id === loadId && revision === readingToolsRevision) shareCardLoading.value = false
   }
 }
 type ArticleTool = 'compare' | 'gallery' | 'mindMap' | 'comments' | 'versions' | 'offline' | 'series' | 'sectionNav'
@@ -143,34 +174,36 @@ async function navigateMindMap(id: string): Promise<void> {
 }
 async function openParagraphNotes(): Promise<void> {
   if (!post.value || paragraphPanelLoading.value || disposed) return
+  const revision = readingToolsRevision
   const id = loadId
   paragraphPanelError.value = ''
   paragraphPanelLoading.value = true
   try {
     const component = paragraphPanel.value ?? (await import('@/components/BlogParagraphNotes.vue')).default
-    if (disposed || id !== loadId) return
+    if (disposed || id !== loadId || revision !== readingToolsRevision) return
     paragraphPanel.value = component
     paragraphPanelOpen.value = true
   } catch {
-    if (!disposed && id === loadId) paragraphPanelError.value = '摘录工具加载失败，请重试。'
+    if (!disposed && id === loadId && revision === readingToolsRevision) paragraphPanelError.value = '摘录工具加载失败，请重试。'
   } finally {
-    if (!disposed && id === loadId) paragraphPanelLoading.value = false
+    if (!disposed && id === loadId && revision === readingToolsRevision) paragraphPanelLoading.value = false
   }
 }
 async function openReadAloud(): Promise<void> {
   if (!post.value || readAloudLoading.value || disposed) return
+  const revision = readingToolsRevision
   const id = loadId
   readAloudError.value = ''
   readAloudLoading.value = true
   try {
     const component = readAloudPanel.value ?? (await import('@/components/BlogReadAloud.vue')).default
-    if (disposed || id !== loadId) return
+    if (disposed || id !== loadId || revision !== readingToolsRevision) return
     readAloudPanel.value = component
     readAloudOpen.value = true
   } catch {
-    if (!disposed && id === loadId) readAloudError.value = '朗读工具加载失败，请重试。'
+    if (!disposed && id === loadId && revision === readingToolsRevision) readAloudError.value = '朗读工具加载失败，请重试。'
   } finally {
-    if (!disposed && id === loadId) readAloudLoading.value = false
+    if (!disposed && id === loadId && revision === readingToolsRevision) readAloudLoading.value = false
   }
 }
 const lightbox = ref<{ images: string[]; index: number } | null>(null)
@@ -318,23 +351,7 @@ function clearCopyTimers(): void {
 }
 
 async function loadPost(slug: string): Promise<void> {
-  interactionsOpen.value = false
-  interactionsActivated.value = false
-  interactionsLoading.value = false
-  interactionsError.value = ''
-  articleToolRevision += 1
-  articleTool.value = null
-  articleToolLoading.value = false
-  articleToolError.value = ''
-  paragraphPanelOpen.value = false
-  paragraphPanelLoading.value = false
-  paragraphPanelError.value = ''
-  readAloudOpen.value = false
-  readAloudLoading.value = false
-  readAloudError.value = ''
-  shareCardOpen.value = false
-  shareCardLoading.value = false
-  shareCardError.value = ''
+  closeReadingTools()
   flushReadingMemory()
   cancelReadingRestore()
   readingTracking = false
@@ -799,29 +816,51 @@ const readMinutes = computed(() => {
         </header>
         <BlogReadingSettings :key="`${post.slug}:reading-settings`" :root="pageRef" :body="markdownRef" :article-key="post.slug" :position-locked="restoringReading || preparingAnchor" @layout-start="onReadingSettingsLayoutStart" @layout-end="onReadingSettingsLayoutEnd" />
         <BlogReadingMode :root="pageRef" :body="markdownRef" :article-key="post.slug" />
-        <div class="share-card-entry">
-          <button type="button" class="continue-reading" :disabled="shareCardLoading" :aria-expanded="shareCardOpen" @click="shareCardOpen ? shareCardOpen = false : openShareCard()">{{ shareCardLoading ? '正在加载分享卡…' : shareCardOpen ? '收起文章分享卡' : '生成文章分享卡' }}</button>
-          <p v-if="shareCardError" role="status">{{ shareCardError }}</p>
-        </div>
-        <component :is="shareCardPanel" v-if="shareCardOpen && shareCardPanel && shareMetadata" :key="`${post.slug}:share-card`" :metadata="shareMetadata" @close="shareCardOpen = false" />
-        <div class="read-aloud-entry">
-          <button type="button" class="continue-reading" :disabled="readAloudLoading" :aria-expanded="readAloudOpen" @click="readAloudOpen ? readAloudOpen = false : openReadAloud()">
-            {{ readAloudLoading ? '正在加载朗读工具…' : readAloudOpen ? '收起朗读工具' : '朗读文章' }}
-          </button>
-          <p v-if="readAloudError" role="status">{{ readAloudError }}</p>
-        </div>
-        <component :is="readAloudPanel" v-if="readAloudOpen && readAloudPanel" :key="post.slug" :slug="post.slug" :body="markdownRef" :content="post.content_md" />
-        <section class="article-tool-entry" aria-label="更多阅读工具">
-          <div class="article-tool-buttons" role="group" aria-label="选择阅读工具">
-            <button v-for="tool in (['compare', 'gallery', 'mindMap', 'comments', 'versions', 'offline', 'series', 'sectionNav'] as const)" :key="tool" type="button" class="continue-reading" :aria-expanded="articleTool === tool" @click="toggleArticleTool(tool)">{{ articleTool === tool ? '收起' : '' }}{{ articleToolLabels[tool] }}</button>
+        <BlogToolDisclosure
+          :key="`${post.slug}:reading-tools`"
+          label="更多阅读工具与本机笔记"
+          scope="正文、目录和收藏可直接使用；这里的工具只在当前浏览器按需加载，不会修改公开文章或上传阅读记录。"
+          :article-key="post.slug"
+          :return-target="titleRef"
+          @open="openReadingTools"
+          @close="closeReadingTools"
+          @focus-reading="closeReadingTools"
+        >
+          <div class="share-card-entry">
+            <button type="button" class="continue-reading" :disabled="shareCardLoading" :aria-expanded="shareCardOpen" @click="shareCardOpen ? shareCardOpen = false : openShareCard()">{{ shareCardLoading ? '正在加载分享卡…' : shareCardOpen ? '收起文章分享卡' : '生成文章分享卡' }}</button>
+            <p v-if="shareCardError" role="status">{{ shareCardError }}</p>
           </div>
-          <p v-if="articleToolLoading" role="status">正在加载阅读工具…</p>
-          <p v-if="articleToolError" role="status">{{ articleToolError }}</p>
-          <component v-if="articleTool === 'offline' && articleTools.offline" :is="articleTools.offline" :key="`${post.slug}:offline`" :slug="post.slug" :title="post.title" :content="post.content_md" :author="post.author" :created-at="post.created_at" @close="toggleArticleTool('offline')" />
-          <component v-else-if="articleTool === 'series' && articleTools.series" :is="articleTools.series" :key="`${post.slug}:series`" :slug="post.slug" :title="post.title" :tags="post.tags" :created-at="post.created_at" :posts="seriesPosts" :loading="relatedLoading" :error="relatedError" />
-          <component v-else-if="articleTool === 'sectionNav' && articleTools.sectionNav" :is="articleTools.sectionNav" :key="`${post.slug}:sectionNav`" :headings="renderedArticle.headings" :active-heading-id="activeHeadingId" @navigate="navigateMindMap" />
-          <component v-else-if="articleTool && articleTools[articleTool]" :is="articleTools[articleTool]" :key="`${post.slug}:${articleTool}`" :slug="post.slug" :title="post.title" :body="markdownRef ?? null" :content="post.content_md" @navigate="navigateMindMap" @open="lightbox = null" />
-        </section>
+          <component :is="shareCardPanel" v-if="shareCardOpen && shareCardPanel && shareMetadata" :key="`${post.slug}:share-card`" :metadata="shareMetadata" @close="shareCardOpen = false" />
+          <div class="read-aloud-entry">
+            <button type="button" class="continue-reading" :disabled="readAloudLoading" :aria-expanded="readAloudOpen" @click="readAloudOpen ? readAloudOpen = false : openReadAloud()">
+              {{ readAloudLoading ? '正在加载朗读工具…' : readAloudOpen ? '收起朗读工具' : '朗读文章' }}
+            </button>
+            <p v-if="readAloudError" role="status">{{ readAloudError }}</p>
+          </div>
+          <component :is="readAloudPanel" v-if="readAloudOpen && readAloudPanel" :key="post.slug" :slug="post.slug" :body="markdownRef" :content="post.content_md" />
+          <section class="article-tool-entry" aria-label="更多阅读工具">
+            <div class="article-tool-buttons" role="group" aria-label="选择阅读工具">
+              <button v-for="tool in (['compare', 'gallery', 'mindMap', 'comments', 'versions', 'offline', 'series', 'sectionNav'] as const)" :key="tool" type="button" class="continue-reading" :aria-expanded="articleTool === tool" @click="toggleArticleTool(tool)">{{ articleTool === tool ? '收起' : '' }}{{ articleToolLabels[tool] }}</button>
+            </div>
+            <p v-if="articleToolLoading" role="status">正在加载阅读工具…</p>
+            <p v-if="articleToolError" role="status">{{ articleToolError }}</p>
+            <component v-if="articleTool === 'offline' && articleTools.offline" :is="articleTools.offline" :key="`${post.slug}:offline`" :slug="post.slug" :title="post.title" :content="post.content_md" :author="post.author" :created-at="post.created_at" @close="toggleArticleTool('offline')" />
+            <component v-else-if="articleTool === 'series' && articleTools.series" :is="articleTools.series" :key="`${post.slug}:series`" :slug="post.slug" :title="post.title" :tags="post.tags" :created-at="post.created_at" :posts="seriesPosts" :loading="relatedLoading" :error="relatedError" />
+            <component v-else-if="articleTool === 'sectionNav' && articleTools.sectionNav" :is="articleTools.sectionNav" :key="`${post.slug}:sectionNav`" :headings="renderedArticle.headings" :active-heading-id="activeHeadingId" @navigate="navigateMindMap" />
+            <component v-else-if="articleTool && articleTools[articleTool]" :is="articleTools[articleTool]" :key="`${post.slug}:${articleTool}`" :slug="post.slug" :title="post.title" :body="markdownRef ?? null" :content="post.content_md" @navigate="navigateMindMap" @open="lightbox = null" />
+          </section>
+          <div class="paragraph-tools">
+            <button type="button" class="continue-reading" :disabled="paragraphPanelLoading" :aria-expanded="paragraphPanelOpen" @click="paragraphPanelOpen ? paragraphPanelOpen = false : openParagraphNotes()">{{ paragraphPanelLoading ? '正在加载摘录工具…' : paragraphPanelOpen ? '收起摘录工具' : '段落分享与摘录笔记' }}</button>
+            <p v-if="paragraphPanelError" role="status">{{ paragraphPanelError }}</p>
+          </div>
+          <component :is="paragraphPanel" v-if="paragraphPanelOpen && paragraphPanel" :key="post.slug" :slug="post.slug" :body="markdownRef" :path="route.fullPath" />
+          <section v-if="!loading" class="interaction-entry" aria-label="阅读反馈与本地笔记">
+            <button type="button" class="continue-reading" :disabled="interactionsLoading" :aria-expanded="interactionsOpen" @click="toggleInteractions">{{ interactionsLoading ? '正在加载反馈与笔记…' : interactionsOpen ? '收起反馈与本地笔记' : '打开阅读反馈与本地笔记' }}</button>
+            <p class="related-scope">反馈与笔记仅保存在当前浏览器，不会上传；当前未开放公开评论。</p>
+            <p v-if="interactionsError" role="status">{{ interactionsError }}</p>
+            <component :is="interactionsPanel" v-if="interactionsActivated && interactionsPanel" v-show="interactionsOpen" :key="post.slug" :slug="post.slug" :title="post.title" />
+          </section>
+        </BlogToolDisclosure>
         <aside class="reading-memory" aria-label="本机阅读进度">
           <p v-if="rememberedReading">上次读到正文约 {{ Math.round(rememberedReading.ratio * 100) }}% · <time :datetime="new Date(rememberedReading.updatedAt).toISOString()">{{ formatDate(rememberedReading.updatedAt) }}</time></p>
           <p v-else>阅读位置仅记在当前浏览器，不上传；开始滚动阅读后记录。</p>
@@ -842,11 +881,6 @@ const readMinutes = computed(() => {
             >{{ heading.title }}</a>
           </nav>
         </details>
-        <div class="paragraph-tools">
-          <button type="button" class="continue-reading" :disabled="paragraphPanelLoading" :aria-expanded="paragraphPanelOpen" @click="paragraphPanelOpen ? paragraphPanelOpen = false : openParagraphNotes()">{{ paragraphPanelLoading ? '正在加载摘录工具…' : paragraphPanelOpen ? '收起摘录工具' : '段落分享与摘录笔记' }}</button>
-          <p v-if="paragraphPanelError" role="status">{{ paragraphPanelError }}</p>
-        </div>
-        <component :is="paragraphPanel" v-if="paragraphPanelOpen && paragraphPanel" :key="post.slug" :slug="post.slug" :body="markdownRef" :path="route.fullPath" />
         <!-- markdown-it 已关闭 raw HTML，内容来自自己后台，v-html 安全 -->
         <BlogArticleSearch v-if="articleFind" :body="markdownRef" :query="articleFind" :article-key="post.slug" :disabled="restoringReading || preparingAnchor || Boolean(route.hash)" @ready="queueProgressUpdate" />
         <div
@@ -881,13 +915,6 @@ const readMinutes = computed(() => {
           <span class="pn-title">{{ nextPostNav.title }}</span>
         </RouterLink>
       </nav>
-
-      <section v-if="post && !loading" class="interaction-entry" aria-label="阅读反馈与本地笔记">
-        <button type="button" class="continue-reading" :disabled="interactionsLoading" :aria-expanded="interactionsOpen" @click="toggleInteractions">{{ interactionsLoading ? '正在加载反馈与笔记…' : interactionsOpen ? '收起反馈与本地笔记' : '打开阅读反馈与本地笔记' }}</button>
-        <p class="related-scope">反馈与笔记仅保存在当前浏览器，不会上传；当前未开放公开评论。</p>
-        <p v-if="interactionsError" role="status">{{ interactionsError }}</p>
-        <component :is="interactionsPanel" v-if="interactionsActivated && interactionsPanel" v-show="interactionsOpen" :key="post.slug" :slug="post.slug" :title="post.title" />
-      </section>
 
       <section v-if="post && !loading" class="related-reading" aria-labelledby="related-reading-title" :aria-busy="relatedLoading">
           <h2 id="related-reading-title">同主题，接着读</h2>
