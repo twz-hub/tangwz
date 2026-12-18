@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import type { GuestbookMessage } from '@/lib/api'
+import { useCopyActionFeedback } from '@/composables/useCopyActionFeedback'
+import { useGuestbookReaderNavigation } from '@/composables/useGuestbookReaderNavigation'
 import { safeStorage } from '@/utils'
 import {
   analyzeThreadConversation,
@@ -70,7 +72,7 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   reply: [message: GuestbookMessage, isNested: boolean]
-  'toggle-expand': []
+  'toggle-expand': [expanded: boolean]
 }>()
 
 const BOOKMARK_STORAGE_KEY = 'tangwz:gb-thread-bookmarks'
@@ -118,6 +120,14 @@ function loadBookmarkedIds(): number[] {
 }
 
 const DEFAULT_COLLAPSED_THRESHOLD = 3
+const CopyActionFeedback = defineAsyncComponent(() => import('@/components/CopyActionFeedback.vue'))
+const { state: copyState, message: copyMessage, manualText: copyManualText, copyText: writeCopyText, reset: resetCopyFeedback } = useCopyActionFeedback()
+const threadRegion = ref<HTMLElement | null>(null)
+const threadOptionsTrigger = ref<HTMLButtonElement | null>(null)
+const threadOptionsRegion = ref<HTMLElement | null>(null)
+const threadOptionsId = `guestbook-thread-options-${useId()}`
+let threadOptionsRevision = 0
+let disposed = false
 
 const sortMode = ref<ThreadSortMode>('oldest')
 const selectedAuthor = ref<string | null>(null)
@@ -125,11 +135,11 @@ const onlyOpReplies = ref(false)
 const onlyUnread = ref(false)
 const onlyBookmarked = ref(false)
 const threadQuery = ref('')
+const threadOptionsOpen = ref(false)
 const bookmarkedIds = ref<number[]>(loadBookmarkedIds())
 const bookmarkedSet = computed(() => new Set(bookmarkedIds.value))
-const copyTranscriptHint = ref('')
 
-const isThreadExpanded = ref(false)
+const isThreadExpanded = ref(props.expanded)
 const collapsedBranchIds = ref<Set<number>>(new Set())
 const contextTargetId = ref<number | null>(null)
 const highlightedFloorId = ref<number | null>(null)
@@ -277,6 +287,31 @@ function jumpToFirstUnread(): void {
   }
 }
 
+// Navigation may reveal the three-reply preview, but never clears an author/query
+// filter or a collapsed branch. A hidden destination is reported, not substituted.
+const floorNavigation = useGuestbookReaderNavigation({
+  ids: () => flattenedReplies.value.map((node) => node.message.id),
+  enabled: () => threadSummary.value.totalReplies > 0,
+  context: () => [props.rootMessage.id, sortMode.value, selectedAuthor.value,
+    onlyOpReplies.value, onlyUnread.value, onlyBookmarked.value, threadQuery.value,
+    [...collapsedBranchIds.value].sort((a, b) => a - b).join(','),
+    [...bookmarkedIds.value].sort((a, b) => a - b).join(','), pinnedReplyId.value,
+    lastReadAt.value],
+  prepare: (id) => {
+    if (!isThreadExpanded.value) emit('toggle-expand', true)
+    isThreadExpanded.value = true
+    highlightedFloorId.value = id
+  },
+  resolve: (id) => threadRegion.value?.querySelector<HTMLElement>(
+    `[id="${formatReplyPermalinkHash(props.rootMessage.id, id).slice(1)}"]`,
+  ) ?? null,
+  label: (id) => {
+    const floor = flattenedReplies.value.find((node) => node.message.id === id)?.floorNumber
+    return floor ? `第 ${floor} 楼` : '目标回复'
+  },
+})
+const { message: floorNavigationMessage } = floorNavigation
+
 function applyPermalinkHighlightFromHash(): void {
   if (typeof window === 'undefined') return
   const parsed = parseReplyPermalinkHash(window.location.hash)
@@ -291,12 +326,17 @@ watch(
   (rootId) => {
     selectedAuthor.value = null
     onlyOpReplies.value = false
-  onlyUnread.value = false
+    onlyUnread.value = false
     onlyBookmarked.value = false
     threadQuery.value = ''
     contextTargetId.value = null
     highlightedFloorId.value = null
     pinnedReplyId.value = null
+    threadOptionsOpen.value = false
+    threadOptionsRevision++
+    isThreadExpanded.value = props.expanded
+    floorNavigation.cancel()
+    resetCopyFeedback()
     collapsedBranchIds.value = parseCollapsedBranchIds(
       safeStorage.get(buildCollapsedBranchStorageKey(rootId)),
     )
@@ -305,8 +345,62 @@ watch(
     )
     applyPermalinkHighlightFromHash()
   },
-  { immediate: true },
+  { immediate: true, flush: 'sync' },
 )
+watch(() => props.expanded, (expanded) => {
+  isThreadExpanded.value = expanded
+})
+watch(threadOptionsOpen, (open) => {
+  if (!open) resetCopyFeedback()
+}, { flush: 'sync' })
+
+async function closeThreadOptions(restoreFocus = false): Promise<void> {
+  if (!threadOptionsOpen.value) return
+  const active = typeof document === 'undefined' ? null : document.activeElement
+  const returnFocus = restoreFocus || (active !== null && Boolean(threadOptionsRegion.value?.contains(active)))
+  threadOptionsOpen.value = false
+  const request = ++threadOptionsRevision
+  await nextTick()
+  if (disposed || request !== threadOptionsRevision || threadOptionsOpen.value || !returnFocus
+    || (typeof document !== 'undefined' && document.hidden)) return
+  if (threadOptionsTrigger.value?.isConnected) threadOptionsTrigger.value.focus({ preventScroll: true })
+}
+
+function toggleThreadOptions(): void {
+  if (disposed || (typeof document !== 'undefined' && document.hidden)) return
+  if (threadOptionsOpen.value) void closeThreadOptions()
+  else {
+    threadOptionsRevision++
+    threadOptionsOpen.value = true
+  }
+}
+
+function onThreadOptionsKeydown(event: KeyboardEvent): void {
+  if (!threadOptionsOpen.value || event.key !== 'Escape' || event.isComposing
+    || event.keyCode === 229 || event.defaultPrevented) return
+  event.preventDefault()
+  event.stopPropagation()
+  void closeThreadOptions(true)
+}
+
+function onVisibilityChange(): void {
+  if (!document.hidden) return
+  void closeThreadOptions()
+  resetCopyFeedback()
+}
+onMounted(() => document.addEventListener('visibilitychange', onVisibilityChange))
+onBeforeUnmount(() => {
+  disposed = true
+  threadOptionsRevision++
+  if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibilityChange)
+})
+
+function toggleMainThreadExpansion(): void {
+  const expanded = !isThreadExpanded.value
+  floorNavigation.cancel()
+  isThreadExpanded.value = expanded
+  emit('toggle-expand', expanded)
+}
 
 function toggleFloorBookmark(msgId: number): void {
   const exists = bookmarkedIds.value.includes(msgId)
@@ -317,22 +411,21 @@ function toggleFloorBookmark(msgId: number): void {
   safeStorage.set(BOOKMARK_STORAGE_KEY, JSON.stringify(next))
 }
 
+async function copyPayload(text: string, success: string): Promise<void> {
+  await writeCopyText(text, {
+    success,
+    manual: '浏览器未允许自动复制。文本已保留，请点选下方文本框后手动复制。',
+    empty: '没有可复制的内容。',
+  })
+}
+
 async function copyThreadTranscript(): Promise<void> {
-  const md = buildThreadMarkdownTranscript(
+  const markdown = buildThreadMarkdownTranscript(
     combinedMessages.value,
     props.rootMessage.id,
     props.timeAgo,
   )
-  if (!md) return
-  try {
-    await navigator.clipboard?.writeText(md)
-    copyTranscriptHint.value = '已复制对话纪要'
-    setTimeout(() => {
-      copyTranscriptHint.value = ''
-    }, 2000)
-  } catch {
-    copyTranscriptHint.value = '复制失败'
-  }
+  if (markdown) await copyPayload(markdown, '已复制对话纪要')
 }
 
 function persistCollapsedBranches(ids: ReadonlySet<number>): void {
@@ -359,16 +452,7 @@ function expandAllThreadBranches(): void {
 }
 
 async function copyQuoteSnippet(msg: GuestbookMessage): Promise<void> {
-  const snippet = formatQuoteReplySnippet(msg)
-  try {
-    await navigator.clipboard?.writeText(snippet)
-    copyTranscriptHint.value = '已复制引用'
-    setTimeout(() => {
-      copyTranscriptHint.value = ''
-    }, 1800)
-  } catch {
-    copyTranscriptHint.value = '复制失败'
-  }
+  await copyPayload(formatQuoteReplySnippet(msg), '已复制引用')
 }
 
 function togglePinnedReply(replyId: number): void {
@@ -377,31 +461,16 @@ function togglePinnedReply(replyId: number): void {
 
 async function copyReplyPermalink(replyId: number): Promise<void> {
   const hash = formatReplyPermalinkHash(props.rootMessage.id, replyId)
-  const url = typeof window !== 'undefined' ? `${window.location.origin}${window.location.pathname}${hash}` : hash
-  try {
-    await navigator.clipboard?.writeText(url)
-    copyTranscriptHint.value = '已复制楼层链接'
-    setTimeout(() => {
-      copyTranscriptHint.value = ''
-    }, 1800)
-  } catch {
-    copyTranscriptHint.value = '复制失败'
-  }
+  const url = typeof window !== 'undefined'
+    ? `${window.location.origin}${window.location.pathname}${hash}`
+    : hash
+  await copyPayload(url, '已复制楼层链接')
 }
 
 async function copyContextChainQuote(): Promise<void> {
   if (!activeContext.value) return
   const text = formatReplyChainQuote(activeContext.value.chain)
-  if (!text) return
-  try {
-    await navigator.clipboard?.writeText(text)
-    copyTranscriptHint.value = '已复制对话链'
-    setTimeout(() => {
-      copyTranscriptHint.value = ''
-    }, 1800)
-  } catch {
-    copyTranscriptHint.value = '复制失败'
-  }
+  if (text) await copyPayload(text, '已复制对话链')
 }
 
 function toggleAuthorFilter(name: string): void {
@@ -419,13 +488,8 @@ function toggleContextChain(id: number): void {
   }
 }
 
-function jumpToFloor(targetId: number): void {
-  isThreadExpanded.value = true
-  highlightedFloorId.value = targetId
-  if (typeof document !== 'undefined') {
-    const elId = formatReplyPermalinkHash(props.rootMessage.id, targetId).slice(1)
-    document.getElementById(elId)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
-  }
+function jumpToFloor(targetId: number): Promise<boolean> {
+  return floorNavigation.goTo(targetId)
 }
 
 function focusParentMessage(parentId: number, currentId: number): void {
@@ -451,7 +515,7 @@ const SORT_OPTIONS: ReadonlyArray<{ id: ThreadSortMode; label: string }> = [
 </script>
 
 <template>
-  <div v-if="threadSummary.totalReplies > 0" class="gb-thread-v2" aria-label="楼中楼回复讨论区">
+  <div v-if="threadSummary.totalReplies > 0" ref="threadRegion" class="gb-thread-v2" aria-label="楼中楼回复讨论区">
     <!-- 顶部楼中楼统计与工具栏 -->
     <div class="gb-thread-toolbar">
       <div class="gb-thread-stats">
@@ -517,98 +581,61 @@ const SORT_OPTIONS: ReadonlyArray<{ id: ThreadSortMode; label: string }> = [
       </div>
 
       <div class="gb-thread-controls">
-        <div v-if="threadSummary.totalReplies >= 2" class="gb-sort-Switch" role="group" aria-label="楼中楼排序方式">
-          <button
-            v-for="opt in SORT_OPTIONS"
-            :key="opt.id"
-            type="button"
-            class="gb-ctrl-chip"
-            :class="{ 'is-active': sortMode === opt.id }"
-            :aria-pressed="sortMode === opt.id"
-            @click="sortMode = opt.id"
-          >
-            {{ opt.label }}
-          </button>
-        </div>
         <button
-          v-if="latestReplyId !== null && threadSummary.totalReplies >= 2"
           type="button"
           class="gb-ctrl-chip"
-          title="定位到最新一条回复"
-          @click="jumpToLatestReply"
+          :aria-expanded="isThreadExpanded"
+          @click="toggleMainThreadExpansion"
         >
-          定位最新
+          {{ isThreadExpanded ? '收起楼中楼' : `展开楼中楼 (${replies.length})` }}
+        </button>
+        <button v-if="unreadCount > 0" type="button" class="gb-ctrl-chip" @click="jumpToFirstUnread">
+          跳到首条未读
         </button>
         <button
           type="button"
           class="gb-ctrl-chip"
-          :class="{ 'is-active': onlyOpReplies }"
-          :aria-pressed="onlyOpReplies"
-          @click="onlyOpReplies = !onlyOpReplies"
+          ref="threadOptionsTrigger"
+          :aria-expanded="threadOptionsOpen"
+          :aria-controls="threadOptionsId"
+          @click="toggleThreadOptions"
         >
-          只看楼主
-        </button>
-        <button
-          v-if="unreadCount > 0 || onlyUnread"
-          type="button"
-          class="gb-ctrl-chip"
-          :class="{ 'is-active': onlyUnread }"
-          :aria-pressed="onlyUnread"
-          @click="onlyUnread = !onlyUnread"
-        >
-          只看未读 ({{ unreadCount }})
-        </button>
-        <button
-          type="button"
-          class="gb-ctrl-chip"
-          :class="{ 'is-active': onlyBookmarked }"
-          :aria-pressed="onlyBookmarked"
-          @click="onlyBookmarked = !onlyBookmarked"
-        >
-          ★ 书签楼层
-        </button>
-        <button
-          type="button"
-          class="gb-ctrl-chip"
-          :aria-expanded="props.expanded"
-          @click="emit('toggle-expand')"
-        >
-          {{ props.expanded ? '收起楼中楼' : `展开楼中楼 (${replies.length})` }}
-        </button>
-        <button
-          v-if="props.expanded && threadSummary.hasSubThreads"
-          type="button"
-          class="gb-ctrl-chip"
-          :class="{ 'is-active': hasCollapsedBranches }"
-          @click="hasCollapsedBranches ? expandAllThreadBranches() : collapseDeepBranches()"
-        >
-          {{ hasCollapsedBranches ? '全部展开' : '折叠深层' }}
-        </button>
-        <button
-          v-if="unreadCount > 0"
-          type="button"
-          class="gb-ctrl-chip"
-          @click="markThreadAsRead"
-        >
-          标为已读
-        </button>
-        <button
-          v-if="flattenedReplies.length >= 2 && latestReplyId !== null"
-          type="button"
-          class="gb-ctrl-chip"
-          @click="jumpToLatestReply"
-        >
-          跳到最新
-        </button>
-        <button
-          type="button"
-          class="gb-ctrl-chip"
-          @click="copyThreadTranscript"
-        >
-          {{ copyTranscriptHint || '复制对话纪要' }}
+          {{ threadOptionsOpen ? '收起楼层选项' : '楼层阅读选项' }}
         </button>
       </div>
     </div>
+    <div v-if="floorNavigationMessage" class="gb-navigation-status" role="status" aria-live="polite">
+      {{ floorNavigationMessage }}
+    </div>
+    <div
+      :id="threadOptionsId" ref="threadOptionsRegion" :hidden="!threadOptionsOpen"
+      class="gb-thread-options" role="region" aria-label="楼中楼阅读选项"
+      @keydown="onThreadOptionsKeydown"
+    >
+      <div v-if="threadSummary.totalReplies >= 2" class="gb-sort-Switch" role="group" aria-label="楼中楼排序方式">
+        <span class="gb-bar-label">排序</span>
+        <button
+          v-for="opt in SORT_OPTIONS" :key="opt.id" type="button" class="gb-ctrl-chip"
+          :class="{ 'is-active': sortMode === opt.id }" :aria-pressed="sortMode === opt.id"
+          @click="sortMode = opt.id"
+        >{{ opt.label }}</button>
+      </div>
+      <div class="gb-thread-option-row">
+        <button v-if="latestReplyId !== null" type="button" class="gb-ctrl-chip" @click="jumpToLatestReply">定位最新</button>
+        <button type="button" class="gb-ctrl-chip" :class="{ 'is-active': onlyOpReplies }" :aria-pressed="onlyOpReplies" @click="onlyOpReplies = !onlyOpReplies">只看楼主</button>
+        <button v-if="unreadCount > 0 || onlyUnread" type="button" class="gb-ctrl-chip" :class="{ 'is-active': onlyUnread }" :aria-pressed="onlyUnread" @click="onlyUnread = !onlyUnread">只看未读 ({{ unreadCount }})</button>
+        <button type="button" class="gb-ctrl-chip" :class="{ 'is-active': onlyBookmarked }" :aria-pressed="onlyBookmarked" @click="onlyBookmarked = !onlyBookmarked">★ 书签楼层</button>
+        <button v-if="isThreadExpanded && threadSummary.hasSubThreads" type="button" class="gb-ctrl-chip" :class="{ 'is-active': hasCollapsedBranches }" @click="hasCollapsedBranches ? expandAllThreadBranches() : collapseDeepBranches()">{{ hasCollapsedBranches ? '全部展开' : '折叠深层' }}</button>
+        <button v-if="unreadCount > 0" type="button" class="gb-ctrl-chip" @click="markThreadAsRead">标为已读</button>
+        <button type="button" class="gb-ctrl-chip" @click="copyThreadTranscript">复制对话纪要</button>
+      </div>
+      <button type="button" class="gb-ctrl-chip" @click="closeThreadOptions(true)">收起楼层选项（保留筛选）</button>
+    </div>
+    <CopyActionFeedback
+      v-if="copyState !== 'idle'"
+      :state="copyState" :message="copyMessage" :text="copyManualText"
+      @dismiss="resetCopyFeedback"
+    />
 
     <!-- 参与者胶囊筛选与楼内检索栏 -->
     <div v-if="threadSummary.totalReplies >= 2" class="gb-participants-bar" role="group" aria-label="按本楼层参与者与关键词筛选">
@@ -704,6 +731,7 @@ const SORT_OPTIONS: ReadonlyArray<{ id: ThreadSortMode; label: string }> = [
         :id="formatReplyPermalinkHash(props.rootMessage.id, node.message.id).slice(1)"
         :key="node.message.id"
         class="gb-reply-item"
+        tabindex="-1"
         :class="[
           `depth-${node.visualDepth}`,
           {
@@ -864,7 +892,7 @@ const SORT_OPTIONS: ReadonlyArray<{ id: ThreadSortMode; label: string }> = [
       <button
         type="button"
         class="gb-thread-toggle"
-        @click="isThreadExpanded = !isThreadExpanded"
+        @click="toggleMainThreadExpansion"
       >
         {{
           isThreadExpanded
@@ -1047,6 +1075,11 @@ const SORT_OPTIONS: ReadonlyArray<{ id: ThreadSortMode; label: string }> = [
   transition: border-color 0.2s ease, background 0.2s ease;
 }
 
+.gb-reply-item:focus {
+  outline: 2px solid var(--accent-soft, #c7d2fe);
+  outline-offset: 2px;
+}
+
 .gb-reply-item.depth-2 {
   margin-left: 14px;
   border-left: 2px solid rgba(167, 139, 250, 0.42);
@@ -1200,6 +1233,12 @@ const SORT_OPTIONS: ReadonlyArray<{ id: ThreadSortMode; label: string }> = [
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+@media (forced-colors: active) {
+  .gb-reply-item:focus {
+    outline-color: Highlight;
+  }
 }
 
 @media (max-width: 560px) {

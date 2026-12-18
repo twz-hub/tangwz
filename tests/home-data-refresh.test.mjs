@@ -132,6 +132,19 @@ test('a fresh guestbook visit skips shared profile requests; successive consumer
     'vue-router': { useRoute: () => ({ path: '/guestbook', query: {} }) },
     '@/router': {}, '@/utils': { safeStorage: { get() { return null }, set() {} } },
     '@/composables/usePausableInterval': { usePausableInterval() {} },
+    '@/composables/useGuestbookReaderNavigation': {
+      useGuestbookReaderNavigation: () => ({
+        message: vue.ref(''), position: vue.ref(0), total: vue.ref(0), pending: vue.ref(false),
+        step: async () => false, goTo: async () => false, cancel() {},
+      }),
+    },
+    '@/composables/useGuestbookReaderPanel': {
+      useGuestbookReaderPanel: () => ({
+        open: vue.ref(false), stage: vue.ref('idle'), component: vue.shallowRef(),
+        trigger: vue.ref(null), region: vue.ref(null), toggle() {}, close: async () => {},
+        retry: async () => {}, onKeydown() {},
+      }),
+    },
     '@/lib/guestbook-hot': { countMessageReactions: () => 0, scoreGuestbookMessage: () => 0, rankHotGuestbookMessages: (m) => m },
     '@/lib/guestbook-replies': { groupGuestbookReplies: (m) => ({ topLevel: m, repliesByParent: new Map() }), getRepliesFor: () => [], countRepliesFor: () => 0, applyGuestbookFilters: (m) => m, hasGuestbookSticker: () => false },
     '@/lib/guestbook-filters': { filterGuestbookThreads: (m) => m, resolveGuestbookLocalDateRange: () => ({ valid: true, error: '', fromInclusive: null, toExclusive: null }), selectVisibleGuestbookThreads: (grouped) => ({ topLevel: grouped.topLevel, repliesByParent: grouped.repliesByParent, messages: grouped.topLevel }) },
@@ -187,6 +200,19 @@ test('guestbook send shortcut leaves composition and plain Enter alone, and subm
     vue: { ...vue, onMounted() {}, onUnmounted() {} },
     'vue-router': { useRoute: () => ({ query: {} }) },
     '@/composables/usePausableInterval': { usePausableInterval() {} },
+    '@/composables/useGuestbookReaderNavigation': {
+      useGuestbookReaderNavigation: () => ({
+        message: vue.ref(''), position: vue.ref(0), total: vue.ref(0), pending: vue.ref(false),
+        step: async () => false, goTo: async () => false, cancel() {},
+      }),
+    },
+    '@/composables/useGuestbookReaderPanel': {
+      useGuestbookReaderPanel: () => ({
+        open: vue.ref(false), stage: vue.ref('idle'), component: vue.shallowRef(),
+        trigger: vue.ref(null), region: vue.ref(null), toggle() {}, close: async () => {},
+        retry: async () => {}, onKeydown() {},
+      }),
+    },
     '@/lib/guestbook-hot': { countMessageReactions: () => 0, scoreGuestbookMessage: () => 0, rankHotGuestbookMessages: (m) => m },
     '@/lib/guestbook-replies': { groupGuestbookReplies: (m) => ({ topLevel: m, repliesByParent: new Map() }), getRepliesFor: () => [], countRepliesFor: () => 0, applyGuestbookFilters: (m) => m, hasGuestbookSticker: () => false },
     '@/lib/guestbook-filters': { filterGuestbookThreads: (m) => m, resolveGuestbookLocalDateRange: () => ({ valid: true, error: '', fromInclusive: null, toExclusive: null }), selectVisibleGuestbookThreads: (grouped) => ({ topLevel: grouped.topLevel, repliesByParent: grouped.repliesByParent, messages: grouped.topLevel }) },

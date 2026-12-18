@@ -17,6 +17,8 @@ const component = readFileSync(new URL('../src/components/guestbook/AdminVisitor
 const adminView = readFileSync(new URL('../src/views/AdminView.vue', import.meta.url), 'utf8')
 const adminHubTools = readFileSync(new URL('../src/components/AdminHubTools.vue', import.meta.url), 'utf8')
 const publicGuestbook = readFileSync(new URL('../src/views/GuestbookView.vue', import.meta.url), 'utf8')
+const readerOptions = readFileSync(new URL('../src/components/guestbook/GuestbookReaderOptions.vue', import.meta.url), 'utf8')
+const publicThread = readFileSync(new URL('../src/components/guestbook/GuestbookThreadNode.vue', import.meta.url), 'utf8')
 const publicCouple = readFileSync(new URL('../src/views/CoupleView.vue', import.meta.url), 'utf8')
 const moderation = readFileSync(new URL('../src/components/guestbook/GuestbookModerationPanel.vue', import.meta.url), 'utf8')
 
@@ -25,9 +27,12 @@ function moment(id, images = []) {
 }
 
 test('management-only controls remain absent from Guestbook and Couple public views', () => {
-  assert.doesNotMatch(publicGuestbook, /GuestbookModerationPanel|留言审核工作台|云端删除|管理令牌/)
+  for (const source of [publicGuestbook, readerOptions, publicThread]) {
+    assert.doesNotMatch(source, /GuestbookModerationPanel|留言审核工作台|云端删除|管理令牌|AdminVisitorTools/)
+  }
   assert.doesNotMatch(publicCouple, /CoupleMomentExport|导出当前命中动态|已加载公开动态导出/)
-  assert.match(publicGuestbook, /精选留言 \(\{\{ featuredIds\.length \}\}\)/, 'local featured browsing remains')
+  assert.match(publicGuestbook, /v-model:only-featured="onlyFeatured"[\s\S]*:featured-count="featuredIds\.length"/)
+  assert.match(readerOptions, /仅本浏览器精选 \(\{\{ featuredCount \}\}\)/, 'local featured browsing remains behind explicit reader options')
   assert.match(publicGuestbook, /取消置顶|置顶/, 'local pinning remains available')
   const travel = readFileSync(new URL('../src/views/TravelView.vue', import.meta.url), 'utf8')
   const yearbook = readFileSync(new URL('../src/views/YearbookView.vue', import.meta.url), 'utf8')

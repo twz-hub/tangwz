@@ -3,11 +3,12 @@ import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } fr
 import { useRoute } from 'vue-router'
 
 import BackTop from '@/components/BackTop.vue'
-import DatePicker from '@/components/DatePicker.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import PageNav from '@/components/PageNav.vue'
 import PageFooter from '@/components/PageFooter.vue'
 import { usePausableInterval } from '@/composables/usePausableInterval'
+import { useGuestbookReaderNavigation } from '@/composables/useGuestbookReaderNavigation'
+import { useGuestbookReaderPanel } from '@/composables/useGuestbookReaderPanel'
 import { fetchGuestbook, postGuestbook, type GuestbookMessage } from '@/lib/api'
 import type {
   GuestbookReactionEntry as ReactionEntry,
@@ -131,7 +132,6 @@ function loadSearchHistory(): string[] {
 }
 
 const searchHistory = ref<string[]>(loadSearchHistory())
-const activeMatchIndex = ref(0)
 
 function saveSearchHistory(items: string[]): void {
   safeStorage.set(SEARCH_HISTORY_KEY, JSON.stringify(items.slice(0, MAX_SEARCH_HISTORY)))
@@ -177,15 +177,7 @@ function splitSearchHighlight(text: string, query: string): Array<{ text: string
 }
 
 function jumpToNextMatch(): void {
-  if (!filteredMessages.value.length) return
-  const idx = activeMatchIndex.value % filteredMessages.value.length
-  const target = filteredMessages.value[idx]
-  activeMatchIndex.value = (idx + 1) % filteredMessages.value.length
-  if (!target || typeof document === 'undefined') return
-  const el = document.querySelector(`[data-message-id="${target.id}"]`)
-  if (el && typeof el.scrollIntoView === 'function') {
-    el.scrollIntoView({ behavior: 'smooth', block: 'center' })
-  }
+  void rootNavigation.step('next')
 }
 
 function loadExpandedThreadIds(): number[] {
@@ -326,7 +318,6 @@ function clearAllFilters(): void {
   onlyFeatured.value = false
   activeReactionFilter.value = null
   sortOrder.value = 'newest'
-  activeMatchIndex.value = 0
 }
 
 // Resolve parent links before moderation so hidden roots/branches cannot become new top-level posts.
@@ -463,10 +454,8 @@ function removeFilterChip(key: ActiveFilterKey): void {
     case 'reaction': activeReactionFilter.value = null; break
     case 'sort': sortOrder.value = 'newest'; break
   }
-  activeMatchIndex.value = 0
 }
 
-watch([filteredMessages, filterQuery, searchScope], () => { activeMatchIndex.value = 0 })
 
 function toggleReactionFilter(emoji: string): void {
   activeReactionFilter.value = activeReactionFilter.value === emoji ? null : emoji
@@ -496,6 +485,33 @@ const pinnedMessages = computed(() =>
 )
 const unpinnedMessages = computed(() => filteredMessages.value.filter((m) => !isFeatured(m.id) && !isPinned(m.id)))
 
+const {
+  open: readerOptionsOpen, stage: readerOptionsStage, component: readerOptionsComponent,
+  trigger: readerOptionsTrigger, region: readerOptionsRegion,
+  toggle: toggleReaderOptions, close: closeReaderOptions, retry: retryReaderOptions,
+  onKeydown: onReaderOptionsKeydown,
+} = useGuestbookReaderPanel(() => import('@/components/guestbook/GuestbookReaderOptions.vue').then((m) => m.default))
+const rootNavigation = useGuestbookReaderNavigation({
+  ids: () => [...pinnedMessages.value, ...unpinnedMessages.value].map((message) => message.id),
+  enabled: () => wallTab.value === 'all' && Boolean(filterQuery.value.trim()) && !loading.value,
+  context: () => [filterQuery.value, searchScope.value, selectedAuthor.value, sortOrder.value, filteredMessages.value],
+  resolve: (id) => wallSection.value?.querySelector<HTMLElement>(`[data-message-id="${id}"]`) ?? null,
+  label: () => '匹配主留言线程',
+})
+const { message: readerNavigationMessage, position: readerMatchPosition, total: readerMatchTotal, pending: readerJumpPending } = rootNavigation
+const readerAuthors = computed(() => avatarWallAuthors.value.map((author) => author.nickname))
+function setReaderAuthor(author: string | null): void {
+  selectedAuthor.value = author
+}
+const readerOptionSummary = computed(() => {
+  const parts = [`${filteredMessages.value.length} 个主留言线程`]
+  if (dateFrom.value || dateTo.value) parts.push('日期已限定')
+  if (replyFacet.value !== 'all') parts.push('回复状态已限定')
+  if (selectedAuthor.value) parts.push(`作者：${selectedAuthor.value}`)
+  if (filterMode.value !== 'all') parts.push(`模式：${filterModes.find((item) => item.id === filterMode.value)?.label ?? ''}`)
+  return parts.join(' · ')
+})
+
 const reactionSummary = computed(() => {
   const counts = REACTION_EMOJIS.map((emoji) => {
     const count = filteredMessages.value.reduce((sum, m) => sum + getReaction(m.id, emoji).count, 0)
@@ -516,13 +532,11 @@ const allThreadsExpanded = computed(
   () => threadedRootIds.value.length > 0 && expandedThreadCount.value === threadedRootIds.value.length,
 )
 
-function toggleThreadExpanded(threadId: number): void {
+function toggleThreadExpanded(threadId: number, expanded?: boolean): void {
   const next = new Set(expandedThreadIds.value)
-  if (next.has(threadId)) {
-    next.delete(threadId)
-  } else {
-    next.add(threadId)
-  }
+  const shouldExpand = expanded ?? !next.has(threadId)
+  if (shouldExpand) next.add(threadId)
+  else next.delete(threadId)
   expandedThreadIds.value = next
   saveExpandedThreadIds(next)
 }
@@ -825,63 +839,16 @@ function timeAgo(ts: number): string {
             <span v-if="!loading && (!loadFailed || messages.length)" class="count">
               {{ wallTab === 'hot' ? `Top ${hotLimit}` : `已筛出 ${filteredMessages.length} / 已加载 ${groupedMessages.topLevel.length} 个根留言线程` }}
             </span>
-            <template v-if="!loading && messages.length > 0">
-              <button
-                v-for="mode in filterModes"
-                :key="mode.id"
-                class="sort-btn"
-                type="button"
-                :class="{ active: filterMode === mode.id }"
-                :aria-pressed="filterMode === mode.id"
-                @click="filterMode = mode.id"
-              >
-                {{ mode.label }}
-              </button>
-              <button
-                class="sort-btn"
-                type="button"
-                :class="{ active: onlyFeatured }"
-                :aria-pressed="onlyFeatured"
-                @click="onlyFeatured = !onlyFeatured"
-              >
-                精选留言 ({{ featuredIds.length }})
-              </button>
-              <button
-                class="sort-btn"
-                type="button"
-                :class="{ active: replyNotifyEnabled }"
-                :aria-pressed="replyNotifyEnabled"
-                @click="toggleReplyNotify"
-              >
-                新回复提醒{{ replyNotifyEnabled ? '：开' : '：关' }}
-              </button>
-              <button
-                v-if="unreadReplyCount > 0"
-                class="sort-btn active"
-                type="button"
-                @click="markRepliesRead"
-              >
-                {{ unreadReplyCount }} 条新回复 · 全部已读
-              </button>
-            </template>
             <button
-              v-if="wallTab === 'all' && threadedRootIds.length > 0"
-              class="sort-btn"
+              v-if="!loading && messages.length > 0"
+              :ref="(element) => { readerOptionsTrigger = element as HTMLElement | null }"
+              class="sort-btn reader-options-toggle"
               type="button"
-              :class="{ active: allThreadsExpanded }"
-              :aria-pressed="allThreadsExpanded"
-              @click="toggleAllThreadsExpanded"
+              :aria-expanded="readerOptionsOpen"
+              aria-controls="guestbook-reader-options"
+              @click="toggleReaderOptions"
             >
-              {{ allThreadsExpanded ? '全部收起' : '全部展开' }} ({{ expandedThreadCount }}/{{ threadedRootIds.length }})
-            </button>
-            <button
-              v-if="wallTab === 'all' && messages.length > 1"
-              class="sort-btn"
-              type="button"
-              :aria-pressed="sortOrder === 'oldest'"
-              @click="sortOrder = sortOrder === 'newest' ? 'oldest' : 'newest'"
-            >
-              {{ sortOrder === 'newest' ? '最新在前' : '最早在前' }}
+              {{ readerOptionsOpen ? '收起选项' : '筛选与阅读选项' }}{{ activeFilterChips.length ? ` (${activeFilterChips.length})` : '' }}
             </button>
             <button
               class="icon-btn"
@@ -909,53 +876,76 @@ function timeAgo(ts: number): string {
             @blur="recordSearchHistory(filterQuery)"
           />
           <span v-if="filterQuery.trim()" class="count" role="status" aria-live="polite">
-            {{ filteredMessages.length > 0 ? `匹配 ${filteredMessages.length} / ${messages.length} 条` : '无匹配留言' }}
+            {{ filteredMessages.length > 0 ? `匹配 ${filteredMessages.length} 个主留言线程` : '无匹配主留言线程' }}
           </span>
           <button
-            v-if="filterQuery.trim() && filteredMessages.length > 0"
+            v-if="filterQuery.trim() && filteredMessages.length > 0 && wallTab === 'all'"
             class="sort-btn search-jump-btn"
             type="button"
+            :disabled="readerJumpPending"
             @click="jumpToNextMatch"
           >
-            下一条匹配
+            下一条匹配{{ readerMatchPosition ? ` (${readerMatchPosition}/${readerMatchTotal})` : '' }}
           </button>
-          <button
-            class="sort-btn"
-            type="button"
-            :aria-pressed="searchScope !== 'all'"
-            @click="searchScope = searchScope === 'all' ? 'author' : searchScope === 'author' ? 'reply' : 'all'"
-          >
-            {{ searchScope === 'all' ? '搜：全部' : searchScope === 'author' ? '搜：仅昵称' : '搜：仅回复' }}
-          </button>
+          <span v-if="filterQuery.trim() && wallTab === 'hot'" class="count">切回全部留言可按显示顺序定位。</span>
           <button v-if="filterQuery" class="clear-btn" type="button" @click="filterQuery = ''">清除</button>
         </div>
-        <div v-if="!loading && messages.length > 0" class="wall-filters" aria-label="留言组合筛选">
-          <div class="wall-date-range">
-            <label class="filter-label" for="guestbook-date-from">主留言日期从</label>
-            <DatePicker
-              id="guestbook-date-from"
-              :model-value="dateFrom"
-              class="field filter-date-picker"
-              label="主留言日期起始（访客本地日期）"
-              placeholder="不限起始日期"
-              @update:model-value="dateFrom = $event"
-            />
-            <label class="filter-label" for="guestbook-date-to">至</label>
-            <DatePicker
-              id="guestbook-date-to"
-              :model-value="dateTo"
-              class="field filter-date-picker"
-              label="主留言日期结束（访客本地日期）"
-              placeholder="不限结束日期"
-              @update:model-value="dateTo = $event"
-            />
+        <p v-if="readerNavigationMessage" class="reader-navigation-status" role="status" aria-live="polite" aria-atomic="true">{{ readerNavigationMessage }}</p>
+        <div
+          v-if="!loading && messages.length > 0"
+          id="guestbook-reader-options"
+          :ref="(element) => { readerOptionsRegion = element as HTMLElement | null }"
+          :hidden="!readerOptionsOpen"
+          class="reader-options-region"
+          role="region"
+          tabindex="-1"
+          aria-label="筛选与阅读选项"
+          @keydown="onReaderOptionsKeydown"
+        >
+          <p v-if="readerOptionsStage === 'loading'" role="status">正在加载阅读选项…</p>
+          <div v-else-if="readerOptionsStage === 'error'" role="alert">
+            阅读选项暂时未能加载，仍可搜索和阅读留言。
+            <button class="retry-btn" type="button" @click="retryReaderOptions">重试加载选项</button>
           </div>
-          <label class="filter-label reply-facet-label" for="guestbook-reply-facet">回复状态</label>
-          <select id="guestbook-reply-facet" v-model="replyFacet" class="field reply-facet-select">
-            <option v-for="facet in replyFacets" :key="facet.id" :value="facet.id">{{ facet.label }}</option>
-          </select>
+          <component
+            :is="readerOptionsComponent"
+            v-if="readerOptionsOpen && readerOptionsComponent"
+            v-model:date-from="dateFrom"
+            v-model:date-to="dateTo"
+            v-model:search-scope="searchScope"
+            v-model:reply-facet="replyFacet"
+            v-model:filter-mode="filterMode"
+            v-model:only-featured="onlyFeatured"
+            v-model:sort-order="sortOrder"
+            :modes="filterModes"
+            :reply-facets="replyFacets"
+            :authors="readerAuthors"
+            :selected-author="selectedAuthor"
+            :history="searchHistory"
+            :featured-count="featuredIds.length"
+            :reply-notify-enabled="replyNotifyEnabled"
+            :unread-count="unreadReplyCount"
+            :expanded-count="expandedThreadCount"
+            :thread-count="threadedRootIds.length"
+            :all-expanded="allThreadsExpanded"
+            :reactions="reactionSummary.counts"
+            :reaction-total="reactionSummary.total"
+            :top-reaction="reactionSummary.top"
+            :active-reaction="activeReactionFilter"
+            @select-author="setReaderAuthor"
+            @select-history="filterQuery = $event"
+            @remove-history="removeSearchHistoryItem"
+            @clear-history="clearSearchHistory"
+            @toggle-notify="toggleReplyNotify"
+            @mark-read="markRepliesRead"
+            @toggle-expand="toggleAllThreadsExpanded"
+            @select-reaction="toggleReactionFilter"
+            @close="closeReaderOptions(true)"
+          />
+        </div>
+        <div v-if="!loading && messages.length > 0" class="wall-filters" aria-label="当前阅读范围">
           <p id="guestbook-date-range-help" class="filter-semantics">
-            已加载 {{ groupedMessages.topLevel.length }} 个根留言线程，本浏览器显示范围内有 {{ visibleThreads.topLevel.length }} 个；当前筛选显示 {{ filteredMessages.length }} 个主留言线程。
+            已加载 {{ groupedMessages.topLevel.length }} 个根留言线程，本浏览器显示范围内有 {{ visibleThreads.topLevel.length }} 个；{{ readerOptionSummary }}。
             日期按访客浏览器本地日历筛选主留言发布时间（起止日均包含，不按回复日期筛选）；仅本浏览器当前可见的回复参与搜索、回复状态和未读数。
             置顶、精选与表情回应仅保存在此浏览器。
           </p>
@@ -974,23 +964,6 @@ function timeAgo(ts: number): string {
             </button>
             <button type="button" class="clear-btn reset-filters-btn" @click="clearAllFilters">清除全部筛选</button>
           </div>
-        </div>
-        <div v-if="!loading && messages.length > 0 && searchHistory.length > 0" class="wall-search-history" aria-label="最近搜索">
-          <span class="search-history-label">最近搜索：</span>
-          <span v-for="item in searchHistory" :key="item" class="search-history-chip">
-            <button type="button" class="search-history-btn" @click="filterQuery = item; activeMatchIndex = 0">
-              {{ item }}
-            </button>
-            <button
-              type="button"
-              class="search-history-remove"
-              :aria-label="`删除搜索记录 ${item}`"
-              @click="removeSearchHistoryItem(item)"
-            >
-              ×
-            </button>
-          </span>
-          <button type="button" class="clear-btn search-history-clear" @click="clearSearchHistory">清空历史</button>
         </div>
         <div v-if="loading" class="sk-list" aria-hidden="true">
           <div v-for="n in 3" :key="n" class="sk-card" aria-hidden="true">
@@ -1025,45 +998,6 @@ function timeAgo(ts: number): string {
           @select-query="filterQuery = filterQuery === $event ? '' : $event"
         />
         <template v-else-if="wallTab === 'all'">
-        <div v-if="filteredMessages.length > 0" class="reaction-summary-bar" aria-label="表情反应统计">
-          <div class="reaction-summary-items">
-            <span class="reaction-summary-title">表情统计 ({{ reactionSummary.total }})</span>
-            <button
-              v-for="item in reactionSummary.counts"
-              :key="`summary-${item.emoji}`"
-              type="button"
-              class="reaction-summary-chip"
-              :class="{
-                'is-top': reactionSummary.top?.emoji === item.emoji,
-                'is-active': activeReactionFilter === item.emoji,
-              }"
-              :aria-pressed="activeReactionFilter === item.emoji"
-              :title="`按 ${item.emoji} 筛选留言`"
-              @click="toggleReactionFilter(item.emoji)"
-            >
-              {{ item.emoji }} {{ item.count }}
-            </button>
-            <button
-              v-if="activeReactionFilter"
-              type="button"
-              class="glass-chip reaction-filter-clear"
-              @click="activeReactionFilter = null"
-            >
-              清除表情筛选
-            </button>
-            <span v-if="reactionSummary.top" class="reaction-summary-hot">
-              最热 {{ reactionSummary.top.emoji }} ({{ reactionSummary.top.count }})
-            </span>
-          </div>
-          <button
-            v-if="threadedRootIds.length > 0"
-            type="button"
-            class="glass-chip thread-toggle-all-btn"
-            @click="toggleAllThreadsExpanded"
-          >
-            {{ allThreadsExpanded ? '一键折叠全部回复' : `一键展开全部回复 (${threadedRootIds.length})` }}
-          </button>
-        </div>
         <div v-if="pinnedMessages.length > 0" class="pinned-section" aria-label="置顶留言">
           <div class="pinned-heading">
             <span class="pin-badge">置顶留言</span>
@@ -1074,6 +1008,7 @@ function timeAgo(ts: number): string {
               v-for="(message, i) in pinnedMessages"
               :key="`pinned-${message.id}`"
               :data-message-id="message.id"
+              tabindex="-1"
               v-reveal
               class="message spotlight is-pinned"
               :class="{ 'is-fresh': message.id === freshId, 'is-linkage-highlight': isGuestbookLinkageMatch(message) }"
@@ -1165,7 +1100,7 @@ function timeAgo(ts: number): string {
                 :active-reply-id="replyTarget?.id ?? null"
                 :expanded="expandedThreadIds.has(message.id)"
                 @reply="replyTo"
-                @toggle-expand="toggleThreadExpanded(message.id)"
+                @toggle-expand="toggleThreadExpanded(message.id, $event)"
               />
             </li>
           </ul>
@@ -1175,6 +1110,7 @@ function timeAgo(ts: number): string {
             v-for="(message, i) in unpinnedMessages"
             :key="message.id"
             :data-message-id="message.id"
+            tabindex="-1"
             v-reveal
             class="message spotlight"
             :class="{ 'is-fresh': message.id === freshId, 'is-linkage-highlight': isGuestbookLinkageMatch(message) }"
@@ -1264,7 +1200,7 @@ function timeAgo(ts: number): string {
               :active-reply-id="replyTarget?.id ?? null"
               :expanded="expandedThreadIds.has(message.id)"
               @reply="replyTo"
-              @toggle-expand="toggleThreadExpanded(message.id)"
+              @toggle-expand="toggleThreadExpanded(message.id, $event)"
             />
           </li>
         </ul>
@@ -1337,19 +1273,12 @@ function timeAgo(ts: number): string {
 .wall-tabs{display:inline-flex;gap:4px;padding:3px;border-radius:999px;background:rgba(255,255,255,.05)}
 .wall-tab{border:0;background:none;color:var(--muted);font:inherit;font-size:12px;padding:4px 10px;border-radius:999px;cursor:pointer}
 @media (max-width:560px){.avatar-wall,.wall{padding-inline:16px}}
-.wall-search-history{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:8px}
-.search-history-label{font-size:.8rem;color:var(--text-muted,rgba(255,255,255,.65))}
-.search-history-chip{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.14)}
-.search-history-btn,.search-history-remove{background:none;border:0;color:inherit;cursor:pointer;font-size:.82rem;padding:2px 4px}
-.search-history-remove{opacity:.7}
-.search-history-remove:hover{opacity:1}
+.reader-options-region{display:grid;gap:10px;padding:12px;border:1px solid rgba(255,255,255,.1);border-radius:12px;background:rgba(255,255,255,.035)}
+.reader-options-region[hidden]{display:none}
+.guestbook-page .message[tabindex="-1"]:focus,.guestbook-page .reader-options-region:focus{outline:2px solid var(--accent-soft,#a5b4fc);outline-offset:2px}
+@media (forced-colors: active){.guestbook-page .message[tabindex="-1"]:focus,.guestbook-page .reader-options-region:focus{outline-color:Highlight}}
+.reader-navigation-status{margin:0;padding:6px 10px;border-inline-start:2px solid var(--accent,#a5b4fc);color:var(--text-normal,rgba(255,255,255,.82));font-size:12px}
 mark.search-hit{background:rgba(251,191,36,.32);color:inherit;padding:0 2px;border-radius:4px}
-.reaction-summary-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin:0 0 14px;padding:10px 14px;border-radius:12px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.1)}
-.reaction-summary-items{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:.84rem}
-.reaction-summary-title{font-weight:600;opacity:.9}
-.reaction-summary-chip{padding:2px 8px;border-radius:999px;background:rgba(255,255,255,.06);font-variant-numeric:tabular-nums}
-.reaction-summary-chip.is-top{background:rgba(251,191,36,.2);border:1px solid rgba(251,191,36,.45)}
-.reaction-summary-hot{font-size:.82rem;color:#fbbf24;font-weight:600}
 .featured-pin-badge{background:linear-gradient(135deg,#f59e0b,#ec4899);color:#fff}
 .wall-filters{display:grid;gap:10px;padding:12px;border:1px solid rgba(255,255,255,.1);border-radius:12px;background:rgba(255,255,255,.035)}
 .wall-date-range{display:grid;grid-template-columns:auto minmax(120px,1fr) auto minmax(120px,1fr);align-items:center;gap:8px}
@@ -1360,5 +1289,5 @@ mark.search-hit{background:rgba(251,191,36,.32);color:inherit;padding:0 2px;bord
 .active-filter-chips{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
 .active-filter-chip{min-height:36px}
 .reset-filters-btn{width:auto}
-@media(max-width:560px){.wall-date-range{grid-template-columns:1fr;gap:6px}.reply-facet-select{max-width:none}.reset-filters-btn{justify-self:start}}
+@media(max-width:560px){.reset-filters-btn{justify-self:start}}
 </style>

@@ -20,9 +20,10 @@ test('YearbookSearchBar renders quick has:photo filter toggle', () => {
 
 test('GuestbookView supports clicking reaction summary chips to filter messages', () => {
   const src = readSrc('src/views/GuestbookView.vue')
+  const options = readSrc('src/components/guestbook/GuestbookReaderOptions.vue')
   assert.match(src, /activeReactionFilter/)
-  assert.match(src, /toggleReactionFilter\(item\.emoji\)/)
-  assert.match(src, /清除表情筛选/)
+  assert.match(src, /@select-reaction="toggleReactionFilter"/)
+  assert.match(options, /@click="emit\('select-reaction', item\.emoji\)"/)
 })
 
 test('TodosCollabPanel renders smoothness ratio and reset filter button', () => {
@@ -52,10 +53,11 @@ test('YearbookView renders timeline sort order toggle', () => {
 
 test('GuestbookView renders search scope toggle', () => {
   const source = readSrc('src/views/GuestbookView.vue')
-  assert.match(source, /searchScope/)
-  assert.match(source, /搜：全部/)
-  assert.match(source, /搜：仅昵称/)
-  assert.match(source, /搜：仅回复/)
+  const options = readSrc('src/components/guestbook/GuestbookReaderOptions.vue')
+  assert.match(source, /v-model:search-scope="searchScope"/)
+  assert.match(options, /主留言、昵称与可见回复/)
+  assert.match(options, /仅主留言昵称/)
+  assert.match(options, /仅可见回复/)
 })
 
 test('TodosView renders untagged todo filter pill', () => {

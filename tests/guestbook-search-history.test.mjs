@@ -16,7 +16,10 @@ test('GuestbookView implements search history persistence, dedup, limit, and hig
   assert.match(src, /function jumpToNextMatch\(\)/)
   assert.match(src, /<mark v-if="seg\.hit" class="search-hit">/)
   assert.match(src, /下一条匹配/)
-  assert.match(src, /清空历史/)
+  const options = readFileSync('src/components/guestbook/GuestbookReaderOptions.vue', 'utf8')
+  assert.match(src, /:history="searchHistory"/)
+  assert.match(src, /@clear-history="clearSearchHistory"/)
+  assert.match(options, /@click="emit\('clear-history'\)">清空历史/)
   assert.match(src, /:data-message-id="message\.id"/)
 })
 
