@@ -241,6 +241,7 @@ const articleFind = computed(() => {
 })
 let settingsReflow = false
 let settingsReflowRevision = 0
+let settingsReflowOwner: symbol | undefined
 const paragraphAnchor = shallowRef<typeof import('@/lib/blog-paragraph-anchor').paragraphAnchorId>()
 async function prepareMarkdown(): Promise<MarkdownItType> {
   const [{ default: MarkdownIt }, { applyMarkdownImageDimensions }, { paragraphAnchorId }] = await Promise.all([
@@ -630,15 +631,18 @@ function beginReadingInput(event: Event): void {
   readingTracking = true
 }
 
-function onReadingSettingsLayoutStart(): void {
+function onReadingSettingsLayoutStart(owner: symbol): void {
   settingsReflowRevision++
+  settingsReflowOwner = owner
   settingsReflow = true
   if (readingTimer !== undefined) window.clearTimeout(readingTimer)
   readingTimer = undefined
   pendingReading = undefined
   cancelReadingRestore()
 }
-function onReadingSettingsLayoutEnd(result: { preserved: boolean }): void {
+function onReadingSettingsLayoutEnd(owner: symbol, result: { preserved: boolean }): void {
+  if (settingsReflowOwner !== owner) return
+  settingsReflowOwner = undefined
   settingsReflow = false
   if (result.preserved) {
     readingTracking = true
@@ -661,7 +665,7 @@ function onReadingScroll(): void {
 }
 
 function rememberReadingScroll(): void {
-  if (!readingTracking || disposed || loading.value || restoringReading.value || lightbox.value || !post.value || !markdownRef.value) return
+  if (!readingTracking || settingsReflow || disposed || loading.value || restoringReading.value || lightbox.value || !post.value || !markdownRef.value) return
   pendingReading = { slug: post.value.slug, ratio: bodyReadingRatio(markdownRef.value, window.innerHeight) }
   if (readingTimer === undefined) {
     const reflowRevision = settingsReflowRevision
@@ -815,7 +819,7 @@ const readMinutes = computed(() => {
           <p v-if="sessionOnly" class="post-meta" role="status">收藏仅在本次浏览中保留。</p>
         </header>
         <BlogReadingSettings :key="`${post.slug}:reading-settings`" :root="pageRef" :body="markdownRef" :article-key="post.slug" :position-locked="restoringReading || preparingAnchor" @layout-start="onReadingSettingsLayoutStart" @layout-end="onReadingSettingsLayoutEnd" />
-        <BlogReadingMode :root="pageRef" :body="markdownRef" :article-key="post.slug" />
+        <BlogReadingMode :root="pageRef" :body="markdownRef" :article-key="post.slug" :navigation-key="`${route.fullPath}:${route.hash}`" :position-locked="restoringReading || preparingAnchor" @layout-start="onReadingSettingsLayoutStart" @layout-end="onReadingSettingsLayoutEnd" />
         <BlogToolDisclosure
           :key="`${post.slug}:reading-tools`"
           label="更多阅读工具与本机笔记"

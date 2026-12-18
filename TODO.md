@@ -1,8 +1,18 @@
 # Project TODO
 
-Status checked: 2026-12-17 (Asia/Shanghai)
+Status checked: 2026-12-18 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
+
+## B lane Block95 — 博客阅读锚点连续性（2026-12-18，本地工程验收通过，交付核验见外部 STATUS）
+
+- [x] 对文章字号／行距设置及进入／退出阅读模式的显式版式变化，优先保留当前可见正文文字与视口偏移；正文目标无效、改变或不支持 Range 时，退回既有正文比例定位。锚点仅保留短暂 DOM Text 引用／邻近校验片段，不进入 URL、存储、导出或新进度格式；原来的比率阅读记录、刷新定位、锚点链接优先级、用户输入取消与既有存储边界不变。
+- [x] 文本探测限定在当前可见 Markdown 正文，跳过代码、图片说明、隐藏／收起内容；文本节点、字符、祖先深度与测量次数均有界，UTF-16 代理对不拆分。显式阅读模式等当前 Vue 状态 DOM patch 完成后只进行一次可取消定位；正文／文章替换、卸载与更早模式操作均使旧回调无效。同文 hash／query 取消旧定位但不退出阅读模式，patch 期间新模态不抢滚动；子组件为每次重排带唯一令牌，完成恰好一次；父级拒绝迟到结束事件并抑制中间滚动进度。
+- [x] 最终冻结源码定向 **163 总／160 pass／3 个既有 build-gated skip／0 fail／0 cancelled／0 todo**；其中 Block95 连续性及模式／设置／父级生命周期回归均通过。确定性 Range／Caret harness 不代表真实浏览器排版、视觉、Axe、辅助技术或实体设备验收；跨标签页阅读记忆的顺序写入策略另行留待后续块。
+- [x] 单 CPU **0**、Node 测试并发 **1**、Node heap 上限 **1,536 MiB**、受限线程池的串行 runner 于 **2026-12-18T01:12:11Z** 完成；fresh `npm run check` 退出 **0**：Node **3,113 总／3,106 pass／7 个既有 build-gated skip／0 fail／0 cancelled／0 todo**，Worker／Functions／Vue 类型、fresh 生产构建、**218 资源引用／123 扫描文件／缺失与孤儿 0**及原性能预算全部通过。全量仍有 **143** 条既有 Vue fixture warning；保留本机 `%VITE_API_BASE%` 未设置及既有 Nest `INEFFECTIVE_DYNAMIC_IMPORT`／`PLUGIN_TIMINGS` 构建提示，不声称零 warning。各阶段观察到另一工作树验证进程并行；未干预其他工作区，不声称共享机器全程无并发。
+- [x] 同一 fresh `site-dist` Stage4／5／6、BlogList／Post／Home Stage10 六门控通过 **83/83**（**7／24／42／3／4／3**），0 失败／取消／跳过／todo。**722** 个源／配置／测试文件与 **231** 个产物 SHA-256 指纹全程一致且门后复核匹配磁盘。冷 gzip JS／CSS：入口 **54,242／3,826 B**、Home **69,806／8,845 B**、BlogList **73,996／7,119 B**、Post **71,270／6,430 B**；BlogList JS 比不变 **74,500 B** 上限低 **504 B**，预算未放宽。本机 gzip 不是线上传输或设备性能结论。
+- [x] 最终范围审计为严格 **9 个预期路径**；实现源码 **320 增／30 删，合计 350 变更行**，另新增 **451 行**生命周期与连续性回归。**756 个范围外跟踪文件**、旧 TODO／设计历史、两条生产 TODO 均未改；没有意外路径、未跟踪错误迁移、凭证 pattern 命中或 whitespace／merge conflict；`git diff --check` 通过。Pattern scan 不是完整 secret audit。审计 `output/block95-final/scope-audit-final.json`，串行与构建证据 `output/block95-final/{evidence-summary.json,serial-acceptance-result.json,focused-final.log,check-fresh.log,gate-*.log,stage6-final.json,*-*.sha256}`。
+- 推送前按指定 SSH key fetch 并 `merge --ff-only origin/main` 返回 Already up to date，main 为 `802a15971e083b5e72401a4256a9b894bd95d2ae`；文档推前冻结、单一署名提交与 origin／alt 各一次专用 key＋known-hosts 推送、`ls-remote` 核 SHA 及最终干净工作区以外部 STATUS 为准。不合 B 到 main、不部署、不操作生产数据／Cloudflare，不改 Home／Worker／Functions／Nest／依赖／路由／配置、两条受保护 TODO 或错误迁移。
 
 ## B lane Block94 — 博客访客页简约审计与阅读工具收拢（2026-12-17，本地工程验收通过，交付核验见外部 STATUS）
 

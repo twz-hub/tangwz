@@ -6,6 +6,7 @@ import { compileScript, parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
 import * as vue from 'vue'
 import * as preferences from '../src/lib/blog-reading-preferences.ts'
+import * as viewport from '../src/lib/blog-reading-viewport.ts'
 import { bodyReadingRatio, bodyReadingTop } from '../src/lib/blog-reading-memory.ts'
 
 const source = readFileSync(new URL('../src/components/BlogReadingSettings.vue', import.meta.url), 'utf8')
@@ -45,6 +46,7 @@ function harness(t, options = {}) {
     module, exports: module.exports, window,
     require(id) {
       if (id === 'vue') return vue
+      if (id === '@/lib/blog-reading-viewport') return viewport
       assert.equal(id, '@/lib/blog-reading-preferences')
       return { ...preferences, blogReadingPreferencesStore: store }
     },
@@ -64,8 +66,8 @@ function harness(t, options = {}) {
   const root = new Node('root')
   const app = renderer.createApp({ render: () => Array.from({ length: options.instances ?? 1 }, (_, key) => vue.h(module.exports.default, {
     ...props, key,
-    'onLayout-start': () => events.push({ type: 'start', ratio: bodyReadingRatio(body, window.innerHeight) }),
-    'onLayout-end': result => events.push({ type: 'end', ...result, ratio: bodyReadingRatio(body, window.innerHeight) }),
+    'onLayout-start': (...args) => events.push({ type: 'start', owner: args[0], ratio: bodyReadingRatio(body, window.innerHeight) }),
+    'onLayout-end': (...args) => events.push({ type: 'end', owner: args[0], ...args[1], ratio: bodyReadingRatio(body, window.innerHeight) }),
   })) })
   app.mount(root)
   let unmounted = false
