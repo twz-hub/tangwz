@@ -38,11 +38,20 @@ import {
   type ModerationStateMap,
 } from '@/lib/guestbook-moderation'
 import {
-  GUESTBOOK_STICKERS_V2,
   REACTION_PALETTE_V2 as REACTION_EMOJIS,
   parseGuestbookStickers as parseMessageParts,
-  recordRecentSticker,
 } from '@/lib/guestbook-stickers'
+import {
+  classifyGuestbookSubmitFailure,
+  cloneGuestbookReplyTarget,
+  describeGuestbookPublishSuccess,
+  insertGuestbookMention,
+  prepareGuestbookDraft,
+  sameGuestbookDraft,
+  type GuestbookDraftSnapshot,
+  type GuestbookReplyTarget,
+  type GuestbookSubmitState,
+} from '@/lib/guestbook-composer'
 import { safeStorage } from '@/utils'
 
 const GuestbookHotBoard = defineAsyncComponent(() => import('@/components/guestbook/asyncPanels').then((m) => m.GuestbookHotBoard))
@@ -77,7 +86,7 @@ function isGuestbookLinkageMatch(message: { id?: string | number; nickname?: str
 watch([linkagePlace, linkageDate, linkageHighlight], () => { linkageDismissed.value = false })
 
 const GuestbookThreadNode = defineAsyncComponent(() => import('@/components/guestbook/asyncPanels').then((m) => m.GuestbookThreadNode))
-const GuestbookStickerPopover = defineAsyncComponent(() => import('@/components/guestbook/asyncPanels').then((m) => m.GuestbookStickerPopover))
+const GuestbookComposer = defineAsyncComponent(() => import('@/components/guestbook/asyncPanels').then((m) => m.GuestbookComposer))
 
 const AVATAR_TONES = [
   'linear-gradient(135deg, #818cf8, #6366f1)',
@@ -99,27 +108,6 @@ function avatarInitial(name: string): string {
   return ch ? ch.toUpperCase() : '匿'
 }
 
-const GUESTBOOK_STICKERS = GUESTBOOK_STICKERS_V2.slice(0, 6)
-const RECENT_STICKERS_KEY = 'tangwz:gb-recent-stickers'
-const stickerPanelOpen = ref(false)
-const recentStickers = ref<string[]>((() => {
-  try {
-    const parsed = JSON.parse(safeStorage.get(RECENT_STICKERS_KEY) ?? '[]')
-    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : []
-  } catch { return [] }
-})())
-
-function insertSticker(token: string): void {
-  const cur = content.value
-  const prefix = cur && !/\s$/.test(cur) ? ' ' : ''
-  const next = `${cur}${prefix}${token} `
-  if (next.length <= 500) {
-    content.value = next
-    recentStickers.value = recordRecentSticker(recentStickers.value, token)
-    safeStorage.set(RECENT_STICKERS_KEY, JSON.stringify(recentStickers.value))
-  }
-  composerInput.value?.focus()
-}
 const REACTIONS_KEY = 'tangwz:guestbook-reactions'
 const PINS_KEY = 'tangwz:guestbook-pins'
 const FEATURED_KEY = 'tangwz:guestbook-featured'
@@ -316,7 +304,6 @@ const filterModes = [
   { id: 'with-stickers', label: '含表情包' },
   { id: 'recent', label: '近 7 天' },
 ] as const
-const composerInput = ref<HTMLTextAreaElement | null>(null)
 const wallSection = ref<HTMLElement | null>(null)
 
 function toggleAuthorFilter(author: string): void {
@@ -551,49 +538,70 @@ function toggleAllThreadsExpanded(): void {
   saveExpandedThreadIds(next)
 }
 
-const replyTarget = ref<{ id: number; nickname: string; content: string } | null>(null)
-
-function replyTo(message: GuestbookMessage, isNested = false): void {
-  const nick = message.nickname.trim() || '匿名'
-  replyTarget.value = { id: message.id, nickname: nick, content: message.content }
-  if (isNested) {
-    const mention = `@${nick} `
-    if (!content.value.startsWith(mention)) {
-      content.value = `${mention}${content.value}`.slice(0, 500)
-    }
-  }
-  composerInput.value?.focus()
-}
-
-function cancelReply(): void {
-  replyTarget.value = null
-}
-
-function savedNickname(): string {
-  return safeStorage.get('tangwz:gb-nick') ?? ''
-}
-
-const nickname = ref(savedNickname())
+const replyTarget = ref<GuestbookReplyTarget | null>(null)
+const nickname = ref(safeStorage.get('tangwz:gb-nick') ?? '')
 const content = ref('')
-
-const SENSITIVE_TERMS: Array<{ label: string; pattern: RegExp }> = [
-  { label: '外链网址', pattern: /https?:\/\/|www\./i },
-  { label: '引流/广告词', pattern: /(?:加微|微信群|QQ群|代购|刷单|兼职日结|免费领)/i },
-  { label: '不文明用语', pattern: /(?:傻逼|操你|妈的|去死|垃圾站)/i },
-]
-
-const sensitiveHints = computed(() => {
-  const text = `${nickname.value} ${content.value}`.trim()
-  if (!text) return []
-  return SENSITIVE_TERMS.filter((item) => item.pattern.test(text)).map((item) => item.label)
-})
 const posting = ref(false)
 const composerError = ref('')
 const composerSuccess = ref('')
+const submissionState = ref<GuestbookSubmitState>('idle')
+let draftRevision = 0
 let disposed = false
 let loadId = 0
 /** 刚发布成功的留言 id：列表里高亮一次 */
 const freshId = ref<number | null>(null)
+
+function markDraftChanged(): void {
+  draftRevision += 1
+  composerError.value = ''
+  composerSuccess.value = ''
+  if (!posting.value) submissionState.value = 'idle'
+}
+
+function updateContent(value: string): void {
+  if (value === content.value) return
+  content.value = value
+  markDraftChanged()
+}
+
+function updateNickname(value: string): void {
+  if (value === nickname.value) return
+  nickname.value = value
+  markDraftChanged()
+}
+
+function currentDraft(): { nickname: string; content: string; target: GuestbookReplyTarget | null; revision: number } {
+  return {
+    nickname: nickname.value,
+    content: content.value,
+    target: cloneGuestbookReplyTarget(replyTarget.value),
+    revision: draftRevision,
+  }
+}
+
+function replyTo(message: GuestbookMessage, _isNested = false): void {
+  const nick = message.nickname.trim() || '匿名'
+  const target = { id: message.id, nickname: nick, content: message.content }
+  const mention = insertGuestbookMention(content.value, nick)
+  replyTarget.value = target
+  draftRevision += 1
+  composerSuccess.value = ''
+  if (mention.inserted) {
+    content.value = mention.text
+    composerError.value = ''
+  } else if (mention.reason === 'capacity') {
+    composerError.value = '当前草稿已接近 500 字，未插入回应提示；原文已保留。'
+  } else {
+    composerError.value = ''
+  }
+  if (!posting.value) submissionState.value = 'idle'
+}
+
+function cancelReply(): void {
+  if (!replyTarget.value) return
+  replyTarget.value = null
+  markDraftChanged()
+}
 
 function onComposerKeydown(event: KeyboardEvent): void {
   if (event.isComposing || event.keyCode === 229) return
@@ -638,35 +646,58 @@ onUnmounted(() => {
 
 async function submit(): Promise<void> {
   if (posting.value) return
+  composerError.value = ''
   composerSuccess.value = ''
-  if (!content.value.trim()) {
-    composerError.value = '写点什么再发布吧'
+  const prepared = prepareGuestbookDraft(nickname.value, content.value)
+  if (!prepared.ok) {
+    composerError.value = prepared.error
+    submissionState.value = 'rejected'
     return
   }
-  posting.value = true
-  composerError.value = ''
-  const submittedContent = content.value
-  const submittedNickname = nickname.value.trim()
-  const submittedParentId = replyTarget.value?.id ?? null
+
+  const snapshot: GuestbookDraftSnapshot = {
+    rawNickname: nickname.value,
+    rawContent: content.value,
+    nickname: prepared.draft.nickname,
+    content: prepared.draft.content,
+    target: cloneGuestbookReplyTarget(replyTarget.value),
+    revision: draftRevision,
+  }
   const previousIds = new Set(messages.value.map((message) => message.id))
+  posting.value = true
+  submissionState.value = 'posting'
   try {
-    await postGuestbook(submittedNickname, submittedContent, submittedParentId)
+    // Worker 当前只保存公开留言本身；回应对象只用于本页的 @ 提示，不能伪装成服务端线程。
+    await postGuestbook(snapshot.nickname, snapshot.content)
     if (disposed) return
-    if (content.value === submittedContent) content.value = ''
-    replyTarget.value = null
-    composerSuccess.value = submittedParentId ? '回复已发布' : '留言已发布'
-    safeStorage.set('tangwz:gb-nick', submittedNickname)
+    const afterPost = currentDraft()
+    const unchanged = sameGuestbookDraft(snapshot, afterPost)
+    if (unchanged) {
+      content.value = ''
+      replyTarget.value = null
+      draftRevision += 1
+    }
+    safeStorage.set('tangwz:gb-nick', snapshot.nickname === '匿名' ? '' : snapshot.nickname)
+    submissionState.value = 'confirmed'
+    let refreshSucceeded = false
     if (await loadMessages()) {
+      refreshSucceeded = true
       freshId.value = messages.value.find((message) =>
         !previousIds.has(message.id) &&
-        message.content === submittedContent.trim() &&
-        message.nickname === (submittedNickname || '匿名'),
+        message.content === snapshot.content &&
+        message.nickname === snapshot.nickname,
       )?.id ?? null
-    } else if (!disposed) {
-      composerSuccess.value = '留言已发布，列表暂未刷新。'
+    }
+    if (!disposed) {
+      composerSuccess.value = describeGuestbookPublishSuccess(snapshot.target, !unchanged, refreshSucceeded)
+      if (!refreshSucceeded) composerError.value = '公开留言已提交，但当前列表刷新失败；可点击上方重试，不会重复发布。'
     }
   } catch (error) {
-    if (!disposed) composerError.value = error instanceof Error ? error.message : '发布失败'
+    if (!disposed) {
+      const failure = classifyGuestbookSubmitFailure(error)
+      submissionState.value = failure.kind === 'uncertain' ? 'uncertain' : 'rejected'
+      composerError.value = failure.message
+    }
   } finally {
     if (!disposed) posting.value = false
   }
@@ -700,85 +731,21 @@ function timeAgo(ts: number): string {
         正在读取公开留言，请稍候…
       </p>
 
-      <!-- 发布 -->
-      <section class="composer glass enter" style="--d: 0.16s" :aria-busy="posting">
-        <div class="field-heading">
-          <label for="guestbook-message">{{ replyTarget ? `回复 @${replyTarget.nickname}` : '留言内容' }}</label>
-          <span class="heading-meta">
-            <span class="hint">Ctrl / ⌘ + Enter 发布</span>
-            <span id="guestbook-count" class="count" :class="{ 'is-warn': content.length >= 450 }">{{ content.length }}/500</span>
-          </span>
-        </div>
-        <div v-if="replyTarget" class="reply-banner" role="status">
-          <span class="reply-banner-text">正在回复 <strong>@{{ replyTarget.nickname }}</strong>：{{ replyTarget.content }}</span>
-          <button class="reply-banner-cancel" type="button" @click="cancelReply">取消回复</button>
-        </div>
-        <textarea
-          ref="composerInput"
-          id="guestbook-message"
-          v-model="content"
-          class="field"
-          rows="3"
-          maxlength="500"
-          placeholder="写点什么…"
-          aria-describedby="guestbook-count"
-          @keydown="onComposerKeydown"
-        ></textarea>
-        <p v-if="sensitiveHints.length" class="gb-sensitive-hint" role="status">
-          提示：检测到可能包含{{ sensitiveHints.join('、') }}，建议文明友好交流、避免外链或广告。
-        </p>
-        <div class="sticker-picker" role="group" aria-label="插入表情包">
-          <span class="sticker-label">表情包</span>
-          <span v-if="content.includes('[')" class="sticker-label" aria-live="polite">
-            已插入 {{ content.match(/\[[^\]]+\]/g)?.length ?? 0 }} 个
-          </span>
-          <span v-if="content.length > 0" class="sticker-label" aria-live="polite">
-            {{ content.length }}/500 字<template v-if="content.length >= 500"> · 已达上限</template><template v-else-if="content.length >= 450"> · 即将上限</template><template v-else> · 还可输入 {{ 500 - content.length }} 字</template>
-          </span>
-          <button
-            v-for="s in GUESTBOOK_STICKERS"
-            :key="s.key"
-            type="button"
-            class="sticker-btn"
-            :title="`${s.key} ${s.kaomoji}`"
-            :aria-label="`插入${s.key}表情包`"
-            @click="insertSticker(s.token)"
-          >
-            <span aria-hidden="true">{{ s.icon }}</span>
-            <span>{{ s.key }}</span>
-          </button>
-          <button
-            type="button"
-            class="sticker-btn"
-            :aria-expanded="stickerPanelOpen"
-            @click="stickerPanelOpen = !stickerPanelOpen"
-          >
-            {{ stickerPanelOpen ? '收起表情' : '更多表情 ▾' }}
-          </button>
-        </div>
-        <GuestbookStickerPopover
-          v-if="stickerPanelOpen"
-          :recent-tokens="recentStickers"
-          :messages="messages"
-          @select-sticker="insertSticker"
-          @select-kaomoji="insertSticker"
-        />
-        <div class="form-row">
-          <input
-            v-model="nickname"
-            class="field"
-            type="text"
-            maxlength="20"
-            placeholder="昵称（可匿名）"
-            aria-label="昵称"
-          />
-          <button class="btn primary" type="button" :disabled="posting" @click="submit">
-            {{ posting ? '发布中…' : '发布留言' }}
-          </button>
-        </div>
-        <p v-if="composerError" class="error" role="alert">{{ composerError }}</p>
-        <p v-if="composerSuccess" class="success" role="status">{{ composerSuccess }}</p>
-      </section>
+      <GuestbookComposer
+        :content="content"
+        :nickname="nickname"
+        :reply-target="replyTarget"
+        :posting="posting"
+        :error="composerError"
+        :success="composerSuccess"
+        :submission-state="submissionState"
+        :messages="messages"
+        @update:content="updateContent"
+        @update:nickname="updateNickname"
+        @cancel-reply="cancelReply"
+        @submit="submit"
+        @keydown="onComposerKeydown"
+      />
 
       <!-- 留言头像墙 -->
       <section
@@ -1312,16 +1279,15 @@ function timeAgo(ts: number): string {
 
 <style scoped>
 .guestbook-page{min-height:100dvh;position:relative;z-index:1;display:flex;flex-direction:column;padding:4vh 16px 0}
-.container,.composer,.avatar-wall,.wall,.sk-list,.message-list,.sk-card,.pinned-section{display:grid}
+.container,.avatar-wall,.wall,.sk-list,.message-list,.sk-card,.pinned-section{display:grid}
 .container{width:min(680px,100%);margin:0 auto;flex:1;grid-template-columns:minmax(0,1fr);gap:20px;align-content:start}
 .gb-title{font-size:30px;font-weight:700;background:linear-gradient(120deg,#a5b4fc,#e879f9 60%,#f472b6);-webkit-background-clip:text;background-clip:text;color:transparent}
 .gb-sub{margin-top:4px;font-size:13.5px;color:rgba(255,255,255,.72)}
-.composer,.avatar-wall,.wall{padding:20px 24px;gap:14px}
-.field-heading,.wall-title,.pinned-heading,.message-head,.reply-banner{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
-.field-heading,.wall-title{color:var(--text-strong);font-weight:600}
-.field-heading{font-size:15px}
+.avatar-wall,.wall{padding:20px 24px;gap:14px}
+.wall-title,.pinned-heading,.message-head{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.wall-title{color:var(--text-strong);font-weight:600}
 .wall-title h2{font-size:17px}
-.heading-meta,.wall-actions,.message-author,.message-meta,.message-reactions,.wall-heading-group,.sticker-picker{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap}
+.wall-actions,.message-author,.message-meta,.message-reactions,.wall-heading-group{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap}
 .hint,.wall-tooltip span,.sticker-label{font-size:11.5px;color:rgba(255,255,255,.82)}
 .gb-linkage-banner{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;border-radius:12px;background:rgba(251,191,36,.16);border:1px solid rgba(251,191,36,.5);color:#fef3c7;font-size:.875rem}
 .gb-linkage-close{min-height:44px;min-width:44px;padding:0 12px;border-radius:8px;border:1px solid rgba(254,243,199,.4);background:transparent;color:#fef3c7;cursor:pointer}
@@ -1329,15 +1295,8 @@ function timeAgo(ts: number): string {
 .gb-cross-link{display:inline-flex;align-items:center;min-height:44px;padding:0 8px;font-size:12px;color:#fde68a;text-decoration:underline}
 .guestbook-page :deep(button:focus-visible),.guestbook-page :deep(a:focus-visible),.guestbook-page :deep(input:focus-visible),.guestbook-page :deep(textarea:focus-visible){outline:2px solid #fbbf24;outline-offset:2px}
 @media (max-width:640px){.guestbook-page :deep(button),.guestbook-page :deep(.reaction-btn){min-height:44px;min-width:44px}}
-.form-row{display:grid;grid-template-columns:minmax(0,1fr) auto}
-.form-row .field,.search-field,.btn,.icon-btn,.clear-btn,.retry-btn{min-height:44px}
-.field{width:100%;min-width:0;padding:10px 14px;border-radius:12px;border:1px solid rgba(255,255,255,.12);background:rgba(2,6,23,.25);color:var(--text-strong)}
-.field::placeholder{color:rgba(255,255,255,.54)}
-.field:focus-visible{outline:2px solid var(--accent);border-color:var(--accent)}
-textarea.field{resize:vertical;line-height:1.7}
-.gb-sensitive-hint{margin:0;padding:8px 12px;border-radius:8px;font-size:12.5px;color:#fde68a;background:rgba(245,158,11,.12);border:1px solid rgba(245,158,11,.28)}
+.search-field,.btn,.icon-btn,.clear-btn,.retry-btn{min-height:44px}
 .count,.reaction-count,.wall-count,.message-time{font-size:12px;color:rgba(255,255,255,.68);font-variant-numeric:tabular-nums}
-.count.is-warn{color:var(--accent-pink);font-weight:600}
 .btn{padding:9px 20px;border-radius:12px;border:1px solid rgba(255,255,255,.25);background:linear-gradient(145deg,#818cf8,#6366f1 55%,#d946ef);color:#fff;font-weight:600;cursor:pointer}
 .btn:disabled{opacity:.55;cursor:wait}
 .icon-btn,.clear-btn{min-width:44px;padding:0 10px;display:inline-grid;place-items:center;border-radius:8px;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.04);color:var(--text-normal);font-size:12.5px;cursor:pointer}
@@ -1347,7 +1306,7 @@ textarea.field{resize:vertical;line-height:1.7}
 .error,.success{padding:6px 10px;border-inline-start:2px solid currentColor;font-size:13px}
 .error{color:var(--danger);background:rgba(127,29,29,.18)}
 .success{color:var(--success);background:rgba(6,78,59,.2)}
-.retry-btn,.reply-banner-cancel{border:0;background:none;color:var(--accent);font-size:12.5px;cursor:pointer}
+.retry-btn{border:0;background:none;color:var(--accent);font-size:12.5px;cursor:pointer}
 .empty{color:rgba(255,255,255,.7);font-size:13.5px}
 .sk-list,.message-list{list-style:none;margin:0;padding:0;gap:10px}
 .sk-list{display:grid;gap:10px}
@@ -1377,9 +1336,7 @@ textarea.field{resize:vertical;line-height:1.7}
 .avatar-wall-item:hover .wall-tooltip,.avatar-wall-item:focus-visible .wall-tooltip{opacity:1}
 .wall-tabs{display:inline-flex;gap:4px;padding:3px;border-radius:999px;background:rgba(255,255,255,.05)}
 .wall-tab{border:0;background:none;color:var(--muted);font:inherit;font-size:12px;padding:4px 10px;border-radius:999px;cursor:pointer}
-.reply-banner{padding:6px 10px;border-radius:8px;background:rgba(99,102,241,.14);font-size:12px}
-.reply-banner-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-@media (max-width:560px){.composer,.avatar-wall,.wall{padding-inline:16px}.form-row{gap:8px}}
+@media (max-width:560px){.avatar-wall,.wall{padding-inline:16px}}
 .wall-search-history{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:8px}
 .search-history-label{font-size:.8rem;color:var(--text-muted,rgba(255,255,255,.65))}
 .search-history-chip{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.14)}

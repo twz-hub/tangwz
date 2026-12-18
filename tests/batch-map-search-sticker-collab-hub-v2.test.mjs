@@ -235,7 +235,9 @@ test('Guestbook Stickers v2 supports 14 categorized stickers, 8 reactions, recen
   assert.equal(summary.topReactionEmoji, '🔥')
 
   const gbVue = read('src/views/GuestbookView.vue')
-  assert.match(gbVue, /GuestbookStickerPopover/)
+  const composerVue = read('src/components/guestbook/GuestbookComposer.vue')
+  assert.match(gbVue, /GuestbookComposer/)
+  assert.match(composerVue, /GuestbookStickerPopover/)
 })
 
 test('Todos Collaboration v2 manages subtasks, handoff states, synergy board, and markdown export', () => {

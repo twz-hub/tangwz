@@ -4,6 +4,15 @@ Status checked: 2026-12-18 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
+## C lane — Guestbook 公开回应发布器与草稿安全（2026-12-18，本地工程验收完成，交付核验见外部 STATUS）
+
+- [x] 将公开留言编辑器拆为按需加载的 `GuestbookComposer`，默认只展示留言、昵称和发布动作；明确所有内容公开显示，回应对象只生成可见 `@昵称` 提示，不宣称服务端线程、私信或通知，也不引入站主审核／删除控件。保留原有表情包入口、IME 安全的 Ctrl／⌘+Enter、普通 Enter 换行及 44px 触控／焦点约定。
+- [x] 新增纯函数提交契约：按 Worker 的 UTF-16 20／500 字符边界校验并保留匿名回退；插入回应提示时不截断既有草稿，容量不足明确提示。POST 只发送服务端实际支持的 nickname/content，不再提交未持久化的 `parent_id`。
+- [x] 提交采用不可变快照与草稿 revision：请求期间编辑新内容、昵称或选择新回应对象，旧请求成功只清理完全未变化的快照；429 明确为频控拒绝并保留草稿，超时／网络／5xx 标为结果未确认并禁止自动重发；POST 成功但列表刷新失败与发布成功分开提示，刷新只 GET 不重复 POST。
+- [x] 新增 `tests/guestbook-composer.test.mjs` 及编译 Guestbook VM fixture 覆盖 trim／匿名／UTF-16 astral 边界、回应提示容量与不截断、快照代际、429／不确定网络结果、公开回应措辞及无管理控件；同步修正 sticker 组件归属断言。定向 composer／Guestbook／复制／移动无障碍回归 **24/24** 通过；之前全套发现的 2 个旧源码断言已修正后，完整 `npm test` **3,221 总／3,214 pass／0 fail／7 skip**。
+- [x] `NODE_OPTIONS=--max-old-space-size=1536 npm run check` 最终退出 0：Node **3,221 总／3,214 pass／0 fail／0 cancelled／7 个既有 build-gated skip／0 todo**；Worker／Functions API 类型、Vue 类型、生产构建、资源完整性与全部既有性能预算通过。Guestbook gzip JS **83,486 B**、CSS **7,906 B**，原 **85,000／14,000 B** 限额未放宽。构建保留 `%VITE_API_BASE%` 未设置及既有动态导入／插件计时提示；本机 gzip 不代表线上传输、浏览器或设备性能。
+- [x] 单一署名提交、origin／alt 各推一次、`ls-remote` 核验、外部 STATUS 与干净工作区已完成；不合并 main、不部署、不写生产数据、不执行迁移，错误 `worker/migrations/0005_auth_rate_limit.sql` 不触碰。未做 Ego／浏览器／真机／读屏手工验收。
+
 ## C lane — Guestbook 未交付访客导出回退；Hub 双人门户与隐藏管理区恢复（2026-12-17 启动，12-18 本地工程验收完成，交付核验见外部 STATUS）
 
 - [x] 访客公开留言页恢复到 origin/main 合并后的原状态；已从 GuestbookView 撤下未交付的选择性导出入口，面板／helper／测试四个新增文件不纳入最终变更，不读写、不删除任何留言或测试数据。半成品六文件仍逐字节留存在 `output/c-recovery-20261217-153956/` 与命名 stash `7e8443a666f023959531be265e45e8c3b2880bba`，仅用于恢复追溯，不当作验收或交付。
