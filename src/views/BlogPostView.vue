@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, h, nextTick, onMounted, onUnmounted, ref, shallowRef, watch, type Component } from 'vue'
+import { computed, defineAsyncComponent, getCurrentInstance, h, nextTick, onMounted, onUnmounted, ref, shallowRef, watch, type Component } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import type { MarkdownIt as MarkdownItType } from 'markdown-it/browser'
@@ -38,6 +38,9 @@ const titleRef = ref<HTMLElement>()
 const pageRef = ref<HTMLElement>()
 const markdownRef = ref<HTMLElement>()
 const outlineRef = ref<HTMLDetailsElement>()
+// Vue's instance uid keeps two transition-overlapped article instances' labels distinct;
+// the fallback only serves direct setup harnesses and never persists user data.
+const readingProgressTitleId = `blog-reading-progress-${getCurrentInstance()?.uid ?? 'standalone'}`
 const interactionsPanel = shallowRef<Component>()
 const interactionsOpen = ref(false)
 const interactionsActivated = ref(false)
@@ -790,6 +793,164 @@ const readMinutes = computed(() => {
   const { hanCharacters, latinWords } = renderedArticle.value.stats
   return Math.max(1, Math.ceil(hanCharacters / 400 + latinWords / 220))
 })
+
+// The fixed bar is intentionally visual-only. This compact model gives the reader
+// a text equivalent without counting the outline, recommendations, or tool panels.
+const READING_PROGRESS_MILESTONES = [0, 25, 50, 75, 100] as const
+const READING_PROGRESS_LABEL_LIMIT = 120
+interface ReadingProgressSummary {
+  readonly articleKey: string
+  readonly ratio: number
+  readonly percent: number
+  readonly milestone: number
+  readonly milestoneLabel: string
+  readonly progressState: 'start' | 'reading' | 'near-end' | 'complete'
+  readonly progressStateLabel: string
+  readonly hasSections: boolean
+  readonly isComplete: boolean
+  readonly sectionIndex: number
+  readonly sectionCount: number
+  readonly sectionLabel: string
+  readonly sectionPositionLabel: string
+  readonly sectionTitle: string
+  readonly remainingMinutes: number
+  readonly remainingLabel: string
+  readonly ariaValueText: string
+}
+
+function clampReadingProgress(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 0
+}
+
+/** Keep titles readable in status text without changing their actual anchor or display in the outline. */
+function readingProgressLabel(value: unknown, fallback: string): string {
+  if (typeof value !== 'string') return fallback
+  const cleaned = value
+    .replace(/[\t-\r\u0085​⁠﻿\p{Bidi_Control}]/gu, ' ')
+    .replace(/[\u0000-\u0008\u000e-\u001f\u007f-\u009f]/gu, ' ')
+    .replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/gu, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (!cleaned) return fallback
+  return Array.from(cleaned).slice(0, READING_PROGRESS_LABEL_LIMIT).join('') || fallback
+}
+
+function progressMilestone(ratio: number): number {
+  const percent = Math.floor(clampReadingProgress(ratio) * 100)
+  let result = 0
+  for (const milestone of READING_PROGRESS_MILESTONES) {
+    if (percent >= milestone) result = milestone
+  }
+  return result
+}
+
+function progressMilestoneLabel(milestone: number): string {
+  switch (milestone) {
+    case 25: return '已读四分之一'
+    case 50: return '已读一半'
+    case 75: return '接近读完'
+    case 100: return '全文完成'
+    default: return '阅读刚开始'
+  }
+}
+
+function progressState(ratio: number): ReadingProgressSummary['progressState'] {
+  if (ratio <= 0) return 'start'
+  if (ratio >= 1) return 'complete'
+  return ratio >= 0.75 ? 'near-end' : 'reading'
+}
+
+function progressStateLabel(state: ReadingProgressSummary['progressState']): string {
+  switch (state) {
+    case 'complete': return '已读完'
+    case 'near-end': return '接近结尾'
+    case 'reading': return '阅读中'
+    default: return '尚未开始'
+  }
+}
+
+function remainingReadingMinutes(total: number, ratio: number): number {
+  const safeTotal = Number.isFinite(total) && total > 0 ? Math.ceil(total) : 0
+  if (!safeTotal || ratio >= 1) return 0
+  return Math.max(1, Math.ceil(safeTotal * (1 - ratio)))
+}
+
+function readingSectionPosition(index: number, count: number): string {
+  return count > 0 && index >= 0 ? `第 ${index + 1} 节，共 ${count} 节` : '尚未进入章节'
+}
+
+type ReadingProgressChange = 'none' | 'article' | 'section' | 'milestone'
+function readingProgressChange(
+  previous: ReadingProgressSummary | undefined,
+  next: ReadingProgressSummary,
+): ReadingProgressChange {
+  if (!previous || previous.articleKey !== next.articleKey) return 'article'
+  if (previous.sectionIndex !== next.sectionIndex) return 'section'
+  if (next.milestone > previous.milestone && next.milestone > 0) return 'milestone'
+  return 'none'
+}
+
+function readingProgressState(): ReadingProgressSummary {
+  const ratio = clampReadingProgress(progress.value)
+  const percent = Math.floor(ratio * 100)
+  const headings = renderedArticle.value.headings
+  const sectionIndex = headings.findIndex(({ id }) => id === activeHeadingId.value)
+  const sectionCount = headings.length
+  const heading = sectionIndex >= 0 ? headings[sectionIndex] : undefined
+  const sectionTitle = readingProgressLabel(heading?.title, sectionIndex >= 0 ? '未命名标题' : '正文开头')
+  const sectionLabel = sectionCount
+    ? sectionIndex >= 0 ? `第 ${sectionIndex + 1} / ${sectionCount} 节` : '正文开头'
+    : '正文'
+  const milestone = progressMilestone(ratio)
+  const state = progressState(ratio)
+  const remainingMinutes = remainingReadingMinutes(readMinutes.value, ratio)
+  const remainingLabel = remainingMinutes
+    ? `约还剩 ${remainingMinutes} 分钟`
+    : ratio >= 1 ? '已读完' : '正在计算阅读时间'
+  const positionLabel = `${sectionLabel} · ${sectionTitle}`
+  const articleKey = post.value?.slug ?? ''
+  return {
+    articleKey,
+    ratio,
+    percent,
+    milestone,
+    milestoneLabel: progressMilestoneLabel(milestone),
+    progressState: state,
+    progressStateLabel: progressStateLabel(state),
+    hasSections: sectionCount > 0,
+    isComplete: ratio >= 1,
+    sectionIndex,
+    sectionCount,
+    sectionLabel,
+    sectionPositionLabel: readingSectionPosition(sectionIndex, sectionCount),
+    sectionTitle,
+    remainingMinutes,
+    remainingLabel,
+    ariaValueText: `${percent}%；${positionLabel}；${remainingLabel}；${progressStateLabel(state)}`,
+  }
+}
+
+const readingProgressSummary = computed(readingProgressState)
+const readingProgressAnnouncement = ref('')
+
+function readingProgressAnnouncementText(summary: ReadingProgressSummary, change: ReadingProgressChange): string {
+  const title = summary.sectionIndex >= 0 ? `，当前章节为“${summary.sectionTitle}”` : ''
+  const milestone = change === 'milestone' ? `，${summary.milestoneLabel}` : ''
+  return `文章已读 ${summary.percent}%${title}${milestone}，${summary.remainingLabel}。`
+}
+
+// Do not make every scroll event a live-region announcement. Section changes and
+// forward quarter milestones are sparse enough to be useful without becoming noise.
+watch(readingProgressSummary, (next, previous) => {
+  const change = readingProgressChange(previous, next)
+  if (change === 'article') {
+    readingProgressAnnouncement.value = ''
+    return
+  }
+  if (change === 'section' || change === 'milestone') {
+    readingProgressAnnouncement.value = readingProgressAnnouncementText(next, change)
+  }
+}, { flush: 'post' })
 </script>
 
 <template>
@@ -818,6 +979,39 @@ const readMinutes = computed(() => {
           </p>
           <p v-if="sessionOnly" class="post-meta" role="status">收藏仅在本次浏览中保留。</p>
         </header>
+        <div
+          class="reading-progress-summary"
+          role="group"
+          :aria-labelledby="readingProgressTitleId"
+          :data-progress-state="readingProgressSummary.progressState"
+          :data-progress-complete="readingProgressSummary.isComplete"
+        >
+          <div class="reading-progress-topline">
+            <span :id="readingProgressTitleId">本文进度 · {{ readingProgressSummary.progressStateLabel }}</span>
+            <strong>{{ readingProgressSummary.percent }}%</strong>
+          </div>
+          <div
+            class="reading-progress-meter"
+            role="progressbar"
+            :aria-labelledby="readingProgressTitleId"
+            aria-valuemin="0"
+            aria-valuemax="100"
+            :aria-valuenow="readingProgressSummary.percent"
+            :aria-valuetext="readingProgressSummary.ariaValueText"
+            :title="readingProgressSummary.sectionPositionLabel"
+          >
+            <span :style="{ transform: `scaleX(${readingProgressSummary.ratio})` }"></span>
+          </div>
+          <p class="reading-progress-detail">
+            <span :aria-label="readingProgressSummary.sectionPositionLabel">{{ readingProgressSummary.sectionLabel }}</span>
+            <span aria-hidden="true"> · </span>
+            <span>{{ readingProgressSummary.sectionTitle }}</span>
+            <span aria-hidden="true"> · </span>
+            <span>{{ readingProgressSummary.remainingLabel }}</span>
+            <span class="reading-progress-milestone">{{ readingProgressSummary.milestoneLabel }}</span>
+          </p>
+          <p class="reading-progress-announcement" role="status" aria-live="polite">{{ readingProgressAnnouncement }}</p>
+        </div>
         <BlogReadingSettings :key="`${post.slug}:reading-settings`" :root="pageRef" :body="markdownRef" :article-key="post.slug" :position-locked="restoringReading || preparingAnchor" @layout-start="onReadingSettingsLayoutStart" @layout-end="onReadingSettingsLayoutEnd" />
         <BlogReadingMode :root="pageRef" :body="markdownRef" :article-key="post.slug" :navigation-key="`${route.fullPath}:${route.hash}`" :position-locked="restoringReading || preparingAnchor" @layout-start="onReadingSettingsLayoutStart" @layout-end="onReadingSettingsLayoutEnd" />
         <BlogToolDisclosure
@@ -944,6 +1138,112 @@ const readMinutes = computed(() => {
 .post { min-width: 0; padding: clamp(24px,5vw,52px); background: rgba(9,14,28,.64); }
 .post-header { padding-bottom: 24px; border-bottom: 1px solid var(--blog-line); }
 .post.has-anchor { animation: none; }
+/* A quiet text-and-meter equivalent of the fixed progress line. It is not a
+   card or a new tool panel, so the article remains the first and only focus. */
+.reading-progress-summary {
+  min-width: 0;
+  margin-top: 16px;
+  padding: 12px 0 14px;
+  border-bottom: 1px solid var(--blog-line);
+  color: var(--blog-ink-muted);
+}
+.reading-progress-topline {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+  font-size: 13px;
+}
+.reading-progress-topline > span {
+  overflow-wrap: anywhere;
+}
+.reading-progress-topline strong {
+  flex: none;
+  color: var(--blog-ink-strong);
+  font: 650 13px var(--blog-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.reading-progress-meter {
+  position: relative;
+  width: 100%;
+  height: 6px;
+  margin-top: 9px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--blog-line) 72%, transparent);
+  direction: ltr;
+}
+.reading-progress-meter > span {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--accent), var(--accent-soft));
+  transform-origin: 0 50%;
+  transition: transform .18s linear;
+}
+.reading-progress-detail {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 4px;
+  margin-top: 8px;
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.reading-progress-detail > span:first-child,
+.reading-progress-detail > span:nth-child(3) {
+  color: var(--blog-ink-strong);
+}
+.reading-progress-milestone {
+  flex-basis: 100%;
+  color: var(--blog-ink-muted);
+  font-size: 11px;
+}
+.reading-progress-summary[data-progress-state='complete'] .reading-progress-meter > span {
+  background: var(--accent-soft);
+}
+.reading-progress-summary[data-progress-state='near-end'] .reading-progress-meter > span {
+  background: linear-gradient(90deg, var(--accent-soft), var(--accent));
+}
+.reading-progress-summary[data-progress-complete='true'] .reading-progress-topline strong {
+  color: var(--accent-soft);
+}
+.reading-progress-summary[data-progress-state='start'] .reading-progress-milestone {
+  opacity: .86;
+}
+.reading-progress-announcement {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+@media (prefers-reduced-motion: reduce) {
+  .reading-progress-meter > span { transition: none; }
+}
+@media (max-width: 560px) {
+  .reading-progress-summary {
+    margin-top: 14px;
+    padding-block: 10px 12px;
+  }
+  .reading-progress-topline {
+    gap: 8px;
+  }
+  .reading-progress-detail {
+    column-gap: 3px;
+    font-size: 11px;
+  }
+  .reading-progress-milestone {
+    margin-top: 1px;
+  }
+}
+@media print {
+  .reading-progress-summary { display: none; }
+}
 .post-title { max-width: 24ch; font-size: clamp(28px,3.6vw,42px); line-height: 1.28; font-weight: 750; text-wrap: balance; overflow-wrap: anywhere; }
 .post-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 16px; font-size: 13px; color: var(--blog-ink-muted); overflow-wrap: anywhere; }
 .reading-memory { margin-top: 18px; padding: 12px 14px; border-inline-start: 2px solid var(--accent); color: var(--blog-ink-muted); font-size: 13px; overflow-wrap: anywhere; }

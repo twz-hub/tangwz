@@ -4,6 +4,16 @@ Status checked: 2026-12-18 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
+## B lane Block96 — 博客阅读深化（2026-12-18，本地工程验收通过，交付核验见外部 STATUS）
+
+- [x] 从已评审 Block95 `9b72d59` 继续，仅在 BlogPost 标题与元信息下增加紧凑“本文进度”文字／细线摘要，复用既有正文进度、当前目录标题和估算阅读时长，显示百分比、章节、剩余分钟与完成状态。保留顶部进度线、默认收拢阅读工具、隐藏站主入口；没有访客主页面板、新 API、存储字段、路由、依赖或站主管理控件。
+- [x] 摘要分组和 `progressbar` 自身均引用实例唯一标题；完整 `aria-valuetext` 与独立 polite 状态播报只描述本文。普通滚动不逐帧播报，仅章节变化或向前里程碑更新；文章替换清旧播报。百分比向下取整，未到 25%／50%／75%／100% 不提前宣告，真正结束时统一“已读完”。状态标题清理控制／Bidi 字符、孤立代理项并限长，不改真实 heading ID。
+- [x] 修正后 frozen-source 聚焦 **169 总／166 pass／3 个既有 build-gated skip／0 fail／0 cancelled／0 todo**，Vue warning **0**；含新增 Block96 **6/6**、非法比率、阈值前不提前完成、向后不播里程碑、切文清理、语义和既有阅读／模式／工具／打印连续性回归。Node/SFC harness 不代表 Ego、浏览器排版、视觉、Axe、真实屏幕阅读器或实体设备验收。
+- [x] 最终单 CPU **0**、Node 测试并发 **1**、Node／vue-tsc heap 上限 **1,536 MiB**、受限线程池串行 runner 于 **2026-12-18T03:49:38.573598Z** 完成；fresh `npm run check` 退出 **0**：Node **3,119 总／3,112 pass／7 个既有 build-gated skip／0 fail／0 cancelled／0 todo**，Worker／Functions／Vue 类型、fresh 生产构建、**218 资源引用／123 扫描文件／缺失与孤儿 0**及原普通性能预算通过。既有全量 Vue fixture warning **143** 条与本机 `%VITE_API_BASE%` 未设置、Nest `INEFFECTIVE_DYNAMIC_IMPORT`／`PLUGIN_TIMINGS` 提示仍保留，不声称零 warning。进程窗口照实记录；未等释放通知、未干预其他工作区，也不声称共享机器全程独占。
+- [x] 同一 fresh `site-dist` 的 Stage4／5／6、BlogList／Post／Home Stage10 六门控 **83/83**（**7／24／42／3／4／3**），0 失败／取消／跳过／todo；**723** 源／配置／测试与 **231** 产物 SHA-256 全程一致且门后匹配磁盘。冷 gzip JS／CSS：入口 **54,273／3,826 B**、Home **69,908／8,845 B**、BlogList **74,055／7,119 B**、Post **72,643／6,888 B**；BlogList JS 低于不变 **74,500 B** 上限 **445 B**，预算未放宽。本机 gzip 非线上网络／设备性能结论。
+- [x] 四路径范围：本文件、设计文档、`BlogPostView.vue` 和新增进度回归；实现 **301 增／1 删，合计 302 变更行（净 +300）**，测试 **267 行**。范围外 **762** 个跟踪文件、旧 TODO／设计历史、两条受保护生产 TODO、Worker／Functions／Nest 均保持原样；无意外路径、错误迁移、凭证 pattern 命中或 whitespace／merge conflict。`git diff --check` 与推前指纹／范围审计复核见 `output/block96-final/`；pattern scan 不等同完整 secret audit。
+- 修正前绿轮归档 `output/block96-final/pre-boundary-fix-green/`，不代替上述修正后最终验收；早期中断／断言失败轮亦不计通过。本块先前仅 2 名只读设计代理，恢复及收尾未新增代理、不等其结果，不声称独立最终源码审查。最终证据 `output/block96-final/{evidence-summary.json,serial-acceptance-result.json,focused-final.log,check-fresh.log,gate-*.log,stage6-final.json,*-*.sha256,scope-audit-final.json,precommit-verification.json}`。指定 key fetch／merge origin/main 已核实；单一署名提交、origin／alt 各一次专用 key＋known-hosts 推送、双端 `ls-remote`、干净工作区及最终 SHA 仅以外部 STATUS 记录。未合 B 到 main、未部署、迁移、写生产数据或修改 Cloudflare。
+
 ## B lane Block95 — 博客阅读锚点连续性（2026-12-18，本地工程验收通过，交付核验见外部 STATUS）
 
 - [x] 对文章字号／行距设置及进入／退出阅读模式的显式版式变化，优先保留当前可见正文文字与视口偏移；正文目标无效、改变或不支持 Range 时，退回既有正文比例定位。锚点仅保留短暂 DOM Text 引用／邻近校验片段，不进入 URL、存储、导出或新进度格式；原来的比率阅读记录、刷新定位、锚点链接优先级、用户输入取消与既有存储边界不变。
