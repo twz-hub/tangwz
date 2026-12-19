@@ -9,27 +9,36 @@ const count = ref(0)
 const active = ref(-1)
 const limited = ref(false)
 let result: ReturnType<typeof markArticleSearch> | undefined
-function clear(): void { result?.clear(); result = undefined; count.value = 0; active.value = -1; limited.value = false }
+function clear(): void {
+  result?.clear(); result = undefined; count.value = 0; active.value = -1; limited.value = false
+}
 function scan(): void {
   clear()
   if (props.body && query.value) {
     result = markArticleSearch(props.body, query.value)
-    count.value = result.marks.length
+    count.value = result.hits.length
     limited.value = result.limited
   }
   emit('ready')
 }
 watch([() => props.body, query, () => props.articleKey], scan, { immediate: true, flush: 'post' })
 function move(direction: number): void {
-  if (props.disabled || !result?.marks.length) return
-  const marks = result.marks
-  if (active.value >= 0) marks[active.value]?.removeAttribute('aria-current')
-  active.value = active.value < 0 ? direction < 0 ? marks.length - 1 : 0 : (active.value + direction + marks.length) % marks.length
-  const mark = marks[active.value]
-  if (!mark?.isConnected) return
-  mark.setAttribute('aria-current', 'true')
-  mark.scrollIntoView({ block: 'center', behavior: 'instant' })
-  mark.focus({ preventScroll: true })
+  if (props.disabled || !result?.hits.length) return
+  const hits = result.hits
+  if (active.value >= 0) for (const mark of hits[active.value] ?? []) {
+    mark.removeAttribute('aria-current')
+    mark.removeAttribute('data-search-active')
+  }
+  active.value = active.value < 0 ? direction < 0 ? hits.length - 1 : 0 : (active.value + direction + hits.length) % hits.length
+  const hit = hits[active.value]
+  const primary = hit?.find(mark => mark.isConnected)
+  if (!primary || !hit) return
+  for (const mark of hit) {
+    mark.setAttribute('data-search-active', 'true')
+    if (mark === primary) mark.setAttribute('aria-current', 'true')
+  }
+  primary.scrollIntoView({ block: 'center', behavior: 'instant' })
+  primary.focus({ preventScroll: true })
 }
 function keydown(event: KeyboardEvent): void {
   if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.ctrlKey || event.metaKey || event.altKey || event.key !== 'F3') return
@@ -61,6 +70,6 @@ button { min-height: 44px; padding: 8px 12px; background: transparent; color: va
 button:focus-visible { outline: 2px solid var(--blog-accent); outline-offset: 3px; }
 button:disabled { opacity: .5; cursor: default; }
 :global(.markdown .article-search-hit) { background: var(--blog-accent-soft); color: var(--surface-0); scroll-margin-block: 120px; }
-:global(.markdown .article-search-hit[aria-current='true']) { outline: 2px solid var(--blog-ink-strong); outline-offset: 3px; }
+:global(.markdown .article-search-hit[data-search-active='true']) { outline: 2px solid var(--blog-ink-strong); outline-offset: 3px; }
 @media print { .article-search { display: none; } }
 </style>

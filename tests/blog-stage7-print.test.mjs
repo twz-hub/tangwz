@@ -6,6 +6,7 @@ import { compileScript, compileStyle, parse } from '@vue/compiler-sfc'
 import { renderToString } from '@vue/server-renderer'
 import ts from 'typescript'
 import * as vue from 'vue'
+import * as viewport from '../src/lib/blog-reading-viewport.ts'
 
 const source = path => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')
 const componentSource = source('src/components/BlogReadingMode.vue')
@@ -34,20 +35,22 @@ function harness({ sourceUrl, printThrows = false } = {}) {
     return node
   }
   const root = element(), body = element(root), trigger = element(root)
+  body.getBoundingClientRect = () => ({ top: 100, bottom: 2100, height: 2000 })
   const props = vue.shallowReactive({ root, body, articleKey: 'essay', sourceUrl })
   const window = { location: { href: 'https://example.com/blog/essay?token=secret#heading' }, print() { prints.push('print'); if (printThrows) throw new Error('blocked') } }
   function component(inlineTemplate = false) {
     const module = { exports: {} }
     const code = compileScript(descriptor, { id: 'stage7-reading-mode', inlineTemplate }).content
-    vm.runInNewContext(transpile(code), { module, exports: module.exports, window, URL, require(id) {
-      if (id === 'vue') return { ...vue, onBeforeUnmount: fn => unmount.push(fn) }
+    vm.runInNewContext(transpile(code), { module, exports: module.exports, window, URL, AbortController, require(id) {
+      if (id === 'vue') return { ...vue, onBeforeUnmount: fn => unmount.push(fn), nextTick: fn => Promise.resolve().then(fn) }
       if (id === '@/styles/blog-print.css') return {}
+      if (id === '@/lib/blog-reading-viewport') return viewport
       assert.fail(`Unexpected dependency ${id}`)
     } })
     return module.exports.default
   }
   const scope = vue.effectScope()
-  const state = scope.run(() => component().setup(props, { expose() {} }))
+  const state = scope.run(() => component().setup(props, { expose() {}, emit() {} }))
   state.toggleButton.value = trigger
   document.activeElement = trigger
   let stopped = false

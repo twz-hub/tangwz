@@ -20,7 +20,7 @@ function getSession(): ReturnType<typeof createHomeFootprintStore> {
 import { onMounted, onUnmounted, ref, useId, watch } from 'vue'
 import { useRouter } from 'vue-router'
 
-const props = defineProps<{ active: boolean; profileKey: string }>()
+const props = defineProps<{ active: boolean; profileKey: string; initialHomePath?: string }>()
 const router = useRouter()
 const titleId = useId()
 const scopeId = useId()
@@ -71,6 +71,8 @@ function syncActive(): void {
 function enable(): void {
   if (disposed || !mounted || !props.active || getSession().snapshot().enabled) return
   getSession().enable()
+  const origin = props.initialHomePath === `/${props.profileKey}` ? props.initialHomePath : ''
+  if (origin) record(origin)
   syncActive()
 }
 function deleteAndDisable(): void {
@@ -99,7 +101,7 @@ function dateLabel(at: number): string {
   <section class="home-footprints" :aria-labelledby="titleId">
     <h2 :id="titleId">本机足迹 · 从主页出发</h2>
     <p :id="scopeId" class="footprints-scope">
-      默认关闭。开启后，仅在此面板打开且处于完整个人主页期间，记录当前主页及离开时的下一个公开页面；离开主页、关闭面板或进入极简模式即暂停，不补记之前或其他页面间的浏览。
+      默认关闭。开启后，仅在此管理工具打开时记录从入口个人主页开始的足迹，以及管理工具触发的下一次公开页面导航；不会监控其他后续浏览，也不补记开启之前或管理工具离开后的页面。
       最多保存 12 个不同的公开地址（文章仅保存合法 slug）和最后一次不同页面访问时间，不保存查询词、锚点、正文、身份或设备信息，不生成指纹，不上传或请求历史数据。
       数据与开启状态仅存当前标签页的 sessionStorage，两人主页共用；浏览器恢复标签页时可能恢复这些数据。小窝、待办、旅行、回忆册和管理页不记录。
     </p>

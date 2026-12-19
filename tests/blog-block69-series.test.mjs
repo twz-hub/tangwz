@@ -7,13 +7,14 @@ import ts from 'typescript'
 import * as vue from 'vue'
 import * as collections from '../src/lib/blog-collections.ts'
 
+const memoryKey = 'tangwz:blog-reading-progress'
 const read = path => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')
 const post = (slug, tags, created_at = 1000, author = 'tangwz') => ({ slug, title: slug, tags, created_at, author })
 const plain = value => JSON.parse(JSON.stringify(value))
-function evaluate(text, imports) {
+function evaluate(text, imports, globals = {}) {
   const module = { exports: {} }
   const code = ts.transpileModule(text, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
-  vm.runInNewContext(code, { module, exports: module.exports, require(id) {
+  vm.runInNewContext(code, { ...globals, module, exports: module.exports, require(id) {
     assert.ok(Object.hasOwn(imports, id), `Unexpected import ${id}`)
     return imports[id]
   } })
@@ -82,16 +83,17 @@ test('Block69 progress handles invalid readers and records, deduplicates, bounds
 })
 
 function mountProgress(t, initial = {}) {
-  const calls = []
+  const calls = [], mounted = [], unmounted = [], listeners = new Map()
   const memory = new Map([['a', { ratio: .4, updatedAt: 2000 }], ['b', { ratio: 0, updatedAt: 1000 }]])
+  const window = { localStorage: {}, addEventListener(type, fn) { listeners.set(type, fn) }, removeEventListener(type, fn) { if (listeners.get(type) === fn) listeners.delete(type) } }
   const helper = evaluate(read('src/lib/blog-series-progress.ts'), {})
   const descriptor = parse(read('src/components/BlogSeriesProgress.vue')).descriptor
   const component = evaluate(compileScript(descriptor, { id: 'block69-progress', inlineTemplate: true }).content, {
-    vue,
+    vue: { ...vue, onMounted: fn => mounted.push(fn), onBeforeUnmount: fn => unmounted.push(fn) },
     'vue-router': { RouterLink: { props: ['to'], setup(props, { slots }) { return () => vue.h('a', { to: props.to }, slots.default?.()) } } },
     '@/lib/blog-series-progress': helper,
-    '@/lib/blog-reading-memory': { readReadingMemory(slug) { calls.push(slug); return { record: memory.get(slug) ?? null, sessionOnly: false } } },
-  }).default
+    '@/lib/blog-reading-memory': { READING_MEMORY_KEY: memoryKey, readReadingMemory(slug) { calls.push(slug); return { record: memory.get(slug) ?? null, sessionOnly: false } } },
+  }, { window }).default
   const props = vue.reactive({ posts: [{ slug: 'a', title: 'A', isCurrent: true }, { slug: 'b', title: 'B' }], ...initial })
   class Node { constructor(type) { this.type = type; this.children = []; this.props = {}; this.parent = null } }
   const remove = node => { if (node.parent) node.parent.children.splice(node.parent.children.indexOf(node), 1); node.parent = null }
@@ -102,10 +104,18 @@ function mountProgress(t, initial = {}) {
     patchProp(node, key, _old, value) { node.props[key] = value },
   })
   const app = renderer.createApp({ render: () => vue.h(component, props) })
-  const root = new Node('root'); app.mount(root); t.after(() => app.unmount())
+  const root = new Node('root')
+  app.mount(root); mounted.forEach(fn => fn())
+  let disposed = false
+  const unmount = () => {
+    if (disposed) return
+    disposed = true
+    unmounted.forEach(fn => fn()); app.unmount()
+  }
+  t.after(unmount)
   const all = (type, node = root) => [...(node.type === type ? [node] : []), ...node.children.flatMap(child => all(type, child))]
   const text = node => String(node.text ?? '') + node.children.filter(child => child.type !== '#comment').map(text).join('')
-  return { props, calls, memory, all, text, root }
+  return { props, calls, memory, listeners, all, text, root, window, unmount }
 }
 
 test('Block70 series position filter selects saved, absent and unavailable categories without re-reading', async t => {
@@ -140,6 +150,33 @@ test('Block69 mounted progress reads only explicitly opened directory slugs and 
   assert.match(h.text(h.root), /有本机位置记录 0 \/ 1/)
   assert.doesNotMatch(h.text(h.root), /位置 60%|继续.*B/)
   assert.deepEqual(h.calls, ['a', 'b', 'a', 'b', 'c'])
+})
+
+test('Block97 mounted series observes only its storage namespace and ignores stale event payloads', async t => {
+  const h = mountProgress(t)
+  const readsBeforeStorage = h.calls.length
+  const listener = h.listeners.get('storage')
+  assert.equal(typeof listener, 'function')
+  assert.equal(h.listeners.size, 1, 'one listener is installed only while the directory is mounted')
+  h.memory.set('b', { ratio: .8, updatedAt: 5000 })
+  listener({ key: 'unrelated', storageArea: h.window.localStorage })
+  listener({ key: memoryKey, storageArea: {} })
+  assert.equal(h.calls.length, readsBeforeStorage, 'unrelated keys and storage areas do not reread progress')
+  listener({ key: memoryKey, storageArea: h.window.localStorage, newValue: 'delayed or invalid payload' })
+  await vue.nextTick()
+  assert.equal(h.calls.length, readsBeforeStorage + 2)
+  assert.match(h.text(h.root), /位置 80%/, 'the existing directory uses the current reader, not event.newValue')
+  h.memory.clear()
+  listener({ key: null, storageArea: h.window.localStorage, newValue: 'older data' })
+  await vue.nextTick()
+  assert.equal(h.calls.length, readsBeforeStorage + 4, 'a storage clear refreshes the bounded current directory once')
+  assert.match(h.text(h.root), /有本机位置记录 0 \/ 2/)
+  assert.doesNotMatch(h.text(h.root), /位置 80%|继续上次保留位置/)
+  Object.defineProperty(h.window, 'localStorage', { get() { throw new Error('blocked') } })
+  assert.doesNotThrow(() => listener({ key: memoryKey }))
+  assert.equal(h.calls.length, readsBeforeStorage + 4, 'a blocked storage accessor does not break the directory')
+  h.unmount()
+  assert.equal(h.listeners.size, 0, 'the namespaced listener is removed when the optional directory closes')
 })
 
 test('Block69 series tool integrates progress and three loaded recommendations without changing article fetch scope', () => {

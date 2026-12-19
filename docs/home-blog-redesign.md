@@ -5,7 +5,7 @@
 - 工作区：`tangwz-b`；分支：`wz/claude-tangwz-b-20261212`；起点：`de52222`。
 - 第 1 块个人主页升级 `c6ba961` 与第 2 块博客发现／阅读 `64ee5d3` 均已完成、推送并通过用户评审。第三块继续文章目录／图片交互、搜索历史与发现引导、CSS 预算瘦身及主页一致性；不包含其他公开页或 Nest。
 - 第一块四个并行子任务分别独占 HomeView、HeroCard、SiteList、style.css。第二块四个子任务分别独占 BlogListView、BlogPostView、博客共享组件／style.css、新增行为测试；主会话负责文档、整合、全量检查与提交推送。
-- 不改 Nest、Worker、Functions、管理页、依赖或配置；不合并 main、不部署、不迁移或写入生产数据、不改 Cloudflare 规则。
+- 常规边界不改 Nest、Worker、Functions、依赖或配置；早期块不涉及管理页。Block93 按最新用户授权仅在既有 `AdminView` 登录后增加主页工具入口，文章编辑、登录与系统设置流程保持原样。不把 B 合入 main、不部署、不迁移或写入生产数据、不改 Cloudflare 规则。
 
 ## 设计决策
 
@@ -13,7 +13,9 @@
 
 保留昼夜背景、Pacifico 签名和飘线、无卡片外壳的个人介绍、单色 SVG 站点入口。头像、名字、标语与社交链接仍以现有配置及设置兜底链为准，不生成虚构个人简介，也不新增配置字段。
 
-通过更明确的字号层次、留白、标签和阅读入口形成主页的编辑式节奏。个人信息先被看见，常用站点紧随其后，公共文章作为新的阅读发现层。设备与时间继续提供情境信息，不抢占移动端的首要入口。
+**Block93 访客主页基线更正：** `/tangwz` 与 `/lixq` 只呈现原主页结构：顶部共同主页／个人切换／极简工具栏、人物信息与已配置社交、设备、时间天气、各自配置的六个站点入口及一行页脚。Lixq 当前没有已配置社交链接，不代填。访客页不再提供最新文章、时间线、外观或排序设置、可选工具、足迹及额外目录。
+
+后续增加的主页发现和本机体验并未删除：由人物名字本身链接到既有 `/admin` 鉴权后出现的主页工具入口，入口点击后才动态加载管理面板。该区保留三条公开文章摘要与本地排序、显式加载的有限公开动态、外观／快捷入口偏好、可选媒体工具与本机足迹；作者口令只对应本人的配置，管理令牌可选择本机个人上下文。路由中的 profile/view 值只是本地偏好提示，不授予权限。旅行与年度回忆仍由既有 Hub 命令面板及情侣空间入口访问，而非移动到站主管理功能。
 
 ### 作用域隔离
 
@@ -23,13 +25,88 @@
 
 使用现有 `fetchPosts` 公共摘要接口，一次只取首批少量摘要，不加载 Markdown 正文、不遍历后续分页。该接口不提供作者筛选，因此清楚标为共享博客，展示实际作者，不能把它说成当前个人的最新文章。
 
-加载、空目录和暂时不可用分别显示真实且友好的状态；失败不影响主页导航。切换个人主页、进入极简模式或离页时取消请求并隔离过期回包；初始极简访问不请求文章，退出极简时再取一批。没有后端接口变更。
+加载、空目录和暂时不可用分别显示真实且友好的状态；失败不影响主页导航。该有限发现现由 `/admin` 内明确打开的本机工具面板提供：仅当面板处于有效身份且可见时请求，重试也明确触发；切换身份、收起／失去权限、隐藏页面或卸载均取消请求并丢弃迟到回包。访客个人主页冷访问不请求文章或动态。
 
-桌面保留首行「个人介绍＋设备／时间＋入口」的等宽列组合，文章作为下方跨列阅读层，每列呈现一篇；移动端按身份、站点入口、文章、时间、设备的顺序展示。文章区不以固定高度隐藏内容。正常桌面首屏密度及不同数据状态下的页面高度仍须在浏览器验收，不能从 CSS 算式推断已通过。
+原桌面双列／96px 间距、自然高度与手机配置入口保留在简化主页；管理区是单独面板，不再占据访客版布局。任何新的页面高度、响应式或可访问性验收仍须实测，不能从 CSS 算式推断通过。
 
 ### 动效与可访问性
 
 保留原有入场设施、鼠标倾斜与明确的键盘焦点；动效用于一次性引导或交互反馈，不使用签名常驻流光。头像继续使用统一 Lightbox。保留减弱动态效果、触屏、长文本换行和外链提示。
+
+## Block100：正文查找跨行内排版（2026-12-20，本地工程验收通过，交付核验见外部 STATUS）
+
+- 结果目标是“看得见的连续短语也找得到”：原逐文字节点查找把 `杭州**旅行**指南` 或含链接的同一短语误报为正文无命中。本轮仅改既有正文定位helper和组件及其回归，不为行数添加功能，不增加访客面板、站主管理按钮或主页内容。
+- 同一块内的普通行内排版组成有界文本run，规范化后的命中再映射回原节点，保留原文字、强调／链接元素、标题ID和代码复制内容；段落、列表项、表格单元格、换行／图片、隐藏／排除／可编辑内容是硬边界。一个命中可以有多个mark，但上一处／下一处按同一个逻辑结果定位，只聚焦／滚动一次，全部片段显示当前状态，不自动定位或打开链接。
+- 沿用query80字符、扫描100,000字符、逻辑命中200处与共享高亮器已有的run／匹配上限；额外限制节点8,000、片段800及遍历深度，预算不足不插入半个命中。query／文章／正文变化与卸载清理自有mark，Unicode跨节点映射、字素边界、IME和既有定位锁均有定向回归；不改存储schema、API、路由、依赖、Home或BlogList源码。
+- 最终聚焦 **149总／146通过／3个既有build-gated skip／0失败／0取消／0todo**。fresh `npm run check` 退出 **0**：Node **3,156总／3,149通过／7个既有build-gated skip／0失败／0取消／0todo**，Worker／Functions／Vue类型、生产构建、**218资源引用／123扫描文件／缺失与孤儿0**及现有性能预算通过。同一fresh构建六门禁 **108/108**（**7／24／67／3／4／3**），无失败／取消／跳过／todo；**723源／231产物**指纹一致且门后匹配磁盘。BlogList冷gzip JS／CSS **74,055／7,119 B**，JS距未变 **74,500 B**上限余 **445 B**，未放宽；Home **69,904／8,845 B**、Post **74,210／6,890 B**。保留 **143条既有Vue fixture warnings**、本机 `%VITE_API_BASE%` 与Nest notices，不声称零warning。CPU0／Node并发1／Node与vue-tsc heap **1,536 MiB**、受限线程池。日志与审计在 `output/block100-final/`。
+- 流程偏差：原2名只读代理（勘察、复审）中，复审调用skill又派生1名，实际累计 **3次**、超过≤2硬限；续跑未新增或恢复代理，不声称最终独立复审通过。校验窗口检测到其他工作区validator，未等释放通知或干预，不声称整机独占。Ego未安装，未做浏览器／视觉／Axe／辅助技术／设备验收；本机gzip非线上或设备性能。指定key fetch及 `merge --ff-only origin/main` 已核实 Already up to date；单一署名提交、origin／alt每端各推一次与认证 `ls-remote` 待完成后仅记外部STATUS并停等评审。未合B到main、未部署或操作生产／Cloudflare；Worker／Functions／Nest／其他lane及两条生产TODO不变。
+
+## Block99：续读事务与迟到清理事件（2026-12-20，本地工程验收通过，交付核验见外部 STATUS）
+
+- 只深化既有阅读位置，不增加访客功能区：点击“继续阅读”时取消此前待写滚动样本，并用写入 revision 废弃已经出队的旧节流回调。恢复事务绑定文章 ID／slug、正文节点、路径／query 与当前恢复身份；图片、字体及布局等待后重新验证当前记录与来源。删除、变化、当前不可读、隐藏或用户接管均终止旧恢复；最终校验与滚动之间不再插入异步边界。原锚点／刷新恢复、阅读排版连续性、默认收拢工具与隐藏站主入口保持，主页不加面板。
+- storage 事件中的 clear 可能迟到，故只用当前 localStorage 快照协调 pending 样本。已重建 key 上的有效新样本保留并 rebase；同文已变／实际清理则取消旧样本。当前读取或 `window.localStorage` getter 抛错时，不进入可能第二次读取成功的普通写入口，而是立即取消持久 timer，将有效样本保留在有界内存；该路径不调用 storage getter／getItem／setItem。未验证的历史缓存保持不可恢复，不能因另一篇文章的 session-only 写入变成有效记录。
+- 来源 `storage | session | unavailable`、pending checkpoint 与恢复归属只在内存，既有 key、`[slug, { ratio, updatedAt }]` schema、导出格式、60条／20,000字符上限不变。无新 API、持久标记、锁、轮询、广播、路由或依赖。顺序操作可重读／rebase；localStorage 无原子 CAS，真正重叠的 read/set 和未观察到的 remove/recreate ABA 仍有限制。
+- 冻结源码最终聚焦 **210 总／207 pass／3 个既有 build-gated skip／0 fail／0 cancelled／0 todo**；fresh `npm run check` 退出 **0**：Node **3,145 总／3,138 pass／7 个既有 build-gated skip／0 fail／0 cancelled／0 todo**，Worker／Functions／Vue 类型、构建、**218 资源引用／123 扫描文件／缺失与孤儿0**及原预算通过。同一 fresh 构建 Stage4／5／6、BlogList／Post／Home Stage10 六门禁 **108/108**（**7／24／67／3／4／3**），0 失败／取消／跳过／todo；**723 源／231 产物**指纹全程一致且门后匹配磁盘。CPU0／concurrency1／Node与vue-tsc heap **1,536 MiB**、受限线程池，不等其他lane释放、不干预其进程；启动采样确有其他validator，不声称整机独占。
+- 本机冷 gzip JS／CSS：入口 **54,268／3,826 B**、Home **69,900／8,845 B**、BlogList **74,046／7,119 B**、Post **74,213／6,890 B**。BlogList JS 距不变 **74,500 B** 上限余 **454 B**，无预算调整；gzip不是线上传输或设备性能。保留全量143条既有Vue fixture warnings、本机 `%VITE_API_BASE%` 未设置与Nest构建提示，不声称零warning。Node／SFC并非Ego、浏览器、视觉、Axe、真实读屏或设备验收。
+- 四项只读隔离基线灵敏度回归在 `e54ea0c` 均复现失败、当前源码均通过：显式续读前节流样本、迟到clear保留新样本、读取一次失败不重试持久写、storage getter失败取消旧timer。初次VM缺少AbortController的harness失败与早期源码变化／中断／修复前绿轮均排除；最终完整验收仅attempt4。证据位于忽略目录 `output/block99-final/`，含日志、六门禁、源／构建指纹、基线对照及最终范围／预提交审计。
+- 最终范围 **7路径**：本文件、`TODO.md`、`src/lib/blog-reading-memory.ts`、`src/views/BlogPostView.vue`、两份阅读回归，另含上游 `.github/workflows/check.yml` 全历史checkout三行。实现 **296增／70删＝366变更行，净增226行**，不是净增300；759个范围外跟踪文件、Block98及更早历史、两条受保护生产TODO不变。新增凭证模式扫描不是完整secret audit。指定key fetch确认main为 `ed048943d993fe8f80c79871286729dbc49bf003`，唯一上游CI修正已吸收至B的待提交merge，不把B合入main。
+- 流程偏差沿用如实披露：此前恢复中的代理执行已超过总数≤2（含reviewer／workflow及skill fork），后续未追加，不声称独立最终源码审查。文档推前冻结，全绿及审计后只创建单一署名提交、origin／alt按各自key与固定known-hosts各推一次，认证核SHA并只更新外部STATUS后停等评审。未部署、迁移、改生产数据／Cloudflare、Worker／Functions／Nest／A lane／subhub-worker；错误0005迁移未创建或执行。
+
+## Block98：阅读进度容量裁剪修复（2026-12-18，已完成本地验收，交付核验见外部 STATUS）
+
+- 本轮仅处理已评审的容量裁剪问题：`Map.set` 更新已有 slug 不改变迭代顺序，导致同 `updatedAt` 的已更新条目仍可能排在最前被裁掉。持久写入与 session-only 回退都改为先 delete 再 set；原时间戳升序及 stable tie 顺序、60 条／20,000 字符上限、storage key 与导出格式保持不变。
+- 回归构造 60 条、19,985 字符的合法快照，在同毫秒写入更长 ratio 后超过字符上限；持久化、读取受限退化和 quota 失败退化均验证目标文章保留于末尾、最旧其他文章被裁掉，且 session-only 不回写存储。另覆盖 60 条限制下先更新最早记录、再写新记录，只有更旧的其他文章被淘汰。对照 `0127a214` 的隔离基线灵敏度检查四条边界路径均会失败，当前修复版均通过。Node helper／SFC 验收不等同真实浏览器或设备验收。
+- fresh 冻结源码聚焦 **198 总／195 pass／3 个既有 build-gated skip／0 fail／0 cancelled／0 todo**。`npm run check` 退出 **0**：Node **3,133 总／3,126 pass／7 个既有 build-gated skip／0 fail／0 cancelled／0 todo**；Worker／Functions／Vue 类型、生产构建、**218 资源引用／123 扫描文件／缺失与孤儿 0**及原性能预算通过。同一 fresh 构建的 Stage4／5／6、BlogList／Post／Home Stage10 **96/96**（**7／24／55／3／4／3**），各门禁 0 fail／cancel／skip／todo。CPU0、并发1、heap1536 MiB，723 个源码指纹及231个产物指纹一致。BlogList 冷 gzip JS／CSS **74,038／7,119 B**，JS 距不变 74,500 B 上限余 **462 B**，无预算调整。保留 143 条既有 Vue fixture warnings、本机 `%VITE_API_BASE%` 警告和 Nest notices；本机 gzip 非线上或设备性能结论。
+- 最终范围严格四路径：本文件、`TODO.md`、`src/lib/blog-reading-memory.ts`、`tests/blog-stage6-reading.test.mjs`；实现增加4行、回归增加70行。范围外762个已跟踪文件、Block97 和更早历史及两条受保护生产 TODO 不变；无错误迁移、凭证模式新增命中、越界修改或 diff 错误。Pattern scan 不等于完整 secret audit。复审未报告 blocker；Block97 期间复审提及的续读等待写入与迟到 clear 事件两项不在本修复范围，未声称解决。
+- 流程偏差：显式启动一名 workflow reviewer 与一名第二 reviewer 已达到用户 2 人限制；第二 reviewer 调用 code-review skill 时意外触发一次空结果 fork，实际子代理执行共3次、超限1次。未再启动代理，相关过程已如实记录。指定 origin key fetch 后 `merge --ff-only origin/main` 显示 Already up to date，main 为 `802a15971e083b5e72401a4256a9b894bd95d2ae`；最终提交、每端单次推送、认证核验与干净状态见外部 STATUS。本轮不合并 B 到 main、不部署、不操作生产／Cloudflare，不改 Worker／Functions／Nest／A lane／subhub-worker，也不修改访客简约或站主管理入口。
+
+## Block97：跨标签页阅读进度同步（2026-12-18，本地工程验收通过，交付核验见外部 STATUS）
+
+- 普通文章进度仍沿用 `tangwz:blog-reading-progress` 与 `[slug, { ratio, updatedAt }]`；每次健康读／写都重新读当前 localStorage，并以此快照作为唯一合并底稿，避免旧标签的模块 Map 擦掉顺序发生的其他文章进展。滚动节流样本携带仅在内存使用的一次性 checkpoint 和实际采样时间；写前若观察到同文章已变化或被移除，旧样本不覆盖新状态；若只有别文章变动，则保留样本并基于现有完整快照 rebase。清空整 key 可取消任何待写样本，避免 `pagehide` 恢复整段旧记录。
+- 对现有 storage key 的跨标签页事件不消费可能过时的 `event.newValue`，只重读当前值并更新已有续读摘要。显式打开的系列目录同步刷新且仅在挂载时监听、卸载时移除；不添加新面板或常驻读者工具。两个可见摘要更新不移动 viewport，不静默续读。旧恢复目标在可信按钮点击时重新校验，等待图片／字体排版后再次核对；页面隐藏与恢复、`pageshow` 只刷新说明并要求新的读者操作，不把浏览器恢复滚动写成阅读进度。
+- 阅读 key、条目 schema、导出 schema、60 条／20,000 字符限额及数据校验不变。存储不可读／不可写时保持本页 session-only 可用；存储恢复后，不会静默把旧 session Map 合并写回。显式导入只把用户选定 bundle 合并到最新 storage snapshot。没有增加网络、API、依赖、持久删除标记、锁、`BroadcastChannel`、轮询、路由、首页面板或站主管理入口。`localStorage` 没有 compare-and-swap，故真实重叠的 read/set 和未观察到的 remove/recreate ABA 不是本实现可提供的原子保证。
+- 最终冻结源码聚焦 **196 总／193 pass／3 个既有 build-gated skip／0 fail／0 cancelled／0 todo**；fresh `npm run check` 退出 **0**：Node **3,131 总／3,124 pass／7 个既有 build-gated skip／0 fail／0 cancelled／0 todo**，Worker／Functions／Vue 类型、生产构建、**218 项资源引用／123 扫描文件／缺失与孤儿 0**及原性能预算全过。CPU0、单 Node test worker、heap **1,536 MiB**，受限线程池串行。已有 full-suite Vue fixture warnings **143** 条及本机 `%VITE_API_BASE%` 和 Nest 构建 notices 保留，不声称零 warning。Node/SFC 回归不是真实浏览器、视觉、Axe、读屏或实体设备验收。
+- 同一 fresh `site-dist` 的 Stage4／Stage5／Stage6、BlogList／Post／Home Stage10 六门控 **94/94**（**7／24／53／3／4／3**），门控均无失败、取消、跳过或 todo；**723** 个源码／配置／测试文件和 **231** 个产物指纹全程一致且最终匹配磁盘。冷 gzip JS／CSS：入口 **54,265／3,826 B**、Home **69,896／8,845 B**、BlogList **74,050／7,119 B**、文章 **73,333／6,889 B**。BlogList JS 距不变 **74,500 B** 上限余 **450 B**，预算无放宽；本机 gzip 不是线上传输或设备性能结论。
+- 范围严格 **8 路径**，实现源码 **346 增／109 删，共 455 个 changed lines，净增 237**，另有 254 行跨标签页存储回归；这是 changed-line 门槛而非 300 行净新增。**758** 个范围外跟踪文件、旧 TODO／设计正文和两条受保护生产 TODO 未改；无意外非忽略文件、错误迁移、越界更改、新增凭证模式命中或 diff whitespace／冲突。Pattern scan 不等于完整 secret audit。较早缺类型的失败轮、系列监听接入前的绿轮，以及在其他工作树并发校验期间被 SIGTERM 中止、含 **127 取消**的整套轮均保留存档且排除；最终成功轮三个运行窗口无其他 validator，但不据此声称系统其余时间完全无并发。最终验收证据与范围审计在 `output/block97-final/`。
+
+## Block96：博客阅读深化（2026-12-18，本地工程验收通过，交付核验见外部 STATUS）
+
+- 已评审基线为 Block95 `9b72d59`。仅在文章原标题和元信息下补紧凑的“本文进度”文字／细线摘要，继续使用既有正文 `progress`、当前目录标题和阅读分钟估算；普通阅读路径不增加工具面板或新按钮，主页面板／隐藏站主入口／默认收拢工具保持不变。
+- 摘要显示百分比、章节位置与标题、剩余时间、里程碑和阅读状态。分组及进度条自身均引用实例唯一标题，`aria-valuetext` 提供完整文本值，独立 polite 状态只在章节变化或向前跨里程碑更新。百分比向下取整，不提前显示 100%／全文完成；结束时统一“已读完”。状态标题过滤控制／Bidi／孤立代理项且限长；不修改原 heading ID，不写 URL、localStorage、sessionStorage、后端或新进度格式。
+- 最终 frozen-source 聚焦 **169 总／166 pass／3 个既有 build-gated skip／0 fail／0 cancelled／0 todo**，含新增进度 **6/6**；修正后 fresh `npm run check` 退出 **0**：Node **3,119 总／3,112 pass／7 个既有 build-gated skip／0 fail／0 cancelled／0 todo**，Worker／Functions／Vue 类型、生产构建、218 资源引用完整性与原性能预算通过。CPU0／concurrency 1／heap 1,536 MiB，既有 full-suite Vue fixture warning 143 条及本机构建提示保留。Node/SFC 不代表实际浏览器排版、视觉、Axe、屏幕阅读器或设备验收。
+- 同构建六门控 **83/83**，723 个源文件与 231 个产物指纹一致；BlogList 冷 gzip JS／CSS **74,055／7,119 B**，JS 距不变 **74,500 B** 上限余 **445 B**。实现 **301 增／1 删 = 302 变更行（净 +300）**，仅四个本块路径；无新 API／依赖／路由／存储 schema、Home／Worker／Functions／Nest 改动或预算放宽。修正前绿轮已归档排除，最终证据与范围审计在 `output/block96-final/`。本机 gzip 不代表线上传输或设备性能，未部署或操作生产；最终交付 SHA／双推／远端核验仅记外部 STATUS。
+
+## Block95：博客阅读位置的文字锚点连续性（2026-12-18，本地工程验收通过，交付核验见外部 STATUS）
+
+- 仅在访客明确改变文章排版（字号／行距或进入／退出阅读模式）时，短暂捕获当前正文可见文字节点、UTF-16 字符偏移、极短邻近文本校验与视口纵向位置；应用同步 CSS／mode 后重新测量同一文字，尽量留在原处。目标失效、文字／DOM 改变、滚动几何不可用时，回退原有正文比例定位，不生成新书签或进度。
+- 捕获优先使用浏览器 caret-position API，不改变 selection／焦点；兼容路径以 Range 对当前 Markdown 做有限扫描和有限二分探测。只接受可见正文段落／标题／列表／引文，排除代码、图片／说明、控件、收起 details 和 CSS 隐藏内容。节点、总字符、单文本节点、祖先深度及探测次数均有上限；代理对按 Unicode code point 边界处理。候选只存于本次同步重排及一个 Vue DOM patch，绝不持久化、导出、上传或进入地址栏。
+- 阅读模式既有两颗按钮和原 Escape／焦点规则保持；宽度变化后的定位等短状态提示完成 Vue patch 才计算，避免窄屏提示多一行造成二次漂移。既有阅读位置恢复中禁止模式切换；正文／文章被替换、卸载或新操作到来时中止旧恢复。同文 hash／query 导航只取消待执行定位，不退出模式改变宽度；patch 期间新打开模态也不抢回滚动。每次布局开始由子组件带唯一 owner token，完成恰好一次；父级只接受当前 token 的完成事件，并抑制临时采样，不让模式宽度或 Vue patch 过渡写入阅读进度。
+- 原有同步读取的读者偏好 schema、比例进度 key、刷新定位、hash 优先、显式“继续阅读”、用户输入取消、存储导出及路线分包保持不变。Block94 默认收起本机工具、访客主页线上清单与 BlogList gzip 约束不变；无新增面板、Home／Worker／Functions／Nest、网络接口、后端数据或依赖。
+- 工程回归范围包括 Settings 的非均匀段落重排／比例 fallback、阅读模式更新等待、IME／模态、切文／卸载中止与布局 token 平衡；测试几何是确定性 DOM stub，不代表实际排版、真实浏览器、视觉、辅助技术或设备验收。BlogList 冷 JS gzip 依然按 74,500 B 上限以最终同构建实测为准。
+- 跨标签页普通阅读记忆的顺序写入可能使用过期模块 Map 覆盖另一文章进度；此发现来自独立审计，属于另一套本机进度合并／删除策略，不在本次展开，不能将其默认为已修复。
+
+## Block94：博客访客页简约审计与阅读工具收拢（2026-12-17，本地工程验收通过，交付核验见外部 STATUS）
+
+- BlogList 的搜索、已加载摘要筛选、标签／专栏、收藏和文章列表仍直接可达；Blog 品牌保留到 `/admin` 的低调入口，不露出站主 CRUD。搜索历史、组合筛选／本机方案、阅读清单／离线搜索／订阅提醒、年度归档、年报和统计不删除，统一进入默认收起的“更多本机工具与站点信息”；子工具显式打开才挂载。收起、桌面转关闭的手机侧栏及卸载清理面板、作废年报／归档迟到 import；已启用日期筛选保留实际 predicate，折叠不能让筛选标签与结果脱节。
+- BlogPost 保留正文、阅读设置／模式、阅读位置、目录和收藏；分享卡、朗读、高级工具、摘录及本地反馈由独立异步 `BlogToolDisclosure` 收拢。折叠同步作废 revision，旧成功／失败／finally 不污染新请求；子面板卸载，隐藏页、`pagehide`、切文与卸载不重放旧状态。Escape 对 IME、编辑控件、嵌套模态让行；普通关闭回 summary，显式“回到正文”在折叠布局更新后聚焦标题。只改前端结构及生命周期，不加接口／认证能力／路由／持久化 schema／后端行为。
+- 新增 332 行 Node／Vue SFC 结构及生命周期测试，覆盖五类文章工具关闭后的迟到成功／失败／旧 finally、下一次打开、日期 predicate 保留、显式展开、IME／模态让行、焦点和全部清理边界。最终聚焦 **114 总／111 pass／3 个既有 build-gated skip／0 fail／0 cancelled／0 todo**，Vue warning 0。Node／SFC 断言不是 Ego／浏览器／视觉／Axe／真实屏幕阅读器／实体设备验收。
+- CPU0、Node 测试并发 1、**1,536 MiB** 堆和受限线程池的唯一串行 runner 完成 fresh `npm run check`，**2026-12-17T23:58:51Z 退出 0**：Node **3,096 总／3,089 pass／7 个既有 build-gated skip／0 fail／0 cancelled／0 todo**；Worker／Functions／Vue 类型、fresh 构建、**218 资源引用／123 扫描文件／缺失与孤儿 0**及原普通预算通过。全量已有 **143** 条 Vue fixture warning、本机 `%VITE_API_BASE%` 未设置和 Vite `INEFFECTIVE_DYNAMIC_IMPORT`／`PLUGIN_TIMINGS` 提示保留，不声称零告警。
+- 同一 fresh 构建六门控 **83/83**（Stage4／5／6 与 BlogList／Post／Home Stage10：**7／24／42／3／4／3**），0 失败／取消／跳过／todo，**2026-12-17T23:59:12Z** runner 退出 0。**720** 个源码／配置／测试、**231** 个产物 SHA-256 各阶段一致且复核匹配磁盘。入口／Home／BlogList／文章冷 gzip JS／CSS 分别 **54,246／3,826、69,811／8,845、74,001／7,119、69,410／6,430 B**；BlogList 低于不变 **74,500 B** 上限 **499 B**。未调预算，本机 gzip 不作线上／设备性能结论。证据 `output/block94-final/{evidence-summary.json,serial-acceptance-result.json,focused-final.log,check-fresh.log,gate-*.log,stage6-final.json,*-*.sha256}`。
+- 范围严格 **6 路径**，源码 **352 增／100 删，净 +252、452 变更行**；本块是迁移精简，不靠新增访客功能凑净行数。范围外 **757 个跟踪文件**、旧 TODO／设计正文及两条生产 TODO 不变；无意外非忽略文件，错误迁移不存在／未执行，新增凭证 pattern 命中 0、diff 检查通过。Pattern scan 不是完整 secret audit；提交前复核 `output/block94-final/{scope-audit-final.json,precommit-verification.json}`。
+- 生命周期修复前的绿色 check 已标 stale；旧断言／VM 未编译 TypeScript 的失败保留，修正后上述最终 fresh 轮通过。第一轮 preflight 曾轮询其他验证进程但未启动测试，停止自己的 waiter 后归档；最终仅记录实际进程／内存即继续，不等 handoff、不干预其他工作区。全量期间有外部验证，可用内存曾观察到约 **370–400 MiB**，不称全程独占。两次只读代理尝试中列表有返回、文章中止不计通过；后续验收 contract workflow 为 0 代理，未追加，不声称独立最终源码审查。
+- 指定 key fetch 及 `merge --ff-only origin/main` 确认 Already up to date，main **`802a15971e083b5e72401a4256a9b894bd95d2ae`**。主页保持 Block93 已核线上清单，不加面板；Home／Worker／Functions／Nest／依赖／路由／配置及生产／Cloudflare 均不改，不合 B 到 main、不部署。文档推前完成，全绿与审计后一个署名提交、每端各专用 key＋指定 known-hosts 推一次并 `ls-remote` 核完整 SHA；交付结果仅写外部 STATUS 后停止等评审。
+
+## Block93：访客主页精简、附加工具迁入隐藏管理（2026-12-17，本地工程验收通过，交付核验见外部 STATUS）
+
+- `/tangwz`、`/lixq` 回到已核对的线上结构清单；人物名字保留原标题和字体，以名称本身链接既有 `/admin`，仅增加轻量 hover／焦点提示。Tangwz 保留六个配置社交，Lixq 无配置则不补；六个站点入口、设备、时间天气、原工具栏及一行页脚保持。访客主页无额外面板、文章／动态请求或偏好写入，只读取管理区保存的本机外观／入口顺序。
+- 认证通过且身份已知后才显示主页工具入口，显式打开才加载 `HomeManagementPanel`；只读公共摘要最多三条，排序仅重排该样本；时间线与媒体再经单独点击，不传鉴权令牌。管理令牌可以切本机个人上下文，作者口令固定本人；路由提示不构成身份。关闭、隐藏、身份／配置变化及卸载作废旧 import、请求和子面板，登录、文章编辑和系统设置原流程不改。
+- 足迹仍需显式同意、仅本标签页有界存储；管理上下文以验证过的入口个人主页开始，不记录 `/admin`，不在离开工具后常驻监控。音乐在管理模式不被全局极简偏好隐藏，也不改该偏好；隐藏释放音频，恢复不自动加载或播放。两项迁移问题均有新增行为回归。
+- 最终聚焦 **131 总／130 pass／1 个既有 build-gated skip／0 fail／0 cancelled／0 todo**，Vue warning 0。CPU0、测试并发 1、堆上限 1,536 MiB 和受限线程池的唯一 runner，经实际进程为空与 MemAvailable >700 MiB 的启动轮询后完成 fresh `npm run check`，**2026-12-17T19:33:09Z 退出 0**：Node **3,085 总／3,078 pass／7 个既有 build-gated skip／0 fail／0 cancelled／0 todo**；Worker／Functions／Vue 类型、fresh 生产构建、**216 引用／122 扫描文件／缺失与孤儿 0**及原普通预算通过。全量夹具仍有 **143** 条 Vue warning（79 useId、61 缺 profileKey、3 Date 类型），不是零告警；保留本机 `%VITE_API_BASE%` 未设置及既有 `INEFFECTIVE_DYNAMIC_IMPORT`／`PLUGIN_TIMINGS` 提示。
+- 同一 fresh 产物六门控 **83/83**（Stage4／5／6、BlogList／Post／Home Stage10：**7／24／42／3／4／3**），无失败／取消／跳过／todo，**2026-12-17T19:35:01Z** runner 退出 0；**718** 个源码／配置／测试与 **229** 个构建文件 SHA-256 各阶段一致、复核匹配磁盘。入口／Home／BlogList／文章冷闭包 gzip JS／CSS 为 **54,239／3,826、69,811／8,845、73,580／7,022、69,163／6,429 B**；BlogList 低于不变 **74,500 B** 上限 **920 B**。未调预算，不作线上网络／设备性能结论。证据 `output/block93-final/{evidence-summary.json,serial-acceptance-result.json,focused-final.log,check-fresh.log,gate-*.log,stage6-final.json,source-*.sha256,artifacts-*.sha256}`。
+- 最终范围为 **24 路径**；实现源码 **763 增／696 删，净 +67 行、合计 1,459 变更行**，属于搬移和精简，不为增加净行数向访客页补功能。**243** 个受保护跟踪文件、两条生产 TODO、旧 TODO 及本记录第二块起的历史正文不变；无意外非忽略文件，错误迁移不存在且未执行，新增凭证 pattern 命中 0，`git diff --check` 通过。Pattern scan 不是完整 secret audit；最终范围证据 `output/block93-final/scope-audit-final.json`。
+- 非最终验收：早期后台时限 exit -15 不计通过；首轮 check 通过但 Home 门控写错 manifest 路径而失败，修正为 `src/components/HomeManagementPanel.vue` 并补认证动态导入／Home 冷闭包隔离断言；第二轮全绿发生在上述两项迁移修复前；修复后的首次全量因未使用 computed 报 Vue TS6133，再移除该无用声明后完整 fresh 重跑为本节最终结果。旧轮与失败证据分别存于 `attempt1-home-gate-path-failed/`、`attempt2-before-migration-fixes/`、`attempt3-vue-unused-binding/`，不能混作最终通过。
+- 预停机摘录附言编辑不采用，patch SHA-256 `9718fb92b537243cb0fdde455ffb08c6a9e3c462b2a3ad17e8903d6a7a1139ab` 保全于忽略目录，对应源码无本块改动。流程偏差：实际 3 次只读代理执行超过 ≤2 且出现重叠；两个 direct reviewer 已停止、不采用未完成结果，原 workflow 找到的迁移问题已修复，之后无新代理／独立最终源码审查。Ego／浏览器／视觉／设备／辅助技术／Axe 验收未做。
+- 推前指定 key fetch 和 `merge --ff-only origin/main` 确认 Already up to date，基线 `802a15971e083b5e72401a4256a9b894bd95d2ae`。文档推前完成，最终全绿及审计后仅一个署名提交、两端各按专用 key／known-hosts 推一次，认证核对完整 SHA，交付结果只写外部 STATUS 后停等评审。不把 B 合入 main，不部署、不改 Worker／Functions／Nest／依赖／路由／配置，不操作生产数据或 Cloudflare。
 
 ## 第二块：博客阅读与有界发现
 

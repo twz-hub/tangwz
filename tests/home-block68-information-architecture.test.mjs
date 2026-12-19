@@ -858,104 +858,50 @@ test('month group order follows publication sorting and separate explorers keep 
   } finally { h.unmount() }
 })
 
-function homeHarness() {
-  const requests = [], imports = []
+function homeHarness(profileKey = 'tangwz') {
+  const requests = [], route = vue.reactive({ meta: { profile: profileKey }, hash: '', query: {} })
+  const transition = { inheritAttrs: false, setup: (_, { slots }) => () => slots.default?.() }
   const minimal = vue.ref(false)
-  const route = vue.reactive({ meta: { profile: 'tangwz' }, hash: '' })
-  const passthrough = { inheritAttrs: false, setup: (_, { slots }) => () => slots.default?.() }
   const deps = {
-    vue: { ...vue, Transition: passthrough }, 'vue-router': { useRoute: () => route },
+    vue: { ...vue, Transition: transition }, 'vue-router': { useRoute: () => route },
     '@/composables/useSiteConfig': { ...profile, resolveProfile: key => ({ ...profile.resolveProfile(key), sites: [{ name: 'Blog' }, { name: 'Love' }, { name: 'Todos' }] }) },
     '@/composables/useMinimal': { useMinimal: () => ({ minimal, toggle: () => { minimal.value = !minimal.value } }) },
     '@/lib/home-appearance': appearance,
-    '@/lib/api': { fetchPosts: (limit, offset, signal) => {
-      requests.push({ limit, offset, signal })
-      return Promise.resolve({ posts: [post('loaded', 2)] })
-    } },
   }
-  for (const name of ['DevicePanel', 'HeroCard', 'HomeGreeting', 'PageFooter', 'SiteList', 'TimePanel']) {
+  for (const name of ['DevicePanel', 'HeroCard', 'PageFooter', 'SiteList', 'TimePanel']) {
     deps[`@/components/${name}.vue`] = { default: { render: () => vue.h('div', { 'data-stub': name }) } }
   }
-  deps['@/components/ProfileScope.vue'] = { default: passthrough }
-  deps['@/components/HomeTimeline.vue'] = { get default() { imports.push('timeline'); return { props: ['viewHash'], render: p => vue.h('div', { 'data-view-hash': p.viewHash ?? '' }, 'timeline') } } }
-  deps['@/components/HomeOptionalTools.vue'] = { get default() { imports.push('tools'); return { render: () => vue.h('div', 'optional') } } }
-  const h = mount(component('src/views/HomeView.vue', deps))
-  return { ...h, requests, imports, minimal, route }
+  deps['@/components/ProfileScope.vue'] = { default: transition }
+  const Home = component('src/views/HomeView.vue', deps)
+  const h = mount(Home)
+  return { ...h, requests, minimal, route }
 }
 
-test('real Home section directory navigates to all four headings without loading optional code or issuing more requests', async () => {
-  const h = homeHarness()
-  try {
-    await flush()
-    const directory = h.nodes().find(n => n.props['aria-label'] === '本页内容导航')
-    const items = walk(directory).filter(n => n.tag === 'a')
-    assert.equal(items.length, 4)
-    assert.match(text(directory), /最近写下.*公开片段.*可选工具.*两人空间/)
-    for (const link of items) {
-      const target = h.nodes().find(n => `#${n.props.id}` === link.props.href)
-      assert.ok(target, 'each directory link resolves inside this home instance')
-      let prevented = false
-      link.props.onClick({ button: 0, preventDefault() { prevented = true } })
-      assert.equal(prevented, true)
-      const heading = walk(target).find(n => n.tag === 'h2')
-      assert.equal(heading.focused.preventScroll, true)
-      assert.equal(heading.scrolled.block, 'start')
-      assert.equal(heading.scrolled.behavior, 'auto', 'navigation adds no motion')
-    }
-    assert.deepEqual(h.imports, [])
-    assert.deepEqual(h.requests.map(r => [r.limit, r.offset]), [[3, 0]])
-    assert.match(text(directory), /进入后解锁/)
-    assert.equal(h.nodes().some(n => n.props['data-stub'] === 'HeroCard'), true)
-    assert.equal(h.nodes().filter(n => n.props.class === 'col-side' || n.props.class === 'col-main').length, 2)
-    for (const flags of [{ ctrlKey: true }, { metaKey: true }, { shiftKey: true }, { altKey: true }, { button: 1 }]) {
-      items[0].props.onClick({ button: 0, ...flags, preventDefault: forbidden('modified navigation interception') })
-    }
-    h.minimal.value = true
-    await vue.nextTick()
-    assert.equal(h.nodes().some(n => n.props['aria-label'] === '本页内容导航'), false)
-    assert.deepEqual(h.imports, [])
-  } finally { h.unmount() }
+test('both visitor homes have exactly the existing sections and no new panel or network request', async () => {
+  for (const profileKey of ['tangwz', 'lixq']) {
+    const h = homeHarness(profileKey)
+    try {
+      await flush()
+      assert.deepEqual(h.requests, [])
+      assert.equal(h.nodes().some(n => n.props.class === 'home-toolbar'), true)
+      for (const name of ['HeroCard', 'DevicePanel', 'TimePanel', 'SiteList', 'PageFooter']) {
+        assert.equal(h.nodes().some(n => n.props['data-stub'] === name), true)
+      }
+      const shortcuts = h.nodes().filter(n => n.props['data-stub'] === 'SiteList')
+      assert.equal(shortcuts.length, 1)
+      assert.equal(h.nodes().some(n => /最近写下|最近的片段|可选工具|两人空间/.test(text(n))), false)
+      h.minimal.value = true
+      await vue.nextTick()
+      assert.deepEqual(h.requests, [])
+    } finally { h.unmount() }
+  }
 })
 
-test('Block73 shared Home link points to the timeline, preserves its hash, and only reads moments after explicit consent', async () => {
-  const hash = shareHash(savedView('shared', { kind: 'moments', query: '猫 %20 + 🐈' }))
-  const h = homeHarness()
-  try {
-    h.route.hash = hash
-    await flush()
-    assert.deepEqual(h.requests.map(item => item.limit), [3])
-    assert.equal(h.imports.includes('timeline'), false)
-    assert.match(text(h.root), /此链接包含活动墙视图/)
-    assert.match(text(h.root), /点击「加载公开动态」后查看分享的筛选/)
-    const jump = button(h, '前往最近的片段')
-    assert.ok(jump)
-    jump.props.onClick({ button: 0, preventDefault() {} })
-    const heading = h.nodes().find(n => n.tag === 'h2' && text(n) === '最近的片段')
-    assert.equal(heading.focused.preventScroll, true)
-    assert.equal(heading.scrolled.block, 'start')
-    assert.equal(h.requests.length, 1)
-    await click(button(h, '加载公开动态'))
-    await flush()
-    assert.equal(h.requests.length, 1, 'sharing does not add public-moment requests')
-    assert.equal(h.imports.filter(item => item === 'timeline').length, 1)
-    assert.equal(h.nodes().find(n => n.props['data-view-hash'])?.props['data-view-hash'], hash)
-    assert.deepEqual(h.requests.map(item => item.limit), [3])
-  } finally { h.unmount() }
-})
-
-test('directory does not bypass explicit timeline and optional-tool loading gates', async () => {
-  const h = homeHarness()
-  try {
-    await flush()
-    button(h, '加载公开动态').props.onClick()
-    await flush()
-    assert.ok(h.imports.includes('timeline'))
-    assert.equal(h.imports.includes('tools'), false)
-    button(h, '打开可选工具').props.onClick()
-    await flush()
-    assert.ok(h.imports.includes('tools'))
-    assert.equal(h.requests.length, 1)
-  } finally { h.unmount() }
+test('the visitor name carries the validated activity hash to the authenticated management route', () => {
+  const source = read('src/components/HeroCard.vue')
+  assert.match(source, /path: '\/admin', query: \{ profile: profileKey, \.\.\.\(props\.managementHash \? \{ view: props\.managementHash \} : \{\}\)/)
+  assert.match(source, /managementHash\?: string/)
+  assert.match(read('src/components/HomeManagementEntry.vue'), /candidate\.startsWith\('#wall-'\)/)
 })
 
 test('actual timeline + wall render no updates before attempt, one bounded anonymous page after attempt, and no requests on cross-filter', async () => {
@@ -998,7 +944,7 @@ test('actual timeline + wall render no updates before attempt, one bounded anony
 })
 
 test('new organization compiles with narrow-screen layouts and retains equal columns and lazy boundaries', () => {
-  for (const path of ['src/views/HomeView.vue', 'src/components/HomeActivityWall.vue']) {
+  for (const path of ['src/views/HomeView.vue', 'src/components/HomeActivityWall.vue', 'src/components/HomeManagementPanel.vue']) {
     const { descriptor } = parse(read(path))
     const style = compileStyle({ source: descriptor.styles[0].content, filename: path, id: 'block68', scoped: true })
     assert.deepEqual(style.errors, [])
@@ -1008,7 +954,9 @@ test('new organization compiles with narrow-screen layouts and retains equal col
   const home = read('src/views/HomeView.vue')
   assert.match(home, /grid-template-columns: minmax\(340px, 460px\) minmax\(340px, 460px\)/)
   assert.match(home, /column-gap: 96px/)
-  assert.match(home, /await import\('@\/components\/HomeTimeline.vue'\)/)
-  assert.match(home, /await import\('@\/components\/HomeOptionalTools.vue'\)/)
+  assert.doesNotMatch(home, /HomeTimeline|HomeOptionalTools|fetchPosts/)
+  const manager = read('src/components/HomeManagementPanel.vue')
+  assert.match(manager, /await import\('@\/components\/HomeTimeline\.vue'\)/)
+  assert.match(manager, /await import\('@\/components\/HomeOptionalTools\.vue'\)/)
   assert.doesNotMatch(home, /\/api\/(?:nest|couple\/trips|couple\/places)/)
 })
