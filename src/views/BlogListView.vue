@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, h, nextTick, onMounted, onUnmounted, ref, shallowRef, watch, type Component } from 'vue'
-import { onBeforeRouteLeave, useRoute, useRouter, type LocationQueryRaw, type LocationQueryValue } from 'vue-router'
+import { onBeforeRouteLeave, useRoute, useRouter, type LocationQueryRaw, type LocationQueryValue, type RouteLocationRaw } from 'vue-router'
 
 const SocialLinks = defineAsyncComponent(() => import('@/components/SocialLinks.vue'))
 const PageFooter = defineAsyncComponent(() => import('@/components/PageFooter.vue'))
@@ -848,10 +848,11 @@ function matchingSearchTags(tags: string): string[] {
   const needle = foldSearchText(search.value.trim())
   return [...new Set(tags.split(',').map(tag => tag.trim()))].filter(tag => tag && foldSearchText(tag).includes(needle))
 }
-function searchArticleTarget(slug: string): string | { path: string; query: { find: string } } {
+function searchArticleTarget(slug: string): RouteLocationRaw {
+  const target = { name: 'blog-post', params: { slug } }
   const find = searchMode.value === 'phrase' ? search.value.trim() : ''
   return find && !searchTooLong.value && !/[\ud800-\udfff]/u.test(find)
-    ? { path: `/blog/${slug}`, query: { find } } : `/blog/${slug}`
+    ? { ...target, query: { find } } : target
 }
 function relaxSearchFacets(): void {
   activeTag.value = ''
