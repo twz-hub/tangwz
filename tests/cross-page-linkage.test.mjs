@@ -51,6 +51,9 @@ test('GuestbookView supports cross-page linkage query parsing, banner, highlight
   assert.match(src, /path:\s*'\/memories'/)
   assert.match(src, /查看同日足迹/)
   assert.match(src, /查看同日年鉴/)
+  assert.match(src, /return hasLinkageQuery\.value && matchesGuestbookLinkage\(message/)
+  assert.equal(src.match(/date:\s*formatGuestbookDateKey\(message\.created_at\)/g)?.length, 4)
+  assert.doesNotMatch(src, /String\(message\.created_at\s*\|\|\s*''\)\.slice\(0,\s*10\)/)
 })
 
 test('all travel and yearbook handoffs use registered public route paths', () => {

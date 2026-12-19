@@ -1,5 +1,14 @@
 # Project TODO
 
+## C lane — Guestbook 跨页同日联动使用访客本地日期（2026-12-20，已双推，工作区干净，停等评审）
+
+- [x] 修复公开留言板跨页入口：留言的 `created_at` 是 Unix 毫秒，不再错误截取其十进制字符串前 10 位；“查看同日足迹／年鉴”现在按访客本地日历生成 `YYYY-MM-DD`，置顶与普通留言保持一致。
+- [x] 反向进入留言板时复用同一纯函数按本地日历日期精确高亮；保留地点／昵称／内容关键词联动、关闭提示和公开访客边界，不新增请求、存储、管理入口或站主工具。聚焦 `tests/guestbook-filters.test.mjs`、`tests/cross-page-linkage.test.mjs`、`tests/guestbook-draft-navigation.test.mjs` **24/24，0 fail／cancelled／skip／todo**。
+- [x] 唯一 CPU0 串行验收 runner `output/c-guestbook-linkage-20261220/serial-20261219-221504-14160/`：普通 Node heap **768 MiB**、测试并发 1、`vue-tsc` heap **1,536 MiB**。fresh `npm run check` 于 **2026-12-20 06:15:21–06:40:45 +08:00** 退出 0：Node **3,414 总／3,407 pass／0 fail／0 cancelled／7 默认 build-gated skip／0 todo**；Worker／Functions 与 Vue 类型、生产构建、**238 个资源引用／134 个扫描文件／缺失与孤儿 0**及既有性能预算全通过。同一 fresh 构建六份 post-build gates 于 **06:40:47–06:40:58** **24/24，0 fail／cancelled／skip／todo**，覆盖原 7 个默认 skip。809 项源文件与 251 项产物指纹验收期间不变。
+- [x] 性能预算未放宽：首包 gzip JS/CSS **54,369／3,826 B**；Guestbook 路由 JS/CSS **84,361／7,471 B**（原限额 **85,000／14,000 B**，JS 余量 639 B），所有 bundle 与路由检查通过。本机 gzip 非线上传输或设备性能指标。保留 `%VITE_API_BASE%` 未设置、既有 Nest 动态导入提示和 Vite 插件计时提示。
+- [x] 前两轮并行期间的 full-check 产生 Promise pending／**176 cancelled**，不计验收且根因未证实；以上唯一 CPU0 串行 fresh runner 为正式验收结果。`git diff --check` 通过，仅本节 TODO、Guestbook 日期／匹配 helper、视图及两份对应回归测试共 5 个预期路径变更；Hub 双人门户 SHA-256 `2babd1c6b030540640a973bc57ed86c3b173a66564af7b5c6dd40d0fbf1e7107` 不变，Home／Admin 隐藏站主工具、router、Worker／Functions、依赖均未改。
+- [x] 单一署名提交后 origin／alt 各推一次，以 `ls-remote` 核实 feature SHA 相同及 main ref 未被本次操作改变；仅双推核验后更新外部 STATUS。Ego 不可用，未做浏览器／视觉／真机／读屏验收；未合并 main、部署、操作生产数据、迁移或修改 Cloudflare。停止等评审。
+
 ## C lane — About 时间线版本摘要不受展示排序影响（2026-12-20，本地工程验收完成，交付核验见外部 STATUS）
 
 - [x] 时间线摘要仍遵循当前筛选集合，但以 canonical ascending 源顺序计算统计；访客切换卡片正序／倒序不再将“当前版本”从 v2.4 错显示为旧版本。卡片显示排序、筛选、统计跨度／分类／数量、Markdown 报告和分享状态均保留既有行为。

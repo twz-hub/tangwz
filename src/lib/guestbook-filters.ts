@@ -1,3 +1,49 @@
+export interface GuestbookLinkageQuery {
+  place?: string
+  date?: string
+  highlight?: string
+}
+
+export interface GuestbookLinkageMessage {
+  id?: string | number
+  nickname?: string
+  content?: string
+  created_at?: string | number
+}
+
+/** Format epoch milliseconds as the visitor's local calendar date for cross-page links. */
+export function formatGuestbookDateKey(timestamp: number): string {
+  if (typeof timestamp !== 'number' || !Number.isFinite(timestamp)) return ''
+  const date = new Date(timestamp)
+  const year = date.getFullYear()
+  if (!Number.isFinite(date.getTime()) || year < 1 || year > 9999) return ''
+  return `${String(year).padStart(4, '0')}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+}
+
+/** Match a public guestbook item against date/place/text context from another visitor page. */
+export function matchesGuestbookLinkage(
+  message: GuestbookLinkageMessage,
+  query: GuestbookLinkageQuery,
+  dismissed = false,
+): boolean {
+  if (dismissed) return false
+  const place = (query.place || '').trim().toLowerCase()
+  const date = (query.date || '').trim().toLowerCase()
+  const highlight = (query.highlight || '').trim().toLowerCase()
+  const nickname = (message.nickname || '').toLowerCase()
+  const content = (message.content || '').toLowerCase()
+  const rawTimestamp = typeof message.created_at === 'number'
+    ? message.created_at
+    : typeof message.created_at === 'string' && message.created_at.trim() ? Number(message.created_at) : NaN
+  const created = formatGuestbookDateKey(rawTimestamp).toLowerCase()
+  const id = String(message.id ?? '').toLowerCase()
+  return Boolean(
+    (place && content.includes(place))
+    || (date && created === date)
+    || (highlight && (id === highlight || nickname.includes(highlight) || content.includes(highlight)))
+  )
+}
+
 export type GuestbookReplyFacet = 'all' | 'with-replies' | 'without-replies'
 export type GuestbookSearchScope = 'all' | 'author' | 'reply'
 

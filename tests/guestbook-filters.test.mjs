@@ -12,6 +12,8 @@ const helperModule = { exports: {} }
 vm.runInNewContext(helperScript, { module: helperModule, exports: helperModule.exports })
 const {
   filterGuestbookThreads,
+  formatGuestbookDateKey,
+  matchesGuestbookLinkage,
   resolveGuestbookLocalDateRange,
   selectVisibleGuestbookThreads,
 } = helperModule.exports
@@ -22,6 +24,35 @@ const message = (id, createdAt, options = {}) => ({
   content: options.content ?? `content-${id}`,
   created_at: createdAt,
   parent_id: options.parent_id ?? null,
+})
+
+test('guestbook cross-page date links and date-only highlights share the visitor local calendar day', () => {
+  const originalTimezone = process.env.TZ
+  process.env.TZ = 'America/Los_Angeles'
+  try {
+    const timestamp = Date.parse('2026-12-20T00:30:00.000Z')
+    const localDate = '2026-12-19'
+    const date = formatGuestbookDateKey(timestamp)
+    const linkedMessage = message(1, timestamp, { nickname: '', content: 'A same-day note' })
+    assert.equal(date, localDate)
+    assert.equal(matchesGuestbookLinkage(linkedMessage, { date }), true)
+    assert.equal(matchesGuestbookLinkage(linkedMessage, { date: '2026-12-20' }), false)
+    assert.equal(matchesGuestbookLinkage(linkedMessage, { date }, true), false)
+    assert.equal(formatGuestbookDateKey(0), '1969-12-31')
+    assert.equal(formatGuestbookDateKey(Number.NaN), '')
+    assert.equal(formatGuestbookDateKey(Number.POSITIVE_INFINITY), '')
+  } finally {
+    if (originalTimezone === undefined) delete process.env.TZ
+    else process.env.TZ = originalTimezone
+  }
+})
+
+test('guestbook cross-page linkage retains place and text matches with date matching kept exact', () => {
+  const timestamp = new Date(2026, 11, 20, 12).getTime()
+  const target = message(1, timestamp, { nickname: 'Visitor', content: 'Notes from Paris' })
+  assert.equal(matchesGuestbookLinkage(target, { place: 'Paris' }), true)
+  assert.equal(matchesGuestbookLinkage(target, { highlight: 'visitor' }), true)
+  assert.equal(matchesGuestbookLinkage(target, { date: '2026-12-2' }), false)
 })
 
 test('local date range includes both calendar dates and excludes adjacent instants', () => {

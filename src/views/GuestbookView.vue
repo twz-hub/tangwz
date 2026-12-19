@@ -27,6 +27,8 @@ import {
 } from '@/lib/guestbook-replies'
 import {
   filterGuestbookThreads,
+  formatGuestbookDateKey,
+  matchesGuestbookLinkage,
   resolveGuestbookLocalDateRange,
   selectVisibleGuestbookThreads,
   type GuestbookReplyFacet,
@@ -70,19 +72,11 @@ const linkageSummary = computed(() => {
   return parts.join(' · ')
 })
 function isGuestbookLinkageMatch(message: { id?: string | number; nickname?: string; content?: string; created_at?: string | number }): boolean {
-  if (!hasLinkageQuery.value || linkageDismissed.value) return false
-  const p = linkagePlace.value.toLowerCase()
-  const d = linkageDate.value.toLowerCase()
-  const h = linkageHighlight.value.toLowerCase()
-  const nick = (message.nickname || '').toLowerCase()
-  const content = (message.content || '').toLowerCase()
-  const created = String(message.created_at || '').toLowerCase()
-  const id = String(message.id ?? '').toLowerCase()
-  return Boolean(
-    (p && content.includes(p))
-    || (d && created.includes(d))
-    || (h && (id === h || nick.includes(h) || content.includes(h)))
-  )
+  return hasLinkageQuery.value && matchesGuestbookLinkage(message, {
+    place: linkagePlace.value,
+    date: linkageDate.value,
+    highlight: linkageHighlight.value,
+  }, linkageDismissed.value)
 }
 watch([linkagePlace, linkageDate, linkageHighlight], () => { linkageDismissed.value = false })
 
@@ -1101,8 +1095,8 @@ function timeAgo(ts: number): string {
                 </template>
               </p>
               <div class="message-reactions" role="group" :aria-label="`${message.nickname} 留言的表情回应`">
-                <RouterLink class="gb-cross-link" :to="{ path: '/trips', query: { view: 'places', date: String(message.created_at || '').slice(0, 10), highlight: message.nickname } }">查看同日足迹</RouterLink>
-                <RouterLink class="gb-cross-link" :to="{ path: '/memories', query: { date: String(message.created_at || '').slice(0, 10), highlight: message.nickname } }">查看同日年鉴</RouterLink>
+                <RouterLink class="gb-cross-link" :to="{ path: '/trips', query: { view: 'places', date: formatGuestbookDateKey(message.created_at), highlight: message.nickname } }">查看同日足迹</RouterLink>
+                <RouterLink class="gb-cross-link" :to="{ path: '/memories', query: { date: formatGuestbookDateKey(message.created_at), highlight: message.nickname } }">查看同日年鉴</RouterLink>
                 <button
                   v-for="emoji in REACTION_EMOJIS"
                   :key="emoji"
@@ -1201,8 +1195,8 @@ function timeAgo(ts: number): string {
               </template>
             </p>
             <div class="message-reactions" role="group" :aria-label="`${message.nickname} 留言的表情回应`">
-                <RouterLink class="gb-cross-link" :to="{ path: '/trips', query: { view: 'places', date: String(message.created_at || '').slice(0, 10), highlight: message.nickname } }">查看同日足迹</RouterLink>
-                <RouterLink class="gb-cross-link" :to="{ path: '/memories', query: { date: String(message.created_at || '').slice(0, 10), highlight: message.nickname } }">查看同日年鉴</RouterLink>
+                <RouterLink class="gb-cross-link" :to="{ path: '/trips', query: { view: 'places', date: formatGuestbookDateKey(message.created_at), highlight: message.nickname } }">查看同日足迹</RouterLink>
+                <RouterLink class="gb-cross-link" :to="{ path: '/memories', query: { date: formatGuestbookDateKey(message.created_at), highlight: message.nickname } }">查看同日年鉴</RouterLink>
               <button
                 v-for="emoji in REACTION_EMOJIS"
                 :key="emoji"
