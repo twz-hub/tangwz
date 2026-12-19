@@ -1,5 +1,15 @@
 # Project TODO
 
+## C lane — Yearbook 跨页联动状态提示避免重复播报（2026-12-20，本地工程验收完成，交付核验见外部 STATUS）
+
+- [x] 修复进入年度回忆册带 place/date/highlight 查询后，多种展示模式把同一“跨页联动高亮”重复渲染为多个 `role="status"` / `aria-live="polite"` 的问题：页面顶端保留唯一共享提示，移除挑选区和年度报告内的重复副本；关闭行为、联动高亮条件和不同模式内容不变。
+- [x] 源码回归锁定 Yearbook 只有一处 linkage banner，并保持其礼貌状态播报、关闭按钮及既有旅行／留言／年鉴路由联动；与既有 Yearbook UI-state 合并聚焦 **12/12，0 fail／cancelled／skip／todo**。早期临时 SFC 夹具出现 `bookStates`／`compileTemplate` 缺失及 import 解析错误，未保留在最终 diff，不计通过；本轮不宣称真实读屏或浏览器验收。
+- [x] 唯一 CPU0 串行 runner `output/c-yearbook-linkage-status-20261220/serial-20261219-225823-88296/` 三阶段均 exit 0；普通 Node heap **768 MiB**、测试并发 1、`vue-tsc` 日志确认 heap **1,536 MiB**，未等资源释放通知。fresh `npm run check` 于 **2026-12-20 06:58:31–07:14:55 +08:00** 退出 0：Node **3,414 总／3,407 pass／0 fail／0 cancelled／7 默认 build-gated skip／0 todo**；Worker／Functions 与 Vue 类型、生产构建、**238 个资源引用／134 个扫描文件／缺失与孤儿 0**及全部原性能预算通过。同一 fresh 构建六份 post-build gates 于 **07:14:57–07:15:13** **24/24，0 fail／cancelled／skip／todo**，覆盖原 7 个默认 skip；809 项源文件与 251 项产物指纹验收期间保持一致，验后仅补本节文档。
+- [x] 预算未放宽：首包 gzip JS/CSS **54,370／3,826 B**；Yearbook 路由 **89,764／10,205 B**（原限额 **90,000／14,000 B**，JS 余量 236 B），所有原 bundle／路由检查通过。本机 gzip 非线上传输或设备性能。保留 `%VITE_API_BASE%` 未设置、既有 Nest 动态导入及 Vite 插件计时提示。
+- [x] 范围严格 3 个预期路径：本节 TODO、Yearbook 模板删去两份重复提示、既有跨页联动回归；script／CSS、查询匹配／关闭逻辑、请求／存储／路由不变。公开 Hub 双人门户 SHA-256 保持 `2babd1c6b030540640a973bc57ed86c3b173a66564af7b5c6dd40d0fbf1e7107`，Home／Admin 隐藏站主工具、Worker／Functions、依赖及旧 TODO 正文不改；提交前复核 `git diff --check` 与源／产物指纹。
+- 流程偏差：本块两代理 workflow 后又启动 3 个侦察和 1 个审查，超过用户 **子代理 ≤2** 硬限；发现后停止多余任务，此后及本次收尾未再新增代理，不宣称数量合规。Ego 不可用，未做浏览器／视觉／真机／读屏验收；未干预其它工作树进程。未合并 main、部署、执行迁移、写生产数据或修改 Cloudflare，错误 `0005_auth_rate_limit.sql` 不触碰。
+- 文档推前完成；全绿后创建单一署名提交，origin／alt 各用专用 SSH key 与固定 known-hosts 推送一次，并认证 `ls-remote` 核实 feature SHA 与 main ref；推后仅更新外部 STATUS，确认工作区干净即停等评审，不追加回填提交或推送。
+
 ## C lane — Guestbook 跨页同日联动使用访客本地日期（2026-12-20，已双推，工作区干净，停等评审）
 
 - [x] 修复公开留言板跨页入口：留言的 `created_at` 是 Unix 毫秒，不再错误截取其十进制字符串前 10 位；“查看同日足迹／年鉴”现在按访客本地日历生成 `YYYY-MM-DD`，置顶与普通留言保持一致。

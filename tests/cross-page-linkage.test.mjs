@@ -21,13 +21,16 @@ test('TravelView supports cross-page linkage query parsing, banner, highlight, a
   assert.match(src, /查看同地留言/)
 })
 
-test('YearbookView supports cross-page linkage query parsing, banner, highlight, and direct links', () => {
+test('YearbookView supports cross-page linkage query parsing, one status banner, highlight, and direct links', () => {
   const src = readView('YearbookView.vue')
   assert.match(src, /useRoute/)
   assert.match(src, /route\.query\.place/)
   assert.match(src, /route\.query\.date/)
   assert.match(src, /route\.query\.highlight/)
-  assert.match(src, /跨页联动高亮/)
+  assert.equal(src.match(/class="yb-linkage-banner"/g)?.length, 1)
+  assert.equal(src.match(/跨页联动高亮：\{\{ linkageSummary \}\}/g)?.length, 1)
+  assert.match(src, /class="yb-linkage-banner" role="status" aria-live="polite"/)
+  assert.match(src, /v-if="hasLinkageQuery && !linkageDismissed" class="yb-linkage-banner"/)
   assert.match(src, /aria-label="关闭跨页联动高亮提示"/)
   assert.match(src, /is-linkage-highlight/)
   assert.match(src, /isYearbookLinkageMatch/)

@@ -1062,10 +1062,6 @@ onBeforeUnmount(() => {
             </div>
             <button v-if="viewMode === 'timeline'" class="yb-icon-button" type="button" title="清空选择" aria-label="清空选择" :disabled="!selection.size || previewLoading" @click="clearSelection"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.close" /></svg></button>
           </header>
-      <div v-if="hasLinkageQuery && !linkageDismissed" class="yb-linkage-banner" role="status" aria-live="polite">
-        <span>跨页联动高亮：{{ linkageSummary }}</span>
-        <button type="button" class="yb-linkage-close" aria-label="关闭跨页联动高亮提示" @click="linkageDismissed = true">关闭</button>
-      </div>
           <div v-if="anyLoaded" class="yb-filter-bar">
             <YearbookSearchBar
               v-model="searchQuery"
@@ -1133,10 +1129,6 @@ onBeforeUnmount(() => {
               :text="copyActionText"
               @dismiss="resetYearbookCopy"
             />
-      <div v-if="hasLinkageQuery && !linkageDismissed" class="yb-linkage-banner" role="status" aria-live="polite">
-        <span>跨页联动高亮：{{ linkageSummary }}</span>
-        <button type="button" class="yb-linkage-close" aria-label="关闭跨页联动高亮提示" @click="linkageDismissed = true">关闭</button>
-      </div>
             <div class="yb-report-grid">
               <div class="yb-report-stat"><span>回忆总数</span><strong>{{ annualReport.totalEntries }}</strong></div>
               <div class="yb-report-stat"><span>珍藏照片</span><strong>{{ annualReport.totalPhotos }}</strong></div>
