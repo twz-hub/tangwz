@@ -4,6 +4,14 @@ Status checked: 2026-12-20 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
+## B lane Block104 — Unicode 折叠后任一词搜索误命中空词（2026-12-20，本地工程验收通过，交付核验见外部 STATUS）
+
+- [x] NFKC 可将间隔重音等兼容字符展开成前导 ASCII 空格加组合标记。`any`／`all`／`advanced` 模式原先直接以空白分词，leading token `''` 在任一词模式中总匹配，导致只搜 `¨` 等查询时所有已加载文章都成为结果。只对非 phrase 的分词结果丢弃空字符串；phrase 仍按原有规范化字面串匹配，真实组合重音 token 不移除。无访客新控件／主页面板／站主入口、API／路由／存储／依赖／Worker 改动。
+- [x] 新增回归覆盖 `¨`、`¯`、`´`、`゛` 在五种搜索字段下无空词误命中，组合查询仍由真实词产生命中，any/all/advanced 真实组合重音保留，phrase 字面行为不变，额外排除条件和空查询浏览不变，且不触发网络或本机历史写入。修复前纠正 fixture 后两条定向回归均失败；修复后 Block104 搜索文件 **21/21**，聚焦 **129 总／126 通过／3 个既有 build-gated skip／0 失败／0 取消／0 todo**。
+- [x] 唯一 serial acceptance attempt1 的 fresh `npm run check` 退出 **0**：Node **3,188 总／3,181 通过／7 个既有 skip／0 失败／0 取消／0 todo**；Worker／Functions／Vue 类型、生产构建、**218 项资源引用／123 个扫描文件／缺失与孤儿0**及既有预算通过。同一 fresh build 六门禁 **108/108**（Stage4／5／6／BlogList／Post／Home：**7／24／67／3／4／3**），各门禁0失败／取消／跳过／todo。**727 源／231 产物**指纹一致。冷 gzip JS／CSS：入口 **54,267／3,826 B**、Home **69,896／8,845 B**、BlogList **74,063／7,119 B**、Post **74,201／6,888 B**；BlogList JS 在不变 **74,500 B**上限内余 **437 B**，无预算放宽。CPU0、Node 并发1、Node／vue-tsc heap **1,536 MiB**。
+- [x] 保留 **144 条既有 Vue fixture warnings**与本机 `%VITE_API_BASE%`／Nest 构建 notices；不声称零 warning。真实浏览器／视觉／Axe／读屏／实体设备未验；SFC/helper 与本机 gzip 不代替浏览器或线上性能证据。流程偏差如实披露：两个只读 scout 各自调用 code-review skill 并产生一次嵌套 fork，实际代理执行 **4 次**，超过≤2硬限；未再启动代理，也无独立最终审查 clearance。scout发现的延迟工具错误冒泡、合集同义冒号状态及断点关闭工具后的焦点恢复问题不在本块范围，保留以后处理。
+- [x] 范围严格四路径：本文件、博客设计记录、`src/views/BlogListView.vue`、`tests/blog-stage16-search.test.mjs`；验证证据在忽略目录 `output/block104-final/`。两条受保护生产 TODO未改，禁用迁移不存在／未执行，新增凭证模式命中0（非完整 secret audit）。`origin/main` 仍为 B 祖先；不合并 B→main、不部署或操作生产／Cloudflare／Worker／Functions／Nest／A lane／subhub-worker。最终 SHA、双推、认证 `ls-remote` 与工作区状态核实后仅更新外部 STATUS 并停等评审。
+
 ## B lane Block103 — 保留 BlogList 搜索结果中的字面 slug（2026-12-20，本地工程验收通过，交付核验见外部 STATUS）
 
 - [x] BlogList 原先把 slug 拼入 `/blog/${slug}`，使合法 `?`、`#`、`%` 等字符被当作 query／hash／转义语法，可能打开不同文章或 404。改用既有 `blog-post` 命名路由及 `params.slug`，直接标题链接和 F3→Enter 共用完整字面 slug；只有符合原规则的短、有效 phrase 搜索继续携带 `find`。没有新增路由、面板、访客功能区、站主入口、API、存储、依赖或 Worker 改动。

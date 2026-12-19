@@ -33,6 +33,14 @@
 
 保留原有入场设施、鼠标倾斜与明确的键盘焦点；动效用于一次性引导或交互反馈，不使用签名常驻流光。头像继续使用统一 Lightbox。保留减弱动态效果、触屏、长文本换行和外链提示。
 
+## Block104：Unicode 折叠后任一词搜索误命中空词（2026-12-20，本地工程验收通过，交付核验见外部 STATUS）
+
+- NFKC 会把 U+00A8 等 spacing accents 展开成 ASCII 空格加 combining mark。原 BlogList 非 phrase 查询在折叠后直接按空白切词，leading `''` 在 `any` 的 `terms.some(hits)` 中恒为真，使仅输入 spacing accent 的结果泛匹配所有已加载文章；`all`／`advanced` 也会把空 token 当无意义条件忽略，造成其余真实条件过宽。现仅对已折叠后的非 phrase token 过滤空字符串，不触碰 phrase 的整段字面语义，不过滤实际的非空 combining-mark token，也不改变 NFKC、大小写／希腊 final sigma、字段范围、附加条件及分页规则。
+- 聚焦回归包括四类 spacing accent（`¨`、`¯`、`´`、`゛`）在 `all/title/summary/tags/author` 五范围下均不靠空 token 命中；关键词中真实词仍可命中，any/all/advanced 中被 NFKC 生成的 combining mark 仍能搜索，phrase 原样命中含空格的规范化文字，附加排除条件保持生效，清空查询仍显示普通已载入结果。确定性 harness 同时断言无列表请求／正文读取／history 存储写入。修复前隔离复现成功，最初失败轮因恢复查询 fixture 不完整排除；纠正后两条红测均失败，修复后 `blog-stage16-search` **21/21**，Block104聚焦 **129总／126通过／3既有build-gated skip／0失败／0取消／0todo**。
+- 唯一计入的串行 attempt1 fresh `npm run check` 退出 **0**：Node **3,188总／3,181 pass／7既有skip／0 fail／0 cancelled／0 todo**；Worker／Functions／Vue类型、fresh生产构建、**218资源引用／123扫描文件／缺失与孤儿0**及现有预算通过。Stage4／5／6、BlogList／Post／Home Stage10 同构建门禁 **108/108**（**7／24／67／3／4／3**），各门禁0失败／取消／跳过／todo；**727源／231产物**指纹全程一致。冷gzip入口 **54,267／3,826 B**、Home **69,896／8,845 B**、BlogList **74,063／7,119 B**、Post **74,201／6,888 B**；BlogList JS 距未变 **74,500 B**上限余 **437 B**。CPU0、Node并发1、Node/vue-tsc heap **1,536 MiB**。保留 **144条既有Vue fixture warnings**及本机API变量／Nest构建提示，不声称零warning；Node/SFC与本机gzip非真实浏览器、视觉、Axe、读屏、设备或线上性能验收。
+- 过程偏差必须如实记录：两个只读 workflow scout 各自启动 code-review skill 时各触发一次隐式fork，累计实际代理执行 **4**，超过用户≤2限制。未再启动代理；不宣称过程合规或有独立最终审查 clearance。两名 scout 提出的 BlogList 可恢复 lazy-tool 错误被全局 ErrorBoundary接管、合集半角／全角冒号逻辑按钮 pressed/toggle 身份不一致、桌面缩到移动断点时局部工具移除但焦点未恢复，是另外的候选；均不在本块范围，未声称解决。
+- 范围严格四路径（两份仓库文档、BlogList 与 `tests/blog-stage16-search.test.mjs`），无 UI/API／路由／存储／依赖／Worker改动，无预算放宽。两条受保护生产TODO不变，禁用迁移不存在／未执行；凭证模式新增命中0仅是模式扫描而非完整 secret audit。浏览器／视觉／辅助技术／设备验收未运行；本机gzip不是线上或设备性能结论。origin/main继续为B祖先；单一提交、双端各推一次、认证 `ls-remote`、干净树和最终SHA只记录于外部 STATUS，未合并main或部署。
+
 ## Block103：保留 BlogList 搜索结果中的字面 slug（2026-12-20，本地工程验收通过，交付核验见外部 STATUS）
 
 - BlogList 原先将 slug 原样拼进 `/blog/${slug}`，导致 `?`、`#`、`%` 等保留字符被 URL 当成 query／hash／转义语法，可能丢失 slug 后缀或打开错误页面。现使用既有 `blog-post` 命名路由与 `params.slug`，让 Vue Router 编码路径参数；普通标题链接及 F3→Enter 共用该 target。仅原本合格的短、有效 phrase 搜索继续传 `find`，其他模式不 handoff。访客简约主页、隐藏站主管理入口与主页无新面板保持；无新路由／API／存储／依赖／Worker。

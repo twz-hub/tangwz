@@ -727,7 +727,9 @@ const filteredPosts = computed(() => {
   const scope = searchScope.value
   const clauses = searchClauses.value.map(c => ({ ...c, value: foldSearchText(c.value) }))
   if (!keyword && !tag && !collection && !clauses.length && order === 'loaded') return source
-  const terms = mode === 'phrase' ? [keyword] : keyword.split(/\s+/u)
+  // NFKC can introduce leading spaces (e.g. spacing accents); an empty token
+  // must not make every summary match in any-word mode. Keep phrases literal.
+  const terms = mode === 'phrase' ? [keyword] : keyword.split(/\s+/u).filter(Boolean)
   const scores = new Map<PostSummary, number>()
   const matches = source.filter(post => {
     const author = foldSearchText(authorName(post.author))
