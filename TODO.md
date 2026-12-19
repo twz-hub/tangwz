@@ -4,6 +4,19 @@ Status checked: 2026-12-20 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
+## C lane — Guestbook 离页草稿与发布结果保护（2026-12-20，本地工程验收完成，交付核验见外部 STATUS）
+
+- [x] 未发布留言离开 `/guestbook` 时由 Vue Router 守卫询问；仅正文非空、POST 仍 pending 或前次结果 uncertain 时启用保护。取消导航保留正文、昵称、回应上下文和 revision；确认离开不清空草稿、不拦截/撤销/重试 POST。`beforeunload` 只在保护必要时挂载并在状态清除或卸载时移除；浏览器控制原生对话框，不承诺防止 OS 强退。
+- [x] POST `confirmed` 后列表 GET 即使仍 pending，也不误报“发布中”；按钮显示“刷新留言中…”。若访客在这段时间写新草稿，仍会受未发布草稿提醒。结果 uncertain 是页面级记忆，后续编辑、清空正文、确定性 429 拒绝或另一条 POST 成功都不证明早前请求没有落库；仅本次页面内保护，不自动保存、重发或承诺跨刷新恢复。只含回应目标的空正文没有可发布留言，因此不单独弹离页提示，但取消离页时仍保留回应上下文。
+- [x] 新增编译 Vue SFC/VM 回归覆盖空白与昵称-only、beforeunload 安装清理、取消及二次守卫拒绝保留草稿、reply、revision、新草稿/昵称/回应目标与在途 POST、POST 成功但列表刷新 pending、uncertain 结果跨交互保持、429 拒绝、离页后的旧回包不再刷新/写偏好、无存储持久化及文案。更新既有共享 profile 与快捷键 VM fixture 的路由及 window mock。最终冻结源码定向 **48/48，0 fail／cancel／skip／todo**；Ego 不可用，未做浏览器、真机或读屏手验。
+- [x] 最终冻结验收使用唯一 CPU0 串行 runner，普通 Node heap 768 MiB、测试并发 1，Vue 类型检查日志确认 **heap 1,536 MiB**；fresh `npm run check` 于 **2026-12-20 01:30:38–01:42:20 +08:00 退出 0**：Node **3,263 总／3,256 pass／0 fail／0 cancelled／7 个默认 build-gated skip／0 todo**，Worker／Functions 与 Vue 类型、生产构建、**232 个资源引用／130 个扫描文件／缺失与孤儿 0**及全部原性能预算通过。同一 fresh 构建显式补跑六份门控 **24/24，0 fail／cancelled／skip／todo**，于 **01:42:58 +08:00 退出 0**；本节聚焦回归另为 **48/48，0 fail／cancel／skip／todo**。合计 runner 三阶段 **3,335 总／3,328 pass／0 fail／0 cancelled／7 skip／0 todo**。
+- 变更严格限于 5 个路径（含本节）：GuestbookView、GuestbookComposer、一个新测试、home-data-refresh fixture 与 TODO。
+- [x] 预算与指纹：首包 gzip JS/CSS **54,319／3,826 B**；GuestbookView **84,148／7,471 B**（原限额 **85,000／14,000 B**，JS 余量 852 B）；YearbookView **89,692／10,205 B**（原限额 **90,000／14,000 B**）；未放宽任何预算。**795 项源指纹**与 **245 项产物指纹**在全量及门控前后保持一致；验收后仅补本 TODO。范围审计确认严格 5 个预期路径、790 个其它 tracked 路径不变、`git diff --check` 通过、Hub SHA-256 `2babd1c6b030540640a973bc57ed86c3b173a66564af7b5c6dd40d0fbf1e7107` 不变，新增凭证 pattern 0 命中（非完整 secret audit）。
+- 失败／历史不冒充最终验收：首轮 fresh 因 Yearbook 末段未决 Promise 结束为 **2,275 总／2,163 pass／0 fail／105 cancelled／7 skip**，未进入类型／构建／门控，不计通过；已停止自有 runner 并保留 `output/c-visitor-next-20261220/full-check-failure.json`。最终 `serial-20261219-173025-122334/` 全三阶段 exit 0，完整证据含日志、预算、源／产物快照和 `acceptance-summary.json`。
+- 未做 Ego／浏览器／真机／读屏手验；Ego 不可用。原生 beforeunload 是否出现由浏览器控制，不等于自动保存，OS 强退也无法由页面守卫保证。未改 API／Worker／Functions／Admin／Home／Blog／Nest／schema／迁移／依赖／路由配置／存储 schema；错误迁移 `worker/migrations/0005_auth_rate_limit.sql` 不存在且未触碰。
+- 已 fetch 并确认 `origin/main=ed048943d993fe8f80c79871286729dbc49bf003` 为父提交 `f4b4e28a623d23e0494e76396285c02d89ccd7ec` 的祖先，merge 当时 Already up to date，未合并 C 至 main。此前 2 个只读侦察代理已达到 ≤2 限额，本续轮未新增代理或嵌套委派；不等待资源释放通知、不干预其他工作树进程。未部署、未删留言、未操作生产数据／迁移／Cloudflare。
+- 当前实现已完成，待单一署名提交、origin／alt 各推一次、`ls-remote` 核验及外部 STATUS 后停等评审；不追加回填提交，不合 main、不部署。
+
 ## C lane — About 按目的查找站点入口（2026-12-18 启动，12-20 本地工程验收完成，交付核验见外部 STATUS）
 
 - [x] 原静态站内漫游改为默认收起的原生 disclosure，仅明确展开后动态加载目录；保留加载反馈、失败显式重试、Escape 收起与焦点恢复，关闭／页面隐藏／卸载作废迟到回包。重试控件被替换前将焦点留在持久 region；收起卸载面板，已成功加载的组件代码可复用。

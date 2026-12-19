@@ -129,7 +129,7 @@ test('a fresh guestbook visit skips shared profile requests; successive consumer
   const settingsRequest = Promise.withResolvers(), profileRequest = Promise.withResolvers()
   const imports = {
     vue: { ...vue, onMounted: fn => mounted.push(fn), onUnmounted: fn => unmounted.push(fn) },
-    'vue-router': { useRoute: () => ({ path: '/guestbook', query: {} }) },
+    'vue-router': { useRoute: () => ({ path: '/guestbook', query: {} }), onBeforeRouteLeave() {} },
     '@/router': {}, '@/utils': { safeStorage: { get() { return null }, set() {} } },
     '@/composables/usePausableInterval': { usePausableInterval() {} },
     '@/composables/useGuestbookReaderNavigation': {
@@ -164,7 +164,7 @@ test('a fresh guestbook visit skips shared profile requests; successive consumer
       fetchCoupleProfile: () => { calls.push('profile'); return profileRequest.promise },
     },
   }
-  const globals = { window: Object.assign(new EventTarget(), { matchMedia: () => ({ matches: false }) }), document: { querySelector: () => null } }
+  const globals = { window: Object.assign(new EventTarget(), { matchMedia: () => ({ matches: false }), confirm: () => true }), document: { querySelector: () => null } }
   const settings = load(script('../src/composables/useSiteSettings.ts'), imports)
   const profile = load(script('../src/composables/useCoupleProfile.ts'), imports)
   imports['@/composables/useSiteSettings'] = settings
@@ -194,11 +194,13 @@ test('a fresh guestbook visit skips shared profile requests; successive consumer
   scope.stop(); unmounted.forEach(fn => fn())
 })
 
-test('guestbook send shortcut leaves composition and plain Enter alone, and submits a confirmed draft with Ctrl or Cmd', async () => {
-  const posts = []
+test('guestbook send shortcut leaves composition and plain Enter alone, and submits a confirmed draft with Ctrl or Cmd', async t => {
+  const scope = vue.effectScope()
+  const posts = [], unmounted = []
+  t.after(() => { scope.stop(); unmounted.forEach(fn => fn()) })
   const imports = {
-    vue: { ...vue, onMounted() {}, onUnmounted() {} },
-    'vue-router': { useRoute: () => ({ query: {} }) },
+    vue: { ...vue, onMounted() {}, onUnmounted: fn => unmounted.push(fn) },
+    'vue-router': { useRoute: () => ({ query: {} }), onBeforeRouteLeave: () => {} },
     '@/composables/usePausableInterval': { usePausableInterval() {} },
     '@/composables/useGuestbookReaderNavigation': {
       useGuestbookReaderNavigation: () => ({
@@ -229,7 +231,8 @@ test('guestbook send shortcut leaves composition and plain Enter alone, and subm
     '@/utils': { safeStorage: { get() { return null }, set() {} } },
     '@/lib/api': { fetchGuestbook: async () => [], postGuestbook: async (_nick, text) => posts.push(text) },
   }
-  const state = load(script('../src/views/GuestbookView.vue'), imports).default.setup({}, { expose() {} })
+  const globals = { window: new EventTarget() }
+  const state = scope.run(() => load(script('../src/views/GuestbookView.vue'), imports, globals).default.setup({}, { expose() {} }))
   function enter(options) {
     let prevented = false
     state.onComposerKeydown({ key: 'Enter', ...options, preventDefault() { prevented = true } })

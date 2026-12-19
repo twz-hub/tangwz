@@ -126,7 +126,7 @@ function submit(): void {
         <label for="guestbook-message" class="gb-composer-label">
           {{ replyTarget ? `回应 @${replyTarget.nickname}` : '留言内容' }}
         </label>
-        <p class="gb-composer-subtitle">写下想说的话，发布前会保留你的原文</p>
+        <p id="guestbook-draft-note" class="gb-composer-subtitle">草稿仅保留在当前页面，刷新或离开后不会自动恢复；离页提醒不等于自动保存。</p>
       </div>
       <span id="guestbook-count" class="gb-composer-count" :class="{ 'is-warn': isNearLimit }">
         {{ content.length }}/{{ GUESTBOOK_CONTENT_LIMIT }}
@@ -156,7 +156,7 @@ function submit(): void {
       rows="3"
       :maxlength="GUESTBOOK_CONTENT_LIMIT"
       placeholder="写点什么…"
-      aria-describedby="guestbook-count guestbook-public-note"
+      aria-describedby="guestbook-count guestbook-public-note guestbook-draft-note"
       @input="onContentInput"
       @keydown="onKeydown"
     ></textarea>
@@ -227,7 +227,7 @@ function submit(): void {
         />
       </label>
       <button class="btn primary gb-submit-button" type="button" :disabled="posting" @click="submit">
-        {{ posting ? '发布中…' : '发布公开留言' }}
+        {{ posting ? (submissionState === 'confirmed' ? '刷新留言中…' : '发布中…') : '发布公开留言' }}
       </button>
     </div>
 

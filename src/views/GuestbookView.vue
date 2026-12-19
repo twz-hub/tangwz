@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { onBeforeRouteLeave, useRoute } from 'vue-router'
 
 import BackTop from '@/components/BackTop.vue'
 import EmptyState from '@/components/EmptyState.vue'
@@ -562,6 +562,32 @@ const submissionState = ref<GuestbookSubmitState>('idle')
 let draftRevision = 0
 let disposed = false
 let loadId = 0
+// A confirmed POST may still be refreshing the list; that is not a pending publish.
+const publishPending = computed(() => submissionState.value === 'posting')
+// Editing or a later successful POST cannot resolve an earlier uncertain request.
+const publishUncertain = ref(false)
+const needsLeaveWarning = computed(() => publishPending.value || publishUncertain.value || Boolean(content.value.trim()))
+
+function beforeDraftUnload(event: BeforeUnloadEvent): void {
+  if (disposed || !needsLeaveWarning.value) return
+  event.preventDefault()
+  event.returnValue = ''
+}
+
+watch(needsLeaveWarning, (needed) => {
+  if (needed) window.addEventListener('beforeunload', beforeDraftUnload)
+  else window.removeEventListener('beforeunload', beforeDraftUnload)
+}, { flush: 'sync' })
+
+onBeforeRouteLeave(() => {
+  if (disposed || !needsLeaveWarning.value) return true
+  // Allowing navigation never cancels a request or clears a draft ahead of unmount.
+  return window.confirm(publishPending.value
+    ? '发布请求仍在等待结果，离开不会撤销请求，留言仍可能发布成功；本页草稿也不会自动恢复。仍要离开吗？'
+    : publishUncertain.value
+      ? '暂时无法确认留言是否发布成功；离开不会撤销请求，也不会自动重发，本页草稿不会自动恢复。仍要离开吗？'
+      : '还有未发布的留言，离开后本页草稿不会自动恢复。仍要离开吗？')
+})
 /** 刚发布成功的留言 id：列表里高亮一次 */
 const freshId = ref<number | null>(null)
 
@@ -656,6 +682,7 @@ onMounted(() => void loadMessages())
 onUnmounted(() => {
   disposed = true
   ++loadId
+  window.removeEventListener('beforeunload', beforeDraftUnload)
 })
 
 async function submit(): Promise<void> {
@@ -709,6 +736,7 @@ async function submit(): Promise<void> {
   } catch (error) {
     if (!disposed) {
       const failure = classifyGuestbookSubmitFailure(error)
+      if (failure.kind === 'uncertain') publishUncertain.value = true
       submissionState.value = failure.kind === 'uncertain' ? 'uncertain' : 'rejected'
       composerError.value = failure.message
     }
