@@ -1,42 +1,114 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { readFileSync } from 'node:fs'
-import { articleSearchQuery, markArticleSearch, ARTICLE_SEARCH_TEXT_LIMIT, ARTICLE_SEARCH_HIT_LIMIT } from '../src/lib/blog-article-search.ts'
+import vm from 'node:vm'
+import { compileScript, parse } from '@vue/compiler-sfc'
+import ts from 'typescript'
+import * as vue from 'vue'
+import * as articleSearch from '../src/lib/blog-article-search.ts'
 
-function fixture(strings, skipped = []) {
+const { articleSearchQuery, markArticleSearch, ARTICLE_SEARCH_TEXT_LIMIT, ARTICLE_SEARCH_HIT_LIMIT } = articleSearch
+
+/** A deterministic DOM model; no real-browser layout or accessibility claim. */
+function fixture(strings = [], skipped = []) {
+  const events = [], doc = { activeElement: null, visited: 0 }
   class Node {
-    constructor(text = '', tag = '') { this.data = text; this.tag = tag; this.childNodes = []; this.parentNode = null; this.className = ''; this.tabIndex = 0 }
+    constructor(data = '', tag = '') {
+      this.data = data; this.tag = tag; this.nodeType = tag ? tag === 'fragment' ? 11 : 1 : 3
+      this.tagName = tag.toUpperCase(); this.childNodes = []; this.parentNode = null
+      this.attrs = new Map(); this.tabIndex = 0; this.ownerDocument = doc
+    }
     get length() { return this.data.length }
-    get textContent() { return this.data + this.childNodes.map(n => n.textContent).join('') }
-    set textContent(value) { this.data = ''; this.childNodes = []; this.append(new Node(value)) }
-    get parentElement() { return this.parentNode }
-    closest() { return this.skip ? this : null }
-    append(...nodes) { for (const node of nodes) { if (node.tag === 'fragment') this.append(...node.childNodes); else { this.childNodes.push(node); node.parentNode = this } } }
+    get firstChild() { return this.childNodes[0] ?? null }
+    get nextSibling() { return this.parentNode?.childNodes[this.parentNode.childNodes.indexOf(this) + 1] ?? null }
+    get parentElement() { return this.parentNode?.nodeType === 1 ? this.parentNode : null }
+    get isConnected() { let root = this; while (root.parentNode) root = root.parentNode; return root === body && !body.detached }
+    get textContent() { return this.nodeType === 3 ? this.data : this.childNodes.map(n => n.textContent).join('') }
+    set textContent(value) { for (const child of this.childNodes) child.parentNode = null; this.childNodes = []; if (value) this.append(new Node(value)) }
+    get className() { return this.attrs.get('class') ?? '' }
+    set className(value) { this.attrs.set('class', value) }
+    getAttribute(key) { return this.attrs.get(key) ?? null }
+    setAttribute(key, value) { this.attrs.set(key, String(value)) }
+    removeAttribute(key) { this.attrs.delete(key) }
+    hasAttribute(key) { return this.attrs.has(key) }
+    matches(selector) {
+      return selector.split(',').some(part => {
+        const s = part.trim()
+        if (s === '[contenteditable]:not([contenteditable="false"])') return this.hasAttribute('contenteditable') && this.getAttribute('contenteditable') !== 'false'
+        if (s === 'details:not([open])') return this.tag === 'details' && !this.hasAttribute('open')
+        const match = s.match(/^\[([^=\]]+)(?:="([^"]*)")?\]$/)
+        if (match) return this.hasAttribute(match[1]) && (match[2] === undefined || this.getAttribute(match[1]) === match[2])
+        return s === this.tag
+      })
+    }
+    closest(selector) { for (let n = this; n; n = n.parentElement) if (n.matches(selector)) return n; return null }
+    contains(target) { for (let n = target; n; n = n.parentNode) if (n === this) return true; return false }
+    append(...nodes) {
+      for (const node of nodes) {
+        if (node.nodeType === 11) { this.append(...[...node.childNodes]); continue }
+        if (node.parentNode) node.parentNode.childNodes.splice(node.parentNode.childNodes.indexOf(node), 1)
+        this.childNodes.push(node); node.parentNode = this
+      }
+    }
     replaceWith(...nodes) {
+      if (!this.parentNode) return
       const parent = this.parentNode, index = parent.childNodes.indexOf(this)
-      const replacement = nodes.flatMap(n => n.tag === 'fragment' ? n.childNodes : [n])
-      parent.childNodes.splice(index, 1, ...replacement)
-      replacement.forEach(n => { n.parentNode = parent })
+      const replacements = nodes.flatMap(n => n.nodeType === 11 ? [...n.childNodes] : [n])
+      for (const n of replacements) if (n.parentNode) n.parentNode.childNodes.splice(n.parentNode.childNodes.indexOf(n), 1)
+      parent.childNodes.splice(index, 1, ...replacements)
+      for (const n of replacements) n.parentNode = parent
       this.parentNode = null
     }
-    normalize() { /* No text identity assumptions: clear must restore exact text. */ }
+    normalize() {
+      for (let i = 0; i + 1 < this.childNodes.length;) {
+        const a = this.childNodes[i], b = this.childNodes[i + 1]
+        if (a.nodeType === 3 && b.nodeType === 3) { a.data += b.data; b.parentNode = null; this.childNodes.splice(i + 1, 1) }
+        else i++
+      }
+    }
+    scrollIntoView(options) { events.push({ action: 'scroll', node: this, options }) }
+    focus(options) { doc.activeElement = this; events.push({ action: 'focus', node: this, options }) }
   }
-  const body = new Node('', 'body')
-  strings.forEach((text, i) => {
-    const p = new Node('', 'p'); p.skip = skipped.includes(i); p.append(new Node(text)); body.append(p)
-  })
-  const texts = body.childNodes.flatMap(p => p.childNodes)
-  body.ownerDocument = {
-    createTreeWalker() { let i = -1; return { currentNode: null, nextNode() { this.currentNode = texts[++i]; return Boolean(this.currentNode) } } },
+  const body = new Node('', 'div')
+  function text(value) { return new Node(value) }
+  function element(tag, ...children) { const node = new Node('', tag); node.append(...children.map(n => typeof n === 'string' ? text(n) : n)); return node }
+  strings.forEach((value, index) => { const p = element('p', value); if (skipped.includes(index)) p.setAttribute('aria-hidden', 'true'); body.append(p) })
+  function descendants(node = body) { return node.childNodes.flatMap(n => [n, ...descendants(n)]) }
+  Object.assign(doc, {
+    defaultView: { getComputedStyle: node => ({ display: node.display ?? 'inline', visibility: node.visibility ?? 'visible', contentVisibility: node.contentVisibility ?? 'visible' }) },
+    createTreeWalker(root, flags = 4) {
+      const nodes = descendants(root).filter(n => flags === 4 ? n.nodeType === 3 : n.nodeType === 3 || n.nodeType === 1)
+      let index = 0
+      return { currentNode: null, nextNode() { doc.visited++; this.currentNode = nodes[index++] ?? null; return this.currentNode } }
+    },
     createDocumentFragment: () => new Node('', 'fragment'),
-    createElement: tag => new Node('', tag),
-    createTextNode: text => new Node(text),
-  }
+    createElement: tag => element(tag), createTextNode: text,
+  })
+  body.fixture = { body, doc, events, element, text, descendants, marks: () => descendants().filter(n => n.tag === 'mark' && n.className === 'article-search-hit') }
   return body
 }
 
+function inlineBody(...children) { const body = fixture(); const h = body.fixture; body.append(h.element('p', ...children.map(value => typeof value === 'function' ? value(h) : value))); return body }
+
+const source = readFileSync(new URL('../src/components/BlogArticleSearch.vue', import.meta.url), 'utf8')
+const descriptor = parse(source).descriptor
+const compiled = ts.transpileModule(compileScript(descriptor, { id: 'article-search-regression' }).content, {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+}).outputText
+function component(body, query = '杭州旅行指南') {
+  const scope = vue.effectScope(), beforeUnmount = [], emitted = [], props = vue.reactive({ body: vue.markRaw(body), query, articleKey: 'article-one', disabled: false })
+  const module = { exports: {} }
+  vm.runInNewContext(compiled, { module, exports: module.exports, require(id) {
+    if (id === 'vue') return { ...vue, onBeforeUnmount: fn => beforeUnmount.push(fn) }
+    if (id === '@/lib/blog-article-search') return articleSearch
+    throw Error('Unexpected test import: ' + id)
+  } })
+  const state = scope.run(() => module.exports.default.setup(props, { expose() {}, emit: (...event) => emitted.push(event) }))
+  return { state, props, emitted, async settle() { await vue.nextTick() }, unmount() { beforeUnmount.forEach(fn => fn()); scope.stop() } }
+}
+
 test('article query accepts only a bounded single literal string', () => {
-  for (const input of [undefined, ['hello'], {}, 'x'.repeat(81), '\ud800']) assert.equal(articleSearchQuery(input), '')
+  for (const input of [undefined, ['hello'], {}, 'x'.repeat(81), '\ud800', '\udc00']) assert.equal(articleSearchQuery(input), '')
   assert.equal(articleSearchQuery('  <x>😀  '), '<x>😀')
 })
 test('article marks literal text safely, preserves spelling, skips excluded nodes and restores exact text', () => {
@@ -66,9 +138,164 @@ test('bounded scanning reports truncation and limits generated DOM marks', () =>
   assert.equal(large.limited, true)
   assert.equal(large.marks.length, 0)
 })
-test('article search component only moves on explicit request, cleans up and guards locked positioning', () => {
-  const source = readFileSync(new URL('../src/components/BlogArticleSearch.vue', import.meta.url), 'utf8')
-  assert.match(source, /if \(props\.disabled \|\| !result\?\.marks\.length\) return/)
+test('a visible phrase spanning strong, emphasis and links is one logical article hit', () => {
+  const body = inlineBody('杭州', h => h.element('strong', '旅', h.element('em', '行')), h => h.element('a', '指南'))
+  const { descendants } = body.fixture
+  const strong = descendants().find(n => n.tag === 'strong'), link = descendants().find(n => n.tag === 'a')
+  link.setAttribute('href', '/blog/travel'); link.onClick = () => assert.fail('Search must not activate links')
+  const original = body.textContent
+  const result = markArticleSearch(body, '杭州旅行指南')
+  assert.equal(result.hits?.length, 1, 'inline formatting is not a search boundary')
+  assert.deepEqual(result.hits[0].map(n => n.textContent), ['杭州', '旅', '行', '指南'])
+  assert.equal(body.textContent, original)
+  assert.ok(body.contains(strong) && body.contains(link))
+  assert.equal(link.getAttribute('href'), '/blog/travel')
+  result.clear(); result.clear()
+  assert.equal(body.textContent, original)
+  assert.equal(result.hits.length, 0)
+  assert.equal(body.fixture.marks().length, 0)
+  assert.ok(body.contains(strong) && body.contains(link))
+})
+test('single-node and cross-inline occurrences keep document order and count separately', () => {
+  const body = inlineBody('旅行 ', h => h.element('strong', '旅'), '行 ', h => h.element('a', '旅行'))
+  const result = markArticleSearch(body, '旅行')
+  assert.equal(result.hits?.length, 3)
+  assert.deepEqual(result.hits.map(hit => hit.map(n => n.textContent).join('')), ['旅行', '旅行', '旅行'])
+  assert.deepEqual(result.hits.map(hit => hit.length), [1, 2, 1])
+})
+test('search never invents a phrase across blocks, cells, line breaks, images or excluded content', () => {
+  for (const barrier of ['br', 'img', 'hr', 'script', 'style', 'svg', 'math', 'button', 'textarea', 'mark']) {
+    const body = inlineBody('旅行', h => h.element(barrier, 'ignored'), '指南')
+    assert.equal(markArticleSearch(body, '旅行指南').marks.length, 0, barrier)
+  }
+  const body = fixture(), h = body.fixture
+  body.append(h.element('p', '旅行'), h.element('p', '指南'), h.element('table', h.element('tr', h.element('td', '旅行'), h.element('td', '指南'))), h.element('ul', h.element('li', '旅行'), h.element('li', '指南')))
+  assert.equal(markArticleSearch(body, '旅行指南').marks.length, 0)
+  for (const hidden of ['aria-hidden', 'hidden', 'inert']) {
+    const b = inlineBody('旅行', f => { const n = f.element('span', 'ignored'); n.setAttribute(hidden, 'true'); return n }, '指南')
+    assert.equal(markArticleSearch(b, '旅行指南').marks.length, 0, hidden)
+  }
+})
+test('CSS-hidden content, closed disclosures, and editable regions break searchable runs', () => {
+  for (const hiddenStyle of [{ display: 'none' }, { visibility: 'hidden' }, { visibility: 'collapse' }, { contentVisibility: 'hidden' }]) {
+    const body = inlineBody('旅行', h => { const n = h.element('span', '不显示'); Object.assign(n, hiddenStyle); return n }, '指南')
+    assert.equal(markArticleSearch(body, '旅行指南').marks.length, 0)
+  }
+  const body = fixture(), h = body.fixture
+  body.append(h.element('details', h.element('summary', '旅行'), h.element('p', '指南')))
+  assert.equal(markArticleSearch(body, '旅行指南').marks.length, 0)
+  const editable = inlineBody('旅行', f => { const n = f.element('span', '编辑'); n.setAttribute('contenteditable', 'true'); return n }, '指南')
+  assert.equal(markArticleSearch(editable, '旅行指南').marks.length, 0)
+  const explicitlyStatic = inlineBody('旅行', f => { const n = f.element('span', '字'); n.setAttribute('contenteditable', 'false'); return n }, '指南')
+  assert.equal(markArticleSearch(explicitlyStatic, '旅行字指南').hits.length, 1)
+})
+test('DOM traversal and cross-node fragment creation remain separately bounded', () => {
+  const body = fixture(), h = body.fixture
+  const p = h.element('p')
+  for (let i = 0; i < 8200; i++) p.append(h.text('x'))
+  body.append(p)
+  const scanned = markArticleSearch(body, 'unlikely')
+  assert.equal(scanned.marks.length, 0)
+  assert.equal(scanned.limited, true)
+  assert.ok(body.fixture.doc.visited <= articleSearch.ARTICLE_SEARCH_NODE_LIMIT + 1)
+  const fragmented = fixture(), inline = fragmented.fixture.element('p')
+  const query = 'x'.repeat(80)
+  for (let i = 0; i < 881; i++) inline.append(fragmented.fixture.text('x'))
+  fragmented.append(inline)
+  const limited = markArticleSearch(fragmented, query)
+  assert.equal(limited.marks.length, articleSearch.ARTICLE_SEARCH_FRAGMENT_LIMIT)
+  assert.equal(limited.hits.length, 10)
+  assert.equal(limited.limited, true)
+})
+test('scan exhaustion still searches every complete run collected before the limit', () => {
+  for (const budget of ['characters', 'nodes']) {
+    const body = fixture(['needle', 'needle']), h = body.fixture
+    const tail = h.element('p')
+    if (budget === 'characters') tail.append(h.text('z'.repeat(ARTICLE_SEARCH_TEXT_LIMIT)))
+    else for (let i = 0; i < articleSearch.ARTICLE_SEARCH_NODE_LIMIT + 1; i++) tail.append(h.text('z'))
+    body.append(tail)
+    const original = body.textContent
+    const result = markArticleSearch(body, 'needle')
+    assert.equal(result.hits.length, 2, budget + ' exhaustion must not discard an already collected paragraph')
+    assert.equal(result.marks.length, 2)
+    assert.equal(result.limited, true)
+    result.clear()
+    assert.equal(body.textContent, original)
+  }
+})
+test('later runs do not add results past the global logical-hit cap', () => {
+  const body = fixture(), h = body.fixture
+  for (let i = 0; i < 202; i++) body.append(h.element('p', 'x'))
+  const result = markArticleSearch(body, 'x')
+  assert.equal(result.hits.length, ARTICLE_SEARCH_HIT_LIMIT)
+  assert.equal(result.marks.length, ARTICLE_SEARCH_HIT_LIMIT)
+  assert.equal(result.limited, true)
+})
+test('matching in code preserves copy text and heading/link structure byte for byte', () => {
+  const body = fixture(), h = body.fixture
+  const heading = h.element('h2', '旅行', h.element('em', '指南'))
+  heading.setAttribute('id', 'travel-guide')
+  const code = h.element('pre', h.element('code', 'const trip = "旅行指南";'))
+  const copied = code.textContent
+  body.append(heading, code)
+  const result = markArticleSearch(body, '旅行指南')
+  assert.equal(result.hits.length, 2)
+  assert.equal(code.textContent, copied)
+  assert.equal(heading.getAttribute('id'), 'travel-guide')
+  result.clear()
+  assert.equal(code.textContent, copied)
+  assert.equal(heading.getAttribute('id'), 'travel-guide')
+})
+test('Unicode normalization spans inline boundaries without splitting a matched grapheme', () => {
+  for (const [left, right, query, expected] of [['Ｆｏ', 'ｏ', 'foo', 'Ｆｏｏ'], ['cafe', '́', 'café', 'café'], ['ㄱ', 'ㅏ', '가', 'ㄱㅏ'], ['😀', '指南', '😀指南', '😀指南']]) {
+    const body = inlineBody(left, h => h.element('em', right))
+    const result = markArticleSearch(body, query)
+    assert.equal(result.hits?.length, 1, query)
+    assert.equal(result.hits[0].map(n => n.textContent).join(''), expected)
+    result.clear(); assert.equal(body.textContent, expected)
+  }
+})
+test('the compiled article search counts logical hits and highlights every fragment only after explicit navigation', t => {
+  const body = inlineBody('杭州', h => h.element('strong', '旅行'), '指南 ', h => h.element('a', '杭州旅行指南'))
+  const h = component(body); t.after(() => h.unmount())
+  const { state } = h, dom = body.fixture
+  assert.equal(state.count.value, 2)
+  assert.equal(state.active.value, -1)
+  assert.equal(dom.events.length, 0)
+  state.move(1)
+  assert.equal(state.active.value, 0)
+  const current = dom.marks().filter(n => n.getAttribute('data-search-active') === 'true')
+  assert.equal(current.length, 3)
+  assert.equal(current.filter(n => n.getAttribute('aria-current') === 'true').length, 1)
+  assert.equal(dom.events.filter(e => e.action === 'scroll').length, 1)
+  assert.equal(dom.events.find(e => e.action === 'focus').node, current[0])
+  state.move(1); assert.equal(state.active.value, 1)
+  assert.ok(current.every(n => !n.hasAttribute('data-search-active') && !n.hasAttribute('aria-current')))
+  state.move(1); assert.equal(state.active.value, 0)
+  state.move(-1); assert.equal(state.active.value, 1)
+})
+test('compiled search respects positioning locks, IME and modified shortcuts, and clears on replacement/unmount', async t => {
+  const body = inlineBody('杭州', h => h.element('em', '旅行指南'))
+  const h = component(body); t.after(() => h.unmount())
+  h.props.disabled = true; h.state.move(1)
+  assert.equal(body.fixture.events.length, 0)
+  h.props.disabled = false
+  for (const patch of [{ isComposing: true }, { keyCode: 229 }, { ctrlKey: true }, { metaKey: true }, { altKey: true }, { defaultPrevented: true }]) {
+    h.state.keydown({ key: 'F3', preventDefault: () => assert.fail('Ignored shortcut'), ...patch })
+  }
+  assert.equal(h.state.active.value, -1)
+  let prevented = 0
+  h.state.keydown({ key: 'F3', shiftKey: true, preventDefault() { prevented++ } })
+  assert.equal(prevented, 1); assert.equal(h.state.active.value, 0)
+  h.props.query = 'missing'; await h.settle()
+  assert.equal(h.state.count.value, 0); assert.equal(body.fixture.marks().length, 0)
+  const replacement = fixture(['missing'])
+  h.props.body = vue.markRaw(replacement); h.props.articleKey = 'article-two'; await h.settle()
+  assert.equal(h.state.count.value, 1)
+  assert.equal(h.state.active.value, -1)
+  h.unmount(); assert.equal(replacement.fixture.marks().length, 0)
+})
+test('article search retains explicit-action controls and lifecycle cleanup', () => {
   assert.match(source, /onBeforeUnmount\(clear\)/)
   assert.match(source, /event\.isComposing/)
   assert.match(source, /event\.shiftKey \? -1 : 1/)
