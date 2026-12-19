@@ -361,6 +361,50 @@ test('compiled search handles real bubbling F3 and Shift+F3 after body marks rec
   h.unmount(); assert.equal(replacement.fixture.marks().length, 0)
   assert.equal(replacement.listeners.get('keydown')?.size ?? 0, 0)
 })
+test('a settled article anchor allows explicit search navigation but still takes priority over resume', t => {
+  // Render the real parent bindings: testing the child alone misses a permanent hash lock.
+  const view = readFileSync(new URL('../src/views/BlogPostView.vue', import.meta.url), 'utf8')
+  const template = parse(view).descriptor.template.content
+  const search = template.match(/<BlogArticleSearch\b[^>]*\/>/)[0]
+  const resume = template.match(/<button\b[^>]*@click="continueReading"[^>]*>.*?<\/button>/s)[0]
+  const render = vue.compile(search + resume, { isCustomElement: tag => tag === 'BlogArticleSearch' })
+  const route = { query: { find: 'needle' }, hash: '#section' }
+  const body = fixture(['needle', 'needle'])
+  const h = component(body, route.query.find); t.after(() => h.unmount())
+  const [first, second] = body.fixture.marks()
+  function update(locks = {}) {
+    const [finder, continuation] = render({
+      route, articleFind: route.query.find, markdownRef: body, post: { slug: h.props.articleKey },
+      rememberedReading: {}, queueProgressUpdate() {}, continueReading() {},
+      preparingAnchor: false, restoringReading: false, ...locks,
+    }, []).children
+    assert.equal(finder.props.query, h.props.query)
+    h.props.disabled = finder.props.disabled
+    return { searchDisabled: finder.props.disabled, resumeDisabled: continuation.props.disabled }
+  }
+
+  assert.deepEqual(update({ preparingAnchor: true }), { searchDisabled: true, resumeDisabled: true })
+  h.next.dispatch('click'); dispatchKey(h.section)
+  assert.equal(body.fixture.doc.activeElement, null, 'anchor preparation blocks explicit search navigation')
+  assert.deepEqual(update(), { searchDisabled: false, resumeDisabled: true }, 'settled hash enables search while preserving anchor priority for resume')
+  assert.equal(body.fixture.events.length, 0, 'unlocking search never auto-scrolls')
+  h.next.dispatch('click')
+  assert.ok(body.fixture.doc.activeElement === first, 'settled hash allows explicit search-button navigation')
+  dispatchKey(first)
+  assert.equal(body.fixture.doc.activeElement, second)
+  route.hash = '#another-section'
+  assert.deepEqual(update(), { searchDisabled: false, resumeDisabled: true })
+  dispatchKey(second, { shiftKey: true })
+  assert.equal(body.fixture.doc.activeElement, first)
+  assert.deepEqual(route, { query: { find: 'needle' }, hash: '#another-section' })
+
+  assert.deepEqual(update({ restoringReading: true }), { searchDisabled: true, resumeDisabled: true })
+  dispatchKey(first); h.previous.dispatch('click')
+  assert.equal(body.fixture.doc.activeElement, first)
+  assert.deepEqual(update(), { searchDisabled: false, resumeDisabled: true })
+  h.previous.dispatch('click')
+  assert.deepEqual(body.fixture.events.filter(e => e.action === 'scroll').map(e => e.node), [first, second, first, second])
+})
 test('article search keeps shortcut and click handlers only on their actual controls', () => {
   assert.match(source, /@keydown="keydown"/)
   assert.match(descriptor.template.content, /@click="move\(1\)"/)

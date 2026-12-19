@@ -4,6 +4,15 @@ Status checked: 2026-12-20 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
+## B lane Block102 — 带搜索词的文章锚点后继续查找（2026-12-20，本地工程验收通过，交付核验见外部 STATUS）
+
+- [x] 按访客路径定块：从 BlogList 带 `find` 打开文章后点目录，hash 会和 `find` 查询同时保留；正文查找在锚点定位结束后仍可通过上一处／下一处与 F3／Shift+F3 导航，且不改当前锚点。修复前用渲染 BlogPostView 实际模板的回归复现查找按钮因 settled hash 被禁用。
+- [x] 查找仅在 `preparingAnchor` 或 `restoringReading` 的实际定位事务中禁用；锚点不解除“继续上次阅读”的优先限制。F3／Shift+F3 仍只处理自身生成的正文命中，搜索操作不改路由 query/hash、不自动滚动到任意 TOC 位置；未增加主页面板、访客功能区、站主入口、API、路由、存储、依赖或 Worker。
+- [x] 聚焦 **135 总／132 通过／3 个既有 build-gated skip／0 失败／0 取消／0 todo**；fresh `npm run check` 退出 **0**：Node **3,184 总／3,177 通过／7 个既有 skip／0 失败／0 取消／0 todo**，Worker／Functions／Vue 类型、生产构建、**218 项资源引用／123 个扫描文件／缺失与孤儿 0**及既有预算通过。同一 fresh build 的六组 Stage4／5／6、BlogList／Post／Home Stage10 门禁 **108/108**（7／24／67／3／4／3），零门禁失败／取消／跳过／todo。
+- [x] fresh 构建的 **727 源文件／231 产物**指纹全程一致并匹配磁盘；冷 gzip BlogList **74,048／7,119 B**，JS 距不变 **74,500 B**限额余 **452 B**，未放宽预算；Home **69,899／8,845 B**、Post **74,199／6,888 B**。CPU0、Node并发1、Node／vue-tsc heap **1,536 MiB**；保留 **144 条既有 Vue fixture warnings**及本机 `%VITE_API_BASE%` 提示，不声称零 warning。本机 gzip 不代表线上传输／设备性能；Node／SFC 不替代浏览器路由滚动、视觉、Axe、读屏或实体设备验收。
+- [x] 仅最终 attempt4 计入；attempt1–3 为验收脚本合并基线／范围 precondition 错误，均在启动测试前退出且不计验收。两次只读代理执行（初始勘察、最终独立复审），不超过2；复审无阻塞，指出的浏览器异步滚动端到端验收缺口如实保留，未等待或干预其他 lane。
+- [x] 最终严格 **5 路径**：本文件、博客设计记录、`src/views/BlogPostView.vue`、正文搜索回归、文章阅读体验回归；审计及各门禁日志位于忽略目录 `output/block102-final/`。两条受保护生产 TODO未改，禁用迁移不存在／未执行，新增凭证模式命中与提交前检查在交付前核验。生产、Cloudflare、Worker／Functions／Nest／A lane／subhub-worker不在改动范围；不合并 B→main、不部署或操作生产数据。最终 SHA、双推、认证 ls-remote 与工作区状态完成后只更新外部 STATUS。
+
 ## B lane Block101 — 正文命中焦点后的连续 F3 导航（2026-12-20，本地工程验收通过，交付核验见外部 STATUS）
 
 - [x] 以现有正文查找路径的可复现结果定块：F3 定位首个正文命中后，焦点落在 Markdown 正文的 `mark`，后续 F3／Shift+F3 现在继续按逻辑命中循环前进／后退；根因是查找摘要与正文是兄弟树，原摘要上的 `@keydown` 收不到正文焦点事件。保留访客简约站、隐藏站主入口与无主页面板，不新增 API、路由、存储、依赖或 Worker 逻辑。

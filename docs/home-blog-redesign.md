@@ -33,6 +33,12 @@
 
 保留原有入场设施、鼠标倾斜与明确的键盘焦点；动效用于一次性引导或交互反馈，不使用签名常驻流光。头像继续使用统一 Lightbox。保留减弱动态效果、触屏、长文本换行和外链提示。
 
+## Block102：文章锚点下继续正文查找（2026-12-20，本地工程验收通过，交付核验见外部 STATUS）
+
+- 访客从文章搜索结果进入带 `find` 的文章并选 TOC 标题后，URL 同时保留查询与 hash。锚点定位事务完成后可继续用上一处／下一处或 F3／Shift+F3 查找正文；定位事务进行中仍禁用搜索移动。显式搜索定位不改变路由 hash／query，不触发 TOC 或续读位置写入。
+- hash 仍优先于“继续上次阅读”；修复只从文章查找的 disabled 条件移除已 settled 的 `route.hash`，仍保留 `preparingAnchor || restoringReading`。用 Vue 对真实父模板的 render 回归断言 settled hash 下的查找 enabled、恢复／预备锁与续读仍 disabled，并以 bubbling DOM fixture 覆盖正反向 F3、hash 不变；TOC 回归验证 `find` query 连同其他 query/hash 保留。
+- 无新增访客工具、主页面板、管理入口、API、路由、持久化、依赖、Worker 或 Home／BlogList 源码改动。聚焦 **135／132通过／3既有skip／0失败**，fresh `npm run check` **3184／3177通过／7既有skip／0失败／0取消／0todo**；同一 fresh build 六门禁 **108/108**（7／24／67／3／4／3）全过。218资源引用／123扫描文件缺失／孤儿0，727源／231构建产物指纹一致。BlogList冷gzip JS／CSS **74,048／7,119 B**，JS距未变 **74,500 B**限额余452 B；CPU0、Node并发1、Node／vue-tsc heap1536 MiB。验证尝试1–3仅因验收脚本precondition错误在任何测试启动前退出，不计结果；attempt4为唯一验收。保留144条既有Vue fixture warnings及本机API变量提示，不声称零warning。两次代理执行，复审无阻塞；未完成真实浏览器异步路由滚动端到端、视觉／辅助技术／实体设备验收。本机gzip不代表线上传输或设备性能。
+
 ## Block101：正文命中焦点后的连续 F3 导航（2026-12-20，本地工程验收通过，交付核验见外部 STATUS）
 
 - 本块以一个可复现的博客阅读改进定块：正文查找首次 F3 后，焦点位于 Markdown 正文命中 `mark`，后续 F3／Shift+F3 继续导航逻辑命中。查找摘要与 Markdown 正文是兄弟子树，原摘要 `@keydown` 无法收到正文焦点事件；现仅为当前正文／query 添加受控监听，并复用既有导航逻辑，不增加访客工具、主页面板、站主管理入口、API、路由、存储或依赖。
