@@ -14,6 +14,7 @@ import {
   type CatGameId, type PuzzleGameId, PUZZLE_GAMES, puzzleBestKey, parsePuzzleBest, isPuzzleScore,
   deriveGameAchievementWall, gameBadgeProgress, litCellCount,
 } from '@/nest/cat-games'
+import type { YarnPushBoardId } from '@/nest/yarn-push'
 import { safeStorage } from '@/utils'
 import { createGameRecord, type GameRecord } from '@/nest/game-record'
 const NestYarnPush = defineAsyncComponent({
@@ -26,7 +27,12 @@ const NestYarnPush = defineAsyncComponent({
 const props = withDefaults(defineProps<{ available?: boolean; isCurrentGame: () => boolean; record?: GameRecord; recordStorageAvailable?: boolean; memoryWon?: boolean; challengeBestMoves?: number | null }>(), {
   available: true, record: () => createGameRecord(), recordStorageAvailable: false, memoryWon: false, challengeBestMoves: null,
 })
-const emit = defineEmits<{ close: []; completed: [game: CatGameId, moves: number]; resetRecord: [] }>()
+const emit = defineEmits<{
+  close: []
+  completed: [game: CatGameId, moves: number]
+  resetRecord: []
+  'replay-keepsake': [boardId: YarnPushBoardId, report: (result: 'added' | 'duplicate' | 'full' | 'invalid' | 'disposed') => void]
+}>()
 type PanelGameId = 'memory' | PuzzleGameId
 const catalog = {
   memory: { label: '记忆翻牌', start: '开始翻牌', unit: '次尝试', badge: '记忆搭档' },
@@ -918,6 +924,18 @@ function yarnPushDisclosure(event: Event): void {
   const details = event.target as HTMLDetailsElement
   if (!details?.open) yarnPushOpen.value = false
 }
+function yarnPushKeepsake(boardId: unknown, report: (result: 'added' | 'duplicate' | 'full' | 'invalid' | 'disposed') => void): void {
+  if (!usable() || !props.isCurrentGame() || !yarnPushOpen.value
+    || !['porch', 'window', 'alcove'].includes(boardId as string)) { report('invalid'); return }
+  const expected = roundGeneration.value
+  emit('replay-keepsake', boardId as YarnPushBoardId, result => {
+    if (expected !== roundGeneration.value || !usable() || !props.isCurrentGame() || !yarnPushOpen.value) {
+      report('invalid')
+      return
+    }
+    report(result)
+  })
+}
 watch([
   achievementTrend, selectedAchievementTrendBaseline, selectedAchievementTrendEnd,
   achievementTrendRange, achievementTrendMetric, achievementTrendRelation, composing,
@@ -1322,9 +1340,9 @@ onBeforeUnmount(() => {
         </div>
         <details class="yarn-push-entry" data-yarn-push-entry @toggle="yarnPushDisclosure">
           <summary>独立离线玩法 · 毛线推箱（不计徽章）</summary>
-          <p>按本地日期选择固定题目，最多 100 步。棋局、撤回历史和匿名成绩只在本次弹窗内存；不会写入本机存储、访问网络或记入成长、访客记忆、游戏徽章。</p>
+          <p>按本地日期选择固定题目，最多 100 步。棋局、撤回历史和匿名成绩只在本次弹窗内存；回放只可记住本题路径指纹、位置和手动步长，不保存棋盘或完成状态，不访问网络或记入成长、访客记忆、游戏徽章。</p>
           <button type="button" data-yarn-push-open :aria-expanded="yarnPushOpen" :aria-controls="yarnPushEntryId" :disabled="!ready || !available || composing" @click="toggleYarnPush">{{ yarnPushOpen ? '收起并清空本轮' : '打开毛线推箱' }}</button>
-          <NestYarnPush v-if="yarnPushOpen" :id="yarnPushEntryId" :is-current="isCurrentGame" :available="available && !composing" :ready="ready" />
+          <NestYarnPush v-if="yarnPushOpen" :id="yarnPushEntryId" :is-current="isCurrentGame" :available="available && !composing" :ready="ready" @replay-keepsake="yarnPushKeepsake" />
         </details>
         <details :key="ready ? 'active' : 'inactive'" class="game-wall" data-game-achievement-wall>
           <summary :id="`${id}-wall`">游戏成就墙 · 有纪录 {{ wall.bestCount }} / {{ wall.rows.length }} · 已获徽章 {{ wall.earnedCount }} / {{ wall.rows.length }}{{ unsaved.size ? '（含本弹窗成绩）' : '' }}</summary>

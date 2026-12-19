@@ -70,6 +70,22 @@ test('activity model accepts only fixed categories, keeps immutable snapshots, a
   assert.equal(log.record('not-a-kind'), 'disposed')
 })
 
+test('replay keepsakes are fixed, board-isolated and idempotent inside the existing keepsake category', () => {
+  const log = activity.createVisitorActivityLog()
+  assert.equal(log.recordReplayKeepsake('unknown'), 'invalid')
+  assert.equal(log.recordReplayKeepsake('porch'), 'added')
+  assert.equal(log.recordReplayKeepsake('porch'), 'duplicate')
+  assert.equal(log.recordReplayKeepsake('window'), 'added')
+  assert.deepEqual(log.entries.map(entry => [entry.kind, entry.source, entry.replayBoardId]), [
+    ['keepsake', 'yarn-push-replay', 'porch'], ['keepsake', 'yarn-push-replay', 'window'],
+  ])
+  const items = album.visitorActivityAlbumItems(log.entries)
+  assert.deepEqual(items.map(item => [item.title, item.replayBoardId]), [['推箱回放章', 'porch'], ['推箱回放章', 'window']])
+  assert.match(items[0].caption, /门廊归位/)
+  assert.match(items[1].caption, /窗边转弯/)
+  assert.equal(items[0].kind, 'keepsake')
+})
+
 test('activity model caps entries without moving or inventing values', () => {
   const log = activity.createVisitorActivityLog()
   for (let index = 0; index < activity.VISITOR_ACTIVITY_CAPACITY; index++) assert.equal(log.record(activity.VISITOR_ACTIVITY_KINDS[index % activity.VISITOR_ACTIVITY_KINDS.length]), 'added')
@@ -143,7 +159,7 @@ test('Escape stops room controls, closes, and unmount disposes the visit log and
 test('template is accessible and has no text-derived reaction, persistence, or network path', () => {
   const template = compileTemplate({ source: descriptor.template.content, filename: filename.pathname, id: 'visitor-activity-test', compilerOptions: { bindingMetadata: script.bindings } })
   assert.deepEqual(template.errors, [])
-  assert.match(descriptor.template.content, /场景完成后由页面记录的固定类别/)
+  assert.match(descriptor.template.content, /场景或你明确确认的毛线推箱回放纪念固定类别/)
   assert.match(descriptor.template.content, /不收集文字，不触发猫咪反应/)
   assert.match(descriptor.template.content, /@keydown="keydown"/)
   assert.match(descriptor.styles[0].content, /min-height: 44px/)

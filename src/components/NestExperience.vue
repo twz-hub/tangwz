@@ -34,7 +34,7 @@ import { createVisitorLeaderboardState, recordVisitorLeaderboardScore, clearVisi
 import { createCatGrowthVisit } from '@/nest/cat-growth'
 import { createCatCollectionState, recordCatCollectionInteraction } from '@/nest/cat-collection'
 import { createVisitorBoard } from '@/nest/visitor-board'
-import { createVisitorActivityLog, type VisitorActivityLog } from '@/nest/visitor-activity'
+import { createVisitorActivityLog, isVisitorActivityReplayBoardId, type VisitorActivityLog } from '@/nest/visitor-activity'
 import { createOfflineWeatherPreviewController, type OfflineWeatherPreviewMode } from '@/nest/offline-weather-preview'
 import type { FurnitureLayoutId } from '@/nest/furniture-editor'
 import { ROOM_AMBIENCES, type RoomAmbienceId } from '@/nest/room-ambience'
@@ -153,6 +153,7 @@ let gameSessionToken = 0
 const noActiveGame = () => false
 let isCurrentGame = noActiveGame
 let gameCompletionHandler: (game: unknown, moves?: unknown) => void = () => {}
+let gameReplayKeepsakeHandler: (boardId: unknown, report: (result: ReturnType<VisitorActivityLog['recordReplayKeepsake']>) => void) => void = (_boardId, report) => report('invalid')
 const challengeBestMoves = ref<number | null>(null)
 let gameRecordResetHandler: () => void = () => {}
 let gameRecordModule: typeof import('@/nest/game-record') | null = null
@@ -790,6 +791,18 @@ function resetAchievements(): void {
   achievementsStored.value = safeStorage.set(VISITOR_ACHIEVEMENTS_KEY, serializeVisitorAchievements(achievements.value))
 }
 
+function recordReplayKeepsake(
+  boardId: unknown,
+  report: (result: ReturnType<VisitorActivityLog['recordReplayKeepsake']>) => void,
+  expectedToken = gameSessionToken,
+): void {
+  if (expectedToken !== gameSessionToken || !gameOpen.value || disposed || !ready.value || error.value || document.hidden || !isVisitorActivityReplayBoardId(boardId)) {
+    report('invalid')
+    return
+  }
+  report(visitorActivityLog.recordReplayKeepsake(boardId))
+}
+
 function completeGame(game: unknown, moves?: unknown, expectedToken = gameSessionToken): void {
   if (expectedToken !== gameSessionToken || !gameOpen.value || disposed || !ready.value || error.value || document.hidden || !gameRecordModule) return
   if (gameRecordModule?.isMemoryChallengeScore(game, moves)) {
@@ -906,6 +919,10 @@ async function openFeature(kind: 'photo' | 'photos' | 'wall' | 'game'): Promise<
         gameCompletionHandler = (game, moves) => {
           if (current()) completeGame(game, moves, token)
         }
+        gameReplayKeepsakeHandler = (boardId, report) => {
+          if (!current()) { report('invalid'); return }
+          recordReplayKeepsake(boardId, report, token)
+        }
         gameRecordResetHandler = () => {
           if (!gameRecordModule || !current()) return
           gameRecord.value = gameRecordModule.clearGameRecord(gameRecord.value)
@@ -927,6 +944,7 @@ async function closeFeature(): Promise<void> {
   gameSessionToken++
   isCurrentGame = noActiveGame
   gameCompletionHandler = () => {}
+  gameReplayKeepsakeHandler = (_boardId, report) => report('invalid')
   gameRecordResetHandler = () => {}
   photoOpen.value = false
   visitorPhotosOpen.value = false
@@ -1371,6 +1389,7 @@ function invalidateFeatures(): void {
   gameSessionToken++
   isCurrentGame = noActiveGame
   gameCompletionHandler = () => {}
+  gameReplayKeepsakeHandler = (_boardId, report) => report('invalid')
   gameRecordResetHandler = () => {}
   featureLoading.value = false
   photoOpen.value = false
@@ -2049,7 +2068,7 @@ onBeforeUnmount(() => {
     <NestVisitorNote v-if="visitorOpen" :react="reactToVisitor" :available="visitorReactionAvailable" @close="closeVisitorNote" />
     <NestPhotoMode v-if="photoOpen && NestPhotoMode" :capture="capturePhoto" :available="ready && !error" @close="closeFeature" />
     <NestVisitorPhotos v-if="visitorPhotosOpen && NestVisitorPhotos" :capture="captureVisitorPhoto" :available="ready && !error" @close="closeFeature" />
-    <NestCatGames v-if="gameOpen && NestCatGames" :key="gameSessionToken" :is-current-game="isCurrentGame" :available="ready && !error" :challenge-best-moves="challengeBestMoves" :record="gameRecord" :record-storage-available="gameRecordStored" :memory-won="achievements.memoryWon" @reset-record="gameRecordResetHandler" @completed="gameCompletionHandler" @close="closeFeature" />
+    <NestCatGames v-if="gameOpen && NestCatGames" :key="gameSessionToken" :is-current-game="isCurrentGame" :available="ready && !error" :challenge-best-moves="challengeBestMoves" :record="gameRecord" :record-storage-available="gameRecordStored" :memory-won="achievements.memoryWon" @reset-record="gameRecordResetHandler" @completed="gameCompletionHandler" @replay-keepsake="gameReplayKeepsakeHandler" @close="closeFeature" />
     <NestVisitorWall v-if="wallOpen && NestVisitorWall" :react="reactFromWall" :available="visitorReactionAvailable" @close="closeFeature" />
   </div>
 </template>
