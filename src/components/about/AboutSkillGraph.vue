@@ -60,7 +60,7 @@ const {
   copyText: copySkillText,
   reset: resetSkillCopy,
 } = useCopyActionFeedback()
-watch([activeDomain, activeOwner, activeProject, searchQuery], () => resetSkillCopy())
+watch([activeDomain, activeOwner, activeProject, searchQuery], () => resetSkillCopy(), { flush: 'sync' })
 
 const skillMap = computed(() => new Map(skillNodes.map((n) => [n.id, n])))
 
@@ -269,12 +269,11 @@ function selectSkill(id: string): void {
 }
 
 async function copySkillMatrix(): Promise<void> {
-  const markdown = formatSkillMatrixMarkdown(
-    filteredNodes.value.length > 0 ? filteredNodes.value : skillNodes,
-  )
-  await copySkillText(markdown, {
+  const nodes = filteredNodes.value
+  await copySkillText(nodes.length ? formatSkillMatrixMarkdown(nodes) : '', {
     success: '技能矩阵已复制。',
     manual: '浏览器未允许自动复制；下方保留了当前筛选的技能矩阵，请手动复制。',
+    empty: '当前筛选没有可复制的技能矩阵。',
   })
 }
 </script>

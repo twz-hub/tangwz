@@ -4,6 +4,18 @@ Status checked: 2026-12-20 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
+## C lane — About 技能矩阵复制尊重当前筛选（2026-12-20，本地工程验收完成，交付核验见外部 STATUS）
+
+- [x] 修复技能搜索／领域／成员／项目交集为空时，复制动作悄悄回退整个技能目录的问题；空结果通过原共享复制状态机显示“当前筛选没有可复制的技能矩阵。”，不调用 Clipboard、不提供无关手动全文、不报成功。非空只复制当前投影；未筛选时仍可复制完整目录。
+- [x] 四个筛选项同步清理旧反馈与手动文本，使迟到权限成功／拒绝不能覆盖新筛选的空态。保持现有复制入口及可访问反馈，不新增面板或按钮；图谱／雷达／指标／目录／CSS／全站门户与隐藏站主管理边界不变。
+- [x] 新增实际编译 SFC 并接入真实 `useCopyActionFeedback` 与技能领域模型的回归，覆盖空结果、无 Clipboard、拒绝复制、精确四条件投影、未筛选全集、四类筛选同步作废、迟到成功／拒绝、清理计时器和卸载；替换旧测试中要求空态回退全集的错误断言。冻结聚焦 **53/53，0 fail／cancelled／skip／todo**。
+- [x] 唯一 CPU0 串行 runner `serial-20261219-180812-11066/` 三阶段均 exit 0；普通 Node heap **768 MiB**、测试并发 1、Vue 类型日志确认 **heap 1,536 MiB**。fresh `npm run check` 于 **2026-12-20 02:11:58–02:26:21 +08:00** 退出 0：Node **3,278 总／3,271 pass／0 fail／0 cancelled／7 默认 build-gated skip／0 todo**；Worker／Functions 与 Vue 类型、生产构建、**232 个资源引用／130 个扫描文件／缺失与孤儿 0**及全部原性能预算通过。同一 fresh 构建显式补跑六份门控 **24/24，0 fail／cancelled／skip／todo**，于 **02:38:51–02:39:02 +08:00** 退出 0，覆盖默认跳过的 7 项。三阶段合计 **3,355 总／3,348 pass／0 fail／0 cancelled／7 skip／0 todo**。
+- [x] 预算与指纹：首包 gzip JS/CSS **54,323／3,826 B**；AboutView **67,221／7,189 B**（原限额 **80,000／13,000 B**）；CoupleView **80,179／11,163 B**（原限额 **90,000／15,000 B**）；GuestbookView **84,146／7,471 B**（原限额 **85,000／14,000 B**，JS 余量 854 B）；YearbookView **89,680／10,205 B**（原限额 **90,000／14,000 B**）；未放宽预算。**796 项源指纹**与 **245 项产物指纹**在三阶段前后保持一致；范围审计确认严格 4 个预期路径、792 个其它 tracked 路径不变、`git diff --check` 通过、Hub SHA-256 `2babd1c6b030540640a973bc57ed86c3b173a66564af7b5c6dd40d0fbf1e7107` 不变，新增凭证 pattern 0 命中（非完整 secret audit）。
+- 范围严格限于 AboutSkillGraph、about-profile-resume 回归、新增 about-skill-matrix-copy 回归与本 TODO。已 fetch／merge `origin/main=ed048943d993fe8f80c79871286729dbc49bf003`，Already up to date，父提交为已评审 `8fba92060af5aca1e26388ff7d745d917b9f3a2e`；没有把 C 合回 main。旧 TODO 正文保留。严格两个只读代理（范围侦察、实现初稿审查），无嵌套／新增；后者无高置信阻塞、只准进入验证，非最终发布验收，随后协调者简化同一函数并把 copy mock 加强为真实 helper 测试。
+- 历史失败不计通过：前两轮聚焦均 37 总／34 pass／3 fail（测试 fixture `this`／异步模拟及断言类型问题，其中异步 reset 用例也推动实现改为同步守卫）；中断前一次命令结果未知；续跑首轮 37 总／36 pass／1 fail 是 fixture 未模拟共享 helper 的 revision 失效，修正后 37/37。现已改为真实 helper 的 53/53，避免重复实现状态机作为验收依据。
+- [x] 历史失败不计通过：前两轮聚焦均 37 总／34 pass／3 fail（测试 fixture `this`／异步模拟及断言类型问题，其中异步 reset 用例也推动实现改为同步守卫）；中断前一次命令结果未知；续跑首轮 37 总／36 pass／1 fail 是 fixture 未模拟共享 helper 的 revision 失效，修正后 37/37。最终改为真实 helper 的 53/53，并仅以唯一串行 runner 的上述三阶段结果作为验收。
+- Ego 不可用，未做浏览器／真机／读屏手验；不以 Node 检查冒充真实 Clipboard 或视觉验收。无 API／Worker／Functions／Admin／Home／Blog／Nest／依赖／路由／schema／存储格式改动；未部署、删留言、执行迁移或操作生产／Cloudflare，错误 `0005_auth_rate_limit.sql` 不触碰。推前文档已完成；待单一署名提交、origin／alt 各推一次、`ls-remote` 核验及外部 STATUS 后停等评审，不追加回填提交。无 API／Worker／Functions／Admin／Home／Blog／Nest／依赖／路由／schema／存储格式改动；未部署、删留言、执行迁移或操作生产／Cloudflare，错误 `0005_auth_rate_limit.sql` 不触碰。全绿后单一署名提交、origin／alt 各推一次并 `ls-remote` 核实，仅推后外部 STATUS 记录 SHA 并停等评审，不追加回填提交。
+
 ## C lane — Guestbook 离页草稿与发布结果保护（2026-12-20，本地工程验收完成，交付核验见外部 STATUS）
 
 - [x] 未发布留言离开 `/guestbook` 时由 Vue Router 守卫询问；仅正文非空、POST 仍 pending 或前次结果 uncertain 时启用保护。取消导航保留正文、昵称、回应上下文和 revision；确认离开不清空草稿、不拦截/撤销/重试 POST。`beforeunload` 只在保护必要时挂载并在状态清除或卸载时移除；浏览器控制原生对话框，不承诺防止 OS 强退。

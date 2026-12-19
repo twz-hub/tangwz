@@ -23,7 +23,10 @@ describe('AboutView profile and printable resume', () => {
 
   it('keeps the filtered skill matrix copy as a visitor self-service feature', () => {
     const graph = readFileSync(new URL('../src/components/about/AboutSkillGraph.vue', import.meta.url), 'utf8')
-    assert.match(graph, /formatSkillMatrixMarkdown\(\s*filteredNodes\.value\.length > 0 \? filteredNodes\.value : skillNodes/)
+    assert.match(graph, /const nodes = filteredNodes\.value/)
+    assert.match(graph, /formatSkillMatrixMarkdown\(nodes\)/)
+    assert.match(graph, /empty: '当前筛选没有可复制的技能矩阵。'/)
+    assert.doesNotMatch(graph, /filteredNodes\.value\.length > 0 \? filteredNodes\.value : skillNodes/)
     assert.match(graph, /aria-label="复制 Markdown 技能矩阵"/)
     assert.match(graph, /@click="copySkillMatrix"/)
   })
