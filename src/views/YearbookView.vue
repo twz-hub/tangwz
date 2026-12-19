@@ -127,8 +127,13 @@ const {
   message: copyActionMessage,
   manualText: copyActionText,
   copyText: copyYearbookText,
-  reset: resetYearbookCopy,
+  reset: clearYearbookCopy,
 } = useCopyActionFeedback()
+let shareRevision = 0
+function resetYearbookCopy(): void {
+  shareRevision++
+  clearYearbookCopy()
+}
 const printFrame = ref<HTMLIFrameElement>()
 const printDocument = ref('')
 const printing = ref(false)
@@ -411,6 +416,8 @@ const annualReport = computed(() => {
 })
 
 async function copyReportSummary(): Promise<void> {
+  if (!alive || !author.value) return
+  resetYearbookCopy()
   const r = annualReport.value
   const lines = [
     `${year.value} 年度报告 · ${names.value[0]} & ${names.value[1]}`,
@@ -859,21 +866,27 @@ async function print(): Promise<void> {
 }
 
 async function share(): Promise<void> {
-  if (!previewRecords.value.length) return
+  if (!alive || !author.value || !previewRecords.value.length) return
   resetYearbookCopy()
+  const action = shareRevision
+  const current = session
+  const revision = previewRevision
+  const isCurrent = (): boolean => alive && Boolean(author.value)
+    && current === session && revision === previewRevision && action === shareRevision
   const heading = title.value.trim() || `${year.value} 年度回忆册`
   const summary = `${heading} · 收录 ${previewRecords.value.length} 段回忆（${names.value[0]} & ${names.value[1]}）`
   const shareUrl = window.location.href
+  notice.value = ''
   if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
     try {
       await navigator.share({ title: heading, text: summary, url: shareUrl })
-      if (alive) notice.value = '已调用系统分享'
+      if (isCurrent()) notice.value = '已调用系统分享'
       return
     } catch (cause) {
-      if ((cause as { name?: string })?.name === 'AbortError' || !alive) return
+      if ((cause as { name?: string })?.name === 'AbortError' || !isCurrent()) return
     }
   }
-  notice.value = ''
+  if (!isCurrent()) return
   await copyYearbookText(`${summary}\n${shareUrl}`, {
     success: '已复制回忆册分享文案。',
     manual: '系统分享或剪贴板不可用；下方保留了回忆册分享文案与当前地址，请手动复制。',
@@ -955,8 +968,8 @@ async function exportPoster() {
   }
 }
 
-watch(year, () => { clearSelection(); title.value = `${year.value || ''} 年度回忆册` })
-watch(title, () => { clearPreview(); notice.value = '' })
+watch(year, () => { clearSelection(); title.value = `${year.value || ''} 年度回忆册` }, { flush: 'sync' })
+watch(title, () => { clearPreview(); notice.value = '' }, { flush: 'sync' })
 watch([exportFormat, exportIncludePhotos, exportByteLimit], () => {
   structuredExportRevision.value++
   exportCompleted.value = false

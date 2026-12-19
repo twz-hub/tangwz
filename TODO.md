@@ -4,6 +4,17 @@ Status checked: 2026-12-20 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
+## C lane — Yearbook 系统分享会话与预览隔离（2026-12-20，本地工程验收完成，交付核验见外部 STATUS）
+
+- [x] 将系统分享、复制回退与当前解锁会话、预览 revision、分享操作 revision 绑定；锁上／重新解锁、重选或重建预览、标题／年份变化、卸载后，迟到原生分享成功不写旧提示，失败不再新启动 Clipboard 或重现旧摘要。标题／年份 watcher 同步清理，关闭同任务微任务间隙。
+- [x] 新报告摘要复制、新分享与关闭共享反馈都会作废较早系统分享；锁定或卸载的旧动作拒绝启动。已发起的 Clipboard 继续由真实共享 helper 作废回包。当前分享的成功、用户取消、API 缺失／拒绝与精确手动文本保持原逻辑；已交给系统分享／Clipboard 的外部数据无法撤回，不作此保证。
+- [x] 新增实际编译 Yearbook SFC 与真实 `useCopyActionFeedback` 联合回归。最终冻结聚焦 **73/73，0 fail／cancelled／skip／todo**，覆盖原生分享成功／取消／拒绝、Clipboard 缺失／拒绝／延迟、重入竞争、提示关闭、报告复制与锁定／会话／预览／标题／年份／卸载边界。独立审查提出的同任务 watcher、无标题变化的重建预览及在途 Clipboard 竞争缺口均补测。历史：原行为复现 26 总／8 pass／18 fail；第一次加强断言 71/73 为两条测试 fixture 误期望（新分享已同步清除旧 copying），修正后才以 73/73 进入冻结全链。
+- [x] 唯一 CPU0 串行 runner `serial-20261219-190810-133601/` 三阶段均 exit 0；普通 Node heap **768 MiB**、测试并发 1、Vue 类型日志确认 **heap 1,536 MiB**，各阶段启动前单次本地采样即通过，不等释放通知。fresh `npm run check` 于 **2026-12-20 03:08:20–03:17:33 +08:00** 退出 0：Node **3,308 总／3,301 pass／0 fail／0 cancelled／7 默认 build-gated skip／0 todo**；Worker／Functions 与 Vue 类型、生产构建、**232 个资源引用／130 个扫描文件／缺失与孤儿 0**及全部原性能预算通过。同一 fresh 构建显式补跑六份门控 **24/24，0 fail／cancelled／skip／todo**，于 **03:17:34–03:17:39 +08:00** 退出 0，覆盖默认跳过的 7 项。三阶段合计 **3,405 总／3,398 pass／0 fail／0 cancelled／7 skip／0 todo**。
+- [x] 预算与指纹：首包 gzip JS/CSS **54,317／3,826 B**；YearbookView **89,747／10,205 B**（原限额 **90,000／14,000 B**，JS 余量 253 B）；全部原性能预算通过且未放宽。**797 项源指纹**与 **245 项产物指纹**在验证前后保持一致。范围审计严格 3 个预期路径、794 个其它 tracked 路径不变、`git diff --check` 通过、Hub SHA-256 `2babd1c6b030540640a973bc57ed86c3b173a66564af7b5c6dd40d0fbf1e7107` 与 Yearbook template／styles 不变，无新增凭证 pattern 命中（非完整 secret audit）。证据 `output/c-yearbook-share-20261220/`；保留本机 `%VITE_API_BASE%` 未设置与既有 Nest 动态导入、Vite 插件计时提示。
+- 范围仅 YearbookView script、新增专属回归和本 TODO；不改 template／CSS、全站双人 Hub 门户、隐藏站主管理区、共享 copy helper、API／Worker／Functions／Admin／Home／Blog／Nest／依赖／路由／存储格式或性能预算。已指定 key fetch／merge `origin/main=ed048943d993fe8f80c79871286729dbc49bf003`，Already up to date，基线为已评审 `91b4bea80e1d349a28c4d01cd4aa086ddf321650`。
+- 本块恰 2 个只读代理（独立范围侦察、局限分享 diff 的审查），无嵌套或额外代理；协调者直接实现与验证。
+- Ego 不可用，未做浏览器／真机／系统分享面板／Clipboard 权限／视觉或读屏手验。未部署、删留言、执行迁移或操作生产／Cloudflare，错误 `0005_auth_rate_limit.sql` 不触碰。仓库文档推前完成；仅全绿后单一署名提交、origin／alt 各推一次、认证 `ls-remote` 核实，推后 SHA 仅记外部 STATUS，确认干净后停等评审，不合 main、不追加回填提交。
+
 ## C lane — About 技能矩阵复制尊重当前筛选（2026-12-20，本地工程验收完成，交付核验见外部 STATUS）
 
 - [x] 修复技能搜索／领域／成员／项目交集为空时，复制动作悄悄回退整个技能目录的问题；空结果通过原共享复制状态机显示“当前筛选没有可复制的技能矩阵。”，不调用 Clipboard、不提供无关手动全文、不报成功。非空只复制当前投影；未筛选时仍可复制完整目录。
