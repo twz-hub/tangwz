@@ -5,7 +5,7 @@ import { useRoute, useRouter } from 'vue-router'
 import type { MarkdownIt as MarkdownItType } from 'markdown-it/browser'
 
 import type { PostFull, PostSummary } from '@/lib/api'
-import { bodyReadingRatio, bodyReadingTop, readReadingMemory, writeReadingMemory, waitForReadingLayout, READING_WRITE_DELAY, READING_MEMORY_KEY, type ReadingRecord, type ReadingMemoryWrite, type ReadingMemoryCheckpoint } from '@/lib/blog-reading-memory'
+import { bodyReadingRatio, bodyReadingTop, readReadingMemory, writeReadingMemory, retainSessionReadingMemory, waitForReadingLayout, READING_WRITE_DELAY, READING_MEMORY_KEY, decideReadingRestoreRecord, isReadingRestoreTransactionCurrent, reconcilePendingReadingSample, sameReadingRecord, type PendingReadingSample, type ReadingRecord, type ReadingRestoreLocation, type ReadingRestoreTransaction } from '@/lib/blog-reading-memory'
 import { articleMetadata, errorMetadata } from '@/lib/site-metadata'
 import { applyMetadata } from '@/lib/seo'
 import { useBlogBookmarks } from '@/composables/useBlogBookmarks'
@@ -227,8 +227,9 @@ const readingSessionOnly = ref(false)
 const restoringReading = ref(false)
 const readingNotice = ref('')
 let readingTimer: number | undefined
-let pendingReading: { slug: string; ratio: number; context: ReadingMemoryWrite; checkpoint: ReadingMemoryCheckpoint } | undefined
-let readingRestore: AbortController | undefined
+let pendingReading: PendingReadingSample | undefined
+let readingWriteRevision = 0
+let readingRestore: ReadingRestoreTransaction | undefined
 let readingTracking = false
 let disposed = false
 let relatedRequestedId = -1
@@ -607,12 +608,19 @@ function updateActiveHeading(): void {
   activeHeadingId.value = active
 }
 
-function flushReadingMemory(): void {
+function clearPendingReading(): void {
+  // Invalidate even a callback already dequeued by the event loop. Such a timer
+  // must not flush a newer sample after a restore/layout boundary.
+  readingWriteRevision++
   if (readingTimer !== undefined) window.clearTimeout(readingTimer)
   readingTimer = undefined
-  if (!pendingReading) return
-  readingSessionOnly.value = writeReadingMemory(pendingReading.slug, pendingReading.ratio, pendingReading.context)
   pendingReading = undefined
+}
+
+function flushReadingMemory(): void {
+  const sample = pendingReading
+  clearPendingReading()
+  if (sample) readingSessionOnly.value = writeReadingMemory(sample.slug, sample.ratio, sample.context)
 }
 
 /** Cross-tab updates change only the explicit resume offer, never the viewport. */
@@ -624,47 +632,71 @@ function refreshReadingOffer(): void {
   readingSessionOnly.value = latest.sessionOnly
 }
 
+function retainPendingReadingInSession(): void {
+  const sample = pendingReading
+  clearPendingReading()
+  if (!sample) return
+  readingSessionOnly.value = retainSessionReadingMemory(sample.slug, sample.ratio, sample.context)
+  if (sample.slug === post.value?.slug) refreshReadingOffer()
+}
+
 function onReadingStorage(event: StorageEvent): void {
   if (disposed || loading.value || (event.key !== READING_MEMORY_KEY && event.key !== null)) return
   try {
     if (event.storageArea !== window.localStorage) return
-  } catch { return }
+  } catch {
+    if (readingRestore) cancelReadingRestore()
+    // Accessing localStorage itself may throw before getItem is reached. Do not
+    // leave a throttle that can persist pre-event work after that getter recovers.
+    retainPendingReadingInSession()
+    return
+  }
   const previous = rememberedReading.value
-  // Do not apply event.newValue: the event may arrive after another newer write.
-  refreshReadingOffer()
-  const current = rememberedReading.value
-  const changed = previous?.ratio !== current?.ratio || previous?.updatedAt !== current?.updatedAt
-  // Explicit clear/remove is destructive regardless of the currently displayed
-  // article. Do not let a throttled flush recreate the just-cleared history.
-  const cleared = event.key === null || event.newValue === null
-  if (changed) cancelReadingRestore()
-  let superseded = false
-  if (pendingReading) {
-    const latest = readReadingMemory(pendingReading.slug)
-    const before = pendingReading.checkpoint.record
-    const after = latest.record
-    const articleChanged = before?.ratio !== after?.ratio || before?.updatedAt !== after?.updatedAt
-    // A change to a different slug is safely rebased and leaves this sample
-    // intact. A later same-slug sample (or removal) wins; this tab's later
-    // observation is retained even when it represents a backwards reread.
-    superseded = articleChanged && (!after || after.updatedAt >= pendingReading.context.observedAt)
+  // The payload (including a null newValue) may describe an older mutation.
+  // Only a successful current read can invalidate this transaction or sample.
+  const currentPost = post.value
+  if (!currentPost) return
+  const latest = readReadingMemory(currentPost.slug)
+  rememberedReading.value = latest.record
+  readingSessionOnly.value = latest.sessionOnly
+  if (readingRestore && (latest.source === 'unavailable' ||
+    latest.source !== readingRestore.source || !sameReadingRecord(previous, latest.record))) {
+    cancelReadingRestore()
   }
-  if (cleared) superseded = true
-  if (superseded) {
-    if (readingTimer !== undefined) window.clearTimeout(readingTimer)
-    readingTimer = undefined
-    pendingReading = undefined
+  // This first read is the current storage observation for the event. If it is
+  // unavailable, do not make a second read for a different pending slug: a
+  // transiently recovered second read could otherwise bless pre-clear work.
+  if (latest.source === 'unavailable' && pendingReading) {
+    retainPendingReadingInSession()
+    return
   }
+  if (!pendingReading) return
+  const sampleState = pendingReading.slug === currentPost.slug ? latest : readReadingMemory(pendingReading.slug)
+  if (sampleState.source === 'unavailable') {
+    // This operation cannot retry a read or setItem, including a transient failure
+    // followed immediately by recovery. The pending observation stays in this tab.
+    retainPendingReadingInSession()
+    return
+  }
+  const eventClearSignal = event.key === null || event.newValue === null
+  const result = reconcilePendingReadingSample(pendingReading, sampleState, eventClearSignal)
+  if (result.kind === 'keep') return
+  if (result.kind === 'rebase') {
+    pendingReading = result.sample
+    return
+  }
+  clearPendingReading()
 }
 
 function cancelReadingRestore(): void {
   if (readingRestore) readingNotice.value = ''
-  readingRestore?.abort()
+  readingRestore?.controller.abort()
   readingRestore = undefined
   restoringReading.value = false
 }
 
 function beginReadingInput(event: Event): void {
+  if (readingPositionBlocked()) return
   if (event.type === 'pointerdown' && (event.target as HTMLElement)?.closest?.('input,textarea,select,[contenteditable="true"]')) return
   if (event instanceof KeyboardEvent) {
     if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey ||
@@ -680,9 +712,7 @@ function onReadingSettingsLayoutStart(owner: symbol): void {
   settingsReflowRevision++
   settingsReflowOwner = owner
   settingsReflow = true
-  if (readingTimer !== undefined) window.clearTimeout(readingTimer)
-  readingTimer = undefined
-  pendingReading = undefined
+  clearPendingReading()
   cancelReadingRestore()
 }
 function onReadingSettingsLayoutEnd(owner: symbol, result: { preserved: boolean }): void {
@@ -708,13 +738,21 @@ function onReadingVisibility(): void {
   }
 }
 
+function onReadingPageHide(): void {
+  cancelReadingRestore()
+  flushReadingMemory()
+  readingTracking = false
+}
+
 function onReadingPageShow(): void {
+  cancelReadingRestore()
   readingTracking = false
   refreshReadingOffer()
 }
 
 function onReadingScroll(): void {
   cancelReadingRestore()
+  if (readingPositionBlocked()) return
   rememberReadingScroll()
   queueProgressUpdate()
 }
@@ -738,10 +776,11 @@ function rememberReadingScroll(): void {
   }
   if (readingTimer === undefined) {
     const reflowRevision = settingsReflowRevision
+    const writeRevision = ++readingWriteRevision
     readingTimer = window.setTimeout(() => {
+      if (writeRevision !== readingWriteRevision) return
       if (settingsReflow || reflowRevision !== settingsReflowRevision) {
-        readingTimer = undefined
-        pendingReading = undefined
+        clearPendingReading()
         return
       }
       flushReadingMemory()
@@ -749,50 +788,104 @@ function rememberReadingScroll(): void {
   }
 }
 
+function readingPositionBlocked(): boolean {
+  return Boolean(disposed || document.hidden || settingsReflow || lightbox.value ||
+    pageRef.value?.closest('[inert]') || document.querySelector?.('[aria-modal="true"]'))
+}
+
+function restoreTransactionIsCurrent(transaction: ReadingRestoreTransaction): boolean {
+  const location: ReadingRestoreLocation = {
+    body: markdownRef.value,
+    slug: post.value?.slug,
+    articleId: loadId,
+    path: route.path,
+    query: route.query,
+    hash: route.hash,
+    transaction: readingRestore,
+    disposed,
+    blocked: readingPositionBlocked(),
+  }
+  return isReadingRestoreTransactionCurrent(transaction, location)
+}
+
 async function continueReading(): Promise<void> {
   const body = markdownRef.value
-  if (!body || !post.value || loading.value || route.hash || disposed || restoringReading.value) return
+  if (!body || !post.value || loading.value || route.hash || readingPositionBlocked() || restoringReading.value) return
   // The offer may have been displayed before a tab updated/removed this record.
   // Revalidate at the explicit click; a stale offer must never restore old data.
-  refreshReadingOffer()
-  const record = rememberedReading.value
-  if (!record) return
-  const id = loadId
-  const slug = post.value.slug
+  const latestAtClick = readReadingMemory(post.value.slug)
+  rememberedReading.value = latestAtClick.record
+  readingSessionOnly.value = latestAtClick.sessionOnly
+  const record = latestAtClick.record
+  if (latestAtClick.source === 'unavailable') {
+    readingNotice.value = '暂时无法读取本机阅读位置，请手动继续阅读。'
+    return
+  }
+  if (!record) {
+    readingNotice.value = '本机阅读位置已清除，请手动继续阅读。'
+    return
+  }
+  // This explicit choice replaces pre-click scroll work (for example scrolling
+  // back to the resume button). Do not let that older throttle callback overwrite
+  // the selected record while image/font layout is pending. Fresh user input
+  // still cancels the transaction and starts a new observation normally.
+  clearPendingReading()
+  readingTracking = false
   const controller = new AbortController()
-  readingRestore = controller
+  const transaction: ReadingRestoreTransaction = {
+    controller,
+    body,
+    slug: post.value.slug,
+    articleId: loadId,
+    path: route.path,
+    query: route.query,
+    record: { ratio: record.ratio, updatedAt: record.updatedAt },
+    source: latestAtClick.source,
+  }
+  readingRestore = transaction
   restoringReading.value = true
   readingNotice.value = '正在等待图片与版面…'
   try {
     const ready = await waitForReadingLayout(body, controller.signal, record.ratio)
-    if (!ready || controller.signal.aborted || disposed || id !== loadId || post.value?.slug !== slug || markdownRef.value !== body || route.hash) return
-    // Storage events can be queued while fonts/images settle. Check once more
-    // without an async gap before moving; changed/deleted targets need a new click.
-    const latest = readReadingMemory(slug)
-    if (latest.record?.ratio !== record.ratio || latest.record?.updatedAt !== record.updatedAt) {
-      rememberedReading.value = latest.record
-      readingSessionOnly.value = latest.sessionOnly
-      readingNotice.value = '本机阅读位置已变化，请重新选择继续阅读。'
+    if (!ready || !restoreTransactionIsCurrent(transaction)) {
+      if (controller.signal.aborted || readingPositionBlocked()) cancelReadingRestore()
       return
     }
-    const top = bodyReadingTop(body, record.ratio, window.innerHeight, window.scrollY)
+    // The pre-click sample was cancelled, not written. A truly competing saved
+    // record still invalidates the choice, including events not yet dispatched.
+    const latest = readReadingMemory(transaction.slug)
+    rememberedReading.value = latest.record
+    readingSessionOnly.value = latest.sessionOnly
+    const decision = decideReadingRestoreRecord(transaction, latest)
+    if (decision.kind !== 'restore') {
+      readingNotice.value = decision.kind === 'changed'
+        ? '本机阅读位置已变化，请重新选择继续阅读。'
+        : decision.kind === 'unavailable'
+          ? '暂时无法读取本机阅读位置，请手动继续阅读。'
+          : '本机阅读位置已清除，请手动继续阅读。'
+      return
+    }
+    // No async gap is allowed between the final ownership check and the scroll.
+    if (!restoreTransactionIsCurrent(transaction)) return
+    const top = bodyReadingTop(body, decision.record.ratio, window.innerHeight, window.scrollY)
+    if (!restoreTransactionIsCurrent(transaction)) return
     window.scrollTo({ top, behavior: 'instant' })
     readingTracking = true
-    readingNotice.value = `已按当前正文版面定位到约 ${Math.round(record.ratio * 100)}%，图片延迟加载时位置可能略有变化。`
+    readingNotice.value = `已按当前正文版面定位到约 ${Math.round(decision.record.ratio * 100)}%，图片延迟加载时位置可能略有变化。`
     queueProgressUpdate()
   } catch {
-    if (readingRestore === controller) readingNotice.value = '暂时无法定位，请手动继续阅读。'
+    if (readingRestore === transaction && restoreTransactionIsCurrent(transaction)) readingNotice.value = '暂时无法定位，请手动继续阅读。'
   } finally {
     controller.abort()
-    if (readingRestore === controller) {
+    if (readingRestore === transaction) {
       restoringReading.value = false
       readingRestore = undefined
     }
   }
 }
 
-watch(() => route.hash, () => {
-  cancelReadingRestore()
+watch(() => [route.path, route.query, route.hash] as const, () => {
+  if (readingRestore) cancelReadingRestore()
   readingNotice.value = ''
 })
 
@@ -836,7 +929,7 @@ onMounted(() => {
   window.addEventListener('scroll', onReadingScroll, { passive: true })
   window.addEventListener('resize', queueProgressUpdate, { passive: true })
   for (const type of ['wheel', 'touchstart', 'pointerdown', 'keydown']) window.addEventListener(type, beginReadingInput, { passive: true })
-  window.addEventListener('pagehide', flushReadingMemory)
+  window.addEventListener('pagehide', onReadingPageHide)
   window.addEventListener('pageshow', onReadingPageShow)
   window.addEventListener('storage', onReadingStorage)
   window.addEventListener('visibilitychange', onReadingVisibility, true)
@@ -855,7 +948,7 @@ onUnmounted(() => {
   window.removeEventListener('scroll', onReadingScroll)
   window.removeEventListener('resize', queueProgressUpdate)
   for (const type of ['wheel', 'touchstart', 'pointerdown', 'keydown']) window.removeEventListener(type, beginReadingInput)
-  window.removeEventListener('pagehide', flushReadingMemory)
+  window.removeEventListener('pagehide', onReadingPageHide)
   window.removeEventListener('pageshow', onReadingPageShow)
   window.removeEventListener('storage', onReadingStorage)
   window.removeEventListener('visibilitychange', onReadingVisibility, true)

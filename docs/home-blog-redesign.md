@@ -33,6 +33,17 @@
 
 保留原有入场设施、鼠标倾斜与明确的键盘焦点；动效用于一次性引导或交互反馈，不使用签名常驻流光。头像继续使用统一 Lightbox。保留减弱动态效果、触屏、长文本换行和外链提示。
 
+## Block99：续读事务与迟到清理事件（2026-12-20，本地工程验收通过，交付核验见外部 STATUS）
+
+- 只深化既有阅读位置，不增加访客功能区：点击“继续阅读”时取消此前待写滚动样本，并用写入 revision 废弃已经出队的旧节流回调。恢复事务绑定文章 ID／slug、正文节点、路径／query 与当前恢复身份；图片、字体及布局等待后重新验证当前记录与来源。删除、变化、当前不可读、隐藏或用户接管均终止旧恢复；最终校验与滚动之间不再插入异步边界。原锚点／刷新恢复、阅读排版连续性、默认收拢工具与隐藏站主入口保持，主页不加面板。
+- storage 事件中的 clear 可能迟到，故只用当前 localStorage 快照协调 pending 样本。已重建 key 上的有效新样本保留并 rebase；同文已变／实际清理则取消旧样本。当前读取或 `window.localStorage` getter 抛错时，不进入可能第二次读取成功的普通写入口，而是立即取消持久 timer，将有效样本保留在有界内存；该路径不调用 storage getter／getItem／setItem。未验证的历史缓存保持不可恢复，不能因另一篇文章的 session-only 写入变成有效记录。
+- 来源 `storage | session | unavailable`、pending checkpoint 与恢复归属只在内存，既有 key、`[slug, { ratio, updatedAt }]` schema、导出格式、60条／20,000字符上限不变。无新 API、持久标记、锁、轮询、广播、路由或依赖。顺序操作可重读／rebase；localStorage 无原子 CAS，真正重叠的 read/set 和未观察到的 remove/recreate ABA 仍有限制。
+- 冻结源码最终聚焦 **210 总／207 pass／3 个既有 build-gated skip／0 fail／0 cancelled／0 todo**；fresh `npm run check` 退出 **0**：Node **3,145 总／3,138 pass／7 个既有 build-gated skip／0 fail／0 cancelled／0 todo**，Worker／Functions／Vue 类型、构建、**218 资源引用／123 扫描文件／缺失与孤儿0**及原预算通过。同一 fresh 构建 Stage4／5／6、BlogList／Post／Home Stage10 六门禁 **108/108**（**7／24／67／3／4／3**），0 失败／取消／跳过／todo；**723 源／231 产物**指纹全程一致且门后匹配磁盘。CPU0／concurrency1／Node与vue-tsc heap **1,536 MiB**、受限线程池，不等其他lane释放、不干预其进程；启动采样确有其他validator，不声称整机独占。
+- 本机冷 gzip JS／CSS：入口 **54,268／3,826 B**、Home **69,900／8,845 B**、BlogList **74,046／7,119 B**、Post **74,213／6,890 B**。BlogList JS 距不变 **74,500 B** 上限余 **454 B**，无预算调整；gzip不是线上传输或设备性能。保留全量143条既有Vue fixture warnings、本机 `%VITE_API_BASE%` 未设置与Nest构建提示，不声称零warning。Node／SFC并非Ego、浏览器、视觉、Axe、真实读屏或设备验收。
+- 四项只读隔离基线灵敏度回归在 `e54ea0c` 均复现失败、当前源码均通过：显式续读前节流样本、迟到clear保留新样本、读取一次失败不重试持久写、storage getter失败取消旧timer。初次VM缺少AbortController的harness失败与早期源码变化／中断／修复前绿轮均排除；最终完整验收仅attempt4。证据位于忽略目录 `output/block99-final/`，含日志、六门禁、源／构建指纹、基线对照及最终范围／预提交审计。
+- 最终范围 **7路径**：本文件、`TODO.md`、`src/lib/blog-reading-memory.ts`、`src/views/BlogPostView.vue`、两份阅读回归，另含上游 `.github/workflows/check.yml` 全历史checkout三行。实现 **296增／70删＝366变更行，净增226行**，不是净增300；759个范围外跟踪文件、Block98及更早历史、两条受保护生产TODO不变。新增凭证模式扫描不是完整secret audit。指定key fetch确认main为 `ed048943d993fe8f80c79871286729dbc49bf003`，唯一上游CI修正已吸收至B的待提交merge，不把B合入main。
+- 流程偏差沿用如实披露：此前恢复中的代理执行已超过总数≤2（含reviewer／workflow及skill fork），后续未追加，不声称独立最终源码审查。文档推前冻结，全绿及审计后只创建单一署名提交、origin／alt按各自key与固定known-hosts各推一次，认证核SHA并只更新外部STATUS后停等评审。未部署、迁移、改生产数据／Cloudflare、Worker／Functions／Nest／A lane／subhub-worker；错误0005迁移未创建或执行。
+
 ## Block98：阅读进度容量裁剪修复（2026-12-18，已完成本地验收，交付核验见外部 STATUS）
 
 - 本轮仅处理已评审的容量裁剪问题：`Map.set` 更新已有 slug 不改变迭代顺序，导致同 `updatedAt` 的已更新条目仍可能排在最前被裁掉。持久写入与 session-only 回退都改为先 delete 再 set；原时间戳升序及 stable tie 顺序、60 条／20,000 字符上限、storage key 与导出格式保持不变。

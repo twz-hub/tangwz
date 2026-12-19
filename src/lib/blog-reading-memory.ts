@@ -19,7 +19,48 @@ export interface ReadingMemoryResult {
   record: ReadingRecord | null
   sessionOnly: boolean
   checkpoint: ReadingMemoryCheckpoint
+  /** Ephemeral read provenance, never written into records or exports. */
+  source: 'storage' | 'session' | 'unavailable'
 }
+
+export interface PendingReadingSample {
+  readonly slug: string
+  readonly ratio: number
+  readonly context: ReadingMemoryWrite
+  readonly checkpoint: ReadingMemoryCheckpoint
+}
+
+export interface ReadingRestoreTransaction {
+  readonly controller: AbortController
+  readonly body: HTMLElement
+  readonly slug: string
+  readonly articleId: number
+  readonly path: string
+  readonly query: object
+  readonly record: ReadingRecord
+  readonly source: ReadingMemoryResult['source']
+}
+
+/** Current ownership is checked after every asynchronous layout boundary. */
+export interface ReadingRestoreLocation {
+  readonly body: HTMLElement | undefined
+  readonly slug: string | undefined
+  readonly articleId: number
+  readonly path: string
+  readonly query: object
+  readonly hash: string
+  readonly transaction: ReadingRestoreTransaction | undefined
+  readonly disposed: boolean
+  readonly blocked: boolean
+}
+
+export type ReadingSampleReconciliation =
+  | { readonly kind: 'keep' | 'rebase'; readonly sample: PendingReadingSample }
+  | { readonly kind: 'superseded' | 'cleared' }
+
+export type ReadingRestoreRecordDecision =
+  | { readonly kind: 'restore'; readonly record: ReadingRecord }
+  | { readonly kind: 'changed' | 'missing' | 'unavailable' }
 interface ReadingStorage {
   getItem(key: string): string | null
   setItem(key: string, value: string): void
@@ -35,8 +76,59 @@ const validSlug = (slug: unknown): slug is string => typeof slug === 'string' &&
 const validRatio = (ratio: unknown): ratio is number => typeof ratio === 'number' && Number.isFinite(ratio) && ratio >= 0 && ratio <= 1
 const validTime = (time: unknown, now: number): time is number => typeof time === 'number' && Number.isSafeInteger(time) && time >= 0 && time <= now + 60_000
 const copyRecord = (value: ReadingRecord): ReadingRecord => ({ ratio: value.ratio, updatedAt: value.updatedAt })
-const sameRecord = (left: ReadingRecord | null | undefined, right: ReadingRecord | null | undefined): boolean =>
+export const sameReadingRecord = (left: ReadingRecord | null | undefined, right: ReadingRecord | null | undefined): boolean =>
   left?.ratio === right?.ratio && left?.updatedAt === right?.updatedAt
+
+const sameRecord = sameReadingRecord
+
+export function decideReadingRestoreRecord(
+  transaction: Pick<ReadingRestoreTransaction, 'record' | 'source'>,
+  current: ReadingMemoryResult,
+): ReadingRestoreRecordDecision {
+  if (current.source === 'unavailable') return { kind: 'unavailable' }
+  if (!current.record) return { kind: 'missing' }
+  if ((transaction.source === 'storage' && current.source !== 'storage') || !sameReadingRecord(transaction.record, current.record)) return { kind: 'changed' }
+  return { kind: 'restore', record: copyRecord(current.record) }
+}
+
+export function reconcilePendingReadingSample(
+  sample: PendingReadingSample,
+  latest: ReadingMemoryResult,
+  clearSignal = false,
+): ReadingSampleReconciliation {
+  if (latest.source !== 'storage') return { kind: 'keep', sample }
+  const { checkpoint } = latest
+  // A delayed clear payload is evidence only when the current key is absent.
+  // If recreated, apply the ordinary per-article comparison below: removal of
+  // this article still wins, while unrelated/newer local samples can be rebased.
+  if (clearSignal && checkpoint.raw === null) return { kind: 'cleared' }
+  const rawChanged = sample.checkpoint.raw !== checkpoint.raw
+  // Both per-slug records may be absent for an article never saved before. A
+  // changed, recreated key does not authorize replaying that pre-clear sample.
+  // A sample captured against the current recreated bytes is post-clear work.
+  if (clearSignal && rawChanged && !checkpoint.record) return { kind: 'cleared' }
+  const recordChanged = !sameReadingRecord(sample.checkpoint.record, checkpoint.record)
+  if (!rawChanged && !recordChanged) return { kind: 'keep', sample }
+  if (checkpoint.raw === null && sample.checkpoint.raw === null) return { kind: 'keep', sample }
+  if (checkpoint.raw === null) return { kind: 'cleared' }
+  if (recordChanged && (!checkpoint.record || checkpoint.record.updatedAt >= sample.context.observedAt)) return { kind: 'superseded' }
+  return { kind: 'rebase', sample: rebasePendingSample(sample, checkpoint) }
+}
+
+function rebasePendingSample(sample: PendingReadingSample, checkpoint: ReadingMemoryCheckpoint): PendingReadingSample {
+  const copied = Object.freeze({ raw: checkpoint.raw, record: checkpoint.record ? copyRecord(checkpoint.record) : null })
+  return { ...sample, checkpoint: copied, context: { ...sample.context, checkpoint: copied } }
+}
+
+export function isReadingRestoreTransactionCurrent(
+  transaction: ReadingRestoreTransaction,
+  location: ReadingRestoreLocation,
+): boolean {
+  return !transaction.controller.signal.aborted && !location.disposed && !location.blocked &&
+    transaction.body.isConnected !== false && location.articleId === transaction.articleId && location.slug === transaction.slug &&
+    location.body === transaction.body && location.path === transaction.path && location.query === transaction.query &&
+    !location.hash && location.transaction === transaction
+}
 
 function orderedEntries(values: Iterable<[string, ReadingRecord]>): RecordEntries {
   // Resolve duplicate slugs before limiting, so duplicates cannot evict real records.
@@ -115,7 +207,12 @@ export function createReadingMemoryStore(getStorage: () => ReadingStorage, clock
   let records = new Map<string, ReadingRecord>()
   let loaded = false
   let sessionOnly = false
+  let readUnavailable = false
   let lastRaw: string | null = null
+  // A fallback write validates only its own article. Other records retained from
+  // an unreadable persisted snapshot remain visible but cannot become resumable
+  // merely because an unrelated article acquired a fresh session-only sample.
+  const unverifiedSessionRecords = new Set<string>()
 
   function inspect(): StorageSnapshot {
     const storage = getStorage()
@@ -134,27 +231,34 @@ export function createReadingMemoryStore(getStorage: () => ReadingStorage, clock
     try {
       const latest = inspect()
       adopt(latest.entries, latest.raw)
-    } catch { sessionOnly = true }
+    } catch { sessionOnly = true; readUnavailable = false }
     return true
   }
 
-  function refresh(): void {
-    if (load() || sessionOnly) return
+  function refresh(): ReadingMemoryResult['source'] {
+    const first = load()
+    if (sessionOnly) return 'session'
+    if (first) return readUnavailable ? 'unavailable' : 'storage'
     try {
       const latest = inspect()
       adopt(latest.entries, latest.raw)
+      readUnavailable = false
+      return 'storage'
     } catch {
-      // A transient corrupt/unreadable snapshot must not erase the last usable one.
-      // A later refresh may recover; a write still has to re-read before persisting.
+      // Keep the last usable snapshot without presenting it as a successful
+      // current read. Callers must not restore or rebase from this cached value.
+      readUnavailable = true
+      return 'unavailable'
     }
   }
 
   function read(slug: string): ReadingMemoryResult {
-    refresh()
+    const source = refresh()
     const value = validSlug(slug) ? records.get(slug) : undefined
     return {
       record: value ? copyRecord(value) : null,
       sessionOnly,
+      source: source === 'session' && unverifiedSessionRecords.has(slug) ? 'unavailable' : source,
       checkpoint: Object.freeze({ raw: lastRaw, record: value ? copyRecord(value) : null }),
     }
   }
@@ -170,14 +274,37 @@ export function createReadingMemoryStore(getStorage: () => ReadingStorage, clock
   }
 
   function retainSession(slug: string, ratio: number, observedAt: number): void {
+    // Once this sample is safely in the bounded in-memory store, its provenance
+    // is session-only and may be resumed even while persistent storage is down.
+    readUnavailable = false
     const current = records.get(slug)
     // A delayed flush cannot roll back a more recent in-session observation either.
     if (current && current.updatedAt > observedAt) return
+    unverifiedSessionRecords.delete(slug)
     const candidate = new Map(records)
     candidate.delete(slug)
     candidate.set(slug, { ratio, updatedAt: observedAt })
     const bounded = boundedEntries(candidate)
     adopt(bounded.entries, lastRaw)
+    for (const key of unverifiedSessionRecords) {
+      if (!records.has(key)) unverifiedSessionRecords.delete(key)
+    }
+  }
+
+  /** Accept only this sample in memory; deliberately never inspect or retry storage. */
+  function retainSessionOnly(slug: string, ratio: number, context?: ReadingMemoryWrite): boolean {
+    const observedAt = context?.observedAt ?? clock()
+    if (!validSlug(slug) || !validRatio(ratio) || !validTime(observedAt, clock())) return sessionOnly
+    // The caller may already have observed a clear followed by an unreadable key.
+    // Even a successful second read cannot authorize replaying that old sample.
+    // Preserve cached entries for explicit export, without blessing their source.
+    loaded = true
+    if (!sessionOnly) {
+      for (const cachedSlug of records.keys()) unverifiedSessionRecords.add(cachedSlug)
+    }
+    sessionOnly = true
+    retainSession(slug, ratio, observedAt)
+    return true
   }
 
   function staleObservation(slug: string, latest: StorageSnapshot, context: ReadingMemoryWrite): boolean {
@@ -215,12 +342,11 @@ export function createReadingMemoryStore(getStorage: () => ReadingStorage, clock
     catch {
       // Do not overwrite unreadable storage with a stale Map. Keep this reading
       // session usable, but never replay its fallback back into recovered storage.
-      sessionOnly = true
-      retainSession(slug, ratio, observedAt)
-      return true
+      return retainSessionOnly(slug, ratio, observation)
     }
     if (staleObservation(slug, latest, observation)) {
       adopt(latest.entries, latest.raw)
+      readUnavailable = false
       return false
     }
     const candidate = new Map(latest.entries)
@@ -231,9 +357,11 @@ export function createReadingMemoryStore(getStorage: () => ReadingStorage, clock
     const bounded = boundedEntries(candidate)
     try {
       if (bounded.raw !== latest.raw) latest.storage.setItem(READING_MEMORY_KEY, bounded.raw)
+      readUnavailable = false
       adopt(bounded.entries, bounded.raw)
     } catch {
       sessionOnly = true
+      readUnavailable = false
       adopt(bounded.entries, latest.raw)
     }
     return sessionOnly
@@ -266,7 +394,7 @@ export function createReadingMemoryStore(getStorage: () => ReadingStorage, clock
     return { imported: incoming.length, recordCount: records.size, sessionOnly, applied: true }
   }
 
-  return { read, snapshot, exported, write, importExport }
+  return { read, snapshot, exported, write, retainSessionOnly, importExport }
 }
 
 const readingMemory = createReadingMemoryStore(() => window.localStorage)
@@ -295,6 +423,11 @@ export function importReadingMemoryExport(raw: string, now = Date.now()): { impo
 
 export function writeReadingMemory(slug: string, ratio: number, context?: ReadingMemoryWrite): boolean {
   return readingMemory.write(slug, ratio, context)
+}
+
+/** Keeps an unverified delayed sample in this tab only, even if storage recovers. */
+export function retainSessionReadingMemory(slug: string, ratio: number, context?: ReadingMemoryWrite): boolean {
+  return readingMemory.retainSessionOnly(slug, ratio, context)
 }
 
 export function bodyReadingRatio(body: HTMLElement, viewportHeight: number): number {

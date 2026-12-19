@@ -15,6 +15,9 @@ jobs:
     timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
+        with:
+          # nest-degradation 测试要读钉死的旧提交做基线对比，需要全历史
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: '24'

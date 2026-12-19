@@ -23,16 +23,28 @@ async function settle() { await vue.nextTick(); await new Promise(resolve => set
 
 function harness({ raw = null, blockedRead = false, blockedWrite = false, fetchPost = async slug => result(slug), fetchPosts = async () => ({ posts: [], hasMore: false }) } = {}) {
   const store = new Map(raw === null ? [] : [[key, raw]])
-  const timers = new Map(), frames = new Map(), listeners = new Map(), mounted = [], unmounted = [], scrolls = [], writes = []
+  const writes = [], reads = []
+  let failedReads = 0, failedAccesses = 0
+  const storage = {
+    getItem(name) {
+      reads.push(name)
+      if (failedReads > 0) { failedReads--; throw new Error('transient read') }
+      if (blockedRead) throw new Error('blocked')
+      return store.get(name) ?? null
+    },
+    setItem(name, value) { if (blockedWrite) throw new Error('quota'); writes.push(value); store.set(name, value) },
+  }
+  const timers = new Map(), frames = new Map(), listeners = new Map(), mounted = [], unmounted = [], scrolls = []
   let sequence = 0
   const route = vue.reactive({ params: { slug: '' }, hash: '', query: {}, path: '/blog/' })
-  const document = { fonts: { ready: Promise.resolve() }, body: {}, getElementById: () => null }
+  let modalOpen = false
+  const document = { fonts: { ready: Promise.resolve() }, body: {}, hidden: false, querySelector: () => modalOpen ? {} : null, getElementById: () => null }
   document.activeElement = document.body
   const window = {
     innerHeight: 800, scrollY: 0,
-    localStorage: {
-      getItem(name) { if (blockedRead) throw new Error('blocked'); return store.get(name) ?? null },
-      setItem(name, value) { if (blockedWrite) throw new Error('quota'); writes.push(value); store.set(name, value) },
+    get localStorage() {
+      if (failedAccesses > 0) { failedAccesses--; throw new Error('transient storage getter') }
+      return storage
     },
     setTimeout(fn) { const id = ++sequence; timers.set(id, fn); return id }, clearTimeout(id) { timers.delete(id) },
     requestAnimationFrame(fn) { const id = ++sequence; frames.set(id, fn); return id }, cancelAnimationFrame(id) { frames.delete(id) },
@@ -40,6 +52,7 @@ function harness({ raw = null, blockedRead = false, blockedWrite = false, fetchP
     removeEventListener(type, fn) { listeners.get(type)?.delete(fn); if (!listeners.get(type)?.size) listeners.delete(type) },
     scrollTo(options) { scrolls.push(options); window.scrollY = options.top }, matchMedia: () => ({ matches: true }),
   }
+  window.storage = window.localStorage
   class KeyboardEvent { constructor(key, fields = {}) { Object.assign(this, { key }, fields) } }
   const globals = { window, document, AbortController, Date, KeyboardEvent }
   function evaluate(code, imports = {}) {
@@ -67,10 +80,12 @@ function harness({ raw = null, blockedRead = false, blockedWrite = false, fetchP
   const state = scope.run(() => component.setup({}, { expose: noop }))
   let rect = { top: 100, height: 2800, bottom: 2900 }
   const images = []
-  const body = { getBoundingClientRect: () => rect, querySelectorAll: query => query === 'img' ? images : [], contains: () => false }
+  const body = { getBoundingClientRect: () => rect, querySelectorAll: query => query === 'img' ? images : [], contains: () => false, isConnected: true }
   let stopped = false
   return {
-    state, route, helpers, store, timers, frames, listeners, scrolls, writes, images, window, document, KeyboardEvent,
+    state, route, helpers, store, storage, timers, frames, listeners, scrolls, writes, reads, images, window, document, KeyboardEvent,
+    setBlockedRead(value) { blockedRead = value }, failNextReads(count = 1) { failedReads = count },
+    failNextStorageAccess(count = 1) { failedAccesses = count }, setModal(value) { modalOpen = value },
     async navigate(slug) { route.params.slug = slug; route.path = `/blog/${slug}`; await settle(); state.markdownRef.value = body; await settle() },
     setRect(value) { rect = value },
     mount() { mounted.forEach(fn => fn()) },
@@ -81,6 +96,12 @@ function harness({ raw = null, blockedRead = false, blockedWrite = false, fetchP
   }
 }
 const memory = (slug = 'essay', ratio = .6) => JSON.stringify([[slug, { ratio, updatedAt: 1000 }]])
+const checkpoint = (slug = 'essay', ratio = .6, updatedAt = 1000) => ({ raw: memory(slug, ratio), record: { ratio, updatedAt } })
+const helpers = (() => {
+  const module = { exports: {} }
+  vm.runInNewContext(transpile(helper), { window: { localStorage: { getItem: () => null, setItem: noop } }, Date, module, exports: module.exports })
+  return module.exports
+})()
 
 // Real helper runs separately in each VM, so memory and storage failures never leak across cases.
 test('reading memory validates records, bounds count/serialized characters, copies values and isolates special slugs', () => {
@@ -390,6 +411,261 @@ test('late series lookup is aborted and cannot leak into replacement or unmounte
   } finally { h.stop() }
 })
 
+test('reading memory reports storage provenance without changing its persisted or exported shape', async () => {
+  const { createReadingMemoryStore } = await import('../src/lib/blog-reading-memory.ts')
+  let raw = memory('essay', .4)
+  let denied = false
+  let allowWrite = false
+  const store = createReadingMemoryStore(() => ({
+    getItem() { if (denied) throw new Error('blocked read'); return raw },
+    setItem(_key, value) { if (!allowWrite) throw new Error('quota'); raw = value },
+  }), () => 5000)
+  const initial = store.read('essay')
+  assert.equal(initial.source, 'storage')
+  assert.deepEqual(Object.keys(JSON.parse(raw)[0][1]).sort(), ['ratio', 'updatedAt'])
+  assert.deepEqual(Object.keys(store.exported().entries[0]).sort(), ['ratio', 'slug', 'updatedAt'])
+
+  denied = true
+  assert.equal(store.read('essay').source, 'unavailable', 'an old persisted record is not claimed as a current session fallback')
+  assert.equal(store.write('session-only', .7, { observedAt: 2000 }), true, 'quota fallback keeps the new local sample usable')
+  assert.equal(store.read('session-only').source, 'session')
+  assert.equal(store.read('essay').source, 'unavailable', 'another article fallback must not bless the stale cached snapshot')
+  const exported = store.exported()
+  assert.ok(exported.entries.some(item => item.slug === 'essay'), 'the older entry remains available for explicit export, not silently deleted')
+  const decision = store.read('essay')
+  assert.equal(helpers.decideReadingRestoreRecord({ record: initial.record, source: 'session' }, decision).kind, 'unavailable')
+  assert.equal(raw, memory('essay', .4), 'session-only writes never replace unreadable storage')
+  store.write('essay', .55, { observedAt: 3000 })
+  assert.equal(store.read('essay').source, 'session', 'a fresh local sample verifies only its own article')
+})
+
+test('explicit resume replaces pre-click throttled scroll work across image and font waits', async () => {
+  const h = harness({ raw: memory('essay', .4) }), image = deferred(), font = deferred()
+  try {
+    h.mount(); await h.navigate('essay'); h.tickFrames()
+    h.emit('wheel')
+    h.setRect({ top: -1000, height: 2800, bottom: 1800 }); h.emit('scroll')
+    assert.equal(h.timers.size, 1)
+    h.images.push({ getBoundingClientRect: () => ({ top: 100 }), decode: () => image.promise })
+    h.document.fonts.ready = font.promise
+    const staleTimer = [...h.timers.values()][0]
+    const pending = h.state.continueReading()
+    assert.equal(h.scrolls.length, 0)
+    staleTimer() // already dequeued callbacks must be harmless too
+    assert.equal(h.writes.length, 0)
+    h.tickTimers() // force the layout deadline as if image/font loading stalled
+    image.resolve(); font.resolve(); await settle()
+    h.tickFrames(); h.tickFrames(); await pending
+    assert.equal(h.writes.length, 0, 'pre-click scrolling cannot replace the explicitly selected saved target')
+    assert.equal(JSON.parse(h.store.get(key))[0][1].ratio, .4)
+    assert.equal(h.scrolls.length, 1, 'the pending same-tab sample must not invalidate a valid explicit resume')
+    assert.match(h.state.readingNotice.value, /版面定位到约 40%/)
+    assert.equal(h.timers.size, 0)
+  } finally { h.stop() }
+})
+
+test('a delayed clear event rebases to the currently recreated key instead of dropping a newer sample', async () => {
+  const h = harness({ raw: memory('essay', .4) })
+  try {
+    h.mount(); await h.navigate('essay'); h.tickFrames()
+    h.emit('wheel')
+    h.setRect({ top: -1000, height: 2800, bottom: 1800 }); h.emit('scroll')
+    assert.equal(h.timers.size, 1)
+    // Another tab cleared the key, then recreated it before this delayed event ran.
+    h.store.set(key, memory('essay', .3))
+    h.emit('storage', { key, storageArea: h.storage, newValue: null })
+    assert.equal(h.timers.size, 1, 'the clear event payload cannot cancel the pending local scroll')
+    h.tickTimers()
+    assert.equal(JSON.parse(h.store.get(key))[0][1].ratio, .5, 'rebased pending scroll preserves the current key while saving this tab')
+    assert.deepEqual(JSON.parse(h.store.get(key)).map(([slug]) => slug), ['essay'])
+  } finally { h.stop() }
+})
+
+test('clear then recreation without the pending unseen slug cannot resurrect pre-clear work', async () => {
+  for (const eventKey of [key, null]) {
+    const h = harness({ raw: memory('unrelated', .2) })
+    try {
+      h.mount(); await h.navigate('essay'); h.tickFrames()
+      h.emit('wheel')
+      h.setRect({ top: -1000, height: 2800, bottom: 1800 }); h.emit('scroll')
+      const staleTimer = [...h.timers.values()][0]
+      h.store.delete(key)
+      const recreated = memory('new-article', .3)
+      h.store.set(key, recreated)
+      h.emit('storage', { key: eventKey, storageArea: h.storage, newValue: null })
+      assert.equal(h.timers.size, 0, 'the observed clear invalidates a sample absent from recreated storage')
+      staleTimer(); h.emit('pagehide'); h.tickTimers()
+      assert.equal(h.store.get(key), recreated)
+      assert.equal(h.writes.length, 0)
+    } finally { h.stop() }
+  }
+})
+
+test('a delayed clear keeps new unseen-article samples captured against already recreated bytes', async () => {
+  const h = harness({ raw: memory('new-article', .3) })
+  try {
+    h.mount(); await h.navigate('essay'); h.tickFrames()
+    h.emit('wheel')
+    h.setRect({ top: -1000, height: 2800, bottom: 1800 }); h.emit('scroll')
+    h.emit('storage', { key, storageArea: h.storage, newValue: null })
+    assert.equal(h.timers.size, 1, 'current checkpoint bytes prove this is not a pre-recreation sample')
+    h.tickTimers()
+    assert.deepEqual(JSON.parse(h.store.get(key)).map(([slug]) => slug), ['new-article', 'essay'])
+    assert.equal(h.helpers.readReadingMemory('essay').record.ratio, .5)
+  } finally { h.stop() }
+})
+
+test('a current absent key still cancels a pre-clear sample, while an unreadable key stays session-only', async () => {
+  const cleared = harness({ raw: memory('essay', .4) })
+  try {
+    cleared.mount(); await cleared.navigate('essay'); cleared.tickFrames()
+    cleared.emit('wheel'); cleared.emit('scroll')
+    cleared.store.delete(key)
+    cleared.emit('storage', { key, storageArea: cleared.storage, newValue: null })
+    assert.equal(cleared.timers.size, 0)
+    assert.equal(cleared.state.rememberedReading.value, null)
+    cleared.tickTimers()
+    assert.equal(cleared.store.has(key), false)
+    assert.equal(cleared.writes.length, 0)
+  } finally { cleared.stop() }
+
+  const unavailable = harness({ raw: memory('essay', .4), blockedWrite: true })
+  try {
+    unavailable.mount(); await unavailable.navigate('essay'); unavailable.tickFrames()
+    unavailable.emit('wheel'); unavailable.setRect({ top: -1000, height: 2800, bottom: 1800 }); unavailable.emit('scroll'); unavailable.setBlockedRead(true)
+    unavailable.emit('storage', { key, storageArea: unavailable.storage, newValue: null })
+    assert.equal(unavailable.timers.size, 0, 'an unreadable key cancels rather than falsely persists an unverified delayed sample')
+    unavailable.setBlockedRead(false)
+    unavailable.tickTimers()
+    assert.equal(unavailable.helpers.readReadingMemory('essay').record.ratio, .5)
+    assert.equal(unavailable.helpers.readReadingMemory('essay').source, 'session')
+    assert.equal(unavailable.state.readingSessionOnly.value, true)
+    assert.equal(unavailable.store.get(key), memory('essay', .4), 'unreadable storage is never overwritten with the fallback sample')
+  } finally { unavailable.stop() }
+})
+
+test('a one-time read failure during clear reconciliation never retries a persistent write', async () => {
+  for (const eventKey of [key, null]) {
+    const h = harness({ raw: memory('old-article', .2) })
+    try {
+      h.mount(); await h.navigate('essay'); h.tickFrames()
+      h.emit('wheel'); h.setRect({ top: -1000, height: 2800, bottom: 1800 }); h.emit('scroll')
+      const staleTimer = [...h.timers.values()][0]
+      const recreated = memory('new-article', .3)
+      h.store.delete(key); h.store.set(key, recreated)
+      const readCount = h.reads.length
+      h.failNextReads()
+      h.emit('storage', { key: eventKey, storageArea: h.storage, newValue: null })
+      assert.equal(h.reads.length, readCount + 1, 'the failed current read is not retried by session retention')
+      assert.equal(h.timers.size, 0)
+      assert.equal(h.helpers.readReadingMemory('essay').source, 'session')
+      assert.equal(h.helpers.readReadingMemory('essay').record.ratio, .5)
+      assert.equal(h.helpers.readReadingMemory('old-article').source, 'unavailable', 'unrelated cached records remain unverified')
+      staleTimer(); h.emit('pagehide'); h.tickTimers()
+      assert.equal(h.writes.length, 0)
+      assert.equal(h.store.get(key), recreated, 'pre-clear work cannot be persisted after the one-time failure recovers')
+      h.emit('pageshow'); h.emit('wheel'); h.emit('scroll'); h.tickTimers()
+      assert.equal(h.writes.length, 0, 'later samples remain session-only instead of replaying recovered storage')
+      assert.equal(h.store.get(key), recreated)
+    } finally { h.stop() }
+  }
+})
+
+test('a failing localStorage getter also cancels the pre-event persistent throttle', async () => {
+  const h = harness({ raw: memory('old-article', .2) })
+  try {
+    h.mount(); await h.navigate('essay'); h.tickFrames()
+    h.emit('wheel'); h.setRect({ top: -1000, height: 2800, bottom: 1800 }); h.emit('scroll')
+    const staleTimer = [...h.timers.values()][0]
+    const recreated = memory('new-article', .3)
+    h.store.set(key, recreated)
+    const readCount = h.reads.length
+    h.failNextStorageAccess()
+    h.emit('storage', { key: null, storageArea: h.storage, newValue: null })
+    assert.equal(h.reads.length, readCount, 'fallback cannot retry either the getter or getItem')
+    assert.equal(h.timers.size, 0)
+    staleTimer(); h.emit('pagehide'); h.tickTimers()
+    assert.equal(h.writes.length, 0)
+    assert.equal(h.store.get(key), recreated)
+    assert.equal(h.helpers.readReadingMemory('essay').source, 'session')
+    assert.equal(h.helpers.readReadingMemory('essay').record.ratio, .5)
+    assert.equal(h.helpers.readReadingMemory('old-article').source, 'unavailable')
+  } finally { h.stop() }
+})
+
+test('explicit session retention never opens storage and remains validated, ordered and bounded', async () => {
+  const { createReadingMemoryStore, MAX_READING_RECORDS, MAX_READING_CHARACTERS } = await import('../src/lib/blog-reading-memory.ts')
+  let accessCount = 0
+  const store = createReadingMemoryStore(() => { accessCount++; throw new Error('must not open storage') }, () => 5000)
+  assert.equal(store.retainSessionOnly('', .5), false, 'invalid input does not change provenance')
+  assert.equal(store.retainSessionOnly('essay', 2), false)
+  assert.equal(store.retainSessionOnly('essay', .5, { observedAt: 9e20 }), false)
+  for (let index = 0; index < 80; index++) {
+    assert.equal(store.retainSessionOnly(`article-${index}-${'x'.repeat(180)}`, .5, { observedAt: 1000 }), true)
+  }
+  store.retainSessionOnly('essay', .7, { observedAt: 2000 })
+  store.retainSessionOnly('essay', .1, { observedAt: 1000 })
+  const exported = store.exported()
+  assert.equal(accessCount, 0, 'neither retention nor later reads retry a recovered storage getter')
+  assert.equal(store.read('essay').source, 'session')
+  assert.equal(store.read('essay').record.ratio, .7, 'late local work cannot replace a newer sample')
+  assert.ok(exported.entries.length <= MAX_READING_RECORDS)
+  assert.ok(JSON.stringify(exported.entries.map(({ slug, ...record }) => [slug, record])).length <= MAX_READING_CHARACTERS)
+  assert.equal(exported.entries.at(-1).slug, 'essay')
+  assert.deepEqual(Object.keys(exported.entries.at(-1)).sort(), ['ratio', 'slug', 'updatedAt'])
+})
+
+test('explicit continuation stays available for a legitimate session-only position', async () => {
+  const h = harness({ blockedRead: true, blockedWrite: true })
+  try {
+    h.mount(); await h.navigate('essay'); h.tickFrames()
+    h.emit('wheel'); h.setRect({ top: -1000, height: 2800, bottom: 1800 }); h.emit('scroll'); h.emit('pagehide')
+    const position = h.helpers.readReadingMemory('essay')
+    assert.equal(position.source, 'session'); assert.equal(position.record.ratio, .5)
+    h.window.scrollY = 100
+    h.setRect({ top: 100, height: 2800, bottom: 2900 })
+    const pending = h.state.continueReading()
+    await settle(); h.tickFrames(); h.tickFrames(); await pending
+    assert.equal(h.scrolls.length, 1, 'session-only reading remains eligible for explicit resume')
+    assert.equal(h.scrolls[0].top, 1200)
+    assert.match(h.state.readingNotice.value, /版面定位到约 50%/)
+    assert.equal(h.state.readingSessionOnly.value, true)
+  } finally { h.stop() }
+})
+
+test('explicit continuation distinguishes a confirmed removal from unreadable storage', async () => {
+  const h = harness({ raw: memory('essay', .4) })
+  try {
+    h.mount(); await h.navigate('essay'); h.tickFrames()
+    h.store.delete(key)
+    await h.state.continueReading()
+    assert.equal(h.scrolls.length, 0)
+    assert.equal(h.state.rememberedReading.value, null)
+    assert.match(h.state.readingNotice.value, /已清除/)
+  } finally { h.stop() }
+})
+
+test('restore ownership rejects hash, hidden/modal, body, slug and navigation changes after layout settles', async () => {
+  for (const mutation of ['hash', 'hidden', 'modal', 'body', 'slug', 'query']) {
+    const h = harness({ raw: memory('essay', .4) }), decode = deferred()
+    try {
+      h.mount(); await h.navigate('essay'); h.tickFrames()
+      h.images.push({ getBoundingClientRect: () => ({ top: 100 }), decode: () => decode.promise })
+      const pending = h.state.continueReading()
+      if (mutation === 'hash') h.route.hash = '#heading'
+      if (mutation === 'hidden') h.document.hidden = true
+      if (mutation === 'modal') h.setModal(true)
+      if (mutation === 'body') h.state.markdownRef.value = undefined
+      if (mutation === 'slug') await h.navigate('replacement')
+      if (mutation === 'query') h.route.query = { find: 'word' }
+      decode.resolve(); await settle(); h.tickFrames(); h.tickFrames(); await pending
+      assert.equal(h.scrolls.length, 0, mutation)
+      assert.equal(h.state.restoringReading.value, false)
+      assert.equal(h.timers.size, 0, 'layout deadlines are cleaned even without a visibility event')
+    } finally { h.stop() }
+  }
+})
+
 test('storage events refresh the resume offer, ignore irrelevant keys, and never move the reader automatically', async () => {
   const h = harness({ raw: memory('essay', .4) })
   try {
@@ -424,7 +700,7 @@ test('resume revalidates changed or removed targets even before queued storage e
       decode.resolve(); await settle(); h.tickFrames(); h.tickFrames(); await pending
       assert.equal(h.scrolls.length, 0, 'layout completion must not use the stale click target')
       assert.equal(h.state.rememberedReading.value?.ratio ?? null, replacement === null ? null : .2)
-      assert.match(h.state.readingNotice.value, /位置已变化/)
+      assert.match(h.state.readingNotice.value, replacement === null ? /已清除/ : /位置已变化/)
       assert.equal(h.state.restoringReading.value, false)
       assert.equal(h.writes.length, 0)
     } finally { h.stop() }
@@ -460,7 +736,7 @@ test('a storage clear drops every pending flush so it cannot resurrect any artic
     h.emit('wheel'); h.emit('scroll')
     assert.equal(h.timers.size, 1)
     h.store.set(key, null)
-    h.emit('storage', { key, storageArea: h.window.localStorage, newValue: null })
+    h.emit('storage', { key, storageArea: h.storage, newValue: null })
     assert.equal(h.timers.size, 0)
     h.emit('pagehide')
     h.tickTimers()
@@ -581,8 +857,11 @@ test('user-driven scroll writes are throttled, body-relative, flushed by pagehid
     assert.equal(h.state.readingSessionOnly.value, true)
     h.setRect({ top: -1000, height: 2800, bottom: 1800 }); h.emit('scroll'); h.emit('pagehide')
     assert.equal(h.helpers.readReadingMemory('essay').record.ratio, .5)
+    h.emit('pageshow', { persisted: true })
+    h.emit('scroll'); assert.equal(h.timers.size, 0, 'bfcache restoration itself is not a reading observation')
+    h.emit('wheel')
     h.setRect({ top: -1200, height: 2800, bottom: 1600 }); h.emit('scroll'); await h.navigate('next')
-    assert.equal(h.helpers.readReadingMemory('essay').record.ratio, .6)
+    assert.equal(h.helpers.readReadingMemory('essay').record.ratio, .6, 'leaving the article flushes its latest delayed sample')
     h.emit('scroll'); assert.equal(h.timers.size, 0, 'new slug is not tracked until new user input')
     h.emit('touchstart'); h.setRect({ top: -600, height: 2800, bottom: 2200 }); h.emit('scroll'); h.stop()
     assert.equal(h.helpers.readReadingMemory('next').record.ratio, .3)

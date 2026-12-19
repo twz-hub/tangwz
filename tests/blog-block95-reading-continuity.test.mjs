@@ -390,10 +390,11 @@ test('article replacement, unmount and superseding toggles balance each start ex
 test('parent ignores stale layout owners and cannot flush an intermediate reflow sample', () => {
   // Execute the actual parent handlers with deterministic timer/storage ports.
   const handlers = viewSource.slice(viewSource.indexOf('function onReadingSettingsLayoutStart('), viewSource.indexOf('function onReadingVisibility('))
-  const sampling = viewSource.slice(viewSource.indexOf('function rememberReadingScroll('), viewSource.indexOf('async function continueReading('))
+  const sampling = viewSource.slice(viewSource.indexOf('function rememberReadingScroll('), viewSource.indexOf('function readingPositionBlocked('))
+  const pendingCleanup = viewSource.slice(viewSource.indexOf('function clearPendingReading('), viewSource.indexOf('function flushReadingMemory('))
   const code = ts.transpileModule(`
     let settingsReflow = false, settingsReflowRevision = 0, settingsReflowOwner;
-    let readingTimer, pendingReading, samples = 0, writes = 0, queued = 0;
+    let readingTimer, pendingReading, readingWriteRevision = 0, samples = 0, writes = 0, queued = 0;
     let readingTracking = true, disposed = false;
     const loading = { value: false }, restoringReading = { value: false }, lightbox = { value: null };
     const post = { value: { slug: 'essay' } }, markdownRef = { value: {} };
@@ -405,6 +406,7 @@ test('parent ignores stale layout owners and cannot flush an intermediate reflow
     function queueProgressUpdate() { queued++ }
     function bodyReadingRatio() { samples++; return .5 }
     function flushReadingMemory() { if (pendingReading) writes++; pendingReading = undefined; readingTimer = undefined }
+    ${pendingCleanup}
     ${handlers}
     ${sampling}
     globalThis.handlers = { start: onReadingSettingsLayoutStart, end: onReadingSettingsLayoutEnd,

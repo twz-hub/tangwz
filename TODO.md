@@ -1,8 +1,18 @@
 # Project TODO
 
-Status checked: 2026-12-18 (Asia/Shanghai)
+Status checked: 2026-12-20 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
+
+## B lane Block99 — 显式续读与跨标签页清理竞态（2026-12-20，本地工程验收通过，交付核验见外部 STATUS）
+
+- [x] 显式“继续阅读”取消点击前的节流滚动样本，并使已出队的旧 timer 失效；恢复事务保留当前文章／正文／路由／来源归属，在图片解码、字体及布局等待后重新核对记录与页面状态。记录被删除、变化或当前不可读时取消并给出对应提示；最终校验后立即定位，期间不把恢复中的滚动当成新进度。隐藏、切文、导航、卸载与用户输入仍取消旧操作。
+- [x] storage 事件只重读当前快照，不使用可能迟到的 clear payload：key 已重建且样本仍有效时保留／rebase，新同文章记录或实际清理则使旧样本失效。`getItem` 或 `window.localStorage` getter 失败时立即取消持久化节流，样本只进入不再读写 storage 的有界 session-only 路径，避免下一次读取恢复后把旧记录写回。读取来源及恢复令牌只在内存使用；未验证旧缓存不能因另一文章的 session-only 写入被提升为可续读记录。
+- [x] 保持既有 `tangwz:blog-reading-progress` key、`[slug, { ratio, updatedAt }]` 条目／导出格式、60 条／20,000 字符上限及输入验证；无新 API、路由、依赖、存储 schema、轮询或广播。访客工具仍默认收拢、站主入口保持隐藏、主页不加面板。`localStorage` 不提供 compare-and-swap：真正重叠的 read/set 和未观察到的 remove/recreate ABA 仍非原子保证。
+- [x] 最终冻结源码聚焦 **210 总／207 pass／3 个既有 build-gated skip／0 fail／0 cancelled／0 todo**；fresh `npm run check` 退出 **0**：Node **3,145 总／3,138 pass／7 个既有 build-gated skip／0 fail／0 cancelled／0 todo**，Worker／Functions／Vue 类型、生产构建、**218 项资源引用／123 个扫描文件／缺失与孤儿 0**及原性能预算全部通过。同一 fresh 构建六门禁 **108/108**（Stage4／5／6、BlogList／Post／Home Stage10：**7／24／67／3／4／3**），0 失败／取消／跳过／todo。CPU0、Node 测试并发1、Node／vue-tsc heap **1,536 MiB**、受限线程池；**723 源／231 产物**指纹各阶段一致且门后匹配磁盘。BlogList 冷 gzip JS／CSS **74,046／7,119 B**，JS 比不变 **74,500 B** 上限低 **454 B**；未调预算。
+- [x] 四项基线灵敏度回归：续读等待前旧节流、迟到 clear 对新样本、一次性读取失败、storage getter 失败；只读隔离 VM 在 Block98 `e54ea0c` 上均复现失败，当前源码均通过，不替换跟踪文件。第一次 VM 缺少 `AbortController` 的 harness 失败不计缺陷复现；早期源码变化／中断轮及修复前绿轮均排除，最终仅 attempt4 作为完整验收。全量保留 **143** 条既有 Vue fixture warnings、本机 `%VITE_API_BASE%` 未设置和 Nest notices，不声称零 warning。各启动窗口存在其他工作区 validator，未等释放通知、未停止或干预它们，不声称整机独占。Node／SFC 与本机 gzip 不代表真实浏览器／视觉／Axe／读屏／设备或线上传输验收。
+- [x] 最终提交范围为 **7 个路径**：本文件、博客设计文档、两份实现、两份回归，以及从 `origin/main` 吸收的 `.github/workflows/check.yml` 全历史 checkout 三行；该 CI 修正不是本地原创 Nest 修改。实现源码 **296 增／70 删，共366个变更行、净增226行**，达到至少300个实现变更行而非净增300。范围外 **759** 个跟踪文件、Block98及更早文档历史、两条受保护生产 TODO 保持原样；范围／新增凭证模式／diff／指纹与预提交核验以 `output/block99-final/{scope-audit-final.json,precommit-verification.json}` 为准。模式扫描不等于完整 secret audit。
+- 流程偏差：此前恢复过程中累计子代理执行已超过总数≤2硬限（含 reviewer／workflow 及 skill 触发的 fork），已披露，最终收尾未再启动代理，不声称独立最终源码审查通过。最终指定 origin key fetch 核实 `origin/main` 为 `ed048943d993fe8f80c79871286729dbc49bf003`，其唯一上游差异已以待提交 merge 吸收进 B；不把 B 合入 main。全部验收证据在忽略目录 `output/block99-final/`，仓库文档推前完成；单一署名提交、origin／alt 各一次专用 key＋known-hosts 推送、认证 `ls-remote`、最终 SHA 与干净工作区仅记外部 STATUS，完成后停等评审。未部署、迁移、操作生产数据／Cloudflare，未改 Worker／Functions／Nest／A lane／subhub-worker，错误0005迁移未创建或执行。
 
 ## B lane Block98 — 阅读进度容量裁剪保留刚更新文章（2026-12-18，本地工程验收通过，交付核验见外部 STATUS）
 
