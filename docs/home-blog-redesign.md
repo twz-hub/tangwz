@@ -33,6 +33,14 @@
 
 保留原有入场设施、鼠标倾斜与明确的键盘焦点；动效用于一次性引导或交互反馈，不使用签名常驻流光。头像继续使用统一 Lightbox。保留减弱动态效果、触屏、长文本换行和外链提示。
 
+## Block101：正文命中焦点后的连续 F3 导航（2026-12-20，本地工程验收通过，交付核验见外部 STATUS）
+
+- 本块以一个可复现的博客阅读改进定块：正文查找首次 F3 后，焦点位于 Markdown 正文命中 `mark`，后续 F3／Shift+F3 继续导航逻辑命中。查找摘要与 Markdown 正文是兄弟子树，原摘要 `@keydown` 无法收到正文焦点事件；现仅为当前正文／query 添加受控监听，并复用既有导航逻辑，不增加访客工具、主页面板、站主管理入口、API、路由、存储或依赖。
+- 正文监听只接受当前查找生成的 `.article-search-hit` 目标；普通 Markdown 链接、图片及其他后代不接管 F3。现有 IME／229、修饰键、已取消事件、定位锁、环绕、滚动／聚焦和摘要区行为保持。query／文章／正文替换及卸载均移除监听并清除自有高亮。
+- 回归使用带 bubbling 路径的确定性 DOM fixture，覆盖首处→下一处→上一处、普通链接和无命中不拦截、IME／修饰键／定位锁，以及 query 清空、正文替换、卸载 cleanup。聚焦 **149 总／146 pass／3 既有 build-gated skip／0 fail／0 cancelled／0 todo**；fresh `npm run check` **3156 总／3149 pass／7 既有 skip／0 fail／0 cancelled／0 todo**；六个同构建门禁 **108/108**（7／24／67／3／4／3），无门禁失败／取消／跳过／todo。
+- 同一 fresh build 的源／产物指纹 **723／231** 全程一致并匹配磁盘；冷 gzip BlogList **74,046／7,119 B**，JS 比未变 **74,500 B** 上限低 **454 B**，Home **69,893／8,845 B**、Post **74,202／6,890 B**。CPU0、Node 并发1、Node／vue-tsc heap1536 MiB；既有143条 Vue fixture warnings、本机 `%VITE_API_BASE%` 与 Nest notices 保留，不声称零 warning。Node／SFC 与本机 gzip 不代表真实浏览器、视觉、Axe、读屏、设备或线上传输验收。
+- 早期 attempt1 因正文监听会过宽拦截普通后代而排除；修正后的 attempt2 为唯一最终验收。只读勘察与只读复审共2次代理执行，未再委派；门禁窗口检测到 tangwz-c validator，未等待或干预，不声称整机独占。Ego 未安装。范围严格四路径，本块不合 B 到 main、不部署、不改生产／Cloudflare／Worker／Functions／Nest／A lane／subhub-worker；两条受保护生产 TODO保持原样。提交、双端推送、远端认证与外部 STATUS 待完成后记录。
+
 ## Block100：正文查找跨行内排版（2026-12-20，本地工程验收通过，交付核验见外部 STATUS）
 
 - 结果目标是“看得见的连续短语也找得到”：原逐文字节点查找把 `杭州**旅行**指南` 或含链接的同一短语误报为正文无命中。本轮仅改既有正文定位helper和组件及其回归，不为行数添加功能，不增加访客面板、站主管理按钮或主页内容。

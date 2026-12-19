@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
-import { compileScript, parse } from '@vue/compiler-sfc'
+import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
 import * as vue from 'vue'
 import * as articleSearch from '../src/lib/blog-article-search.ts'
@@ -16,13 +16,30 @@ function fixture(strings = [], skipped = []) {
     constructor(data = '', tag = '') {
       this.data = data; this.tag = tag; this.nodeType = tag ? tag === 'fragment' ? 11 : 1 : 3
       this.tagName = tag.toUpperCase(); this.childNodes = []; this.parentNode = null
-      this.attrs = new Map(); this.tabIndex = 0; this.ownerDocument = doc
+      this.attrs = new Map(); this.tabIndex = 0; this.ownerDocument = doc; this.listeners = new Map()
     }
     get length() { return this.data.length }
     get firstChild() { return this.childNodes[0] ?? null }
     get nextSibling() { return this.parentNode?.childNodes[this.parentNode.childNodes.indexOf(this) + 1] ?? null }
     get parentElement() { return this.parentNode?.nodeType === 1 ? this.parentNode : null }
-    get isConnected() { let root = this; while (root.parentNode) root = root.parentNode; return root === body && !body.detached }
+    get isConnected() { return (doc.root ?? body).contains(this) }
+    addEventListener(type, listener) {
+      const listeners = this.listeners.get(type) ?? new Set()
+      listeners.add(listener); this.listeners.set(type, listeners)
+    }
+    removeEventListener(type, listener) { this.listeners.get(type)?.delete(listener) }
+    dispatch(type, patch = {}) {
+      const event = { type, target: this, defaultPrevented: false, prevents: 0,
+        preventDefault() { this.defaultPrevented = true; this.prevents++ }, ...patch }
+      // Preserve the event's original bubbling path when focus moves during dispatch.
+      const path = []
+      for (let n = this; n; n = n.parentNode) path.push(n)
+      for (const current of path) {
+        event.currentTarget = current
+        for (const listener of [...(current.listeners.get(type) ?? [])]) listener(event)
+      }
+      return event
+    }
     get textContent() { return this.nodeType === 3 ? this.data : this.childNodes.map(n => n.textContent).join('') }
     set textContent(value) { for (const child of this.childNodes) child.parentNode = null; this.childNodes = []; if (value) this.append(new Node(value)) }
     get className() { return this.attrs.get('class') ?? '' }
@@ -54,6 +71,7 @@ function fixture(strings = [], skipped = []) {
       if (!this.parentNode) return
       const parent = this.parentNode, index = parent.childNodes.indexOf(this)
       const replacements = nodes.flatMap(n => n.nodeType === 11 ? [...n.childNodes] : [n])
+      if (this.contains(doc.activeElement)) doc.activeElement = doc.root ?? null
       for (const n of replacements) if (n.parentNode) n.parentNode.childNodes.splice(n.parentNode.childNodes.indexOf(n), 1)
       parent.childNodes.splice(index, 1, ...replacements)
       for (const n of replacements) n.parentNode = parent
@@ -85,6 +103,7 @@ function fixture(strings = [], skipped = []) {
     createElement: tag => element(tag), createTextNode: text,
   })
   body.fixture = { body, doc, events, element, text, descendants, marks: () => descendants().filter(n => n.tag === 'mark' && n.className === 'article-search-hit') }
+  doc.root = body
   return body
 }
 
@@ -92,19 +111,31 @@ function inlineBody(...children) { const body = fixture(); const h = body.fixtur
 
 const source = readFileSync(new URL('../src/components/BlogArticleSearch.vue', import.meta.url), 'utf8')
 const descriptor = parse(source).descriptor
-const compiled = ts.transpileModule(compileScript(descriptor, { id: 'article-search-regression' }).content, {
+const compiledScript = ts.transpileModule(compileScript(descriptor, { id: 'article-search-regression' }).content, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText
 function component(body, query = '杭州旅行指南') {
   const scope = vue.effectScope(), beforeUnmount = [], emitted = [], props = vue.reactive({ body: vue.markRaw(body), query, articleKey: 'article-one', disabled: false })
+  const section = body.fixture.element('section'), previous = body.fixture.element('button'), next = body.fixture.element('button')
+  const adjacent = body.fixture.element('section')
+  section.append(previous, next)
+  const root = body.fixture.element('article', section, adjacent, body)
+  body.fixture.doc.root = root
   const module = { exports: {} }
-  vm.runInNewContext(compiled, { module, exports: module.exports, require(id) {
+  vm.runInNewContext(compiledScript, { module, exports: module.exports, require(id) {
     if (id === 'vue') return { ...vue, onBeforeUnmount: fn => beforeUnmount.push(fn) }
     if (id === '@/lib/blog-article-search') return articleSearch
     throw Error('Unexpected test import: ' + id)
   } })
   const state = scope.run(() => module.exports.default.setup(props, { expose() {}, emit: (...event) => emitted.push(event) }))
-  return { state, props, emitted, async settle() { await vue.nextTick() }, unmount() { beforeUnmount.forEach(fn => fn()); scope.stop() } }
+  section.addEventListener('keydown', event => state.keydown(event))
+  previous.addEventListener('click', () => state.move(-1))
+  next.addEventListener('click', () => state.move(1))
+  return { state, section, previous, next, props, emitted, async settle() { await vue.nextTick() }, unmount() { beforeUnmount.forEach(fn => fn()); scope.stop() } }
+}
+
+function dispatchKey(target, patch = {}) {
+  return target.dispatch('keydown', { key: 'F3', defaultPrevented: false, preventDefault() { this.defaultPrevented = true; this.prevents++ }, ...patch })
 }
 
 test('article query accepts only a bounded single literal string', () => {
@@ -227,7 +258,7 @@ test('later runs do not add results past the global logical-hit cap', () => {
   const body = fixture(), h = body.fixture
   for (let i = 0; i < 202; i++) body.append(h.element('p', 'x'))
   const result = markArticleSearch(body, 'x')
-  assert.equal(result.hits.length, ARTICLE_SEARCH_HIT_LIMIT)
+  assert.equal(result.hits.length, articleSearch.ARTICLE_SEARCH_HIT_LIMIT)
   assert.equal(result.marks.length, ARTICLE_SEARCH_HIT_LIMIT)
   assert.equal(result.limited, true)
 })
@@ -255,50 +286,86 @@ test('Unicode normalization spans inline boundaries without splitting a matched 
     result.clear(); assert.equal(body.textContent, expected)
   }
 })
-test('the compiled article search counts logical hits and highlights every fragment only after explicit navigation', t => {
+test('compiled article search counts logical hits and highlights every fragment after explicit next/previous', t => {
   const body = inlineBody('杭州', h => h.element('strong', '旅行'), '指南 ', h => h.element('a', '杭州旅行指南'))
   const h = component(body); t.after(() => h.unmount())
-  const { state } = h, dom = body.fixture
-  assert.equal(state.count.value, 2)
-  assert.equal(state.active.value, -1)
+  const dom = body.fixture, marks = dom.marks()
+  assert.equal(marks.length, 4)
   assert.equal(dom.events.length, 0)
-  state.move(1)
-  assert.equal(state.active.value, 0)
-  const current = dom.marks().filter(n => n.getAttribute('data-search-active') === 'true')
-  assert.equal(current.length, 3)
-  assert.equal(current.filter(n => n.getAttribute('aria-current') === 'true').length, 1)
-  assert.equal(dom.events.filter(e => e.action === 'scroll').length, 1)
-  assert.equal(dom.events.find(e => e.action === 'focus').node, current[0])
-  state.move(1); assert.equal(state.active.value, 1)
-  assert.ok(current.every(n => !n.hasAttribute('data-search-active') && !n.hasAttribute('aria-current')))
-  state.move(1); assert.equal(state.active.value, 0)
-  state.move(-1); assert.equal(state.active.value, 1)
+  h.next.dispatch('click')
+  assert.equal(marks.filter(mark => mark.getAttribute('data-search-active') === 'true').length, 3)
+  assert.equal(marks.filter(mark => mark.getAttribute('aria-current') === 'true').length, 1)
+  assert.equal(dom.events.filter(event => event.action === 'scroll').length, 1)
+  h.next.dispatch('click')
+  assert.equal(marks.filter(mark => mark.getAttribute('data-search-active') === 'true').length, 1)
+  assert.equal(dom.events.filter(event => event.action === 'scroll').length, 2)
+  h.previous.dispatch('click')
+  assert.equal(marks.filter(mark => mark.getAttribute('data-search-active') === 'true').length, 3)
+  assert.deepEqual(dom.events.filter(event => event.action === 'scroll').map(event => event.node), [marks[0], marks[3], marks[0]])
 })
-test('compiled search respects positioning locks, IME and modified shortcuts, and clears on replacement/unmount', async t => {
-  const body = inlineBody('杭州', h => h.element('em', '旅行指南'))
-  const h = component(body); t.after(() => h.unmount())
-  h.props.disabled = true; h.state.move(1)
-  assert.equal(body.fixture.events.length, 0)
-  h.props.disabled = false
+test('compiled search handles real bubbling F3 and Shift+F3 after body marks receive focus', async t => {
+  const body = inlineBody('needle then needle ', h => h.element('a', 'ordinary link'))
+  const h = component(body, 'needle'); t.after(() => h.unmount())
+  const marks = body.fixture.marks()
+  assert.equal(marks.length, 2)
+  const initial = dispatchKey(h.section)
+  assert.equal(initial.defaultPrevented, true)
+  assert.equal(initial.prevents, 1)
+  assert.equal(body.fixture.doc.activeElement, marks[0], 'F3 from the search section selects first result')
+  assert.equal(marks[0].getAttribute('aria-current'), 'true')
+  const second = dispatchKey(marks[0])
+  assert.equal(second.defaultPrevented, true, 'F3 from focused article text bubbles to the Markdown-body listener')
+  assert.equal(second.prevents, 1)
+  assert.equal(body.fixture.doc.activeElement, marks[1])
+  assert.equal(marks[1].getAttribute('aria-current'), 'true')
+  const previous = dispatchKey(marks[1], { shiftKey: true })
+  assert.equal(previous.defaultPrevented, true)
+  assert.equal(body.fixture.doc.activeElement, marks[0])
+  assert.deepEqual(body.fixture.events.filter(event => event.action === 'scroll').map(event => event.node), [marks[0], marks[1], marks[0]])
+  const unrelatedLink = body.fixture.descendants().find(node => node.tag === 'a')
+  assert.ok(unrelatedLink)
+  const unrelatedF3 = dispatchKey(unrelatedLink)
+  assert.equal(unrelatedF3.defaultPrevented, false, 'ordinary Markdown links keep their native F3 behavior')
+  assert.equal(body.fixture.doc.activeElement, marks[0])
   for (const patch of [{ isComposing: true }, { keyCode: 229 }, { ctrlKey: true }, { metaKey: true }, { altKey: true }, { defaultPrevented: true }]) {
-    h.state.keydown({ key: 'F3', preventDefault: () => assert.fail('Ignored shortcut'), ...patch })
+    const ignored = dispatchKey(marks[0], { preventDefault: () => assert.fail('Ignored shortcut'), ...patch })
+    assert.equal(ignored.prevents, 0)
   }
-  assert.equal(h.state.active.value, -1)
-  let prevented = 0
-  h.state.keydown({ key: 'F3', shiftKey: true, preventDefault() { prevented++ } })
-  assert.equal(prevented, 1); assert.equal(h.state.active.value, 0)
+  h.props.disabled = true
+  const locked = dispatchKey(marks[0])
+  assert.equal(locked.defaultPrevented, true, 'recognized shortcut is consumed while position controls are locked')
+  assert.equal(body.fixture.doc.activeElement, marks[0], 'locked search does not navigate')
+  h.props.disabled = false
+  const oldMark = body.fixture.element('mark', 'stale')
+  body.append(oldMark)
+  const staleF3 = dispatchKey(oldMark)
+  assert.equal(staleF3.defaultPrevented, false, 'stale or foreign marks do not activate the search shortcut')
+  assert.equal(body.listeners.get('keydown')?.size ?? 0, 1, 'the Markdown body receives a handler while a query is active')
+  assert.equal(h.section.listeners.get('keydown')?.size ?? 0, 1, 'the existing summary-scoped listener remains available while focus stays in controls')
   h.props.query = 'missing'; await h.settle()
-  assert.equal(h.state.count.value, 0); assert.equal(body.fixture.marks().length, 0)
+  assert.equal(body.fixture.marks().length, 0)
+  const noHitF3 = dispatchKey(unrelatedLink)
+  assert.equal(noHitF3.defaultPrevented, false, 'a zero-hit query does not suppress browser search in ordinary content')
+  assert.equal(body.listeners.get('keydown')?.size ?? 0, 1)
+  h.props.query = ''; await h.settle()
+  assert.equal(body.fixture.marks().length, 0)
+  assert.equal(body.listeners.get('keydown')?.size ?? 0, 0, 'clearing the query removes the Markdown-body handler')
+  assert.equal(marks[0].isConnected, false, 'clearing the query detaches the focused result mark')
+  h.props.query = 'missing'; await h.settle()
+  assert.equal(body.listeners.get('keydown')?.size ?? 0, 1)
   const replacement = fixture(['missing'])
   h.props.body = vue.markRaw(replacement); h.props.articleKey = 'article-two'; await h.settle()
-  assert.equal(h.state.count.value, 1)
-  assert.equal(h.state.active.value, -1)
+  assert.equal(body.listeners.get('keydown')?.size ?? 0, 0, 'replacing the body detaches its old handler')
+  assert.equal(replacement.fixture.marks().length, 1)
+  assert.equal(replacement.listeners.get('keydown')?.size ?? 0, 1, 'the replacement body receives the active handler')
   h.unmount(); assert.equal(replacement.fixture.marks().length, 0)
+  assert.equal(replacement.listeners.get('keydown')?.size ?? 0, 0)
 })
-test('article search retains explicit-action controls and lifecycle cleanup', () => {
-  assert.match(source, /onBeforeUnmount\(clear\)/)
-  assert.match(source, /event\.isComposing/)
-  assert.match(source, /event\.shiftKey \? -1 : 1/)
-  assert.equal((source.match(/scrollIntoView/g) ?? []).length, 1)
-  assert.match(source, /@click="move\(1\)"/)
+test('article search keeps shortcut and click handlers only on their actual controls', () => {
+  assert.match(source, /@keydown="keydown"/)
+  assert.match(descriptor.template.content, /@click="move\(1\)"/)
+  assert.match(descriptor.template.content, /正文命中获得焦点时可用 F3/)
+  const compiledTemplate = compileTemplate({ source: descriptor.template.content, filename: 'BlogArticleSearch.vue', id: 'article-search-regression', compilerOptions: { bindingMetadata: compileScript(descriptor, { id: 'article-search-regression' }).bindings } })
+  assert.deepEqual(compiledTemplate.errors, [])
+  assert.match(source, /onBeforeUnmount\(\(\) => \{[\s\S]*keyboardBody\?\.removeEventListener\('keydown', bodyKeydown\)[\s\S]*clear\(\)/)
 })

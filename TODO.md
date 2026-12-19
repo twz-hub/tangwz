@@ -4,6 +4,16 @@ Status checked: 2026-12-20 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
+## B lane Block101 — 正文命中焦点后的连续 F3 导航（2026-12-20，本地工程验收通过，交付核验见外部 STATUS）
+
+- [x] 以现有正文查找路径的可复现结果定块：F3 定位首个正文命中后，焦点落在 Markdown 正文的 `mark`，后续 F3／Shift+F3 现在继续按逻辑命中循环前进／后退；根因是查找摘要与正文是兄弟树，原摘要上的 `@keydown` 收不到正文焦点事件。保留访客简约站、隐藏站主入口与无主页面板，不新增 API、路由、存储、依赖或 Worker 逻辑。
+- [x] 组件仅给当前 query／正文绑定一个生命周期受控的正文 `keydown` 监听，并只在事件目标是本次搜索生成的 `.article-search-hit` 时复用既有 F3 守卫和 `move()`；普通链接、图片及其他 Markdown 后代不拦截浏览器原生 F3。IME、`keyCode === 229`、Ctrl／Meta／Alt、已取消事件、定位锁、环绕顺序、单次滚动／聚焦及摘要区快捷键保持不变。
+- [x] query、文章或正文替换时先移除旧正文监听、清除自有 mark 后重新扫描；query 为空和卸载均移除监听并清理标记。正文焦点 bubbling 回归覆盖首处→下一处→上一处、普通链接不拦截、无命中不拦截、IME／修饰键／定位锁，以及 query 清空、正文替换和卸载清理。
+- [x] 修正后聚焦套件 **149 总／146 通过／3 个既有 build-gated skip／0 失败／0 取消／0 todo**；fresh `npm run check` 退出 **0**：Node **3,156 总／3,149 通过／7 个既有 build-gated skip／0 失败／0 取消／0 todo**，Worker／Functions／Vue 类型、生产构建、**218 项资源引用／123 个扫描文件／缺失与孤儿 0**及既有性能预算全部通过。六个同构建门禁 **108/108**（Stage4／5／6／BlogList／Post／Home Stage10：**7／24／67／3／4／3**），各门禁 0 失败／取消／跳过／todo。
+- [x] 同一 fresh 产物的 **723 个源文件／231 个构建文件**指纹跨阶段一致并匹配磁盘；冷 gzip **BlogList JS／CSS 74,046／7,119 B**，JS 距未变 **74,500 B** 上限余 **454 B**，未放宽预算；Home **69,893／8,845 B**、Post **74,202／6,890 B**。CPU0、Node 测试并发 1、Node／vue-tsc heap **1,536 MiB**、受限线程池；保留全量既有 **143 条 Vue fixture warnings**、本机 `%VITE_API_BASE%` 与 Nest 构建提示，不声称零 warning。本机 gzip 不代表线上传输或设备性能。
+- [x] 最终仅 attempt2 计入：早期 attempt1 在发现正文监听会过宽拦截普通后代后停止并排除；修正后的 16/16 正文搜索回归及完整套件均在 attempt2 通过。一个只读勘察与一个只读最终复审共 **2 次代理执行**，未启动嵌套代理；复审提出的普通链接拦截问题已由目标门控与回归覆盖修正。门禁窗口曾检测到 tangwz-c validator，未等待释放通知、未停止或干预，不声称整机独占；Ego 未安装，不冒充浏览器／视觉／Axe／真实读屏／设备验收。
+- [x] 最终范围严格 **4 路径**：本文件、博客设计记录、`src/components/BlogArticleSearch.vue` 与 `tests/blog-block68-article-search.test.mjs`；范围外跟踪文件、Block100 及更早文档历史、两条受保护生产 TODO保持原样，错误迁移不存在，未新增凭证模式命中，`git diff --check`通过。模式扫描不是完整 secret 审计。未合并 B 到 main、未部署、未操作 Worker／Functions／Nest／A lane／subhub-worker、生产数据或 Cloudflare；最终提交、双端推送、认证 `ls-remote` 与外部 STATUS 待完成后记录。
+
 ## B lane Block100 — 跨行内排版的正文查找（2026-12-20，本地工程验收通过，交付核验见外部 STATUS）
 
 - [x] 以可复现阅读结果定块，不设行数目标：页面上连续显示的关键词即使跨加粗、强调或链接，也作为同一个正文命中；不新增查找模式、访客面板或主页内容，站主入口仍隐藏。
