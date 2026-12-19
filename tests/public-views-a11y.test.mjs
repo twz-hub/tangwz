@@ -24,11 +24,15 @@ test('HubView keeps the paired portal cards and accessible profile navigation', 
   assert.doesNotMatch(src, /HubWidgetsBar|HubDataCards|HubCommandBar|在一起第|公开入口|快捷入口/)
 })
 
-test('AboutView exposes accessible directory navigation with 44px touch target and focus-visible rings', () => {
+test('AboutView exposes an explicit lazy disclosure with keyboard focus and 44px controls', () => {
   const src = readView('AboutView.vue')
+  assert.match(src, /<details[^>]*class="site-guide-disclosure"/)
+  assert.match(src, /@keydown="aboutGuidePanel\.onKeydown"/)
   assert.match(src, /aria-label="站内漫游"/)
-  assert.match(src, /\.dir-item\s*\{[^}]*min-height:\s*44px/)
-  assert.match(src, /\.dir-item:focus-visible/)
+  assert.match(src, /\.site-guide-summary\s*\{[^}]*min-height:44px/)
+  assert.match(src, /\.site-guide-summary\s*,\.site-guide-panel\s*,\.site-guide-retry\):focus-visible/)
+  assert.match(src, /\.site-guide-retry\{min-height:44px/)
+  assert.match(src, /forced-colors:active[^]*outline-color:Highlight/)
 })
 
 test('GuestbookView announces loading, empty, and error states with status and alert roles', () => {

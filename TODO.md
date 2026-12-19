@@ -1,8 +1,20 @@
 # Project TODO
 
-Status checked: 2026-12-18 (Asia/Shanghai)
+Status checked: 2026-12-20 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
+
+## C lane — About 按目的查找站点入口（2026-12-18 启动，12-20 本地工程验收完成，交付核验见外部 STATUS）
+
+- [x] 原静态站内漫游改为默认收起的原生 disclosure，仅明确展开后动态加载目录；保留加载反馈、失败显式重试、Escape 收起与焦点恢复，关闭／页面隐藏／卸载作废迟到回包。重试控件被替换前将焦点留在持久 region；收起卸载面板，已成功加载的组件代码可复用。
+- [x] 固定 11 个已注册访客入口，提供本页关键词多词匹配、用途及访问方式交集筛选、真实结果数量与空态重置。搜索采用 NFKC／大小写／空白规范化、控制与双向字符过滤和 80 Unicode 码点上限，不改写输入法组合中的原文；目录索引不因查询截短而丢失尾部关键词。条件仅组件内存，不请求文章／留言／私密内容、不写存储。
+- [x] 明确区分公开浏览、公开页面的部分功能需口令、查看内容需情侣口令；不将页面入口称为私密，不列后台／API／管理入口。原生标签与选择器、唯一实例 ID、polite 数量播报、44px 控件、窄屏／forced-colors／reduced-motion 样式保持可用；筛选复用全站 `.form-row`，共同 Hub 双人门户与站主隐藏边界不变。
+- [x] 首次指定 origin key fetch／merge 时 `origin/main=802a15971e083b5e72401a4256a9b894bd95d2ae` 已是祖先；随后 main 前进至 `ed048943d993fe8f80c79871286729dbc49bf003`，已将其合入 C 分支为 `cc184481c5bae8d1265be284c5a979d58502c014`，仅带入 `.github/workflows/check.yml` 的 3 行 CI 完整历史配置，无 TODO 冲突。合并后重跑最终全链；推前再 fetch 确认 main 未前进且仍为 HEAD 祖先。未将 C 合入 main，旧 TODO 正文原样保留、无未合并索引项或冲突标记。
+- [x] 合并后最终冻结源定向 **94/94，0 fail／cancelled／skip／todo**。唯一 CPU0 串行 runner、Node 测试并发 1、普通 heap 768 MiB，Vue 类型检查日志确认 **heap 1,536 MiB**；fresh `npm run check` 于 **2026-12-20 00:32:25–00:48:13 +08:00 退出 0**：Node **3,252 总／3,245 pass／0 fail／0 cancelled／7 个默认 build-gated skip／0 todo**，Worker／Functions 与 Vue 类型、生产构建、**232 资源引用／130 扫描文件／缺失与孤儿 0**及全部原性能预算通过。
+- [x] 7 个 skip 为 Blog Stage4／5／6 各 1 项、BlogList Stage10 两项、BlogPost／Home Stage10 各 1 项；默认测试在构建前运行，不计 skip 为通过。同一 fresh 构建显式设置 `BLOG_STAGE4_BUILD=1 BLOG_STAGE5_BUILD=1 BLOG_STAGE6_BUILD=1 BLOG_STAGE10_BUILD=1 HOME_STAGE10_BUILD=1` 执行六份文件，**24/24，0 fail／cancelled／skip／todo**，于 **00:48:30 +08:00 退出 0**，包含原 7 项门控。**794 项源快照全链一致、245 项产物指纹门前门后一致**；验收后仅补本 TODO 文档。最终证据 `output/c-about-site-guide-20261218/serial-20261219-163200/` 的 `result.json`、日志、预算、源／产物快照与 `acceptance-summary.json`。
+- [x] 最终 fresh gzip 预算：首包 JS/CSS **54,309／3,826 B**；About 冷闭包 **67,200／7,189 B**（原限额 **80,000／13,000 B**）；Yearbook **89,668／10,205 B**（原限额 **90,000／14,000 B**）。全部预算未放宽，本机 gzip 不代表线上传输或设备性能；保留 `%VITE_API_BASE%` 未设置及既有 Nest 动静态重复导入提示。严格 7 个预期路径、实现 **净增 384 行**，787 个其它 tracked 路径与合并 HEAD 一致，Hub 参考 SHA-256 `2babd1c6b030540640a973bc57ed86c3b173a66564af7b5c6dd40d0fbf1e7107` 不变；`git diff --check` 与新增行凭证 pattern 检查通过（非完整 secret audit）。不改 Worker／Functions／Admin／Home／Blog／Nest／全局样式／依赖／路由／API／存储 schema，错误迁移不存在且未触碰。
+- 失败／历史不冒充最终验收：`run-20261218-085638/` 虽有 Node 3,245 pass／0 fail／7 skip、类型／构建／预算输出，但外层返回 1 且退出捕获不可信；`verified-20261218-092408/` 包装器初始化失败、`final-20261218-092727/` 未完整结束；`serial-20261218-093818/` 定向退出 0 后，范围复核发现筛选区未复用 `.form-row`，仅停止自有全量进程组（SIGTERM／runner 退出 1），修正组件并补共享布局断言后重跑，以上尝试不计通过。`serial-20261218-094135/` 虽全链退出 0，但早于最新 main 合并，仅作历史；此前 23/23、54/54 或缺少整体退出标记的日志均不替代本轮最终结果。
+- 本块此前恰 2 个只读侦察／访问文案核对代理，续跑未新增代理或嵌套委派，不等待资源释放通知、不干预其他工作树进程。Ego 不可用，未做浏览器／真机／读屏手验，工程断言不代表视觉／设备验收。仓库文档在提交前完成；全绿后单一署名功能提交、origin／alt 各使用专用 key 与指定 known-hosts 推一次并 `ls-remote` 核实，最终 SHA 与干净工作区只更新外部 STATUS，随后停等评审，不追加回填提交／推送；不合 main、不部署、不操作生产数据／迁移／Cloudflare，错误 `0005_auth_rate_limit.sql` 不触碰。
 
 ## C lane — Guestbook 阅读简化续跑（2026-12-18，本地工程验收完成，交付核验见外部 STATUS）
 

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onMounted, ref } from 'vue'
+import { computed, defineAsyncComponent, onMounted, ref, type Component } from 'vue'
 
 import PageFooter from '@/components/PageFooter.vue'
 import PageNav from '@/components/PageNav.vue'
@@ -8,10 +8,26 @@ import { useCopyActionFeedback } from '@/composables/useCopyActionFeedback'
 import { blogConfig, lixqConfig, tangwzConfig } from '@/config'
 import { useSiteSettings } from '@/composables/useSiteSettings'
 import { useCoupleProfile } from '@/composables/useCoupleProfile'
+import { useAboutSiteGuidePanel } from '@/composables/useAboutSiteGuidePanel'
 
 const AboutSkillGraph = defineAsyncComponent(() => import('@/components/about/asyncPanels').then((m) => m.AboutSkillGraph))
 const AboutGuestbookHighlights = defineAsyncComponent(() => import('@/components/about/asyncPanels').then((m) => m.AboutGuestbookHighlights))
 const AboutTimelineSection = defineAsyncComponent(() => import('@/components/about/asyncPanels').then((m) => m.AboutTimelineSection))
+const aboutGuidePanel = useAboutSiteGuidePanel(() => import('@/components/about/AboutSiteGuide.vue').then((module) => module.default as Component))
+const guideTrigger = aboutGuidePanel.trigger
+const guideRegion = aboutGuidePanel.region
+
+function setAboutGuideOpen(event: Event): void {
+  aboutGuidePanel.setOpen((event.currentTarget as HTMLDetailsElement).open)
+}
+function retryAboutGuide(): void {
+  void aboutGuidePanel.retry()
+}
+function closeAboutGuide(): void {
+  const restoreFocus = guideRegion.value?.contains(document.activeElement)
+  aboutGuidePanel.setOpen(false)
+  if (restoreFocus && guideTrigger.value?.isConnected) guideTrigger.value.focus({ preventScroll: true })
+}
 
 const quickEntries = [
   { label: 'Hub 主页', to: '/', desc: '回到双人主站入口' },
@@ -69,16 +85,6 @@ const principles = [
   { title: '隐私与克制', desc: '零第三方追踪与广告，照片与头像经本地压缩后直接存入自有数据库。' },
   { title: '各自归属', desc: '双人各自口令与字段级权限隔离，共同空间里也保留彼此的独立表达。' },
   { title: '离线可留存', desc: '年度回忆册支持导出独立单文件 HTML，不依赖线上服务也能随时翻阅。' },
-]
-
-const directory = [
-  { name: 'Blog', desc: '文章、随笔与技术笔记', to: '/blog', icon: 'M4 5h16M4 12h16M4 19h10' },
-  { name: '情侣空间', desc: '纪念日、心愿单与日常动态', to: '/love', icon: 'M12 20.25C9.75 18 3 14.25 3 9c0-3.38 2.63-5.63 5.44-5.63 1.69 0 3 .94 3.56 2.25 0.56-1.31 1.88-2.25 3.56-2.25C18.37 3.37 21 5.62 21 9c0 5.25-6.75 9-9 11.25Z' },
-  { name: '我们的小窝', desc: '3D 小猫庭院与互动场景', to: '/nest', icon: 'M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1v-9.5Z' },
-  { name: '一起出发', desc: '旅行计划、行前清单与手记', to: '/trips', icon: 'm3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3V6Zm6-3v15m6-12v15' },
-  { name: '年度回忆册', desc: '挑选珍藏瞬间并离线留存', to: '/memories', icon: 'M12 5C8 2 3 3 2 4v15c4-2 7-1 10 1 3-2 6-3 10-1V4c-4-2-7-1-10 1Zm0 0v15' },
-  { name: '想做的事', desc: '两个人的私密愿望清单', to: '/todos', icon: 'M9 11l3 3L22 4M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11' },
-  { name: '留言板', desc: '路过就留下一句话吧', to: '/guestbook', icon: 'M4 5h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H8l-4 4V6a1 1 0 0 1 1-1Z' },
 ]
 
 const siteSettings = useSiteSettings()
@@ -205,28 +211,29 @@ onMounted(() => {
         </div>
       </section>
 
-      <!-- 站内漫游 -->
-      <section class="card glass enter" style="--d: 0.22s">
-        <h2 class="card-title">站内漫游</h2>
-        <nav class="dir-grid" aria-label="站内漫游">
-          <RouterLink
-            v-for="item in directory"
-            :key="item.to"
-            class="dir-item glass-chip spotlight"
-            :to="item.to"
-          >
-            <span class="dir-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-                <path :d="item.icon" />
-              </svg>
+      <!-- 搜索与筛选指南仅在访客明确展开后按需加载。 -->
+      <section class="card glass enter site-guide-shell" style="--d: 0.22s">
+        <details class="site-guide-disclosure" :open="aboutGuidePanel.open.value" @toggle="setAboutGuideOpen" @keydown="aboutGuidePanel.onKeydown">
+          <summary ref="guideTrigger" class="site-guide-summary">
+            <span>
+              <strong>站内漫游</strong>
+              <small>按目的搜索页面，并查看公开浏览或口令说明</small>
             </span>
-            <span class="dir-copy">
-              <span class="dir-name">{{ item.name }}</span>
-              <span class="dir-desc">{{ item.desc }}</span>
-            </span>
-            <span class="dir-arrow" aria-hidden="true">→</span>
-          </RouterLink>
-        </nav>
+            <svg class="site-guide-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+          </summary>
+          <div v-if="aboutGuidePanel.open.value" ref="guideRegion" class="site-guide-panel" tabindex="-1" role="region" aria-label="站内漫游" :aria-busy="aboutGuidePanel.stage.value === 'loading'">
+            <p v-if="aboutGuidePanel.stage.value === 'loading'" class="site-guide-state" role="status" aria-live="polite">正在准备站点指南…</p>
+            <div v-else-if="aboutGuidePanel.stage.value === 'error'" class="site-guide-error" role="alert">
+              <span>指南暂时无法加载；当前页面内容没有改变。</span>
+              <button class="site-guide-retry" type="button" @click="retryAboutGuide">重试加载</button>
+            </div>
+            <component
+              :is="aboutGuidePanel.component.value"
+              v-else-if="aboutGuidePanel.stage.value === 'ready' && aboutGuidePanel.component.value"
+              @navigate="closeAboutGuide"
+            />
+          </div>
+        </details>
       </section>
 
       <!-- 技术架构与约定 -->
@@ -354,15 +361,15 @@ onMounted(() => {
 
 <style scoped>
 .about-page{min-height:100dvh;position:relative;z-index:1;display:flex;flex-direction:column;padding:4vh 16px 0}
-.container,.card,.dir-copy,.principle-item,.us-card,.visit-item{display:grid}
+.container,.card,.principle-item,.us-card,.visit-item{display:grid}
 .container{width:min(720px,100%);margin:0 auto;flex:1;gap:20px;align-content:start}
-.principles-grid,.us-grid,.dir-grid,.visit-grid{display:grid;gap:12px}
+.principles-grid,.us-grid,.visit-grid{display:grid;gap:12px}
 .principles-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
-.us-grid,.dir-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+.us-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
 .visit-grid{grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px}
 .principle-item,.visit-item{border-radius:12px;padding:12px;gap:4px;align-content:start}
-.principle-title,.us-name,.dir-name,.visit-val{font-size:14px;font-weight:600;color:var(--text-strong)}
-.principle-desc,.dir-desc,.us-quote,.about-sub,.card-text{font-size:13px;line-height:1.65;color:var(--text-normal)}
+.principle-title,.us-name,.visit-val{font-size:14px;font-weight:600;color:var(--text-strong)}
+.principle-desc,.us-quote,.about-sub,.card-text{font-size:13px;line-height:1.65;color:var(--text-normal)}
 .about-title{font-size:30px;font-weight:700;background:linear-gradient(120deg,#a5b4fc,#e879f9 60%,#f472b6);-webkit-background-clip:text;background-clip:text;color:transparent}
 .status-strip,.stack-chips,.visit-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .status-strip{margin-top:10px}
@@ -383,20 +390,32 @@ onMounted(() => {
 .recent-update-title{flex:1;font-size:13px;color:var(--text-strong)}
 .recent-update-date{font-size:12px;color:var(--text-muted)}
 .card-title{font-size:14px;font-weight:600;color:var(--text-muted);letter-spacing:.06em}
-.us-card,.dir-item{transition:border-color .2s,transform .2s var(--ease-spring)}
-.us-card{justify-items:center;gap:8px;padding:18px 14px;text-align:center}
-.us-card:hover,.us-card:focus-visible,.dir-item:hover,.dir-item:focus-visible{border-color:rgba(255,255,255,.24);transform:translateY(-2px)}
-.us-card:focus-visible,.dir-item:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.us-card{transition:border-color .2s,transform .2s var(--ease-spring);justify-items:center;gap:8px;padding:18px 14px;text-align:center}
+.us-card:hover,.us-card:focus-visible{border-color:rgba(255,255,255,.24);transform:translateY(-2px)}
+.us-card:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .us-avatar{position:relative;width:60px;height:60px;display:grid;place-items:center;border-radius:50%;overflow:hidden;font-size:22px;font-weight:700;color:#fff;background:linear-gradient(145deg,#818cf8,#ec4899)}
 .us-avatar img,.us-avatar span{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:grid;place-items:center}
-.us-go,.dir-icon{color:var(--accent-soft);font-size:12.5px}
-.dir-item{min-height:44px;min-width:0;padding:12px 14px;display:flex;align-items:center;gap:12px}
-.dir-item:last-child:nth-child(odd){grid-column:1/-1}
-.dir-icon{width:36px;height:36px;flex-shrink:0;display:grid;place-items:center;border-radius:10px;background:rgba(129,140,248,.14)}
-.dir-copy{flex:1;min-width:0;gap:2px}
-.dir-arrow,.visit-label{font-size:12px;color:var(--text-muted)}
-@media (max-width:640px){.principles-grid,.us-grid,.dir-grid{grid-template-columns:1fr}.card{padding:18px}}
-@media (prefers-reduced-motion:reduce){.us-card,.dir-item{transform:none;transition:none}}
+.us-go{color:var(--accent-soft);font-size:12.5px}
+.visit-label{font-size:12px;color:var(--text-muted)}
+.site-guide-shell{min-width:0}
+.site-guide-disclosure{min-width:0}
+.site-guide-summary{min-height:44px;display:flex;align-items:center;justify-content:space-between;gap:16px;list-style:none;cursor:pointer;border-radius:8px}
+.site-guide-summary::-webkit-details-marker{display:none}
+.site-guide-summary::marker{content:''}
+.site-guide-summary>span{display:grid;gap:5px;min-width:0}
+.site-guide-summary strong{font-size:14px;font-weight:600;color:var(--text-strong)}
+.site-guide-summary small{font-size:12px;line-height:1.6;color:var(--text-muted);overflow-wrap:anywhere}
+.site-guide-chevron{flex:none;width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;transition:rotate .2s}
+.site-guide-disclosure[open]>.site-guide-summary .site-guide-chevron{rotate:180deg}
+.site-guide-summary:hover strong{text-decoration:underline;text-underline-offset:4px}
+.site-guide-panel{min-width:0;margin-top:16px}
+.site-guide-state{font-size:13px;line-height:1.65;color:var(--text-normal)}
+.site-guide-error{display:flex;flex-wrap:wrap;align-items:center;gap:12px;font-size:13px;line-height:1.65}
+.site-guide-retry{min-height:44px;padding:8px 12px;border:1px solid rgba(255,255,255,.2);border-radius:10px;background:transparent;font:inherit;color:var(--text-strong);cursor:pointer}
+:is(.site-guide-summary,.site-guide-panel,.site-guide-retry):focus-visible{outline:2px solid #a5b4fc;outline-offset:4px}
+@media (forced-colors:active){:is(.site-guide-summary,.site-guide-panel,.site-guide-retry):focus-visible{outline-color:Highlight}.site-guide-retry{border-color:CanvasText}}
+@media (max-width:640px){.principles-grid,.us-grid{grid-template-columns:1fr}.card{padding:18px}}
+@media (prefers-reduced-motion:reduce){.us-card{transform:none;transition:none}.site-guide-chevron{transition:none}}
 .resume-head {
   display: flex;
   flex-wrap: wrap;
