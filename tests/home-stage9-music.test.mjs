@@ -25,9 +25,9 @@ function loadHelper() {
   vm.runInNewContext(helperCode, { module, exports: module.exports })
   return module.exports
 }
-function mountComponent({ config = {}, active = true } = {}) {
+function mountComponent({ config = {}, active = true, managementMode = false } = {}) {
   const scope = vue.effectScope()
-  const props = vue.reactive({ active, profileKey: 'tangwz' })
+  const props = vue.reactive({ active, profileKey: 'tangwz', managementMode })
   const minimal = vue.ref(false)
   const mounted = []
   const beforeUnmount = []
@@ -151,6 +151,30 @@ test('hidden documents, inactive panels and minimal mode cannot load audio', () 
   h.state.loadMusic()
   assert.equal(h.state.loadedSrc.value, '/audio/shared.mp3')
   h.unmount()
+})
+
+test('explicit manager mode stays usable in global minimal mode without changing the preference', () => {
+  const h = mountComponent({ config: musicConfig(), managementMode: true })
+  try {
+    h.minimal.value = true
+    assert.equal(h.minimal.value, true)
+    assert.equal(h.state.minimalBlocked.value, false)
+    h.state.loadMusic()
+    assert.equal(h.state.loadedSrc.value, '/audio/shared.mp3')
+    h.attachAudio()
+    h.hide()
+    assert.equal(h.state.loadedSrc.value, '')
+    assert.deepEqual(h.calls, ['pause', 'remove:src', 'load'])
+    h.show()
+    assert.equal(h.state.loadedSrc.value, '', 'visibility restoration does not resume audio')
+    assert.match(source, /active && !minimalBlocked/)
+    assert.match(source, /minimalBlocked = computed\(\(\) => minimal\.value && !props\.managementMode\)/)
+    const manager = read('src/components/HomeManagementPanel.vue')
+    const optional = read('src/components/HomeOptionalTools.vue')
+    assert.match(manager, /:management-mode="true"/)
+    assert.match(optional, /selectedHomeTool\.value === 'music' && props\.managementMode/)
+    assert.doesNotMatch(read('src/views/HomeView.vue'), /management-mode/)
+  } finally { h.unmount() }
 })
 
 test('hide, pagehide, minimal removal, profile change and active removal pause and release synchronously', () => {

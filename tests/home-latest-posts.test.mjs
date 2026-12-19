@@ -6,7 +6,7 @@ import { compileScript, compileStyle, parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
 import * as vue from 'vue'
 
-const source = readFileSync(new URL('../src/views/HomeView.vue', import.meta.url), 'utf8')
+const source = readFileSync(new URL('../src/components/HomeManagementPanel.vue', import.meta.url), 'utf8')
 const script = compileScript(parse(source).descriptor, { id: 'home-latest-posts' }).content
 const code = ts.transpileModule(script, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
@@ -17,18 +17,14 @@ const post = (slug, author = 'tangwz') => ({
   created_at: 1797033600000, updated_at: 1797033600000,
 })
 
-function mount({ minimalMode = false } = {}) {
+function mount({ active = true } = {}) {
   const scope = vue.effectScope()
   const unmounted = [], calls = []
-  const route = vue.reactive({ meta: { profile: 'tangwz' } })
-  const minimal = vue.ref(minimalMode)
+  const props = vue.reactive({ profileKey: 'tangwz', active })
   const imports = {
-    vue: { ...vue, onUnmounted: fn => unmounted.push(fn) },
-    'vue-router': { useRoute: () => route },
-    '@/composables/useSiteConfig': { resolveProfile: key => ({ name: key === 'lixq' ? 'Lixq' : 'Tangwz' }) },
-    '@/composables/useMinimal': { useMinimal: () => ({ minimal, toggle: () => { minimal.value = !minimal.value } }) },
-    '@/lib/home-appearance': {},
-    '@/lib/home-widget-market': { DEFAULT_HOME_WIDGETS: ['music', 'podcast', 'countdown'], loadHomeWidgetPreferences: () => ['music', 'podcast', 'countdown'], saveHomeWidgetPreferences: () => true },
+    vue: { ...vue, useId: () => 'home-latest-test', onUnmounted: fn => unmounted.push(fn) },
+    '@/composables/useSiteConfig': { resolveProfile: key => ({ name: key === 'lixq' ? 'Lixq' : 'Tangwz', sites: [{ name: 'Blog' }, { name: 'Love' }] }) },
+    '@/lib/home-appearance': { encodeHomeAppearance: () => '{}', homeAtmospheres: {}, isHomeAtmosphere: () => true, moveHomeShortcut: order => order, readHomeAppearance: (_raw, order) => ({ order, theme: 'original' }) },
     '@/lib/api': { fetchPosts(limit, offset, signal) {
       const pending = Promise.withResolvers()
       calls.push({ limit, offset, signal, ...pending })
@@ -38,21 +34,21 @@ function mount({ minimalMode = false } = {}) {
   const module = { exports: {} }
   vm.runInNewContext(code, {
     module, exports: module.exports, AbortController,
-    window: { matchMedia: () => ({ matches: true }) },
+    window: { localStorage: { getItem: () => null, setItem() {} } },
     require(id) {
       if (id.endsWith('.vue')) return {}
       assert.ok(Object.hasOwn(imports, id), id)
       return imports[id]
     },
   })
-  const state = scope.run(() => module.exports.default.setup({}, { expose() {} }))
+  const state = scope.run(() => module.exports.default.setup(props, { expose() {} }))
   return {
-    state, calls, route, minimal,
+    state, calls, props,
     unmount() { scope.stop(); unmounted.forEach(fn => fn()) },
   }
 }
 
-test('home discovery requests only three public summaries and labels authors independently of the selected home', async () => {
+test('owner discovery requests only three public summaries and labels authors independently of the selected home', async () => {
   const page = mount()
   try {
     assert.equal(page.calls.length, 1)
@@ -128,7 +124,7 @@ test('switching profiles cancels old discovery and ignores its late success and 
   const page = mount()
   try {
     const first = page.calls[0]
-    page.route.meta.profile = 'lixq'
+    page.props.profileKey = 'lixq'
     await flush()
     assert.equal(first.signal.aborted, true)
     assert.equal(page.calls.length, 2)
@@ -140,10 +136,10 @@ test('switching profiles cancels old discovery and ignores its late success and 
     assert.equal(page.state.latestPosts.value[0].slug, 'current')
     assert.equal(page.state.latestStatus.value, 'ready')
 
-    page.route.meta.profile = 'tangwz'
+    page.props.profileKey = 'tangwz'
     await flush()
     const third = page.calls[2]
-    page.route.meta.profile = 'lixq'
+    page.props.profileKey = 'lixq'
     await flush()
     assert.equal(third.signal.aborted, true)
     third.reject(new Error('late failure'))
@@ -155,24 +151,24 @@ test('switching profiles cancels old discovery and ignores its late success and 
   } finally { page.unmount() }
 })
 
-test('minimal home skips discovery, cancels hidden work, and loads once when restored', async () => {
-  const page = mount({ minimalMode: true })
+test('inactive manager skips discovery, cancels hidden work, and loads once when restored', async () => {
+  const page = mount({ active: false })
   try {
     assert.equal(page.calls.length, 0)
-    page.route.meta.profile = 'lixq'
+    page.props.profileKey = 'lixq'
     await flush()
-    assert.equal(page.calls.length, 0, 'switching minimal profiles must not request invisible articles')
-    page.minimal.value = false
+    assert.equal(page.calls.length, 0, 'switching the inactive profile must not request invisible articles')
+    page.props.active = true
     await flush()
     assert.equal(page.calls.length, 1)
     const hidden = page.calls[0]
-    page.minimal.value = true
+    page.props.active = false
     await flush()
     assert.equal(hidden.signal.aborted, true)
     hidden.resolve({ posts: [post('hidden')], hasMore: false })
     await flush()
     assert.equal(page.state.latestPosts.value.length, 0)
-    page.minimal.value = false
+    page.props.active = true
     await flush()
     assert.equal(page.calls.length, 2)
     page.calls[1].resolve({ posts: [post('visible')], hasMore: false })
@@ -195,7 +191,7 @@ test('leaving home aborts discovery and discards a response even if the transpor
 
 test('latest article cards have clear boundaries with reduced-motion and keyboard-focus support', () => {
   const { descriptor } = parse(source)
-  const style = compileStyle({ source: descriptor.styles[0].content, filename: 'HomeView.vue', id: 'home-latest-cards', scoped: true })
+  const style = compileStyle({ source: descriptor.styles[0].content, filename: 'HomeManagementPanel.vue', id: 'home-latest-cards', scoped: true })
   assert.deepEqual(style.errors, [])
   assert.match(style.code, /\.latest-article[^}]*min-height:\s*100%/)
   assert.match(style.code, /\.latest-article[^}]*border:\s*1px solid var\(--home-ink-line\)/)

@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import '@/styles/blog-print.css'
+import { captureBlogReadingPassage, resolveBlogReadingPassage } from '@/lib/blog-reading-viewport'
 
 /** Mount inside .post-page's article. Pass both refs so a replaced body ends the mode. */
 const props = defineProps<{
@@ -8,6 +9,13 @@ const props = defineProps<{
   body?: HTMLElement | null
   articleKey: string
   sourceUrl?: string
+  positionLocked?: boolean
+  /** Route changes cancel an explicit reflow before router/hash positioning wins. */
+  navigationKey?: string
+}>()
+const emit = defineEmits<{
+  'layout-start': [owner: symbol]
+  'layout-end': [owner: symbol, result: { preserved: boolean }]
 }>()
 
 const active = ref(false)
@@ -16,6 +24,9 @@ const notice = ref('')
 let ownedRoot: HTMLElement | undefined
 let previousAttribute: string | null = null
 let returnFocus: HTMLElement | undefined
+let reflowRevision = 0
+let pendingReflow: AbortController | undefined
+let reflowSettled: (() => void) | undefined
 
 const ready = computed(() => Boolean(props.articleKey && props.root?.matches('.post-page') && props.body && props.root.contains(props.body)))
 const source = computed(() => {
@@ -49,26 +60,83 @@ function exitReadingMode(restoreFocus = true): void {
   }
 }
 
-function toggleReadingMode(): void {
-  if (active.value) { exitReadingMode(); return }
+/** Explicit mode changes preserve the same visible text after the Vue chrome patch.
+ * A cancellable post-patch settle handles the shorter/longer status copy at phone widths;
+ * it is not a continuous resize listener and a newer mode/page action wins. */
+function reflowMode(change: () => void): void {
+  const body = props.body
   const root = props.root
-  if (!ready.value || !root || hasModal(root)) return
-  previousAttribute = root.getAttribute('data-blog-reading-mode')
-  returnFocus = toggleButton.value
-  ownedRoot = root
-  root.setAttribute('data-blog-reading-mode', 'true')
-  root.addEventListener('keydown', onKeydown)
-  active.value = true
-  notice.value = ''
+  const key = props.articleKey
+  if (props.positionLocked || !body || !root || !ready.value || (!active.value && hasModal(root))) return
+  const revision = ++reflowRevision
+  pendingReflow?.abort()
+  pendingReflow = undefined
+  reflowSettled?.()
+  reflowSettled = undefined
+  const anchor = hasModal(root) ? null : captureBlogReadingPassage(body, window.innerHeight)
+  const controller = new AbortController()
+  const owner = Symbol('reading-mode-reflow')
+  pendingReflow = controller
+  let settled = false
+  const finish = (preserved: boolean) => {
+    if (settled) return
+    settled = true
+    if (reflowSettled === cancel) reflowSettled = undefined
+    emit('layout-end', owner, { preserved })
+  }
+  const cancel = () => finish(false)
+  reflowSettled = cancel
+  emit('layout-start', owner)
+  try { change() }
+  catch (error) {
+    controller.abort()
+    if (pendingReflow === controller) pendingReflow = undefined
+    finish(false)
+    throw error
+  }
+  void nextTick().then(() => {
+    if (controller.signal.aborted || revision !== reflowRevision || pendingReflow !== controller) return
+    let preserved = false
+    try {
+      if (anchor && props.body === body && props.root === root && props.articleKey === key && root.contains(body) && !props.positionLocked && !hasModal(root)) {
+        const destination = resolveBlogReadingPassage(anchor, window.innerHeight, window.scrollY)
+        if (destination) {
+          window.scrollTo({ top: destination.top, behavior: 'instant' })
+          preserved = true
+        }
+      }
+    } finally {
+      if (pendingReflow === controller) pendingReflow = undefined
+      finish(preserved)
+    }
+  }, () => {
+    if (pendingReflow !== controller) return
+    pendingReflow = undefined
+    finish(false)
+  })
+}
+
+function toggleReadingMode(): void {
+  reflowMode(() => {
+    if (active.value) { exitReadingMode(); return }
+    const root = props.root!
+    previousAttribute = root.getAttribute('data-blog-reading-mode')
+    returnFocus = toggleButton.value
+    ownedRoot = root
+    root.setAttribute('data-blog-reading-mode', 'true')
+    root.addEventListener('keydown', onKeydown)
+    active.value = true
+    notice.value = ''
+  })
 }
 
 function onKeydown(event: KeyboardEvent): void {
   const root = ownedRoot
-  if (!root || event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
+  if (!root || props.positionLocked || event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
   const target = event.target as HTMLElement | null
   if (!target || !root.contains(target) || target.closest?.('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="dialog"], [role="alertdialog"]') || hasModal(root)) return
   event.preventDefault()
-  exitReadingMode()
+  reflowMode(() => exitReadingMode())
 }
 
 function printArticle(): void {
@@ -78,17 +146,29 @@ function printArticle(): void {
   catch { notice.value = '浏览器未能打开打印对话框，请使用浏览器菜单重试。' }
 }
 
+function cancelReflow(): void {
+  reflowRevision++
+  pendingReflow?.abort()
+  pendingReflow = undefined
+  reflowSettled?.()
+  reflowSettled = undefined
+}
+watch(() => props.navigationKey, cancelReflow, { flush: 'sync' })
 watch([() => props.root, () => props.body, () => props.articleKey], () => {
+  cancelReflow()
   exitReadingMode(false)
   notice.value = ''
 }, { flush: 'sync' })
-onBeforeUnmount(() => exitReadingMode(false))
+onBeforeUnmount(() => {
+  cancelReflow()
+  exitReadingMode(false)
+})
 </script>
 
 <template>
   <div class="blog-reading-tools">
     <div class="reading-mode-controls" role="group" aria-label="阅读与打印">
-      <button ref="toggleButton" type="button" :disabled="!ready" :aria-pressed="active" @click="toggleReadingMode">{{ active ? '退出阅读模式' : '阅读模式' }}</button>
+      <button ref="toggleButton" type="button" :disabled="!ready || positionLocked" :aria-pressed="active" @click="toggleReadingMode">{{ active ? '退出阅读模式' : '阅读模式' }}</button>
       <button type="button" :disabled="!ready" @click="printArticle">打印文章</button>
     </div>
     <p class="reading-mode-hint" role="status" aria-live="polite">{{ active ? '阅读模式仅在当前文章生效，已收起延伸推荐；导航与文章操作仍可使用。按 Esc 或按钮退出。' : '阅读模式减少干扰，不会保存偏好；打印将使用浏览器对话框。' }}</p>

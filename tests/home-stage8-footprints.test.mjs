@@ -11,9 +11,12 @@ const helperSource = read('src/lib/home-footprints.ts')
 const helperCode = ts.transpileModule(helperSource, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText
-const homeSource = read('src/views/HomeView.vue')
+const homeSource = read('src/components/HomeManagementPanel.vue')
+const publicHomeSource = read('src/views/HomeView.vue')
 const homeDescriptor = parse(homeSource).descriptor
-const homeTemplate = compileTemplate({ source: homeDescriptor.template.content, filename: 'HomeView.vue', id: 'home-stage8-home' })
+const publicHomeDescriptor = parse(publicHomeSource).descriptor
+const homeTemplate = compileTemplate({ source: homeDescriptor.template.content, filename: 'HomeManagementPanel.vue', id: 'home-stage8-home' })
+const publicHomeTemplate = compileTemplate({ source: publicHomeDescriptor.template.content, filename: 'HomeView.vue', id: 'home-stage8-public-home' })
 const componentSource = read('src/components/HomeFootprints.vue')
 const componentDescriptor = parse(componentSource).descriptor
 const componentTemplate = compileTemplate({ source: componentDescriptor.template.content, filename: 'HomeFootprints.vue', id: 'home-stage8-component' })
@@ -53,13 +56,15 @@ function memoryStorage(initial = null, { failGet = false, failSet = false, failR
   }
 }
 
-function mountComponent({ storage = memoryStorage(), profileKey = 'tangwz', active = true } = {}) {
+function mountComponent({ storage = memoryStorage(), profileKey = 'tangwz', active = true, managementEntry = false } = {}) {
   const scope = vue.effectScope()
-  const props = vue.reactive({ profileKey, active })
+  const props = vue.reactive({ profileKey, active, initialHomePath: `/${profileKey}` })
   const mounted = []
   const unmounted = []
   const handlers = new Set()
-  const route = { value: { path: `/${profileKey}`, meta: { profile: profileKey }, name: 'home' } }
+  const route = { value: managementEntry
+    ? { path: '/admin', meta: {}, name: 'admin' }
+    : { path: `/${profileKey}`, meta: { profile: profileKey }, name: 'home' } }
   const router = {
     currentRoute: route,
     afterEach(handler) {
@@ -120,6 +125,19 @@ test('history stays off before consent; the component loads no network and only 
     h.navigate('/not-found', 'not-found')
     assert.equal(h.state.visits.value.length, beforePrivate)
     assert.equal(h.handlers.size, 1)
+  } finally { h.unmount() }
+})
+
+test('authenticated manager consent seeds only the originating profile home, never /admin', () => {
+  const h = mountComponent({ profileKey: 'lixq', managementEntry: true })
+  try {
+    assert.equal(h.route.value.path, '/admin')
+    h.state.enable()
+    assert.equal(h.state.visits.value[0]?.path, '/lixq')
+    assert.equal(h.state.visits.value.some(visit => visit.path === '/admin'), false)
+    h.navigate('/blog/hello-world')
+    assert.equal(h.state.visits.value[0]?.path, '/blog/hello-world')
+    assert.equal(h.state.visits.value.some(visit => visit.path === '/admin'), false)
   } finally { h.unmount() }
 })
 
@@ -262,8 +280,10 @@ test('delete-and-disable removes persisted data and prevents further writes unti
   assert.equal(store.snapshot().enabled, false)
 })
 
-test('homepage keeps the footprint UI out of cold imports and guards it behind full non-minimal view', async () => {
+test('owner tools keep footprint code behind authenticated lazy imports and no longer expose it on Home', async () => {
   assert.deepEqual(homeTemplate.errors, [])
+  assert.deepEqual(publicHomeTemplate.errors, [])
+  assert.doesNotMatch(publicHomeSource, /HomeOptionalTools|HomeFootprints|fetchPosts|timeline|可选工具|足迹/)
   assert.deepEqual(componentTemplate.errors, [])
   const optionalSource = read('src/components/HomeOptionalTools.vue')
   assert.match(optionalSource, /import\('\@\/components\/HomeFootprints\.vue'\)/)
@@ -271,13 +291,22 @@ test('homepage keeps the footprint UI out of cold imports and guards it behind f
   assert.match(homeSource, /import\('\@\/components\/HomeTimeline\.vue'\)/)
   assert.match(homeSource, /timelineStage/)
   assert.doesNotMatch(homeSource, /^\s*import\s+HomeTimeline\s+from/m)
+  assert.doesNotMatch(publicHomeSource, /^\s*import\s+(?:HomeTimeline|HomeOptionalTools|HomeFootprints)/m)
   assert.match(optionalSource, /watch\(\(\) => props\.active, value => \{ if \(!value\) footprintsOpen\.value = false \}/)
   assert.match(optionalSource, /class="home-footprints-host/)
   assert.match(homeSource, /:active="homeToolsActive"/)
   assert.match(homeSource, /homeDisposed = true/)
+  assert.match(homeSource, /watch\(\[profileKey, homeToolsActive\]/)
+  assert.match(homeSource, /import\('\@\/components\/HomeTimeline\.vue'\)/)
+  const managementEntry = read('src/components/HomeManagementEntry.vue')
+  assert.match(managementEntry, /await import\('\@\/components\/HomeManagementPanel\.vue'/)
+  assert.match(managementEntry, /author === 'all'/)
+  assert.match(read('src/views/AdminView.vue'), /<HomeManagementEntry v-if="myAuthor !== 'unknown'/)
   assert.match(componentSource, /sessionStorage/)
   assert.doesNotMatch(componentSource, /fetchJson|fetch\(|Authorization|localStorage/)
   assert.match(componentSource, /最多保存 12 个不同的公开地址/)
+  assert.match(componentSource, /props\.initialHomePath === `\/\$\{props\.profileKey\}`/)
+  assert.match(optionalSource, /:initial-home-path="initialHomePath"/)
   assert.match(componentSource, /删除全部足迹并关闭记录/)
   assert.match(componentSource, /未保存查询词|不保存查询词/)
   assert.match(componentSource, /aria-describedby="scopeId"/)

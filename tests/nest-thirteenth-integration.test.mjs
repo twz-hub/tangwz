@@ -31,6 +31,7 @@ import * as visitorJourney from '../src/nest/visitor-journey.ts'
 import * as ambienceFavorites from '../src/nest/room-ambience-favorites.ts'
 import * as routineReminder from '../src/nest/routine-reminder.ts'
 import * as ambienceRotation from '../src/nest/room-ambience-rotation.ts'
+import * as gameRecord from '../src/nest/game-record.ts'
 
 const transpile = source => ts.transpileModule(source.replaceAll('import.meta.env.DEV', 'false'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
@@ -115,7 +116,10 @@ function createHost() {
 
 function load(source, imports, host) {
   const module = { exports: {} }
-  vm.runInNewContext(source, {
+  const executable = source
+    .replaceAll("Promise.resolve().then(() => require('@/nest/game-record'))", "Promise.resolve(require('@/nest/game-record'))")
+    .replaceAll("Promise.resolve().then(() => require('@/components/NestCatGames.vue'))", "Promise.resolve(require('@/components/NestCatGames.vue'))")
+  vm.runInNewContext(executable, {
     module,
     exports: module.exports,
     console,
@@ -176,6 +180,7 @@ function parentFixture({ scene = {} } = {}) {
     '@/nest/visitor-reaction': visitorReaction,
     '@/nest/visitor-activity': activity,
     '@/nest/visitor-activity-album': activityAlbum,
+    '@/nest/game-record': gameRecord,
     '@/nest/offline-weather-preview': weatherPreview,
     '@/nest/room-festival-guide': roomFestivalGuide,
     '@/nest/decoration-planner': planner,
@@ -201,6 +206,7 @@ function parentFixture({ scene = {} } = {}) {
     '@/utils': { safeStorage: { get: () => null, set: (...args) => { writes.push(args); return true } } },
     '@/components/NestCatDiaryLane13.vue': { default: {} },
     '@/components/NestVisitorActivity.vue': { default: {} },
+    '@/components/NestCatGames.vue': { default: {} },
     '@/components/NestDecorationPlanner.vue': { default: {} },
     '@/components/NestWeatherPreview.vue': { default: {} },
     '@/components/NestStation.vue': { default: {} },
@@ -229,13 +235,24 @@ function parentFixture({ scene = {} } = {}) {
       withDirectives: vnode => vnode,
     },
   }
-  const state = load(viewScript, viewImports, host).default.setup({}, { expose() {} })
+  const scope = vue.effectScope()
+  const state = scope.run(() => load(viewScript, viewImports, host).default.setup({}, { expose() {} }))
   const renderView = load(viewTemplate, viewImports, host).render
-  state.scene = scene
+  state.scene = { stopMoving() {}, pointerCancel() {}, isRunning: () => false, stop() {}, ...scene }
   state.state.value = { ...state.state.value, phase: 'inside', mode: 'walk', bookOpen: false }
   state.ready.value = true
   state.settledInside.value = true
   state.actionsOpen.value = true
+  async function prepareGameReplayHandler() {
+    await state.openFeature('game')
+    assert.equal(state.gameOpen.value, true, state.featureError.value)
+    return state.gameReplayKeepsakeHandler
+  }
+  function dispose() {
+    state.visitorActivityLog.dispose()
+    state.invalidateFeatures()
+    scope.stop()
+  }
   function parentNodes() {
     const result = []
     function visit(node) {
@@ -246,7 +263,7 @@ function parentFixture({ scene = {} } = {}) {
     visit(renderView({}, [], {}, vue.proxyRefs(state), {}, {}))
     return result
   }
-  return { ...host, state, writes, mounted, unmounted, parentNodes, renderView }
+  return { ...host, state, writes, mounted, unmounted, parentNodes, renderView, prepareGameReplayHandler, dispose }
 }
 
 const controls = (mounted, attribute, value) => mounted.find(node => node.props[attribute] === value)
@@ -349,6 +366,63 @@ test('offline weather preview changes only its local motif and resets without cl
 
 // These source/parent checks intentionally target the coordinator's named bridge;
 // they become executable once the menu wiring lands, without modifying NestView.
+test('NestExperience accepts only current-session replay keepsakes and preserves them for the existing album', async t => {
+  const fixture = parentFixture()
+  const { state } = fixture
+  t.after(() => fixture.dispose())
+  const before = JSON.stringify({ growth: state.catGrowth.value, achievements: state.achievements.value, ranking: state.leaderboard.value, game: state.gameRecord.value })
+  const reportResult = handler => boardId => {
+    let result
+    handler(boardId, value => { result = value })
+    return result
+  }
+  const current = await fixture.prepareGameReplayHandler()
+  const record = reportResult(current)
+  assert.equal(record('invalid'), 'invalid')
+  assert.deepEqual(state.visitorActivityLog.entries, [])
+  assert.equal(record('window'), 'added')
+  assert.equal(record('window'), 'duplicate')
+  const marked = state.visitorActivityLog.entries
+  await state.closeFeature()
+  assert.equal(record('alcove'), 'invalid')
+  assert.equal(state.visitorActivityLog.entries, marked, 'closing the game keeps the confirmed visit mark but rejects old callbacks')
+  state.actionsOpen.value = true
+  state.toggleVisitorActivity()
+  assert.equal(state.visitorActivityOpen.value, true)
+  assert.equal(state.visitorActivityLog.entries, marked, 'opening the existing album preserves the current visit mark')
+  state.toggleVisitorActivity()
+  assert.equal(state.visitorActivityLog.entries.length, 0, 'closing the album clears visit-local records')
+
+  const hiddenHandler = await fixture.prepareGameReplayHandler()
+  fixture.document.hidden = true
+  state.visibilityChanged()
+  assert.equal(reportResult(hiddenHandler)('porch'), 'invalid')
+  assert.deepEqual(state.visitorActivityLog.entries, [], 'hidden document rejects replay confirmation')
+  fixture.document.hidden = false
+
+  const oldSession = await fixture.prepareGameReplayHandler()
+  await state.closeFeature()
+  const nextSession = await fixture.prepareGameReplayHandler()
+  assert.equal(reportResult(oldSession)('porch'), 'invalid')
+  assert.deepEqual(state.visitorActivityLog.entries, [], 'superseded game session cannot leave a mark')
+  assert.equal(reportResult(nextSession)('porch'), 'added')
+  assert.equal(state.visitorActivityLog.entries.length, 1)
+  for (let index = 1; index < activity.VISITOR_ACTIVITY_CAPACITY; index++) state.visitorActivityLog.record('care')
+  assert.equal(reportResult(nextSession)('alcove'), 'full')
+  assert.equal(state.visitorActivityLog.entries.length, activity.VISITOR_ACTIVITY_CAPACITY)
+  assert.equal(JSON.stringify({ growth: state.catGrowth.value, achievements: state.achievements.value, ranking: state.leaderboard.value, game: state.gameRecord.value }), before)
+  assert.deepEqual(fixture.writes, [], 'a replay marker never writes game, growth, achievement or leaderboard state')
+})
+
+test('NestExperience replay keepsake bridge is separate from game completion and constrained to the existing album path', () => {
+  assert.match(viewSource, /function recordReplayKeepsake\([\s\S]*?boardId: unknown/)
+  assert.match(viewSource, /visitorActivityLog\.recordReplayKeepsake\(boardId\)/)
+  assert.match(viewSource, /@replay-keepsake="gameReplayKeepsakeHandler"/)
+  assert.match(viewSource, /function completeGame\(/)
+  assert.doesNotMatch(viewSource.slice(viewSource.indexOf('function recordReplayKeepsake'), viewSource.indexOf('function completeGame')), /completeGame|recordAchievement|recordVisitorLeaderboardScore|recordGameWin/)
+  assert.match(viewSource, /clearLocalPanel\(false\)/)
+})
+
 test('NestView exposes all block13 lifecycle bridges in its actual template and script', () => {
   for (const name of ['visitorActivityLog', 'visitorActivityOpen', 'toggleVisitorActivity',
     'diaryLane13Open', 'diaryLane13Date', 'toggleDiaryLane13',

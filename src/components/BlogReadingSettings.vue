@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from 'vue'
 import {
-  applyBlogReadingPreferences, blogReadingPreferencesStore, blogReadingViewportTop,
-  captureBlogReadingViewport, DEFAULT_BLOG_READING_PREFERENCES, type BlogReadingPreferences,
+  applyBlogReadingPreferences, blogReadingPreferencesStore,
+  DEFAULT_BLOG_READING_PREFERENCES, type BlogReadingPreferences,
 } from '@/lib/blog-reading-preferences'
+import { captureBlogReadingPassage, resolveBlogReadingPassage } from '@/lib/blog-reading-viewport'
 
 /** Mount for every loaded article (not only while open), before its initial position restore. */
 const props = defineProps<{
@@ -13,8 +14,8 @@ const props = defineProps<{
   positionLocked?: boolean
 }>()
 const emit = defineEmits<{
-  'layout-start': []
-  'layout-end': [result: { preserved: boolean }]
+  'layout-start': [owner: symbol]
+  'layout-end': [owner: symbol, result: { preserved: boolean }]
 }>()
 const initial = blogReadingPreferencesStore.read()
 const preferences = ref(initial.preferences)
@@ -61,21 +62,25 @@ function change(next: BlogReadingPreferences): void {
   const body = props.body
   if (!ready.value || !body || !article.value || props.positionLocked) return
   if (Object.keys(next).every(key => next[key as keyof BlogReadingPreferences] === preferences.value[key as keyof BlogReadingPreferences])) return
-  const anchor = captureBlogReadingViewport(body, window.innerHeight)
-  emit('layout-start')
+  const anchor = captureBlogReadingPassage(body, window.innerHeight)
+  const owner = Symbol('reading-settings-reflow')
+  emit('layout-start', owner)
   let preserved = false
   try {
     const saved = blogReadingPreferencesStore.write(next)
     preferences.value = saved.preferences
     sessionOnly.value = saved.sessionOnly
     apply()
-    // CSS-variable writes are synchronous. One layout read settles text reflow;
+    // CSS-variable writes are synchronous. Resolve the same visible passage now;
     // no timer, parser, delayed scroll or competing automatic refresh restore.
     if (anchor && body.isConnected && props.body === body && styledArticle?.contains(body)) {
-      window.scrollTo({ top: blogReadingViewportTop(anchor, window.innerHeight, window.scrollY), behavior: 'instant' })
-      preserved = true
+      const destination = resolveBlogReadingPassage(anchor, window.innerHeight, window.scrollY)
+      if (destination) {
+        window.scrollTo({ top: destination.top, behavior: 'instant' })
+        preserved = true
+      }
     }
-  } finally { emit('layout-end', { preserved }) }
+  } finally { emit('layout-end', owner, { preserved }) }
 }
 function choose(key: keyof BlogReadingPreferences, value: string): void {
   // Values originate only in the bounded, statically declared option groups.
@@ -112,7 +117,7 @@ onBeforeUnmount(release)
       </fieldset>
       <p class="settings-preview" aria-label="正文样式预览">让文字按自己的节奏，慢慢读下去。</p>
       <button type="button" :disabled="!ready" @click="reset">恢复默认设置</button>
-      <p :id="helpId">字号、行距和配色用于博客文章，收藏与阅读进度仍沿用原记录；刷新后会先应用设置，再按原方式定位。正文内调整时保留阅读比例，图片后续加载仍可能影响位置。</p>
+      <p :id="helpId">字号、行距和配色用于博客文章，收藏与阅读进度仍沿用原记录；刷新后会先应用设置，再按原方式定位。正文内调整时优先保留正在读的文字位置，无法匹配时按原阅读比例定位；图片后续加载仍可能影响位置。</p>
       <p v-if="positionLocked" role="status">正在定位阅读位置，请稍候再调整。</p>
       <p role="status" aria-live="polite">{{ sessionOnly ? '浏览器存储受限，设置仅在本次会话保留，刷新可能丢失。' : '设置仅保存在当前浏览器，不上传。' }}</p>
     </section>

@@ -11,6 +11,7 @@ import * as vue from 'vue'
 const components = Object.fromEntries([
   ['hero', 'src/components/HeroCard.vue'],
   ['home', 'src/views/HomeView.vue'],
+  ['manager', 'src/components/HomeManagementPanel.vue'],
   ['sites', 'src/components/SiteList.vue'],
   ['backdrop', 'src/components/Backdrop.vue'],
 ].map(([name, path]) => {
@@ -54,6 +55,7 @@ test('hero avatar reserves intrinsic dimensions and requests eager high-priority
 })
 
 test('hero identity, name, quote and avatar have no component-local entrance opacity gate', () => {
+  assert.match(components.hero.descriptor.template.content, /class="management-name"/)
   const targets = ['identity-header', 'name', 'quote', 'avatar-img']
   for (const target of targets) {
     const matches = elements(components.hero.template, node => classes(node).includes(target))
@@ -177,8 +179,6 @@ test('toolbar paints without an entrance animation and secondary delays stay wit
   for (const [name, predicate, delay] of [
     ['home', node => node.tag === 'DevicePanel', 0.08],
     ['home', node => node.tag === 'TimePanel', 0.06],
-    ['home', node => classes(node).includes('home-latest'), 0.14],
-    ['home', node => classes(node).includes('home-journeys'), 0.18],
     ['home', node => node.tag === 'PageFooter', 0.2],
     ['hero', node => classes(node).includes('socials-row'), 0.06],
   ]) {
@@ -194,9 +194,6 @@ test('toolbar paints without an entrance animation and secondary delays stay wit
 })
 
 test('secondary sections use layout/style containment without skipping measurable content', () => {
-  for (const selector of ['.home-latest', '.home-journeys']) {
-    assert.equal(declarations('home', selector).contain, 'layout style')
-  }
   assert.doesNotMatch(components.home.css.toString(), /content-visibility\s*:\s*auto/)
 })
 
@@ -207,8 +204,8 @@ test('reduced-motion and keyboard navigation safeguards survive the faster stagi
     ['sites', '.site-tile:not(.is-disabled):hover'],
   ]) assert.equal(declarations(name, selector, true).transform, 'none')
   for (const [name, selector] of [
-    ['hero', '.hero-avatar:focus-visible'], ['home', '.latest-article:focus-visible'],
-    ['home', '.latest-more:focus-visible'], ['sites', '.site-tile:not(.is-disabled):focus-visible'],
+    ['hero', '.hero-avatar:focus-visible'],
+    ['hero', '.management-name:focus-visible'], ['sites', '.site-tile:not(.is-disabled):focus-visible'],
   ]) assert.match(declarations(name, selector).outline, /^2px solid /)
   assert.match(components.home.descriptor.template.content, /aria-label="回到共同主页"/)
   assert.match(components.home.descriptor.template.content, /aria-label="极简模式"/)

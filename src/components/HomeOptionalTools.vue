@@ -2,10 +2,11 @@
 import { computed, onUnmounted, ref, shallowRef, useId, watch, type Component } from 'vue'
 import { loadHomeWidgetPreferences, type HomeWidgetKey } from '@/lib/home-widget-market'
 
-const props = defineProps<{ profileKey: string; active: boolean }>()
+const props = defineProps<{ profileKey: string; active: boolean; managementMode?: boolean }>()
 const profileKey = computed(() => props.profileKey)
 let homeDisposed = false
 const footprintsId = useId()
+const initialHomePath = computed(() => props.profileKey === 'lixq' ? '/lixq' : props.profileKey === 'tangwz' ? '/tangwz' : '')
 const footprintsOpen = ref(false)
 const footprintsLoading = ref(false)
 const footprintsError = ref(false)
@@ -51,6 +52,13 @@ const homeToolLoading = ref(false)
 const homeToolError = ref(false)
 let homeToolRevision = 0
 const homeToolsActive = computed(() => !homeDisposed && props.active)
+const homeToolBindings = computed(() => ({
+  active: homeToolsActive.value,
+  profileKey: profileKey.value,
+  enabled: enabledWidgets.value,
+  'onUpdate:enabled': updateWidgets,
+  ...(selectedHomeTool.value === 'music' && props.managementMode ? { managementMode: true } : {}),
+}))
 
 function closeHomeTool(): void {
   homeToolRevision += 1
@@ -124,10 +132,7 @@ onUnmounted(() => { homeDisposed = true; closeHomeTool() })
                 :is="homeToolComponent"
                 v-else-if="homeToolComponent"
                 :key="`${profileKey}-${selectedHomeTool}`"
-                :active="homeToolsActive"
-                :profile-key="profileKey"
-                :enabled="enabledWidgets"
-                @update:enabled="updateWidgets"
+              v-bind="homeToolBindings"
               />
             </div>
           </section>
@@ -147,6 +152,7 @@ onUnmounted(() => { homeDisposed = true; closeHomeTool() })
               v-else-if="footprintsOpen && footprintsComponent"
               :active="active"
               :profile-key="profileKey"
+              :initial-home-path="initialHomePath"
             />
             </div>
           </section>

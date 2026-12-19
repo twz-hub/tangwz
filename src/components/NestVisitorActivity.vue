@@ -199,7 +199,7 @@ onBeforeUnmount(() => {
     <header class="heading">
       <div>
         <h2 :id="`${id}-title`">本次访问的足迹贴纸</h2>
-        <p :id="`${id}-privacy`" class="privacy">这里只显示场景完成后由页面记录的固定类别，不收集文字，不触发猫咪反应，也不会保存、上传或通知站主。浏览贴纸册不会记账。</p>
+        <p :id="`${id}-privacy`" class="privacy">这里只显示场景或你明确确认的毛线推箱回放纪念固定类别，不收集文字，不触发猫咪反应，也不会保存、上传或通知站主。贴纸只在本次访问内存，关闭贴纸册、菜单、后台或离页会清空；浏览贴纸册不会记账。</p>
       </div>
       <button type="button" class="close" aria-label="关闭并清空本页足迹" @click="clearAndClose($event)">关闭</button>
     </header>
