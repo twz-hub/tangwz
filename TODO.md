@@ -1,5 +1,13 @@
 # Project TODO
 
+## C lane — About 时间线版本摘要不受展示排序影响（2026-12-20，本地工程验收完成，交付核验见外部 STATUS）
+
+- [x] 时间线摘要仍遵循当前筛选集合，但以 canonical ascending 源顺序计算统计；访客切换卡片正序／倒序不再将“当前版本”从 v2.4 错显示为旧版本。卡片显示排序、筛选、统计跨度／分类／数量、Markdown 报告和分享状态均保留既有行为。
+- [x] 在真实编译 AboutTimelineSection VM 测试中覆盖初始 v2.4，切换 desc 后首项确为最新 hardening，而摘要仍为 v2.4。定向 **21/21，0 fail／cancelled／skip／todo**。
+- [x] 唯一 CPU0 串行 runner `output/c-about-timeline-stats-20261220/serial-20261219-205115-80211/`：fresh `npm run check` 于 **2026-12-20 04:51:21–05:03:30 +08:00** 退出 0，Node **3,412 总／3,405 pass／0 fail／0 cancelled／7 默认 build-gated skip／0 todo**；Worker／Functions 与 Vue 类型、构建、**238 资源引用／134 扫描文件／缺失与孤儿 0**及原性能预算通过。Node 测试并发 1、普通 heap 768 MiB、Vue 类型日志确认 **heap 1,536 MiB**。同一 fresh 构建六门控于 **05:03:31–05:03:37 +08:00** **24/24，0 fail／cancelled／skip／todo**，覆盖原 7 项默认 skip；三阶段合计 **3,457 总／3,450 pass／0 fail／0 cancelled／7 skip／0 todo**。809 源／251 产物指纹不变。预算未放宽：首包 gzip JS/CSS **54,375／3,826 B**，About **67,307／7,189 B**，Yearbook **89,805／10,205 B**，均在原限额内。
+- [x] 仅两个预期路径：`AboutTimelineSection.vue` 与既有 `about-timeline-share.test.mjs`；范围复核保护 Worker／Functions／Home／Hub／router／依赖等 23 路径不变，`git diff --check` 通过。证据 `output/c-about-timeline-stats-20261220/`。保留 `%VITE_API_BASE%` 未设置、既有 Nest 动态导入与插件计时提示；本地 gzip 不是线上／设备指标。未做 Ego／浏览器／真机／读屏验收。未部署、操作生产数据、执行迁移或修改 Cloudflare。未使用额外子代理。
+- 本块全绿后单一署名提交；origin／alt 各以专用 key 和固定 known-hosts 推送一次并认证 `ls-remote`，推后仅更新外部 STATUS，确认干净后停等评审。不合 main、不部署。
+
 Status checked: 2026-12-20 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.

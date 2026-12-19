@@ -520,6 +520,15 @@ test('parent applies exactly the shared filters and selection, clears local sear
   assert.match(timelineSource, /<AboutTimelineSharePanel[\s\S]*@apply="applySharedTimelineState"/)
 })
 
+test('timeline summary keeps the canonical current version when cards reverse for display', (t) => {
+  const { parent } = setupTimeline(t)
+  assert.equal(parent.timelineStats.value.latestVersion, 'v2.4')
+  parent.toggleSortOrder()
+  assert.equal(parent.sortOrder.value, 'desc')
+  assert.equal(parent.filteredMilestones.value[0].id, 'hardening')
+  assert.equal(parent.timelineStats.value.latestVersion, 'v2.4')
+})
+
 test('timeline report uses the exact current projection for manual copy and dismiss clears it', async (t) => {
   const { parent } = setupTimeline(t)
   parent.selectTimelineCategory('工程')

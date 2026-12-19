@@ -121,7 +121,19 @@ const hasActiveFilter = computed(
     onlyMajor.value,
 )
 
-const timelineStats = computed(() => getTimelineStats(filteredMilestones.value))
+// Summary values describe the filtered timeline, not the presentation direction. Keep
+// the source's canonical order so reversing cards cannot make an older version current.
+const timelineStatsMilestones = computed(() =>
+  filterMilestones(sourceMilestones.value, {
+    category: activeTimelineCategory.value,
+    period: activeTimelinePeriod.value,
+    query: searchQuery.value,
+    highlightTag: activeHighlightTag.value,
+    sortOrder: 'asc',
+    onlyMajor: onlyMajor.value,
+  }),
+)
+const timelineStats = computed(() => getTimelineStats(timelineStatsMilestones.value))
 
 const phaseGroups = computed(() =>
   buildTimelinePhaseGroups(filteredMilestones.value, sortOrder.value),
