@@ -1,5 +1,17 @@
 # Project TODO
 
+## C lane — Yearbook 四来源覆盖、部分失败恢复与键盘焦点（2026-12-21，本地工程验收通过，交付核验见外部 STATUS）
+
+- [x] 在年度回忆册既有来源区明确区分三本私密手账与公开情侣动态的未读、读取中、失败、尚有旧页、完整读取和读取上限未确认状态；聚合提示只报来源计数，空态在四源读完前不称该年份为空。沿用原只读 API 与 session／abort 守卫；已读成功数据在其他来源失败或重试中保留，手账 offset 到 10,000 后满页只说明更早记录未确认，不越过 API 上限。
+- [x] 来源级 retry／更早页动作采用带来源名称的原生按钮；pending 以 `aria-disabled` 呈现且事件处理器阻止重复请求，不因请求开始失去键盘焦点。终端页或成功重试移除原动作时，只有该动作原本仍有焦点、浏览器焦点已落到 body 且相邻来源状态仍存在，才把焦点移到该来源状态；访客主动移动焦点、锁定或节点卸载不抢焦点。
+- [x] 聚合首次读取／部分失败后恢复仅请求未读或失败来源，并按手账原 offset／动态 `before_id` 游标继续；健康来源和已有选择不被重置。成功恢复仍保留访客选择；后续一次显式完整聚合重读只有在全部来源成功时才清空旧选择。单来源直接重读不得在其他来源失败或 pending 时清选择；旧 session／data revision 的迟到回包不得清除新解锁会话选择。只有预览明确选择的私密条目才读取详情；没有改变私密读取边界。
+- [x] 六文件聚焦回归 **85/85，0 fail／cancelled／skip／todo**。新增 Node 状态回归覆盖成功与失败恢复、聚合 reread、同源 pending／失败兄弟来源、旧会话迟到完成、分页上限／游标及焦点；保留分享、跨页联动、导出和隐藏管理边界测试。两条合成 Playwright 交互场景已作严格 TypeScript 检查，但当前环境缺锁定浏览器且 Hatch 拒绝临时 Chromium；未绕过 WebGL policy，也不宣称真实浏览器／Axe／读屏通过。
+- [x] 唯一 CPU0 串行 fresh runner `output/c-yearbook-source-coverage-20261221/serial-20261220-223310-18701/` 三阶段 exit 0；普通 Node heap **768 MiB**、测试并发 1、`vue-tsc` heap **1,536 MiB**。按 Bash 每 5 秒采样，在首次无其它 npm／vue-tsc／vitest validator 且 MemAvailable **1,748,872 KiB (>700 MiB)** 的单次样本启动；未等待释放通知或干预其他 worktree。fresh `npm run check` 于 **2026-12-21 06:41:54–06:57:45 +08:00** exit 0：Node **3,453 总／3,446 pass／0 fail／0 cancelled／7 默认 build-gated skip／0 todo**；Worker／Functions／Vue 类型、生产构建、**238 个资源引用（134 个扫描文件），缺失／孤儿 0**及全部既有预算通过。vue-tsc 日志确认 heap 1,536 MiB。
+- [x] 对同一 fresh build 显式补跑 6 份 post-build gates **24/24，0 fail／cancelled／skip／todo**，并逐项核对覆盖完整 check 的全部 7 个默认 skip；browser spec TypeScript exit 0。严格 gzip 限额未放宽：Nest route **1,684 B**、Nest Experience **48,534 B**（分别 ≤54,000 B），BlogList cold JS **74,136 B**（≤74,500 B）。本机 gzip 不代表线上传输或设备性能。保留现有 `%VITE_API_BASE%` 未设置、Nest `INEFFECTIVE_DYNAMIC_IMPORT` 与 Vite `PLUGIN_TIMINGS` 提示。
+- [x] **809 项源文件／251 项构建产物**验收前后指纹一致，`git diff --check` 与范围／受保护文件审计通过。严格仅本节 TODO、`src/views/YearbookView.vue`、`src/views/YearbookStyles.css`、`tests/yearbook-ui-state.test.mjs`、`tests/browser/yearbook.spec.ts` 共 5 路径；其余 805 个 tracked 路径保持基线，Hub SHA-256 `2babd1c6b030540640a973bc57ed86c3b173a66564af7b5c6dd40d0fbf1e7107` 不变。错误迁移 `worker/migrations/0005_auth_rate_limit.sql` 不存在且未触碰。新增行凭证 pattern 0 命中（非完整 secret audit）。
+- 流程偏差：本块恢复前已有 **3 次实际代理执行**，超过用户“最多 2 个（含只读）”限制；本次未再启动、恢复或嵌套代理，不宣称流程数量合规或独立审查完成。
+- 文档在提交前完成；仅全绿后单一署名提交，origin／alt 各使用专用 SSH key 与固定 known-hosts 推送一次，认证 `ls-remote` 核对两端 feature 完整 SHA 与 main ref；推后仅更新外部 STATUS、确认干净后停等评审，不合 main、不部署、不追加回填提交或推送。未迁移、写生产数据、改 Cloudflare 或删留言。证据 `output/c-yearbook-source-coverage-20261221/`。
+
 ## C lane — About 时间线选择播报仅报告明确操作（2026-12-21，本地工程验收完成，交付核验见外部 STATUS）
 
 - [x] 时间线底部仍完整显示当前选中里程碑及其细节，但不再把整块富内容面板设为 polite live region。独立 sr-only polite／atomic 状态只在访客明确选择里程碑时播报简短标题；筛选导致的自动选中校正和定时自动巡览保持静默。状态节点常驻时间线根部，不随无结果详情面板卸载，避免恢复筛选时重新插入旧播报。手动相邻导航及相关里程碑的明确点击沿用默认显式播报。

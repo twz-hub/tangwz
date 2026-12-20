@@ -3,7 +3,7 @@
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import PageNav from '@/components/PageNav.vue'
-import Lightbox from '@/components/Lightbox.vue'
+const Lightbox = defineAsyncComponent(() => import('@/components/Lightbox.vue'))
 import { useCopyActionFeedback } from '@/composables/useCopyActionFeedback'
 
 const route = useRoute()
@@ -63,7 +63,7 @@ import {
   type YearbookPosterTheme,
 } from '@/utils/yearbookExport'
 
-interface BookState { entries: JournalSummary[]; offset: number; hasMore: boolean; loaded: boolean; loading: boolean; error: string; retryMore: boolean }
+interface BookState { entries: JournalSummary[]; offset: number; hasMore: boolean; loaded: boolean; loading: boolean; error: string; retryMore: boolean; limited: boolean }
 interface Candidate {
   key: string
   id: number
@@ -92,7 +92,7 @@ const paths = {
   close: 'M6 6l12 12M18 6 6 18',
   refresh: 'M20 7v5h-5M4 17v-5h5M5.3 7a8 8 0 0 1 13.2-2L20 7M4 17l1.5 2A8 8 0 0 0 18.7 17',
 }
-const emptyBook = (): BookState => ({ entries: [], offset: 0, hasMore: false, loaded: false, loading: false, error: '', retryMore: false })
+const emptyBook = (): BookState => ({ entries: [], offset: 0, hasMore: false, loaded: false, loading: false, error: '', retryMore: false, limited: false })
 const emptyBooks = (): Record<JournalBook, BookState> => ({ diary: emptyBook(), daily: emptyBook(), album: emptyBook() })
 const bookStates = ref(emptyBooks())
 const moments = ref<CoupleMoment[]>([])
@@ -186,6 +186,24 @@ const yearValid = computed(() => Number.isInteger(year.value) && year.value >= 1
 const loading = computed(() => momentsLoading.value || books.some((book) => bookStates.value[book].loading))
 const directoryLoaded = computed(() => books.some((book) => bookStates.value[book].loaded))
 const anyLoaded = computed(() => directoryLoaded.value || momentsLoaded.value)
+const sourceCoverage = computed(() => {
+  const counts = { complete: 0, loading: 0, error: 0, unread: 0, more: 0, limited: 0 }
+  for (const book of books) {
+    const state = bookStates.value[book]
+    counts[state.loading ? 'loading' : state.error ? 'error' : !state.loaded ? 'unread' : state.limited ? 'limited' : state.hasMore ? 'more' : 'complete']++
+  }
+  counts[momentsLoading.value ? 'loading' : momentsError.value ? 'error' : !momentsLoaded.value ? 'unread' : momentsHasMore.value ? 'more' : 'complete']++
+  return counts
+})
+const sourceCoverageText = computed(() => {
+  const c = sourceCoverage.value
+  return [`已读完 ${c.complete}/4 个来源`, c.loading && `${c.loading} 个读取中`, c.error && `${c.error} 个读取失败，可在下方重试`, c.unread && `${c.unread} 个尚未读取`, c.more && `${c.more} 个仍有更早记录`, c.limited && `${c.limited} 个已到读取上限，更早记录未确认`].filter(Boolean).join('；') + '。'
+})
+const candidateEmptyText = computed(() => loading.value ? '正在读取回忆，已读取内容会保留。'
+  : sourceCoverage.value.unread === 4 ? '目录还没有翻开。请先读取来源。'
+    : sourceCoverage.value.complete === 4 ? '四个来源已读取完毕，没有这一年的记录。'
+      : sourceCoverage.value.error ? '已读取范围内尚无这一年的记录；仍有来源未成功读取，请在上方重试。'
+        : '已读取范围内尚无这一年的记录；来源尚未读完，请查看上方读取状态。')
 const currentStep = computed(() => previewRecords.value.length ? 3 : anyLoaded.value ? 2 : 1)
 const COMPARE_PREFS_KEY = 'tangwz:yearbook-compare-prefs'
 function readComparePrefs(): { yearA?: number; yearB?: number; diffOnly?: boolean } {
@@ -578,16 +596,32 @@ async function login(saved?: string): Promise<void> {
   }
 }
 
-async function loadBook(book: JournalBook, more = false): Promise<void> {
+function finishSourceRead(trigger?: HTMLElement): void {
+  if (!trigger || document.activeElement !== trigger) return
+  const status = trigger.previousElementSibling as HTMLElement | null
+  void nextTick(() => {
+    if (alive && status?.isConnected && !trigger.isConnected && document.activeElement === document.body) status.focus({ preventScroll: true })
+  })
+}
+
+async function readSource(source: YearbookSource, event: Event): Promise<void> {
+  const state = source === 'moment' ? { loading: momentsLoading.value, error: momentsError.value, retryMore: momentsRetryMore.value } : bookStates.value[source]
+  if (state.loading || previewLoading.value) return
+  const more = state.error ? state.retryMore : true
+  const trigger = event.currentTarget as HTMLElement
+  if (source === 'moment') await loadMoments(more, trigger, true)
+  else await loadBook(source, more, trigger, true)
+}
+
+async function loadBook(book: JournalBook, more = false, trigger?: HTMLElement, preserveSelection = false): Promise<void> {
   const state = bookStates.value[book]
-  if (!author.value || state.loading || previewLoading.value) return
-  if (!more) clearSelection()
+  if (!author.value || state.loading || previewLoading.value || (more && state.limited)) return
+  const clearAfterSuccess = !preserveSelection && !more && state.loaded && !state.error && !loading.value && !momentsError.value && books.every((key) => !bookStates.value[key].error)
   const current = session
   const revision = dataRevision
   const controller = new AbortController()
   controllers.add(controller)
   state.loading = true
-  state.error = ''
   state.retryMore = more
   try {
     const result = await listJournalEntries(token.value, book, more ? state.offset : 0, controller.signal)
@@ -595,33 +629,52 @@ async function loadBook(book: JournalBook, more = false): Promise<void> {
     const known = new Set(state.entries.map((entry) => entry.id))
     state.entries = more ? [...state.entries, ...result.entries.filter((entry) => !known.has(entry.id))] : result.entries
     state.offset = (more ? state.offset : 0) + result.entries.length
-    state.hasMore = result.hasMore && result.entries.length > 0
+    // At the last full allowed page, the API can no longer prove completeness.
+    state.limited = state.offset > 10_000 && result.entries.length === 20
+    state.hasMore = !state.limited && result.hasMore && result.entries.length > 0
     state.loaded = true
-    if (result.hasMore && !result.entries.length) state.error = '目录暂时无法继续，请稍后重新读取。'
+    state.error = result.hasMore && !result.entries.length ? '目录暂时无法继续，请稍后重新读取。' : ''
+    if (clearAfterSuccess && !state.error) clearSelection()
   } catch (cause) {
     if (!alive || current !== session || revision !== dataRevision || handleFailure(cause)) return
     state.error = cause instanceof Error ? cause.message : '这一册没能取回来'
   } finally {
     controllers.delete(controller)
-    if (current === session && revision === dataRevision) state.loading = false
+    if (current === session && revision === dataRevision) {
+      finishSourceRead(trigger)
+      state.loading = false
+    }
   }
 }
 
 async function loadDirectory(): Promise<void> {
   if (!author.value || loading.value || previewLoading.value) return
-  clearSelection()
-  await Promise.all(books.map((book) => loadBook(book)))
+  const current = session
+  const revision = dataRevision
+  const recovering = books.some((book) => !bookStates.value[book].loaded || bookStates.value[book].error)
+  const preserveSelection = recovering || !!momentsError.value
+  const targets = recovering ? books.filter((book) => !bookStates.value[book].loaded || !!bookStates.value[book].error) : books
+  await Promise.all(targets.map((book) => loadBook(book, !!bookStates.value[book].error && bookStates.value[book].retryMore, undefined, true)))
+  if (!preserveSelection && alive && current === session && revision === dataRevision && books.every((book) => bookStates.value[book].loaded && !bookStates.value[book].error)) clearSelection()
 }
 
 async function loadAllSources(): Promise<void> {
   if (!author.value || loading.value || previewLoading.value) return
-  clearSelection()
-  await Promise.all([...books.map((book) => loadBook(book)), loadMoments()])
+  const current = session
+  const revision = dataRevision
+  const recovering = books.some((book) => !bookStates.value[book].loaded || !!bookStates.value[book].error) || !momentsLoaded.value || !!momentsError.value
+  const booksToRead = recovering ? books.filter((book) => !bookStates.value[book].loaded || !!bookStates.value[book].error) : books
+  const readMoments = recovering ? !momentsLoaded.value || !!momentsError.value : true
+  await Promise.all([
+    ...booksToRead.map((book) => loadBook(book, !!bookStates.value[book].error && bookStates.value[book].retryMore, undefined, true)),
+    ...(readMoments ? [loadMoments(!!momentsError.value && momentsRetryMore.value, undefined, true)] : []),
+  ])
+  if (!recovering && alive && current === session && revision === dataRevision && books.every((book) => bookStates.value[book].loaded && !bookStates.value[book].error) && momentsLoaded.value && !momentsError.value) clearSelection()
 }
 
-async function loadMoments(more = false): Promise<void> {
+async function loadMoments(more = false, trigger?: HTMLElement, preserveSelection = false): Promise<void> {
   if (!author.value || momentsLoading.value || previewLoading.value) return
-  if (!more) clearSelection()
+  const clearAfterSuccess = !preserveSelection && !more && momentsLoaded.value && !momentsError.value && !loading.value && books.every((book) => !bookStates.value[book].error)
   const current = session
   const revision = dataRevision
   const oldest = more ? moments.value.at(-1)?.id : undefined
@@ -631,7 +684,6 @@ async function loadMoments(more = false): Promise<void> {
   const controller = new AbortController()
   controllers.add(controller)
   momentsLoading.value = true
-  momentsError.value = ''
   momentsRetryMore.value = more
   try {
     const result = await fetchJson<{ moments: CoupleMoment[] }>(`${API_BASE}/api/couple/moments?${params}`, 15_000, {
@@ -643,12 +695,17 @@ async function loadMoments(more = false): Promise<void> {
     moments.value = more ? [...moments.value, ...next] : result.moments
     momentsHasMore.value = result.moments.length === 20 && (!more || next.length > 0)
     momentsLoaded.value = true
+    momentsError.value = more && result.moments.length === 20 && !next.length ? '动态暂时无法继续，请稍后重试。' : ''
   } catch (cause) {
     if (!alive || current !== session || revision !== dataRevision || handleFailure(cause)) return
     momentsError.value = cause instanceof Error ? cause.message : '动态没能取回来'
   } finally {
     controllers.delete(controller)
-    if (current === session && revision === dataRevision) momentsLoading.value = false
+    if (current === session && revision === dataRevision) {
+      if (clearAfterSuccess && !momentsError.value) clearSelection()
+      finishSourceRead(trigger)
+      momentsLoading.value = false
+    }
   }
 }
 
@@ -1034,16 +1091,16 @@ onBeforeUnmount(() => {
             <button class="yb-button" type="button" :disabled="loading || previewLoading" @click="loadDirectory"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="directoryLoaded ? paths.refresh : paths.book" /></svg>{{ directoryLoaded ? '重新读取三册目录' : '读取三册目录' }}</button>
             <button class="yb-button" type="button" :disabled="momentsLoading || previewLoading" @click="loadMoments()"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.refresh" /></svg>{{ momentsLoaded ? '重新读取动态' : '读取动态' }}</button>
           </div>
-          <p class="yearbook-boundary">每册与动态每次读取最近 20 条。以下只显示已读取范围内的 {{ year || '所选年份' }} 年记录。</p>
+          <p class="yearbook-boundary">每册与动态每次读取最近 20 条。以下只显示已读取范围内的 {{ year || '所选年份' }} 年记录。<span role="status" aria-live="polite" aria-atomic="true">{{ sourceCoverageText }}</span></p>
           <ul class="yearbook-sources" aria-label="回忆来源">
             <li v-for="book in books" :key="book" :data-source="book">
-              <div><strong>{{ yearbookSourceLabels[book] }}</strong><span class="yb-status" :class="{ ok: bookStates[book].loaded && !bookStates[book].error, busy: bookStates[book].loading, err: !!bookStates[book].error }">{{ bookStates[book].loading ? '读取中…' : bookStates[book].error ? '读取失败' : bookStates[book].loaded ? `已读取 ${bookStates[book].entries.length} 条` : '尚未读取' }}</span></div>
-              <button v-if="bookStates[book].error || bookStates[book].hasMore" class="yb-text-button" type="button" :disabled="bookStates[book].loading || previewLoading" @click="loadBook(book, bookStates[book].error ? bookStates[book].retryMore : true)">{{ bookStates[book].error ? '重试' : '更早的记录' }}</button>
+              <div tabindex="-1"><strong>{{ yearbookSourceLabels[book] }}</strong><span class="yb-status" :class="{ ok: bookStates[book].loaded && !bookStates[book].error && !bookStates[book].limited, busy: bookStates[book].loading, err: !!bookStates[book].error }">{{ bookStates[book].loading ? '读取中…' : bookStates[book].error ? '读取失败' : bookStates[book].limited ? '已到读取上限，更早记录未确认' : bookStates[book].loaded ? `已读取 ${bookStates[book].entries.length} 条` : '尚未读取' }}</span></div>
+              <button v-if="bookStates[book].error || bookStates[book].hasMore" class="yb-text-button" type="button" :aria-disabled="bookStates[book].loading || previewLoading" :aria-label="`${bookStates[book].error ? '重试读取' : '读取更早的'}${yearbookSourceLabels[book]}`" @click="readSource(book, $event)">{{ bookStates[book].loading ? '读取中…' : bookStates[book].error ? '重试' : '更早的记录' }}</button>
               <p v-if="bookStates[book].error" class="yb-error" role="alert">{{ bookStates[book].error }}</p>
             </li>
             <li data-source="moment">
-              <div><strong>我们的动态</strong><span class="yb-status" :class="{ ok: momentsLoaded && !momentsError, busy: momentsLoading, err: !!momentsError }">{{ momentsLoading ? '读取中…' : momentsError ? '读取失败' : momentsLoaded ? `已读取 ${moments.length} 条` : '尚未读取' }}</span></div>
-              <button v-if="momentsError || momentsHasMore" class="yb-text-button" type="button" :disabled="momentsLoading || previewLoading" @click="loadMoments(momentsError ? momentsRetryMore : true)">{{ momentsError ? '重试' : '更早的动态' }}</button>
+              <div tabindex="-1"><strong>{{ yearbookSourceLabels.moment }}</strong><span class="yb-status" :class="{ ok: momentsLoaded && !momentsError, busy: momentsLoading, err: !!momentsError }">{{ momentsLoading ? '读取中…' : momentsError ? '读取失败' : momentsLoaded ? `已读取 ${moments.length} 条` : '尚未读取' }}</span></div>
+              <button v-if="momentsError || momentsHasMore" class="yb-text-button" type="button" :aria-disabled="momentsLoading || previewLoading" :aria-label="`${momentsError ? '重试读取' : '读取更早的'}${yearbookSourceLabels.moment}`" @click="readSource('moment', $event)">{{ momentsLoading ? '读取中…' : momentsError ? '重试' : '更早的动态' }}</button>
               <p v-if="momentsError" class="yb-error" role="alert">{{ momentsError }}</p>
             </li>
           </ul>
@@ -1082,11 +1139,9 @@ onBeforeUnmount(() => {
             <button class="yb-text-button" type="button" :disabled="!filteredCandidates.length || previewLoading || loading" @click="selectVisible">一键全选当前（最多 {{ YEARBOOK_SELECTION_LIMIT }} 条）</button>
             <button class="yb-text-button" type="button" :disabled="!candidates.length || previewLoading || loading" @click="autoSelectHighlights">自动精选年度亮点</button>
           </div>
-          <p v-if="loading && !candidates.length" class="yb-state" role="status">正在读取回忆…</p>
-          <p v-else-if="!anyLoaded" class="yb-state">目录还没有翻开。</p>
-          <p v-else-if="!candidates.length" class="yb-state">已读取的目录里还没有这一年的记录。</p>
+          <p v-if="!candidates.length" class="yb-state">{{ candidateEmptyText }}</p>
           <div v-else-if="!filteredCandidates.length" class="yb-state">
-            <p>{{ searchQuery.trim() ? `没有找到与“${searchQuery.trim()}”相关的记录。` : '当前筛选下还没有这一年的记录。' }}</p>
+            <p>{{ searchQuery.trim() ? `已读取范围内没有与“${searchQuery.trim()}”相关的记录。` : '已读取范围内没有符合当前筛选的记录。' }}</p>
             <button v-if="hasActiveYearbookFilters({ source: sourceFilter, month: monthFilter, onlyWithPhotos }) || searchQuery.trim()" type="button" class="yb-text-button" @click="resetYearbookFilters">重置筛选</button>
           </div>
           <ul v-else-if="viewMode === 'timeline'" class="yearbook-candidates">

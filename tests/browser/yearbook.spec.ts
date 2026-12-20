@@ -169,6 +169,142 @@ test('builds a private yearbook only from explicitly loaded and selected memorie
   expect(errors).toEqual([])
 })
 
+test('source coverage and recovery remain truthful and keyboard reachable through retries and terminal pages', async ({ page }) => {
+  const api = await fixtures(page)
+  const errors: string[] = []
+  page.on('pageerror', (error) => errors.push(error.message))
+  const offsets: number[] = []
+  let dailyAttempts = 0
+  let releaseRetry!: () => void
+  const retryReleased = new Promise<void>((resolve) => { releaseRetry = resolve })
+  await page.route('**/api/nest/journal?*', async (route) => {
+    const params = new URL(route.request().url()).searchParams
+    const book = params.get('book')
+    const offset = Number(params.get('offset') ?? 0)
+    if (book === 'daily') {
+      dailyAttempts++
+      if (dailyAttempts < 3) {
+        await route.fulfill({ status: 503, json: { error: '合成来源暂不可用' } })
+        return
+      }
+      await retryReleased
+    }
+    if (book === 'diary') offsets.push(offset)
+    await route.fulfill({ json: { entries: book === 'diary' && offset === 0
+      ? [{ id: 11, book, title: '河边散步', entry_date: '2026-10-08', author: 'tangwz', photo_count: 0, excerpt: '已读摘要' }]
+      : [], hasMore: book === 'diary' && offset === 0, author: 'tangwz' } })
+  })
+  const cursors: Array<string | null> = []
+  await page.route('**/api/couple/moments?*', async (route) => {
+    const params = new URL(route.request().url()).searchParams
+    expect(params.get('limit')).toBe('20')
+    const cursor = params.get('before_id')
+    cursors.push(cursor)
+    await route.fulfill({ json: { moments: cursor ? [] : Array.from({ length: 20 }, (_, index) => ({ id: 40 - index, author: 'tangwz', content: '合成旧年动态', images: [], created_at: Date.UTC(2025, 9, 8) })) } })
+  })
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.goto('/memories')
+  await page.getByLabel('情侣口令', { exact: true }).fill(TOKEN)
+  await page.getByLabel('情侣口令', { exact: true }).press('Tab')
+  await page.keyboard.press('Enter')
+  await page.getByLabel('年份', { exact: true }).fill('2026')
+  const coverage = page.locator('.yearbook-boundary [role="status"]')
+  await expect(coverage).toContainText('4 个尚未读取')
+  const readAll = page.getByRole('button', { name: '全部读取', exact: true })
+  const readBooks = page.getByRole('button', { name: '读取三册目录', exact: true })
+  const readMoments = page.getByRole('button', { name: '读取动态', exact: true })
+  await readAll.focus()
+  await page.keyboard.press('Tab')
+  await expect(readBooks).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(readMoments).toBeFocused()
+  await page.keyboard.press('Shift+Tab')
+  await page.keyboard.press('Shift+Tab')
+  await expect(readAll).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(coverage).toHaveText('已读完 1/4 个来源；1 个读取失败，可在下方重试；2 个仍有更早记录。')
+  await expect(page.locator('.yearbook-candidate')).toHaveCount(1)
+  const chosen = page.getByRole('checkbox', { name: '选入《河边散步》', exact: true })
+  await chosen.check()
+
+  const diarySource = page.locator('[data-source="diary"]')
+  const dailySource = page.locator('[data-source="daily"]')
+  const momentSource = page.locator('[data-source="moment"]')
+  const olderDiary = diarySource.getByRole('button')
+  const retry = dailySource.getByRole('button')
+  await olderDiary.focus()
+  await page.keyboard.press('Tab')
+  await expect(retry).toBeFocused()
+  expect(await retry.evaluate(el => ({ style: getComputedStyle(el).outlineStyle, width: getComputedStyle(el).outlineWidth }))).toEqual({ style: 'solid', width: '2px' })
+  await page.keyboard.press('Enter')
+  await expect.poll(() => dailyAttempts).toBe(2)
+  await expect(retry).toHaveAttribute('aria-disabled', 'false')
+  await expect(retry).toBeFocused()
+  await expect(chosen).toBeChecked()
+  await page.keyboard.press('Space')
+  await expect.poll(() => dailyAttempts).toBe(3)
+  await expect(retry).toHaveAttribute('aria-disabled', 'true')
+  await expect(retry).toBeFocused()
+  await expect(coverage).toContainText('1 个读取中')
+  await expect(page.locator('.yearbook-candidate')).toHaveCount(1)
+  await page.keyboard.press('Enter')
+  expect(dailyAttempts).toBe(3)
+  releaseRetry()
+  await expect(retry).toHaveCount(0)
+  await expect(dailySource.locator('div[tabindex="-1"]')).toBeFocused()
+  await expect(chosen).toBeChecked()
+  await page.keyboard.press('Tab')
+  await expect(momentSource.getByRole('button')).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(momentSource.getByRole('button')).toHaveCount(0)
+  await expect(momentSource.locator('div[tabindex="-1"]')).toBeFocused()
+  await olderDiary.focus()
+  await page.keyboard.press('Space')
+  await expect(olderDiary).toHaveCount(0)
+  await expect(diarySource.locator('div[tabindex="-1"]')).toBeFocused()
+  await expect(coverage).toHaveText('已读完 4/4 个来源。')
+  await expect(chosen).toBeChecked()
+  expect(offsets).toEqual([0, 1])
+  expect(cursors).toEqual([null, '21'])
+  await expectAccessible(page)
+  expect(api.requests.filter(({ path }) => /^\/api\/nest\/journal\/\d+$/.test(path))).toEqual([])
+  expect(api.unexpected).toEqual([])
+  expect(api.remoteRequests).toEqual([])
+  expect(errors).toEqual([])
+})
+
+test('an empty year stays incomplete until failed and unread sources have been recovered', async ({ page }) => {
+  const api = await fixtures(page)
+  let fail = true
+  await page.route('**/api/nest/journal?*', async (route) => {
+    await route.fulfill({ status: fail ? 503 : 200, json: fail ? { error: '合成来源暂不可用' } : { entries: [], hasMore: false, author: 'tangwz' } })
+  })
+  await page.route('**/api/couple/moments?*', async (route) => {
+    await route.fulfill({ json: { moments: [] } })
+  })
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.goto('/memories')
+  await page.getByLabel('情侣口令', { exact: true }).fill(TOKEN)
+  await page.getByRole('button', { name: '解锁', exact: true }).click()
+  await page.getByRole('button', { name: '读取三册目录', exact: true }).press('Enter')
+  const empty = page.locator('.yearbook-picking > .yb-state')
+  const coverage = page.locator('.yearbook-boundary [role="status"]')
+  await expect(coverage).toContainText('3 个读取失败')
+  await expect(coverage).toContainText('1 个尚未读取')
+  await expect(empty).toContainText('来源未成功读取')
+  await expectAccessible(page)
+  fail = false
+  await page.getByRole('button', { name: '全部读取', exact: true }).press('Space')
+  await expect(coverage).toHaveText('已读完 4/4 个来源。')
+  await expect(empty).toHaveText('四个来源已读取完毕，没有这一年的记录。')
+  await expect(page.locator('.yearbook-sources button')).toHaveCount(0)
+  await expectAccessible(page)
+  await page.getByRole('button', { name: '锁上回忆册', exact: true }).click()
+  await expect(coverage).toHaveCount(0)
+  expect(api.unexpected).toEqual([])
+  expect(api.remoteRequests).toEqual([])
+})
+
 test('locking discards late private details and allows a fresh unlock', async ({ page }) => {
   const api = await fixtures(page)
   let releaseDetail!: () => void

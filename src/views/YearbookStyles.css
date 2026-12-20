@@ -12,7 +12,7 @@ h1 { margin: 0; color: var(--text-strong); font: 600 30px/1.45 inherit; }
 .yb-button, .yb-icon-button, .yb-chip { display: inline-flex; align-items: center; justify-content: center; gap: 8px; border: 1px solid rgb(255 255 255 / .18); font: inherit; font-size: 12px; cursor: pointer; }
 .yb-button, .yb-icon-button { min-height: 44px; padding: 9px 14px; border-radius: 8px; color: var(--text-normal); background: rgb(255 255 255 / .05); }
 .yb-button.primary, .yb-chip.active { border-color: var(--ya1); color: #e4fff5; background: #275348; }
-.yearbook-page button:disabled { opacity: .45; cursor: default; }
+.yearbook-page button:disabled, .yearbook-page button[aria-disabled="true"] { opacity: .45; cursor: default; }
 .yearbook-page :focus-visible { outline: 2px solid #85cfbc; outline-offset: 3px; }
 .yb-icon-button { width: 44px; padding: 0; flex: 0 0 44px; }
 .yb-text-button { border: 0; padding: 8px 0; min-height: 40px; background: transparent; color: #b9e2d4; font: inherit; font-size: 12px; text-decoration: underline; cursor: pointer; }
