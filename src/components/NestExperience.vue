@@ -645,8 +645,8 @@ async function toggleActions(): Promise<void> {
     // Only fetch and mount audio controls after the first explicit menu open.
     audioMounted.value = true
     await nextTick()
-    actionsRef.value?.querySelector<HTMLButtonElement>('.actions-panel button:not(:disabled)')?.focus()
-  }
+    if (actionsOpen.value) actionsRef.value?.querySelector<HTMLButtonElement>('.actions-panel button:not(:disabled)')?.focus()
+  } else actionsButton.value?.focus({ preventScroll: true })
 }
 
 function closeActions(event: Event): void {
@@ -1614,10 +1614,10 @@ function cancelPointer(event?: PointerEvent): void {
 }
 
 function onKey(event: KeyboardEvent): void {
-  if (event.isComposing || event.keyCode === 229 || event.ctrlKey || event.metaKey || event.altKey || busy.value || state.value.bookOpen || atlasOpen.value || stationOpen.value || inputOverlayBlocked.value) return
+  if (event.target !== canvasRef.value || event.isComposing || event.keyCode === 229 || event.ctrlKey || event.metaKey || event.altKey || !ready.value || error.value || document.hidden || disposed || busy.value || state.value.bookOpen || shelfSwitching.value || atlasLoading.value || atlasOpen.value || stationOpen.value || inputOverlayBlocked.value) return
   if (walking.value && ['KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(event.code)) {
     event.preventDefault()
-    heldKeys.add(event.code)
+    if (!event.repeat) heldKeys.add(event.code)
     syncMovement()
     return
   }
@@ -1645,11 +1645,7 @@ function onKeyUp(event: KeyboardEvent): void {
 
 function onPageKey(event: KeyboardEvent): void {
   if (state.value.bookOpen || atlasOpen.value || stationOpen.value || inputOverlayBlocked.value) return
-  if (actionsOpen.value && event.key === 'Escape') { actionsKey(event); return }
-  if (actionsOpen.value) return
-  if (event.target === canvasRef.value || !(event.target instanceof HTMLElement)) return
-  if (event.target.closest('select, input, textarea, [contenteditable="true"]')) return
-  if (['KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(event.code)) onKey(event)
+  if (actionsOpen.value && event.key === 'Escape') actionsKey(event)
 }
 
 onMounted(() => {
@@ -1740,7 +1736,7 @@ onBeforeUnmount(() => {
         :class="{ 'is-ready': ready }"
         :tabindex="ready ? 0 : -1"
         :aria-hidden="!ready"
-        aria-label="小窝三维场景"
+        :aria-label="`小窝场景：${walking ? 'WASD移动；' : ''}方向键环顾，Home还原，+/-缩放`"
         @pointerdown="onDown"
         @pointermove="!visitorOpen && scene?.pointerMove($event)"
         @pointerup="onUp"
@@ -1783,7 +1779,7 @@ onBeforeUnmount(() => {
       <output v-if="touchFrames">{{ touchFrames.fps.toFixed(0) }} FPS · 均值 {{ touchFrames.avgFps.toFixed(0) }} · 最低 {{ touchFrames.minFps.toFixed(0) }} · {{ touchFrames.preset }}{{ touchFrames.limited ? ' · 已降档' : '' }}（点击时快照，非设备跑分）</output>
       <output v-else>帧率未采样；静止或暂停时不估算。</output>
     </div>
-    <div v-if="ready && walking" class="walk-joystick" role="application" aria-label="虚拟摇杆">
+    <div v-if="ready && walking" class="walk-joystick" role="group" aria-label="虚拟摇杆（触控备用）">
       <div class="joystick-bg" ref="joystickRef" @pointerdown="joystickDown" @pointermove="joystickMove" @pointerup="joystickUp" @pointercancel="joystickUp" @lostpointercapture="joystickUp">
         <div class="joystick-knob" :style="{ transform: `translate(${joystickX}px, ${joystickY}px)` }"></div>
       </div>
@@ -1812,9 +1808,9 @@ onBeforeUnmount(() => {
             data-object-atlas-trigger
             class="nest-icon actions-toggle"
             type="button"
-            aria-label="更多互动"
             aria-controls="nest-object-actions"
             :aria-expanded="actionsOpen"
+            aria-label="更多互动"
             :disabled="busy"
             @click="toggleActions"
           >

@@ -44,6 +44,11 @@ vm.runInNewContext(ts.transpileModule(viewTemplate.code, { compilerOptions }).ou
 const renderView = state => templateModule.exports.render({}, [], {}, vue.proxyRefs(state), {}, {})
 const nodes = node => !node || typeof node !== 'object' ? [] : [node, ...(Array.isArray(node.children) ? node.children.flatMap(nodes) : [])]
 const vnodeText = node => typeof node === 'string' ? node : typeof node?.children === 'string' ? node.children : (node?.children ?? []).map(vnodeText).join('')
+const keyEvent = (target, key, code = key, extra = {}) => ({
+  target, key, code, defaultPrevented: false, isComposing: false, keyCode: 0,
+  ctrlKey: false, metaKey: false, altKey: false, repeat: false,
+  preventDefault() { this.defaultPrevented = true }, ...extra,
+})
 
 function view({ storageFails = false, atlasFails = false, catModule = {}, enhancedModule = {}, stored = {}, documentHidden = false, journeyImport = { default: { name: 'NestVisitorJourney' } } } = {}) {
   const module = { exports: {} }
@@ -391,6 +396,126 @@ test('unmounting while deferred scene modules load does not construct or start a
   assert.equal(frames.length, 0)
 })
 
+test('canvas-focused keyboard controls walk, rotate, zoom and reset without consuming Tab', () => {
+  const { state, moves, writes } = view()
+  state.ready.value = true
+  state.canvasRef.value = vue.markRaw({})
+  const canvas = () => nodes(renderView(state)).find(node => node.type === 'canvas')
+  const press = (key, code, extra) => {
+    const event = keyEvent(state.canvasRef.value, key, code, extra)
+    canvas().props.onKeydown(event)
+    return event
+  }
+  assert.equal(canvas().props['aria-label'], '小窝场景：WASD移动；方向键环顾，Home还原，+/-缩放')
+  assert.equal(press('w', 'KeyW').defaultPrevented, true)
+  assert.deepEqual(moves.at(-1), [1, 0])
+  state.error.value = true
+  const unavailable = press('ArrowLeft')
+  assert.equal(unavailable.defaultPrevented, false)
+  state.error.value = false
+  press('d', 'KeyD')
+  assert.deepEqual(moves.at(-1), [1, 1])
+  press('s', 'KeyS')
+  assert.deepEqual(moves.at(-1), [0, 1])
+  state.onKeyUp(keyEvent({}, 's', 'KeyS'))
+  assert.deepEqual(moves.at(-1), [1, 1], 'a key release outside the canvas still releases an owned key')
+  press('w', 'KeyW', { repeat: true })
+  assert.deepEqual(moves.at(-1), [1, 1])
+  canvas().props.onBlur()
+  assert.deepEqual(moves.at(-1), [0, 0])
+  press('w', 'KeyW', { repeat: true })
+  assert.deepEqual(moves.at(-1), [0, 0], 'focus return with a held-key repeat cannot restart walking')
+
+  const calls = []
+  state.scene = { rotate: (...args) => calls.push(['rotate', ...args]), zoom: value => calls.push(['zoom', value]),
+    stopMoving: () => calls.push(['stop']), resetView: () => calls.push(['reset']) }
+  for (const key of ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', '+', '=', '-', 'Home']) {
+    assert.equal(press(key).defaultPrevented, true, key)
+  }
+  assert.deepEqual(calls, [['rotate', 0.12, 0], ['rotate', -0.12, 0], ['rotate', 0, 0.1], ['rotate', 0, -0.1],
+    ['zoom', true], ['zoom', true], ['zoom', false], ['stop'], ['reset']])
+  for (const shiftKey of [true, false]) assert.equal(press('Tab', 'Tab', { shiftKey }).defaultPrevented, false)
+  const joystick = nodes(renderView(state)).find(node => node.props?.class === 'walk-joystick')
+  assert.equal(joystick.props.role, 'group')
+  assert.equal(joystick.props['aria-label'], '虚拟摇杆（触控备用）')
+  state.state.value.mode = 'overview'
+  assert.equal(canvas().props['aria-label'], '小窝场景：方向键环顾，Home还原，+/-缩放')
+  assert.equal(press('w', 'KeyW').defaultPrevented, false, 'overview does not accept walk keys')
+  assert.deepEqual(writes, [], 'keyboard navigation does not record completed interactions')
+})
+
+test('page and unavailable-canvas keys never move the scene or consume native controls', () => {
+  const { state, moves, writes, document, unmount } = view()
+  state.ready.value = true
+  state.canvasRef.value = vue.markRaw({})
+  const calls = []
+  state.scene = { rotate: () => calls.push('rotate'), zoom: () => calls.push('zoom'),
+    resetView: () => calls.push('reset'), stopMoving() {}, setMovement: (...args) => moves.push(args), dispose() {} }
+  const send = (target, key, code, extra) => {
+    const event = keyEvent(target, key, code, extra)
+    state.onKey(event)
+    state.onPageKey(event)
+    assert.equal(event.defaultPrevented, false, `${key} remains native outside the active canvas`)
+  }
+  for (const actionsOpen of [false, true]) {
+    state.actionsOpen.value = actionsOpen
+    for (const tagName of ['BUTTON', 'A', 'SELECT', 'INPUT', 'TEXTAREA', 'SUMMARY', 'DIV']) {
+      const target = { tagName }
+      for (const [key, code] of [['w', 'KeyW'], ['a', 'KeyA'], ['s', 'KeyS'], ['d', 'KeyD'], ['ArrowLeft', 'ArrowLeft'], ['Home', 'Home'], ['+', 'Equal'], ['Tab', 'Tab'], ['Enter', 'Enter'], [' ', 'Space']]) send(target, key, code)
+    }
+  }
+  state.actionsOpen.value = false
+  const blocked = () => {
+    send(state.canvasRef.value, 'w', 'KeyW')
+    send(state.canvasRef.value, 'ArrowLeft', 'ArrowLeft')
+  }
+  for (const key of ['bookOpen']) { state.state.value[key] = true; blocked(); state.state.value[key] = false }
+  for (const phase of ['entering', 'leaving']) { state.state.value.phase = phase; blocked() }
+  state.state.value.phase = 'inside'
+  for (const key of ['error', 'shelfSwitching', 'atlasLoading', 'atlasOpen', 'stationOpen', 'visitorOpen', 'photoOpen', 'wallOpen', 'visitorPhotosOpen', 'gameOpen', 'featureLoading']) {
+    state[key].value = true; blocked(); state[key].value = false
+  }
+  state.ready.value = false; blocked(); state.ready.value = true
+  document.hidden = true; blocked(); document.hidden = false
+  for (const extra of [{ isComposing: true }, { keyCode: 229 }, { ctrlKey: true }, { metaKey: true }, { altKey: true }]) {
+    send(state.canvasRef.value, 'w', 'KeyW', extra)
+    send(state.canvasRef.value, 'ArrowLeft', 'ArrowLeft', extra)
+  }
+  assert.deepEqual(moves, [])
+  assert.deepEqual(calls, [])
+  unmount()
+  moves.length = 0
+  blocked()
+  assert.deepEqual(moves, [], 'disposed canvases cannot accept input')
+  assert.deepEqual(calls, [])
+  assert.deepEqual(writes, [])
+})
+
+test('more-actions toggle focuses its first control, returns to its trigger, and drops a cancelled opening', async () => {
+  const { state } = view()
+  state.ready.value = true
+  state.settledInside.value = true
+  const calls = []
+  state.actionsRef.value = { querySelector(selector) {
+    assert.equal(selector, '.actions-panel button:not(:disabled)')
+    return { focus: () => calls.push('first') }
+  } }
+  state.actionsButton.value = { focus: options => calls.push(options?.preventScroll ? 'trigger' : 'escape') }
+  const trigger = () => nodes(renderView(state)).find(node => node.props?.['aria-controls'] === 'nest-object-actions')
+  assert.equal(trigger().props['aria-label'], '更多互动')
+  await trigger().props.onClick()
+  assert.equal(trigger().props['aria-label'], '更多互动')
+  assert.equal(trigger().props['aria-expanded'], true)
+  assert.deepEqual(calls, ['first'])
+  await trigger().props.onClick()
+  assert.equal(trigger().props['aria-label'], '更多互动')
+  assert.deepEqual(calls, ['first', 'trigger'])
+  const pending = state.toggleActions()
+  state.actionsOpen.value = false
+  await pending
+  assert.deepEqual(calls, ['first', 'trigger'], 'an obsolete nextTick cannot steal focus')
+})
+
 test('mobile joystick pace filters jitter, lowers speed on precise mode, and frame snapshot samples on demand', () => {
   const { state, moves, sceneStats, document } = view()
   state.ready.value = true; state.state.value = { ...state.state.value, mode: 'walk', phase: 'inside' }
@@ -472,7 +597,7 @@ test('station pauses the previously running scene, blocks competing atlas and mo
   state.openStation()
   await state.openAtlas('cat')
   assert.equal(state.atlasOpen.value, false)
-  state.onKey({ key: 'w', code: 'KeyW', preventDefault: () => assert.fail('station must not dispatch movement') })
+  state.onKey({ target: null, key: 'w', code: 'KeyW', preventDefault: () => assert.fail('station must not dispatch movement') })
   await state.closeStation()
   assert.deepEqual(calls, ['stop', 'start', 'focus'])
   state.error.value = true
@@ -516,7 +641,7 @@ test('an open book prevents overlapping atlas locks and atlas keyboard input nev
   assert.equal(state.atlasOpen.value, false)
   state.state.value.bookOpen = false
   state.atlasOpen.value = true
-  state.onKey({ key: 'w', code: 'KeyW', preventDefault: () => assert.fail('atlas must not intercept movement keys') })
+  state.onKey({ target: null, key: 'w', code: 'KeyW', preventDefault: () => assert.fail('atlas must not intercept movement keys') })
   assert.equal(moves.length, 0)
 })
 
@@ -618,8 +743,8 @@ test('visitor modal excludes station, reading, atlas, camera, joystick and page 
   state.performAction('book')
   state.onDown({})
   down(1, 52, 20)
-  state.onPageKey({ key: 'w', code: 'KeyW' })
-  state.onKey({ key: 'w', code: 'KeyW' })
+  state.onPageKey({ target: {}, key: 'w', code: 'KeyW' })
+  state.onKey({ target: null, key: 'w', code: 'KeyW' })
   assert.equal(state.stationOpen.value, false)
   assert.equal(state.atlasOpen.value, false)
   assert.equal(state.state.value.bookOpen, false)
@@ -732,8 +857,8 @@ test('photo mode is intent-loaded, stops rendering, blocks input and resumes onl
   assert.deepEqual(calls, ['stop'])
   assert.equal(state.audioPaused.value, true)
   assert.equal(await (await state.capturePhoto()).text(), 'snapshot')
-  state.onKey({ key: 'w', code: 'KeyW' })
-  state.onPageKey({ key: 'w', code: 'KeyW' })
+  state.onKey({ target: null, key: 'w', code: 'KeyW' })
+  state.onPageKey({ target: {}, key: 'w', code: 'KeyW' })
   down(1, 52, 20)
   assert.deepEqual(moves, [])
   state.openStation()
@@ -812,7 +937,7 @@ test('game intent load pauses scene, blocks movement and awards only completed v
   await state.openFeature('game')
   assert.equal(state.gameOpen.value, true)
   assert.equal(state.audioPaused.value, true)
-  state.onKey({ key: 'w', code: 'KeyW' }); down(1, 52, 20)
+  state.onKey({ target: null, key: 'w', code: 'KeyW' }); down(1, 52, 20)
   await state.openFeature('photo'); state.openVisitorNote()
   assert.deepEqual(moves, []); assert.equal(state.photoOpen.value, false); assert.equal(state.visitorOpen.value, false)
   state.completeGame('other', 4); assert.equal(writes.length, 0)

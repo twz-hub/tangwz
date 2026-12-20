@@ -451,6 +451,14 @@ Shared project backlog. Agents should update this file when an item is completed
 
 ## Nest Cartoon Redesign (2026-12-12, Branch Only)
 
+### 第一百一十块 Nest：场景键盘操作无障碍（2026-12-21，本地工程验收完成，交付核验见外部 STATUS）
+- [x] 三维场景的 WASD、方向键、Home 与 +/- 控制仅在场景画布聚焦时响应；页面其他区域和按钮、链接、表单、summary 等均不被场景拦键。画布不可用、切页／隐藏、场景忙、书本／图鉴／电台／访客工具开启、IME或修饰键时不驱动场景；已持有移动键在 blur／keyup 后释放，重复 keydown 不重启已释放移动。
+- [x] 场景画布名称按庭院／漫游模式说明可用键；触屏虚拟摇杆为具名 group，不宣告 application。更多互动打开后只在菜单仍开启时将焦点送入首个可用按钮，关闭回原触发器，不增加显眼访客面板。没有新存储、网络、路由、计时器、进度或场景资源。
+- [x] 最新冻结源码聚焦 **78/78**，0失败／取消／跳过／todo；只读独立审查未发现已验证的具体正确性问题。fresh 串行 `npm run check` 退出 **0**：Node **3,219总／3,212通过／7个既有build-gated skip／0失败／0取消／0todo**；Worker／Functions／Vue类型、Vite生产构建、资源完整性及原性能预算通过。资源 **217项引用／123扫描文件／缺失与孤儿0**。测试CPU0、并发1、vue-tsc heap1536 MiB、其他Node heap768 MiB。同一 fresh build 的Blog／Home显式门禁 **24/24**、0失败／取消／跳过／todo，逐项覆盖全量检查七个构建门控skip；门禁前后 **230个构建文件及私有清单SHA-256相同**。
+- [x] 未放宽任何预算：Nest 三dynamic-entry实际文件Node zlib gzip **1,686＋47,579＋4,701＝53,966 B（≤54,000，余34 B）**；BlogList cold JS **74,088 B（≤74,500，余412 B）**。三入口直加不代表依赖闭包；本地gzip非线上传输／GPU／FPS指标。全量保留 **158条既有Vue fixture warnings**及 **2条本机 `%VITE_API_BASE%` 未设置提示**，不声称零warning。Fake SFC与单测不代表真实浏览器Tab／原生键盘默认动作、视觉焦点、读屏、Axe或实体设备验收；本机Ego不可用，以上均未验。
+- [x] 严格四路径（本文件和三处Nest源码／回归），无改预算／package／路由／Worker／Functions／生产配置。767个范围外跟踪路径的基线哈希不变；禁用错误迁移不存在／未执行；新增凭证模式命中0（非完整secret audit）；`git diff --check`通过。保留重启时中断且无exit的全量轮、之前同构建测得54,007 B超限轮，以及误用768 MiB启动额外build导致vue-tsc OOM的记录；均不计最终验收，完整证据在忽略目录 `output/nest-hundredtenth/`。
+- 子代理总数 **2/2**（只读历史恢复、只读最终审查），不再新增。交付边界：仅本分支单一署名提交；origin／alt用各自专用SSH key及指定known-hosts各推一次，`ls-remote`核完整SHA和main不变，推后更新外部STATUS并停止等评审。不合main、不部署／上线、不迁移、不操作生产／D1／Cloudflare。
+
 ### 第一百零九块 Nest：访客路线键盘完整流程（2026-12-21，本地验收完成，交付核验中）
 - [x] 在既有默认折叠路线内补键盘路径：原生 `details`／`summary` 与按钮继续负责展开、Tab／Shift+Tab 顺序导航及 Enter／空格激活，不造焦点陷阱或新快捷键；小径内提供紧凑提示。路线内首次 Escape 只收起并清除临时路线／历史、焦点还给 summary，阻止它同时关闭父级“更多互动”；按住 Escape 的重复事件仍隔离，之后一次独立 Escape 可关父菜单并回到原触发器。路线外 Escape 仍交父级处理。
 - [x] 组合期间不拦原生 Tab；Escape 保留 IME 默认取消，同时隔离父级关闭。组件 composition 状态、`isComposing` 或 legacy 229 均触发 Enter keydown 阻止，且不让组合事件驱动场景键盘；keyup 不阻断。已 defaultPrevented 的 Escape 不覆盖上游决定。原有可信点击、真实事实／会话／场景／route-editor guards 与生命周期清理保持；不增加保存、网络、计时器、场景写入或显眼访客入口。

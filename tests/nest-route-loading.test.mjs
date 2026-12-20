@@ -101,6 +101,8 @@ test('toolbar labels are visible text inside original targets and do not replace
   for (const kind of ['game', 'photo', 'wall', 'photos']) assert.equal(experience.split(`@click="openFeature('${kind}')"`).length - 1, 1, `${kind} keeps exactly one original entry`)
   assert.match(experience, /<NestVisitorGreetings\b/)
   assert.match(experience, /<NestCatInteractionCards\b/)
+  assert.match(experience, /function onKey\(event: KeyboardEvent\): void \{\n  if \(event\.target !== canvasRef\.value/)
+  assert.match(experience, /actionsButton\?\.focus\(\{ preventScroll: true \}\)/)
   assert.match(experience, /state\.value\.bookOpen \? '合上手账' : '翻开手账'/)
   assert.match(experience, /state\.value\.curtainsOpen \? '拉上窗帘' : '拉开窗帘'/)
   assert.match(experience, /class="tool-label" aria-hidden="true">\{\{ label \}\}/)
