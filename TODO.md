@@ -1,5 +1,16 @@
 # Project TODO
 
+## C lane — About 时间线选择播报仅报告明确操作（2026-12-21，本地工程验收完成，交付核验见外部 STATUS）
+
+- [x] 时间线底部仍完整显示当前选中里程碑及其细节，但不再把整块富内容面板设为 polite live region。独立 sr-only polite／atomic 状态只在访客明确选择里程碑时播报简短标题；筛选导致的自动选中校正和定时自动巡览保持静默。状态节点常驻时间线根部，不随无结果详情面板卸载，避免恢复筛选时重新插入旧播报。手动相邻导航及相关里程碑的明确点击沿用默认显式播报。
+- [x] 在既有 About 时间线状态回归中覆盖初始静默、显式选择短播报、filter reconciliation 不覆盖旧播报、实际触发自动巡览计时回调仍静默并正常停止；原回归原样保留。与时间线分享、About 简历及隐藏管理边界聚焦 **51/51，0 fail／cancelled／skip／todo**。Node VM／源码结构断言不是真实浏览器或读屏验收。
+- [x] 唯一 CPU0 串行 runner `output/c-about-timeline-selection-announcement-20261220/serial-20261220-190819-48091/` 三阶段均 exit 0：普通 Node heap **768 MiB**、测试并发 1、`vue-tsc` heap **1,536 MiB**。fresh `npm run check` 于 **2026-12-21 03:08:25–03:16:15 +08:00** exit 0：Node **3,436 总／3,429 pass／0 fail／0 cancelled／7 默认 build-gated skip／0 todo**；Worker／Functions 与 Vue 类型、生产构建、**引用 238 个资源（已扫描 134 个文件），缺失/孤儿 0**及全部既有性能预算通过。同一 fresh 构建六份 post-build gates 于 **03:16:16–03:16:22** **24/24，0 fail／cancelled／skip／todo**，覆盖所有 7 个默认 skip；**809 项源／251 项产物**全链指纹一致，验后仅补本节。
+- [x] 预算未放宽：首包 gzip JS/CSS **54,372／3,826 B**；About **67,304／7,189 B**（原限额 **80,000／13,000 B**）；Nest route wrapper／真实 NestExperience JS chunk 分别 **1,685／48,543 B**，均≤54,000 B；BlogList cold JS **74,143 B**≤74,500 B，全部原检查通过。保留本机构建 `%VITE_API_BASE%` 未设置和既有 Nest 动态导入／Vite 插件提示；本机 gzip 不代表线上传输或设备性能。
+- [x] 范围仅本节 TODO、`src/components/about/AboutTimelineSection.vue` 与既有 `tests/about-timeline-share.test.mjs`；**806** 个其它 tracked 路径、公开 Hub 双人门户 SHA-256 `2babd1c6b030540640a973bc57ed86c3b173a66564af7b5c6dd40d0fbf1e7107`、Home／Admin 隐藏站主工具及既有管理边界未改。精确差异、范围审计、验收源／产物指纹及 `git diff --check` 通过。新增行凭证 pattern 0 命中（非完整 secret audit）；错误 `0005_auth_rate_limit.sql` 未触碰且不存在。
+- 历史验收：第一轮 full attempt 无完整 TAP／runner 终态；第二轮旧日志为 **2,670 总／2,590 pass／0 fail／73 cancelled／7 skip／0 todo**，没有 runner 终态，未进入类型、构建或门控；两轮均不计通过，中断根因未证实。只认本次恢复后完整退出 0 的 fresh runner。流程偏差：用户限子代理≤2，实际误启动 **4** 个只读侦察代理，两个工作流均已停止、0 完成、结果未采用；之后未再新增代理，不宣称代理数量合规或完成独立审查。未等待资源释放通知或干预其它工作树。
+- Ego 不可用；未做真实浏览器、视觉、真机或屏幕阅读器验收。不合并 main、不部署、不执行迁移、不写生产数据或修改 Cloudflare。
+- 文档推前完成；仅全绿后单一署名提交，origin／alt 各以专用 SSH key 与固定 known-hosts 推送一次，认证 `ls-remote` 核对两端 feature 完整 SHA 和 main ref；推后只更新外部 STATUS，确认工作区干净后停等评审，不追加提交／推送。证据 `output/c-about-timeline-selection-announcement-20261220/`。
+
 ## C lane — Guestbook 留言视图切换使用真实按钮状态（2026-12-20，本地工程验收完成，交付核验见外部 STATUS）
 
 - [x] 将公开留言页“全部留言／留言热榜”的不完整 tablist/tab 改为带名称的原生按钮组，两个原按钮用 `aria-pressed` 表示与 `wallTab` 一致的互斥选择；重复激活不清空当前视图。保留可见名称、原选中样式、标题与 all/hot 条件渲染，不增加访客面板、管理入口或自定义键盘模型；组件 script／CSS、请求、存储、草稿、路由、依赖、API 与权限不改。

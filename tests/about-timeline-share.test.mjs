@@ -469,7 +469,9 @@ function setupTimeline(t, clipboard) {
   const scope = vue.effectScope()
   const cleanups = []
   const timers = new Map()
+  const intervals = new Map()
   let timerId = 0
+  let intervalId = 0
   let cancelled = 0
   const lifecycleVue = { ...vue, onBeforeUnmount(callback) { cleanups.push(callback) } }
   const copyModule = { exports: {} }
@@ -483,7 +485,8 @@ function setupTimeline(t, clipboard) {
   const module = { exports: {} }
   vm.runInNewContext(timelineScript, {
     module, exports: module.exports,
-    setInterval() { return 7 }, clearInterval() { cancelled += 1 },
+    setInterval(callback, delay) { intervals.set(++intervalId, { callback, delay }); return intervalId },
+    clearInterval(id) { if (intervals.delete(id)) cancelled += 1 },
     require(id) {
       if (id === 'vue') return lifecycleVue
       if (id === '@/lib/aboutTimeline') return timeline
@@ -500,7 +503,7 @@ function setupTimeline(t, clipboard) {
     scope.stop()
   }
   t.after(close)
-  return { parent, timers, close, get cancelled() { return cancelled } }
+  return { parent, timers, intervals, close, get cancelled() { return cancelled } }
 }
 
 test('parent applies exactly the shared filters and selection, clears local search, and stops its tour', (t) => {
@@ -527,6 +530,62 @@ test('timeline summary keeps the canonical current version when cards reverse fo
   assert.equal(parent.sortOrder.value, 'desc')
   assert.equal(parent.filteredMilestones.value[0].id, 'hardening')
   assert.equal(parent.timelineStats.value.latestVersion, 'v2.4')
+})
+
+test('explicit milestone selection uses a concise atomic status instead of making the full detail live', (t) => {
+  const { parent } = setupTimeline(t)
+  assert.equal(parent.milestoneSelectionAnnouncement.value, '')
+  parent.selectMilestone('hardening')
+  assert.equal(parent.milestoneSelectionAnnouncement.value, '已选择里程碑：性能预算与自动化回归。')
+  const previousId = parent.prevMilestoneId.value
+  assert.ok(previousId)
+  parent.stepMilestone('prev')
+  assert.equal(parent.selectedMilestoneId.value, previousId)
+  assert.equal(parent.milestoneSelectionAnnouncement.value, `已选择里程碑：${parent.milestoneMap.value.get(previousId).title}。`)
+  parent.jumpToRelatedMilestone('origin')
+  assert.equal(parent.selectedMilestoneId.value, 'origin')
+  assert.equal(parent.milestoneSelectionAnnouncement.value, `已选择里程碑：${parent.milestoneMap.value.get('origin').title}。`)
+  const statusIndex = timelineSource.indexOf('<p class="sr-only" role="status" aria-live="polite" aria-atomic="true">{{ milestoneSelectionAnnouncement }}</p>')
+  const detailIndex = timelineSource.indexOf('<div v-if="activeMilestone" class="timeline-detail glass-chip">')
+  assert.ok(statusIndex >= 0 && statusIndex < detailIndex, 'the status stays mounted outside the conditional detail panel')
+  assert.equal((timelineSource.match(/role="status" aria-live="polite" aria-atomic="true"/g) ?? []).length, 1)
+  assert.doesNotMatch(timelineSource, /class="timeline-detail glass-chip" aria-live=/)
+  assert.match(timelineSource, /function selectMilestone\(id: string, announce = true\)/)
+})
+
+test('filter reconciliation and automatic tour selection do not produce selection announcements', (t) => {
+  const h = setupTimeline(t)
+  const { parent } = h
+  parent.selectTimelineCategory('功能')
+  assert.equal(parent.selectedMilestoneId.value, 'couple-space')
+  assert.equal(parent.milestoneSelectionAnnouncement.value, '')
+  parent.selectMilestone('hardening')
+  const previousAnnouncement = parent.milestoneSelectionAnnouncement.value
+  parent.selectTimelineCategory('功能')
+  assert.equal(parent.selectedMilestoneId.value, 'couple-space')
+  assert.equal(parent.milestoneSelectionAnnouncement.value, previousAnnouncement)
+
+  parent.searchQuery.value = 'no matching public timeline milestone'
+  parent.onSearchInput()
+  assert.equal(parent.activeMilestone.value, null)
+  assert.equal(parent.milestoneSelectionAnnouncement.value, previousAnnouncement)
+  parent.searchQuery.value = ''
+  parent.onSearchInput()
+  assert.ok(parent.activeMilestone.value)
+  assert.equal(parent.milestoneSelectionAnnouncement.value, previousAnnouncement)
+
+  parent.selectTimelineCategory('全部')
+  const nextId = parent.nextMilestoneId.value
+  assert.ok(nextId)
+  assert.notEqual(nextId, parent.selectedMilestoneId.value)
+  parent.toggleAutoTour()
+  assert.equal(parent.autoTourActive.value, true)
+  assert.equal(h.intervals.size, 1)
+  h.intervals.values().next().value.callback()
+  assert.equal(parent.selectedMilestoneId.value, nextId)
+  assert.equal(parent.milestoneSelectionAnnouncement.value, previousAnnouncement)
+  parent.toggleAutoTour()
+  assert.equal(h.intervals.size, 0)
 })
 
 test('timeline report uses the exact current projection for manual copy and dismiss clears it', async (t) => {

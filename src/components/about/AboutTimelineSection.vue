@@ -86,6 +86,7 @@ const compareLeftId = ref<string>(firstId.value)
 const compareRightId = ref<string>(lastId.value)
 
 const autoTourActive = ref<boolean>(false)
+const milestoneSelectionAnnouncement = ref('')
 const {
   state: copyState,
   message: copyMessage,
@@ -214,7 +215,7 @@ function applySharedTimelineState(state: AboutTimelineShareState) {
 function ensureValidMilestoneSelection() {
   const list = filteredMilestones.value
   if (!list.some((m) => m.id === selectedMilestoneId.value) && list[0]) {
-    selectMilestone(list[0].id)
+    selectMilestone(list[0].id, false)
   }
 }
 
@@ -246,8 +247,12 @@ function onSearchInput() {
   ensureValidMilestoneSelection()
 }
 
-function selectMilestone(id: string) {
+function selectMilestone(id: string, announce = true) {
   selectedMilestoneId.value = id
+  if (announce) {
+    const target = milestoneMap.value.get(id)
+    if (target) milestoneSelectionAnnouncement.value = `已选择里程碑：${target.title}。`
+  }
   expandedMilestoneIds.value = new Set(expandedMilestoneIds.value).add(id)
 }
 
@@ -302,7 +307,7 @@ function toggleAutoTour() {
       return
     }
     const nextId = nextMilestoneId.value ?? currentList[0]!.id
-    selectMilestone(nextId)
+    selectMilestone(nextId, false)
   }, 2800)
 }
 
@@ -344,6 +349,7 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="card glass enter" style="--d: 0.305s" aria-label="站点时间线">
+    <p class="sr-only" role="status" aria-live="polite" aria-atomic="true">{{ milestoneSelectionAnnouncement }}</p>
     <!-- 顶栏：标题 + 视图切换 + 分类筛选 -->
     <div class="timeline-head">
       <div class="timeline-title-wrap">
@@ -728,7 +734,7 @@ onBeforeUnmount(() => {
     </template>
 
     <!-- 底部选中里程碑详情巡览台 + 自动巡览 -->
-    <div v-if="activeMilestone" class="timeline-detail glass-chip" aria-live="polite">
+    <div v-if="activeMilestone" class="timeline-detail glass-chip">
       <div class="timeline-detail-head">
         <div class="timeline-detail-title-row">
           <span
@@ -824,6 +830,7 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 .card { padding: 24px 28px; display: grid; gap: 14px; }
 .card-title { font-size: 14px; font-weight: 600; color: rgba(255, 255, 255, 0.72); letter-spacing: 0.08em; }
 .timeline-head, .timeline-title-wrap, .timeline-view-switch, .timeline-filters, .timeline-toolbar-row, .timeline-periods, .timeline-search-group, .timeline-tag-bar, .timeline-summary-bar, .timeline-stat-group, .timeline-action-group, .timeline-detail-head, .timeline-detail-title-row, .timeline-nav-group, .timeline-nav-controls, .timeline-inline-foot, .timeline-detail-foot, .timeline-detail-links { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
