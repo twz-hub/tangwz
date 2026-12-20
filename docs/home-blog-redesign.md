@@ -33,6 +33,16 @@
 
 保留原有入场设施、鼠标倾斜与明确的键盘焦点；动效用于一次性引导或交互反馈，不使用签名常驻流光。头像继续使用统一 Lightbox。保留减弱动态效果、触屏、长文本换行和外链提示。
 
+## Block107：可选博客工具加载失败局部恢复（2026-12-20，本地工程验收通过，交付核验见外部 STATUS）
+
+- Vue异步组件的 `errorComponent` 提供错误视图，但不会阻止加载错误继续交给祖先capture hook。BlogList四个 `optionalPanel()` 入口原来因此被App的ErrorBoundary整页接管，局部“工具未加载，请收起后重新打开”提示和原文章都被替换。修复仅在当前BlogList setup中使用 `WeakSet<Error>` 记录已知loader failure，最近的 `onErrorCaptured` 精确匹配并立即删除标记后停止传播；未被标记的真实组件错误仍向全局边界传播。不改全局ErrorBoundary、telemetry或其他异步组件策略，没有定时器或自动重试循环。
+- 搜索选项、阅读清单、站点信息与订阅工具仍按原有显式展开意图懒加载；局部失败依原提示收起／重开，重建wrapper后再调用loader。年报／归档已有各自catch，高亮器已有文本fallback，均未改动；本块不声称修复其他懒组件加载失败。访客主页简约、隐藏站主入口和无主页面板保持，无模板／CSS／API／路由／存储／依赖／Worker／Functions／Nest改动。
+- 回归编译完整真实BlogList SFC和template，与实际ErrorBoundary运行在Vue内存renderer；仅控制四条可选import，服务、辅助导入组件和浏览器输入值DOM指令使用桩。操作真实disclosure的click／toggle handler，核对四项局部加载失败保留同一个真实文章li、无请求／URL／存储写入、显式关闭后第二次import成功、成功加载工具setup／render错误仍到全局边界、外层收起与页面卸载后迟到失败和监听／timer清理。当前文件 **8/8**；同一测试隔离git-show基线Block106 `3a453af` 源码而不改工作源码，**8总／4通过／4失败**，四项loader rejection复现旧行为，当前八项通过。
+- 唯一计入的串行 attempt1：最终聚焦 **129总／126通过／3既有build-gated skip／0失败／0取消／0todo**；fresh `npm run check` 完整退出 **0**：Node **3,207总／3,200通过／7既有build-gated skip／0失败／0取消／0todo**，Worker／Functions／Vue类型、生产构建、**218资源引用／123扫描文件／缺失与孤儿0**及既有预算通过。同一fresh build的Stage4／5／6、BlogList／Post／Home六门禁 **108/108**（**7／24／67／3／4／3**），各门禁0失败／取消／跳过／todo；**729源码／231产物**SHA-256指纹贯穿验收且匹配磁盘。
+- 同构建冷gzip JS／CSS：入口**54,264／3,826 B**、Home**69,891／8,845 B**、BlogList**74,157／7,119 B**、Post**74,197／6,888 B**；BlogList JS在未变 **74,500 B**上限内余 **343 B**，未放宽预算。CPU0、Node测试并发1、Node／vue-tsc heap **1,536 MiB**（显式vue-tsc覆盖已核实），未等待其他lane释放通知或干预进程。全量记录 **315条Vue fixture warnings**（本块新增capture hook也会让旧的无组件实例setup fixture报警，不能全部称为既有warning）及本机API变量／Nest构建提示，不声称零warning。
+- 严格 **2次只读代理执行**（契约定位、最终独立源码与新回归复审），无skill调用／嵌套委派；复审无未解决阻塞，未再启动或恢复代理。工程日志、敏感度、审查、范围和指纹证据在忽略目录 `output/block107-final/`。回归是Vue内存renderer而非浏览器chunk网络／布局端到端验收；输入值DOM指令、服务和无关导入组件使用桩，未运行真实浏览器／视觉／Axe／读屏／实体设备验收。本机gzip不是线上传输或设备性能。早期synthetic probe不是最终覆盖；完整列表初版fixture因输入DOM指令缺口失败，纠正后通过，失败日志保留且不计最终验收。
+- 范围严格四路径：`TODO.md`、`docs/home-blog-redesign.md`、`src/views/BlogListView.vue`、`tests/blog-stage8-tool-errors.test.mjs`；**768个范围外tracked文件**、Block106及更早文档与两条受保护生产TODO不变；错误 `worker/migrations/0005_auth_rate_limit.sql` 不存在／未执行，新增凭证模式命中0（模式扫描不是完整secret audit）。访客简约、站主入口隐藏、主页无新增面板；无模板／CSS／API／路由／存储／依赖／Worker／Functions／Nest改动。推前显式fetch与 `merge --ff-only origin/main` 返回Already up to date，`9e0ce7f7334557248e8fd68e0a6cb0fa3d8eafd4` 保持为B祖先；只在全绿后单一署名提交、每端各push一次与认证ls-remote，最终SHA／双端refs／干净树只记录外部STATUS并停等评审。不合并B→main，不部署、迁移、操作生产／Cloudflare／其他lane／subhub-worker。
+
 ## Block106：断点关闭本机工具时保留键盘焦点（2026-12-20，本地工程验收通过，过程超限，交付核验见外部 STATUS）
 
 - 桌面缩到≤900px且移动筛选仍收起时，`syncLayout()` 会关闭可选本机工具，`v-if="listToolsOpen"` 随后卸载其子控件。若键盘焦点仍停在内部，卸载会令焦点失去稳定目标。修复只在这一关闭分支捕获当前工具区焦点，并在条件正文卸载前同步聚焦仍存在的原生 `summary`（`preventScroll`）；不增加 `nextTick` 或定时焦点任务，不会在访客已移焦后重新抢回。区外焦点保持，移动筛选展开时不关闭工具，反向断点及原侧栏历史取消规则不改。

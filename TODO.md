@@ -4,6 +4,15 @@ Status checked: 2026-12-20 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
+## B lane Block107 — 可选博客工具加载失败局部恢复（2026-12-20，本地工程验收通过，交付核验见外部 STATUS）
+
+- [x] 修复 `optionalPanel()` 虽有 `errorComponent`，异步loader rejection仍被祖先ErrorBoundary捕获并将文章页换成crash UI的问题。只在本次BlogList实例内以弱引用一次性标记四个可选工具的loader error，最近capture hook精确消费后立即删除标记；原局部alert可显示，收起再打开可重新尝试。成功加载工具的setup／render错误仍交给原全局ErrorBoundary，不改全局错误或telemetry策略。
+- [x] 专用回归编译完整真实BlogList SFC／template和实际ErrorBoundary，通过真实折叠控件handler驱动搜索选项、阅读清单、站点信息和订阅入口；覆盖局部失败、原文章li节点身份保留、收起／重开重试、加载后setup／render错误上交、外层收起与页面卸载后迟到失败及监听清理，无请求／URL／存储写入。文件 **8/8**；同一测试隔离注入Block106 `3a453af` git-show源码为 **8总／4通过／4失败**，四项loader failure均复现旧问题，当前八项全过。
+- [x] 唯一计入的串行 attempt1：最终聚焦 **129总／126通过／3既有build-gated skip／0失败／0取消／0todo**；fresh `npm run check` 完整退出 **0**：Node **3,207总／3,200通过／7既有build-gated skip／0失败／0取消／0todo**，Worker／Functions／Vue类型、生产构建、**218资源引用／123扫描文件／缺失与孤儿0**及既有预算通过。同一fresh build的Stage4／5／6、BlogList／Post／Home六门禁 **108/108**（**7／24／67／3／4／3**），各门禁0失败／取消／跳过／todo；**729源码／231产物**SHA-256指纹贯穿验收且匹配磁盘。
+- [x] 同构建冷gzip JS／CSS：入口**54,264／3,826 B**、Home**69,891／8,845 B**、BlogList**74,157／7,119 B**、Post**74,197／6,888 B**；BlogList JS在未变 **74,500 B**上限内余 **343 B**，未放宽预算。CPU0、Node测试并发1、Node／vue-tsc heap **1,536 MiB**（显式vue-tsc覆盖已核实），未等待其他lane释放通知或干预进程。全量记录 **315条Vue fixture warnings**（本块新增capture hook也会让旧的无组件实例setup fixture报警，不能全部称为既有warning）及本机API变量／Nest构建提示，不声称零warning。
+- [x] 严格 **2次只读代理执行**（契约定位、最终独立源码与新回归复审），无skill调用／嵌套委派；复审无未解决阻塞，未再启动或恢复代理。工程日志、敏感度、审查、范围和指纹证据在忽略目录 `output/block107-final/`。回归是Vue内存renderer而非浏览器chunk网络／布局端到端验收；输入值DOM指令、服务和无关导入组件使用桩，未运行真实浏览器／视觉／Axe／读屏／实体设备验收。本机gzip不是线上传输或设备性能。早期synthetic probe不是最终覆盖；完整列表初版fixture因输入DOM指令缺口失败，纠正后通过，失败日志保留且不计最终验收。
+- [x] 范围严格四路径：`TODO.md`、`docs/home-blog-redesign.md`、`src/views/BlogListView.vue`、`tests/blog-stage8-tool-errors.test.mjs`；**768个范围外tracked文件**、Block106及更早文档与两条受保护生产TODO不变；错误 `worker/migrations/0005_auth_rate_limit.sql` 不存在／未执行，新增凭证模式命中0（模式扫描不是完整secret audit）。访客简约、站主入口隐藏、主页无新增面板；无模板／CSS／API／路由／存储／依赖／Worker／Functions／Nest改动。推前显式fetch与 `merge --ff-only origin/main` 返回Already up to date，`9e0ce7f7334557248e8fd68e0a6cb0fa3d8eafd4` 保持为B祖先；只在全绿后单一署名提交、每端各push一次与认证ls-remote，最终SHA／双端refs／干净树只记录外部STATUS并停等评审。不合并B→main，不部署、迁移、操作生产／Cloudflare／其他lane／subhub-worker。
+
 ## B lane Block106 — 断点关闭本机工具时保留键盘焦点（2026-12-20，本地工程验收通过，过程超限，交付核验见外部 STATUS）
 
 - [x] 修复桌面进入≤900px且移动筛选收起时，已聚焦的本机工具子控件随 `v-if` 卸载而失去焦点：先记录焦点是否属于工具区，关闭工具后立即聚焦仍保留的原生 `summary`，使用 `preventScroll`。不新增延迟焦点任务，访客随后移焦不会被抢回；原侧栏历史焦点取消逻辑、移动筛选展开时及移动→桌面行为不变。访客简约、站主管理入口隐藏、主页无新增面板；无新 API／路由／存储／依赖／Worker。

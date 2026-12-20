@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, h, nextTick, onMounted, onUnmounted, ref, shallowRef, watch, type Component } from 'vue'
+import { computed, defineAsyncComponent, h, nextTick, onErrorCaptured, onMounted, onUnmounted, ref, shallowRef, watch, type Component } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter, type LocationQueryRaw, type LocationQueryValue, type RouteLocationRaw } from 'vue-router'
 
 const SocialLinks = defineAsyncComponent(() => import('@/components/SocialLinks.vue'))
@@ -135,8 +135,21 @@ function escapeListTools(event: KeyboardEvent): void {
   closeListTools()
   listTools.value?.querySelector('summary')?.focus({ preventScroll: true })
 }
+const optionalToolLoaderFailures = new WeakSet<Error>()
+onErrorCaptured((error) => {
+  if (!(error instanceof Error) || !optionalToolLoaderFailures.has(error)) return
+  optionalToolLoaderFailures.delete(error)
+  return false
+})
 function optionalPanel(loader: () => Promise<{ default: Component }>) {
-  return defineAsyncComponent({ loader, errorComponent: () => h('p', { role: 'alert' }, '工具未加载，请收起后重新打开。') })
+  return defineAsyncComponent({
+    loader,
+    errorComponent: () => h('p', { role: 'alert' }, '工具未加载，请收起后重新打开。'),
+    onError: (error, _retry, fail) => {
+      optionalToolLoaderFailures.add(error)
+      fail()
+    },
+  })
 }
 const BlogSearchOptions = optionalPanel(() => import('@/components/BlogSearchOptions.vue'))
 const BlogReadingQueue = optionalPanel(() => import('@/components/BlogReadingQueue.vue'))
