@@ -24,7 +24,7 @@ function harness(posts, snapshot) {
   const query = Object.fromEntries(new URL(snapshot?.listPath ?? '/blog', 'https://example.org').searchParams)
   const fullPath = snapshot?.listPath ?? '/blog'
   const scope = vue.effectScope()
-  const mounted = [], unmounted = []
+  const mounted = [], unmounted = [], calls = []
   const coupleProfile = vue.ref(null)
   const resolve = path => ({ query: Object.fromEntries(new URL(path, 'https://example.org').searchParams) })
   const route = vue.reactive({ name: 'blog', path: '/blog', fullPath, query, hash: new URL(fullPath, 'https://example.org').hash })
@@ -48,7 +48,7 @@ function harness(posts, snapshot) {
     '@/lib/blog-collection-browser': blogCollections,
     '@/lib/blog-search-suggestions': { suggestLoadedBlogFilters },
     '@/lib/blog-archive': { ...blogArchive, matchesBlogArchiveFilter: () => false },
-    '@/lib/api': { fetchPosts: async () => ({ posts: [], hasMore: false }) },
+    '@/lib/api': { fetchPosts: async (...args) => { calls.push(args); return { posts: [], hasMore: false } } },
     '@/lib/blog-search-highlight': { highlightSearchText },
     '@/lib/blog-article-search': { articleSearchQuery: value => typeof value === 'string' ? value : '' },
   }
@@ -67,7 +67,7 @@ function harness(posts, snapshot) {
   })
   const state = scope.run(() => module.exports.default.setup({}, { expose: noop }))
   return {
-    state, coupleProfile, route, storage,
+    state, coupleProfile, route, storage, calls,
     leave() { beforeLeave({ name: 'blog-post' }, route); return savedSnapshot },
     close() { unmounted.forEach(fn => fn()); scope.stop() },
   }
@@ -360,6 +360,59 @@ test('Block72 match modes tokenize bounded query and compose with every explicit
     assert.deepEqual(slugs(), ['split'])
     assert.equal(s.posts.value.length, 3, 'search refinements only inspect currently loaded summaries')
   } finally { h.close() }
+})
+
+test('Block104 any-word searches ignore empty tokens introduced by Unicode compatibility folding', async () => {
+  const posts = [
+    { ...row('plain', 'tangwz'), title: 'Plain text', summary: 'No accented content' },
+    { ...row('second', 'lixq'), title: 'Weekend journal', summary: 'quiet trip' },
+  ]
+  for (const query of ['¨', '¯', '´', '゛']) {
+    const h = harness(posts, { listPath: `/blog?q=${encodeURIComponent(query)}&match=any`, search: query })
+    try {
+      const s = h.state
+      assert.equal(s.search.value, query)
+      for (const field of ['all', 'title', 'summary', 'tags', 'author']) {
+        s.searchScope.value = field
+        assert.deepEqual(Array.from(s.filteredPosts.value, post => post.slug), [], `${JSON.stringify(query)} in ${field} must not match an empty token`)
+      }
+      s.searchScope.value = 'all'
+      s.search.value = `${query} Plain`
+      assert.deepEqual(Array.from(s.filteredPosts.value, post => post.slug), ['plain'], 'a genuine any-word match still qualifies')
+      s.searchMode.value = 'all'
+      assert.deepEqual(Array.from(s.filteredPosts.value, post => post.slug), [], 'all-word mode still requires the nonempty accent token')
+      s.search.value = ''
+      assert.equal(s.filteredPosts.value.length, posts.length, 'a genuinely empty query keeps ordinary browsing')
+      await vue.nextTick()
+      assert.equal(s.posts.value, posts, 'matching neither replaces nor reorders loaded summaries')
+      assert.equal(h.storage.size, 0, 'filter evaluation does not persist search history')
+      assert.deepEqual(h.calls, [], 'filter evaluation does not discover pages or load article bodies')
+    } finally { h.close() }
+  }
+})
+
+test('Block104 Unicode token cleanup preserves real accent tokens and literal phrase semantics', () => {
+  for (const [query, accent] of [['¨', '̈'], ['¯', '̄'], ['´', '́'], ['゛', '゙']]) {
+    const posts = [
+      { ...row('plain', 'tangwz'), title: 'Plain', summary: '' },
+      { ...row('bare', 'tangwz'), title: 'Plain', summary: accent },
+      { ...row('spaced', 'tangwz'), title: 'Plain', summary: `before ${accent} after` },
+    ]
+    const h = harness(posts)
+    try {
+      const s = h.state
+      s.search.value = query
+      const slugs = () => Array.from(s.filteredPosts.value, post => post.slug)
+      assert.deepEqual(slugs(), ['spaced'], 'phrase mode keeps the whitespace introduced by NFKC')
+      for (const mode of ['any', 'all', 'advanced']) {
+        s.searchMode.value = mode
+        assert.deepEqual(slugs(), ['bare', 'spaced'], `${mode} keeps the actual combining-mark token`)
+      }
+      s.searchMode.value = 'any'
+      s.searchClauses.value = [{ field: 'summary', value: 'before', excluded: true }]
+      assert.deepEqual(slugs(), ['bare'], 'additional exclusion clauses retain their semantics')
+    } finally { h.close() }
+  }
 })
 
 test('Block72 modes and scopes restore from URLs, synchronize while preserving unrelated query/hash and clear to defaults', async () => {

@@ -12,7 +12,26 @@ let result: ReturnType<typeof markArticleSearch> | undefined
 function clear(): void {
   result?.clear(); result = undefined; count.value = 0; active.value = -1; limited.value = false
 }
+let keyboardBody: HTMLElement | null = null
+function keydown(event: KeyboardEvent): void {
+  if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.ctrlKey || event.metaKey || event.altKey || event.key !== 'F3') return
+  event.preventDefault()
+  move(event.shiftKey ? -1 : 1)
+}
+function bodyKeydown(event: KeyboardEvent): void {
+  const target = event.target as HTMLElement | null
+  if (!target || typeof target.closest !== 'function' || !keyboardBody?.contains(target)) return
+  const mark = target.closest('mark') as HTMLElement | null
+  if (!mark || !result?.marks.includes(mark)) return
+  keydown(event)
+}
 function scan(): void {
+  const nextBody = query.value ? props.body ?? null : null
+  if (keyboardBody !== nextBody) {
+    keyboardBody?.removeEventListener('keydown', bodyKeydown)
+    keyboardBody = nextBody
+    keyboardBody?.addEventListener('keydown', bodyKeydown)
+  }
   clear()
   if (props.body && query.value) {
     result = markArticleSearch(props.body, query.value)
@@ -40,12 +59,11 @@ function move(direction: number): void {
   primary.scrollIntoView({ block: 'center', behavior: 'instant' })
   primary.focus({ preventScroll: true })
 }
-function keydown(event: KeyboardEvent): void {
-  if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.ctrlKey || event.metaKey || event.altKey || event.key !== 'F3') return
-  event.preventDefault()
-  move(event.shiftKey ? -1 : 1)
-}
-onBeforeUnmount(clear)
+onBeforeUnmount(() => {
+  keyboardBody?.removeEventListener('keydown', bodyKeydown)
+  keyboardBody = null
+  clear()
+})
 </script>
 
 <template>
@@ -54,7 +72,7 @@ onBeforeUnmount(clear)
     <div v-if="count" class="article-search-actions">
       <button type="button" :disabled="disabled" @click="move(-1)">上一处</button>
       <button type="button" :disabled="disabled" @click="move(1)">{{ active < 0 ? '定位首处命中' : '下一处' }}</button>
-      <span>也可在此区使用 F3 / Shift+F3</span>
+      <span>查找区或正文命中获得焦点时可用 F3 / Shift+F3</span>
     </div>
     <p v-if="limited">正文较长，仅标记有限范围内最多 200 处命中。</p>
     <p>关键词在搜索列表中只匹配标题、摘要、标签和作者；本文正文定位按原文片段进行字面搜索。</p>
