@@ -1256,7 +1256,7 @@ watch(readingProgressSummary, (next, previous) => {
           </nav>
         </details>
         <!-- markdown-it 已关闭 raw HTML，内容来自自己后台，v-html 安全 -->
-        <BlogArticleSearch v-if="articleFind" :body="markdownRef" :query="articleFind" :article-key="post.slug" :disabled="restoringReading || preparingAnchor || Boolean(route.hash)" @ready="queueProgressUpdate" />
+        <BlogArticleSearch v-if="articleFind" :body="markdownRef" :query="articleFind" :article-key="post.slug" :disabled="restoringReading || preparingAnchor" @ready="queueProgressUpdate" />
         <div
           ref="markdownRef"
           class="markdown"

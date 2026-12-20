@@ -18,6 +18,17 @@ const transpile = text => ts.transpileModule(text, { compilerOptions: {
 } }).outputText
 const noop = () => {}
 const settle = async () => { await vue.nextTick(); await new Promise(resolve => setImmediate(resolve)); await vue.nextTick() }
+// Exercise the actual facet bindings and click handler, not a duplicated key comparison.
+const facetTemplate = descriptor.template.content.match(/<ul v-else class="collection-list">[\s\S]*?<\/ul>/)[0].replace('v-else ', '')
+const compiledFacets = compileTemplate({ source: facetTemplate, filename: 'BlogListView.vue', id: 'collection-facets',
+  compilerOptions: { bindingMetadata: script.bindings } })
+assert.deepEqual(compiledFacets.errors, [])
+const renderFacets = evaluate(compiledFacets.code, { vue }).render
+function collectionButtons(state) {
+  const walk = node => !node || typeof node !== 'object' ? []
+    : [...(node.type === 'button' ? [node] : []), ...(Array.isArray(node.children) ? node.children.flatMap(walk) : [])]
+  return walk(renderFacets({}, [], {}, vue.proxyRefs(state)))
+}
 
 function evaluate(text, imports, globals = {}) {
   const module = { exports: {} }
@@ -142,7 +153,7 @@ function createHarness({
   }
 }
 
-test('collection directory and browser are deterministic, loaded-only and preserve exact collection filtering', () => {
+test('collection directory and browser are deterministic, loaded-only and preserve canonical collection filtering', () => {
   const rows = [post('late', '系列：Road', 5000), post('early', '系列:Road', 1000), post('early', '系列:Road', 700), post('column', '专栏:Road', 0)]
   assert.deepEqual(loadedBlogCollectionDirectory(rows, '系列:Road').map(item => item.slug), ['early', 'late'])
   assert.deepEqual(loadedBlogCollectionDirectory(rows, '专栏:Road').map(item => item.slug), ['column'])
@@ -161,17 +172,102 @@ test('collection parser recognizes only explicit, canonical, bounded public tags
   ]) assert.equal(parseBlogCollectionTag(malformed), null)
 })
 
-test('series collection selection includes both accepted namespace spellings when names match', async () => {
-  const rows = [post('half', '系列:Road'), post('full', '系列：Road'), post('column', '专栏:Road')]
-  for (const collection of ['系列:Road', '系列：Road', '专栏:Road']) {
-    const h = createHarness({ posts: rows, query: { collection } })
+test('series collection selection uses canonical aliases for results, facets and toggling in either loaded order', async () => {
+  const spellings = ['系列:Road', '系列：Road']
+  for (const rows of [
+    [post('half', spellings[0]), post('full', spellings[1]), post('column', '专栏:Road')],
+    [post('full', spellings[1]), post('half', spellings[0]), post('column', '专栏:Road')],
+  ]) {
+    const first = rows[0].tags.split(',')[0]
+    const alias = spellings.find(value => value !== first)
+    assert.ok(alias)
+    const h = createHarness({ posts: rows, query: { collection: alias } })
     try {
       await settle()
-      assert.equal(h.state.selectedCollection.value, collection)
-      const expected = collection === '系列:Road' || collection === '系列：Road' ? ['half', 'full'] : ['column']
-      assert.deepEqual(Array.from(h.state.filteredPosts.value, item => item.slug), expected)
+      assert.equal(h.state.selectedCollection.value, alias, 'the URL keeps its supported selected spelling')
+      assert.deepEqual(Array.from(h.state.filteredPosts.value, item => item.slug).sort(), ['full', 'half'])
+      const buttons = collectionButtons(h.state)
+      const selected = buttons.find(button => button.props['aria-pressed'] === true)
+      assert.equal(buttons.filter(button => button.props['aria-pressed'] === true).length, 1, 'the single canonical series facet is visibly and accessibly selected')
+      assert.equal(h.state.selectedCollectionInfo.value.tag, first, 'the loaded group uses first-seen presentation')
+      assert.equal(h.state.selectedCollectionInfo.value.count, 2)
+      assert.match(selected.props['aria-label'], /^系列：Road，已加载 2 篇$/)
+      assert.match(selected.props.class, /is-active/)
+      selected.props.onClick()
+      await settle()
+      assert.equal(h.state.selectedCollection.value, '', 'clicking either spelling of the selected logical series clears the filter')
+      assert.ok(collectionButtons(h.state).every(button => !button.props['aria-pressed'] && !button.props.class.includes('is-active')))
+      assert.deepEqual(Array.from(h.state.filteredPosts.value, item => item.slug).sort(), ['column', 'full', 'half'])
+      await h.flushTimers()
+      assert.equal(h.route.query.collection, undefined)
+      assert.equal(h.route.hash, '#preserve')
+      assert.equal(h.calls.filter(call => call.fetch).length, 0)
     } finally { h.stop() }
   }
+})
+
+test('collection identity preserves kind, literal name case and exact ordinary tag filters', async () => {
+  const rows = [post('half', '系列:Road,Topic'), post('full', '系列：Road,topic'), post('column', '专栏:Road,Topic'),
+    post('lower', '系列:road,Topic'), post('full-name', '系列:Ｒｏａｄ,Topic')]
+  for (const [collection, expected, label] of [
+    ['系列：Road', ['half'], '系列：Road，已加载 2 篇'],
+    ['专栏:Road', ['column'], '专栏：Road，已加载 1 篇'],
+    ['系列:road', ['lower'], '系列：road，已加载 1 篇'],
+    ['系列:Ｒｏａｄ', ['full-name'], '系列：Ｒｏａｄ，已加载 1 篇'],
+  ]) {
+    const h = createHarness({ posts: rows, query: { collection, tag: 'Topic', keep: 'yes' } })
+    try {
+      await settle()
+      assert.deepEqual(Array.from(h.state.filteredPosts.value, item => item.slug), expected)
+      const buttons = collectionButtons(h.state)
+      assert.deepEqual(buttons.filter(button => button.props['aria-pressed']).map(button => button.props['aria-label']), [label])
+      assert.equal(h.state.selectedCollection.value, collection)
+      assert.equal(h.calls.filter(call => call.query || call.fetch).length, 0, 'reading the selected state does not rewrite the URL or request data')
+      h.state.selectCollection('ordinary-tag')
+      h.state.selectCollection('系列:')
+      assert.equal(h.state.selectedCollection.value, collection, 'invalid selection does not clear a valid collection')
+      buttons.find(button => button.props['aria-pressed']).props.onClick()
+      await settle()
+      await h.flushTimers()
+      assert.equal(h.state.selectedCollection.value, '')
+      assert.equal(h.state.activeTag.value, 'Topic')
+      assert.equal(h.route.query.tag, 'Topic')
+      assert.equal(h.route.query.keep, 'yes')
+      assert.equal(h.route.query.collection, undefined)
+      assert.deepEqual(Array.from(h.state.filteredPosts.value, item => item.slug), ['half', 'column', 'lower', 'full-name'])
+    } finally { h.stop() }
+  }
+})
+
+test('canonical selection follows URL aliases, restored snapshots and changing loaded groups without writing its spelling', async () => {
+  const h = createHarness({ posts: [post('full', '系列：Road')], query: {},
+    listPath: '/blog?collection=' + encodeURIComponent('系列:Road') })
+  try {
+    await settle()
+    assert.equal(h.state.selectedCollection.value, '系列:Road')
+    assert.equal(collectionButtons(h.state).filter(button => button.props['aria-pressed']).length, 1)
+    const initialCalls = h.calls.length // Snapshot restoration intentionally syncs its remembered URL once.
+    h.state.posts.value = [post('half', '系列:Road'), post('full', '系列：Road')]
+    await settle()
+    assert.equal(h.state.selectedCollectionInfo.value.count, 2)
+    assert.equal(h.state.selectedCollectionInfo.value.tag, '系列:Road')
+    h.route.query = { collection: '系列：Road', keep: 'yes' }
+    h.route.fullPath = '/blog?collection=' + encodeURIComponent('系列：Road') + '&keep=yes#preserve'
+    await settle()
+    assert.equal(h.state.selectedCollection.value, '系列：Road')
+    assert.equal(collectionButtons(h.state).filter(button => button.props['aria-pressed']).length, 1)
+    assert.equal(h.calls.length, initialCalls, 'changing aliases or loaded presentation adds no URL rewrite or request')
+    h.state.collectionKind.value = 'column'
+    await settle()
+    assert.equal(collectionButtons(h.state).length, 0, 'catalog browsing does not silently clear selection')
+    assert.equal(h.state.selectedCollection.value, '系列：Road')
+    h.state.posts.value = [post('other', '专栏:Elsewhere')]
+    await settle()
+    assert.equal(h.state.selectedCollectionInfo.value.key, 'series:Road', 'a missing loaded group keeps its existing parsed fallback')
+    assert.equal(h.state.selectedCollectionInfo.value.name, 'Road')
+    assert.deepEqual(Array.from(h.state.filteredPosts.value), [])
+    assert.ok(collectionButtons(h.state).every(button => !button.props['aria-pressed']))
+  } finally { h.stop() }
 })
 
 test('loaded public summaries group names in first-seen order and count duplicate tags/slugs once', () => {
@@ -277,7 +373,9 @@ test('real list template exposes bounded loaded-window collections and collectio
   assert.match(descriptor.template.content, /最多展示|展示前/)
   assert.match(descriptor.template.content, /仅统计已加载 \$\{posts\.length\} 篇/)
   assert.match(descriptor.template.content, /data-collection-option/)
-  assert.match(descriptor.template.content, /:aria-pressed="selectedCollection === collection\.tag"/)
+  assert.match(descriptor.template.content, /:class="\{ 'is-active': selectedCollectionKey === collection\.key \}"/)
+  assert.match(descriptor.template.content, /:aria-pressed="selectedCollectionKey === collection\.key"/)
+  assert.match(viewSource, /const selectedCollectionKey = computed\(\(\) => parseBlogCollectionTag\(selectedCollection\.value\)\?\.key \?\? ''\)/)
   assert.match(descriptor.template.content, /@click="selectCollection\(collection\.tag\)"/)
   assert.match(viewSource, /collection: next\.collection \|\| undefined/)
   assert.match(descriptor.template.content, /返回专栏与系列/)
