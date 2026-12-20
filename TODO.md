@@ -1,5 +1,15 @@
 # Project TODO
 
+## C lane — About 留言精选筛选使用真实按钮状态（2026-12-20，本地工程验收完成，交付核验见外部 STATUS）
+
+- [x] 将 About 留言精选分类原来无配套 tabpanel／Tab 键盘模型的 tablist/tab 改为带名称的原生按钮组，分类与主题按钮都以 `aria-pressed` 表示各自当前选择；保留原可见标签、选中样式、原生键盘操作和筛选算法，不新增访客面板或管理入口。分类、主题各保留一个有效选择，重复选择不清空；不修改 script／CSS、请求、存储、路由、依赖或后端。
+- [x] 新增 4 项真实编译 SFC／Vue 内存 renderer 回归，接入 canonical 筛选模型，验证两个具名组及按钮语义、选中样式与筛选结果、交集空态与恢复、加载／失败时无控件、实例隔离、无额外 fetch／存储写入／导航；既有 4 项状态与复制回归原样保留。父版本敏感性实验在旧 `role=tablist` 处按预期失败，不计通过；修正测试正则转义后的单文件 **8/8**。最终聚焦与隐藏管理边界等回归 **27/27，0 fail／cancelled／skip／todo**。
+- [x] 唯一 CPU0 串行 runner `output/c-sync-and-refine-20261220/refinement/serial-20261220-024052-55439/` 三阶段均 exit 0，普通 Node heap **768 MiB**、测试并发 1、`vue-tsc` heap **1,536 MiB**，未等释放通知、未干预其它工作树。独立 fresh `npm run check` 于 **2026-12-20 10:40:58–10:54:11 +08:00** 退出 0：Node **3,431 总／3,424 pass／0 fail／0 cancelled／7 默认 build-gated skip／0 todo**；Worker／Functions 与 Vue 类型、生产构建、**引用 238 个资源（已扫描 134 个文件），缺失/孤儿 0**及全部原预算通过。同一 fresh 构建六份 post-build gates **24/24，0 fail／cancelled／skip／todo**，覆盖全部 7 个默认 skip，不把 skip 算通过；**809 项源／251 项产物**全链指纹一致，验收后只补本节文档。
+- [x] 预算未放宽：首包 gzip JS/CSS **54,367／3,826 B**；About **67,301／7,189 B**（原限额 80,000／13,000 B）、Guestbook **84,372／7,471 B**（85,000／14,000 B）、Yearbook **89,769／10,205 B**（90,000／14,000 B），全部原检查通过；本地 gzip 不是线上传输或设备性能。保留 `%VITE_API_BASE%` 未设置及既有 Nest 动态导入／Vite 插件计时提示。
+- [x] 严格 3 个预期路径：本节 TODO、`AboutGuestbookHighlights.vue` 与既有 state 回归，其它 tracked 文件与已双推 merge HEAD 一致；完整旧 TODO 正文、公开 Hub 双人门户 SHA-256 `2babd1c6b030540640a973bc57ed86c3b173a66564af7b5c6dd40d0fbf1e7107`、Home／Admin 隐藏站主工具、组件 script／CSS 及原权限边界不变。`git diff --check`、源／产物指纹及范围审计通过，错误 `0005_auth_rate_limit.sql` 不存在且未触碰。
+- 同一请求前段实际 4 次代理执行已超过用户 **子代理≤2**，此块没有再启动、恢复或嵌套代理，不宣称流程数量合规或存在最终独立审查。Ego 不可用，未做真实浏览器／视觉／真机／读屏验收；SFC／内存 renderer 不替代这些验收。未合并 C 到 main、部署、执行迁移、写生产数据或修改 Cloudflare。
+- 文档推前完成；仅全绿后单一署名提交，origin／alt 各用专用 SSH key 与固定 known-hosts 推送一次，认证 `ls-remote` 核对完整 feature SHA 和 main ref；推后只更新外部 STATUS，确认干净后停等评审，不追加回填提交或推送。证据 `output/c-sync-and-refine-20261220/refinement/`。
+
 ## C lane — 再次吸收 origin/main 并保全双线 TODO（2026-12-20，本地工程验收完成，交付核验见外部 STATUS）
 
 - [x] 从已评审 `bb38db39afaafcd9426b652eef0c586db6028432` 使用专用 origin key fetch，并将 `origin/main=9e0ce7f7334557248e8fd68e0a6cb0fa3d8eafd4` 合入当前 C 分支；仅 TODO 产生冲突，保留 C 的 167 节及 main 的 152 节，两边原有章节的并集为 **172 个唯一二／三级章节**，加本轮记录共 **173 节**。逐节标题与正文核对无丢失或改写，不用 ours／theirs 覆盖另一边，冲突标记与未合并索引均清零。

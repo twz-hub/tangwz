@@ -170,15 +170,14 @@ async function copyFeaturedDigest(): Promise<void> {
     </div>
 
     <div v-if="loaded" class="gb-toolbar">
-      <div class="gb-tabs" role="tablist" aria-label="留言精选筛选">
+      <div class="gb-tabs" role="group" aria-label="留言精选筛选">
         <button
           v-for="t in tabs"
           :key="t.id"
           type="button"
-          role="tab"
           class="glass-chip tab-btn"
           :class="{ on: activeTab === t.id }"
-          :aria-selected="activeTab === t.id"
+          :aria-pressed="activeTab === t.id"
           @click="activeTab = t.id"
         >
           {{ t.label }}
@@ -218,6 +217,7 @@ async function copyFeaturedDigest(): Promise<void> {
           type="button"
           class="glass-chip theme-btn"
           :class="{ on: activeTheme === th.id }"
+          :aria-pressed="activeTheme === th.id"
           @click="activeTheme = th.id"
         >
           {{ th.label }}
