@@ -33,6 +33,15 @@
 
 保留原有入场设施、鼠标倾斜与明确的键盘焦点；动效用于一次性引导或交互反馈，不使用签名常驻流光。头像继续使用统一 Lightbox。保留减弱动态效果、触屏、长文本换行和外链提示。
 
+## Block110：阅读位置空态与存储恢复（2026-12-21，本地工程验收通过，交付核验见外部 STATUS）
+
+- 在既有懒加载文章页的紧凑“本机阅读进度”摘要内区分已确认无记录与当前无法读取；不可读时不展示缓存旧位置为可续读目标，而显示低调说明与原生“重试读取本机位置”按钮。重试只重读当前浏览器状态，不写入、不自动滚动；恢复后准确呈现当前记录或确认空态，原锚点优先和显式续读守卫不变。
+- 第一次用户滚动产生的节流样本成功落为持久或会话内记录后，通过既有读取入口刷新该摘要，让同一文章即时出现明确比例／日期和现有“继续上次阅读”按钮。展示采用写入后权威读取结果，不乐观回显被跨标签页较新值取代或已清除的旧样本。确证的移除仍与不可读区分，现有60条／20,000字符、数据导出、异步恢复与生命周期规则不改。
+- 新回归编译并运行真实摘要 template，覆盖不可读且无缓存／存在旧缓存、重试恢复为空／旧记录、storage事件恢复并清理旧错误、首个持久／会话内样本出现原生续读按钮、hash禁用优先，以及并发新值／清除不回显旧样本。阅读回归 **40/40**，与简约／目录聚焦合计 **81/81**，再加真实文章父模板hash优先集成回归共 **98/98**，0失败／取消／跳过／todo；最终日志 `output/block110-final/focused-final-4.log`。修正前条件关联、重复重试按钮等轮次不计最终通过。
+- 唯一计入的串行 attempt2 fresh `npm run check` 完整退出 **0**：Node **3,220总／3,213通过／7既有build-gated skip／0失败／0取消／0todo**，Worker／Functions类型、显式heap **1,536 MiB**的vue-tsc、生产构建、**218项资源引用／123扫描文件／缺失与孤儿0**及既有预算通过。CPU0、Node测试并发1、Node heap **768 MiB**；同一fresh build的Stage4／5／6／BlogList／Post／Home六门禁 **112/112**（**7／24／71／3／4／3**），均0失败／取消／跳过／todo；**729源文件／231产物**SHA-256指纹贯穿检查与门禁且匹配磁盘。首轮fresh check为 **3,220总／3,212通过／1失败／7既有skip**：`tests/blog-block68-article-search.test.mjs:364` 的真实父template fixture漏传 `readingPositionUnavailable` 而报ReferenceError；补默认 `false` 后聚焦98/98，随后完成上述fresh重跑。首轮在Node失败即停止、未到类型／构建，失败日志保留且不计最终验收。
+- 同构建冷gzip JS／CSS：入口 **54,270／3,826 B**、Home **69,898／8,845 B**、BlogList **74,165／7,119 B**、Post **75,981／7,092 B**。BlogList JS在未变 **74,500 B**上限下余 **335 B**；Nest主壳＋deferred experience **1,685＋48,542＝50,227 B**，低于 **54,000 B**（不含共享依赖／可选后代，非静态闭包）；预算均未放宽。全量保留 **316条Vue fixture warnings**、Stage6门禁35条及本机 `%VITE_API_BASE%`／Nest构建提示，不声称零warning。Node／Vue内存renderer和本机gzip不是实际浏览器键盘、读屏、视觉、Axe、实体设备或线上性能验收；这些未运行，Ego不可用。未等待其他lane释放通知或连续60秒静默门槛，未干预其他进程，不声称整机独占。
+- 最终严格五路径：`TODO.md`、本文件、`src/views/BlogPostView.vue`、`tests/blog-block68-article-search.test.mjs`、`tests/blog-stage6-reading.test.mjs`；**767个范围外tracked文件**、Block109及更早历史和两条受保护生产TODO不变，错误 `worker/migrations/0005_auth_rate_limit.sql` 不存在／未执行，新增凭证模式命中0（模式扫描不是完整secret audit）。两名只读勘察已达到代理上限，无嵌套委派／额外审查，不宣称独立最终审查放行。访客首页和隐藏站主管理入口不变，不增加面板，不改 BlogList、Home、API、路由、存储 schema／键、依赖、Worker、Functions 或 Nest。推前再次用origin专用key fresh fetch并 `merge --ff-only origin/main` 返回Already up to date，`origin/main`=`9e0ce7f7334557248e8fd68e0a6cb0fa3d8eafd4` 保持为B祖先。全绿后单一署名提交、每端各push一次并认证ls-remote，最终SHA与交付只写外部STATUS并停止等评审；不合并B→main，不部署、不操作生产／Cloudflare／其他lane／subhub-worker。完整证据在忽略目录 `output/block110-final/`。
+
 ## Block109：文章目录筛选与失效锚点恢复（2026-12-21，本地工程验收通过，交付核验见外部 STATUS）
 
 - 继续扩展既有原生收拢式文章目录，不改变访客首页，也不增加主页面板或显眼工具区。长目录（至少5个可导航标题）提供最多80字符的本机即时标题筛选；NFKC／小写匹配不改原章节ID或链接字面，筛选结果为空时保留明确说明与恢复方式。无二／三级标题时目录仍说明可直接阅读，其他正文锚点不受影响。

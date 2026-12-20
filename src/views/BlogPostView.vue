@@ -5,7 +5,7 @@ import { useRoute, useRouter } from 'vue-router'
 import type { MarkdownIt as MarkdownItType } from 'markdown-it/browser'
 
 import type { PostFull, PostSummary } from '@/lib/api'
-import { bodyReadingRatio, bodyReadingTop, readReadingMemory, writeReadingMemory, retainSessionReadingMemory, waitForReadingLayout, READING_WRITE_DELAY, READING_MEMORY_KEY, decideReadingRestoreRecord, isReadingRestoreTransactionCurrent, reconcilePendingReadingSample, sameReadingRecord, type PendingReadingSample, type ReadingRecord, type ReadingRestoreLocation, type ReadingRestoreTransaction } from '@/lib/blog-reading-memory'
+import { bodyReadingRatio, bodyReadingTop, readReadingMemory, writeReadingMemory, retainSessionReadingMemory, waitForReadingLayout, READING_WRITE_DELAY, READING_MEMORY_KEY, decideReadingRestoreRecord, isReadingRestoreTransactionCurrent, reconcilePendingReadingSample, sameReadingRecord, type PendingReadingSample, type ReadingMemoryResult, type ReadingRecord, type ReadingRestoreLocation, type ReadingRestoreTransaction } from '@/lib/blog-reading-memory'
 import { articleMetadata, errorMetadata } from '@/lib/site-metadata'
 import { applyMetadata } from '@/lib/seo'
 import { useBlogBookmarks } from '@/composables/useBlogBookmarks'
@@ -226,6 +226,7 @@ const relatedError = ref(false)
 const seriesPosts = ref<PostSummary[]>([])
 const rememberedReading = ref<ReadingRecord | null>(null)
 const readingSessionOnly = ref(false)
+const readingPositionUnavailable = ref(false)
 const restoringReading = ref(false)
 const readingNotice = ref('')
 let readingTimer: number | undefined
@@ -454,6 +455,7 @@ async function loadPost(slug: string): Promise<void> {
   cancelReadingRestore()
   readingTracking = false
   rememberedReading.value = null
+  readingPositionUnavailable.value = false
   readingNotice.value = ''
   const id = ++loadId
   loadController?.abort()
@@ -486,8 +488,7 @@ async function loadPost(slug: string): Promise<void> {
     markdownParser.value = parser
     post.value = result.post
     const memory = readReadingMemory(result.post.slug)
-    rememberedReading.value = memory.record
-    readingSessionOnly.value = memory.sessionOnly
+    updateReadingOffer(memory)
     prevPost.value = result.previous
     nextPostNav.value = result.next
     applyMetadata(articleMetadata(route.path, result.post, { images: renderedArticle.value.images }))
@@ -735,6 +736,13 @@ function updateActiveHeading(): void {
   activeHeadingId.value = active
 }
 
+function updateReadingOffer(latest: ReadingMemoryResult): void {
+  readingPositionUnavailable.value = latest.source === 'unavailable'
+  rememberedReading.value = latest.record
+  readingSessionOnly.value = latest.sessionOnly
+  if (!readingPositionUnavailable.value && readingNotice.value === '暂时无法读取本机阅读位置，请手动继续阅读。') readingNotice.value = ''
+}
+
 function clearPendingReading(): void {
   // Invalidate even a callback already dequeued by the event loop. Such a timer
   // must not flush a newer sample after a restore/layout boundary.
@@ -747,16 +755,23 @@ function clearPendingReading(): void {
 function flushReadingMemory(): void {
   const sample = pendingReading
   clearPendingReading()
-  if (sample) readingSessionOnly.value = writeReadingMemory(sample.slug, sample.ratio, sample.context)
+  if (!sample) return
+  readingSessionOnly.value = writeReadingMemory(sample.slug, sample.ratio, sample.context)
+  // A first save should make the existing resume offer available immediately.
+  // Read back the authoritative result: another tab may have changed or cleared it.
+  if (!disposed && sample.slug === post.value?.slug) refreshReadingOffer()
 }
 
 /** Cross-tab updates change only the explicit resume offer, never the viewport. */
 function refreshReadingOffer(): void {
   const current = post.value
   if (!current || loading.value || disposed) return
-  const latest = readReadingMemory(current.slug)
-  rememberedReading.value = latest.record
-  readingSessionOnly.value = latest.sessionOnly
+  updateReadingOffer(readReadingMemory(current.slug))
+}
+
+function retryReadingOffer(): void {
+  refreshReadingOffer()
+  if (!readingPositionUnavailable.value) readingNotice.value = ''
 }
 
 function retainPendingReadingInSession(): void {
@@ -784,8 +799,7 @@ function onReadingStorage(event: StorageEvent): void {
   const currentPost = post.value
   if (!currentPost) return
   const latest = readReadingMemory(currentPost.slug)
-  rememberedReading.value = latest.record
-  readingSessionOnly.value = latest.sessionOnly
+  updateReadingOffer(latest)
   if (readingRestore && (latest.source === 'unavailable' ||
     latest.source !== readingRestore.source || !sameReadingRecord(previous, latest.record))) {
     cancelReadingRestore()
@@ -941,8 +955,7 @@ async function continueReading(): Promise<void> {
   // The offer may have been displayed before a tab updated/removed this record.
   // Revalidate at the explicit click; a stale offer must never restore old data.
   const latestAtClick = readReadingMemory(post.value.slug)
-  rememberedReading.value = latestAtClick.record
-  readingSessionOnly.value = latestAtClick.sessionOnly
+  updateReadingOffer(latestAtClick)
   const record = latestAtClick.record
   if (latestAtClick.source === 'unavailable') {
     readingNotice.value = '暂时无法读取本机阅读位置，请手动继续阅读。'
@@ -981,8 +994,7 @@ async function continueReading(): Promise<void> {
     // The pre-click sample was cancelled, not written. A truly competing saved
     // record still invalidates the choice, including events not yet dispatched.
     const latest = readReadingMemory(transaction.slug)
-    rememberedReading.value = latest.record
-    readingSessionOnly.value = latest.sessionOnly
+    updateReadingOffer(latest)
     const decision = decideReadingRestoreRecord(transaction, latest)
     if (decision.kind !== 'restore') {
       readingNotice.value = decision.kind === 'changed'
@@ -1365,11 +1377,13 @@ watch(readingProgressSummary, (next, previous) => {
           </section>
         </BlogToolDisclosure>
         <aside class="reading-memory" aria-label="本机阅读进度">
-          <p v-if="rememberedReading">上次读到正文约 {{ Math.round(rememberedReading.ratio * 100) }}% · <time :datetime="new Date(rememberedReading.updatedAt).toISOString()">{{ formatDate(rememberedReading.updatedAt) }}</time></p>
-          <p v-else>阅读位置仅记在当前浏览器，不上传；开始滚动阅读后记录。</p>
-          <button v-if="rememberedReading" type="button" class="continue-reading" :disabled="Boolean(route.hash) || restoringReading" @click="continueReading">{{ restoringReading ? '正在定位…' : '继续上次阅读' }}</button>
-          <p v-if="route.hash && rememberedReading">当前链接含锚点，优先保留锚点定位。</p>
-          <p v-if="readingSessionOnly" role="status">浏览器存储受限，阅读位置仅在本次会话保留。</p>
+          <p v-if="readingPositionUnavailable" role="status" aria-live="polite">暂时无法读取当前浏览器中的阅读位置；请重试读取，或继续手动阅读。</p>
+          <p v-if="rememberedReading && !readingPositionUnavailable">上次读到正文约 {{ Math.round(rememberedReading.ratio * 100) }}% · <time :datetime="new Date(rememberedReading.updatedAt).toISOString()">{{ formatDate(rememberedReading.updatedAt) }}</time></p>
+          <p v-else-if="!readingPositionUnavailable">阅读位置仅记在当前浏览器，不上传；开始滚动阅读后记录。</p>
+          <button v-if="readingPositionUnavailable" type="button" class="continue-reading" @click="retryReadingOffer">重试读取本机位置</button>
+          <button v-if="rememberedReading && !readingPositionUnavailable" type="button" class="continue-reading" :disabled="Boolean(route.hash) || restoringReading" @click="continueReading">{{ restoringReading ? '正在定位…' : '继续上次阅读' }}</button>
+          <p v-if="route.hash && rememberedReading && !readingPositionUnavailable">当前链接含锚点，优先保留锚点定位。</p>
+          <p v-if="readingSessionOnly && !readingPositionUnavailable" role="status">浏览器存储受限，阅读位置仅在本次会话保留。</p>
           <p v-if="readingNotice" role="status" aria-live="polite">{{ readingNotice }}</p>
         </aside>
         <details ref="outlineRef" class="post-outline" @toggle="queueProgressUpdate" @keydown="onOutlineKeydown">

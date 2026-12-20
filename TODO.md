@@ -4,6 +4,15 @@ Status checked: 2026-12-21 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
+## B lane Block110 — 阅读位置空态、存储错误与恢复（2026-12-21，本地工程验收通过，交付核验见外部 STATUS）
+
+- [x] 在原文章“本机阅读进度”区区分当前确认无记录与读取不可用；后者隐藏不可验证缓存并给原生键盘可达的只读重试，不写存储、不自动定位；恢复后如实回到空态或展示当前有效记录。首次节流样本落盘／保留到会话后重新读取权威结果，刷新原摘要与继续阅读按钮；不乐观覆盖跨标签页新值或清除。
+- [x] 新增真实编译 aside template 的回归覆盖空缓存／旧缓存读取失败、按钮重试恢复为空／已有记录、storage事件恢复与旧错误清理、首个持久／会话样本即时出现原生续读操作、锚点优先，以及并发新值／清除不被旧样本回显。阅读回归 **40/40**，与 Block94 简约结构／Block109 TOC回归合计 **81/81**，加入父模板hash优先fixture补位后 **98/98**，均0失败／取消／跳过／todo；最终日志 `output/block110-final/focused-final-4.log`。原生按钮与焦点样式、只读重试无写入／自动滚动均有断言。修正前条件关联、重复重试按钮等轮次不计最终通过。
+- [x] 唯一计入的串行 attempt2 fresh `npm run check` 完整退出 **0**：Node **3,220总／3,213通过／7既有build-gated skip／0失败／0取消／0todo**；Worker／Functions类型、vue-tsc heap **1,536 MiB**、生产构建、**218项资源引用／123扫描文件／缺失与孤儿0**及既有预算通过。CPU0、Node测试并发1、Node heap **768 MiB**，显式vue-tsc覆盖已核实。同一fresh build的Stage4／5／6／BlogList／Post／Home六门禁 **112/112**（**7／24／71／3／4／3**），各0失败／取消／跳过／todo；**729源文件／231产物**SHA-256指纹贯穿检查与门禁且匹配磁盘。首轮fresh check为 **3,220总／3,212通过／1失败／7既有skip**：真实文章父template fixture漏传 `readingPositionUnavailable` 而报ReferenceError；补默认 `false` 后聚焦98/98，再完成上述fresh重跑。首轮未到类型／构建，不计验收，失败日志保留。
+- [x] 同构建冷gzip JS／CSS：入口 **54,270／3,826 B**、Home **69,898／8,845 B**、BlogList **74,165／7,119 B**、Post **75,981／7,092 B**。BlogList JS在未变 **74,500 B**上限下余 **335 B**；Nest主壳＋deferred experience为 **1,685＋48,542＝50,227 B**，低于 **54,000 B**（不含共享依赖／可选后代，非静态闭包）；预算均未放宽。全量记录 **316条Vue fixture warnings**、Stage6门禁35条及本机 `%VITE_API_BASE%`／Nest构建提示，不声称零warning。Node／Vue内存renderer与本机gzip不等于真实浏览器键盘、视觉、Axe、读屏、实体设备或线上性能验收；本块未运行这些检查，Ego不可用。未等待其他lane释放通知或连续60秒静默门槛，未干预其他进程，不声称整机独占。
+- [x] 最终严格 **5路径**：`TODO.md`、`docs/home-blog-redesign.md`、`src/views/BlogPostView.vue`、`tests/blog-block68-article-search.test.mjs`、`tests/blog-stage6-reading.test.mjs`；基线772个tracked文件中 **767个范围外文件**、Block109及更早历史和两条受保护生产TODO不变，错误 `worker/migrations/0005_auth_rate_limit.sql` 不存在／未执行，新增凭证模式命中0（不是完整secret audit）。`git diff --check`通过；证据位于忽略目录 `output/block110-final/`。两次只读勘察（bookmarks／reading-progress）已达≤2上限，无嵌套委派／额外审查，不声称独立最终审查放行。访客简约、写博客入口隐藏、无新增面板；不改 BlogList／Home／Worker／Functions／Nest／API／路由／存储 schema 或依赖。
+- 推前已再次用origin专用key fresh fetch并 `merge --ff-only origin/main`，返回Already up to date；`origin/main`=`9e0ce7f7334557248e8fd68e0a6cb0fa3d8eafd4` 保持为B祖先。全绿后单一署名提交、origin与alt专用SSH key各push一次并认证 `ls-remote`；最终SHA／双端refs／干净工作区仅记录外部STATUS，更新后停止等评审。不合并B→main、不部署、不操作生产／Cloudflare／其他lane／subhub-worker。
+
 ## B lane Block109 — 文章目录筛选与失效锚点恢复（2026-12-21，本地工程验收通过，交付核验见外部 STATUS）
 
 - [x] 加深既有收拢式目录：至少5节才出现最多80字符的NFKC／小写标题筛选；保留原Unicode锚点ID及URL拼写。筛选结果和无二／三级标题状态均有说明；有效目录路由保留 `find` 等全部query。键盘在原details内可达：输入框方向键进入结果、Enter前往首项、Escape清除并留在输入框；结果链接方向键／Home／End限于当前显示目标、边界不环绕，IME与修饰键不接管。无筛选结果有明确恢复文字，原生目录项保留44px目标与焦点环。

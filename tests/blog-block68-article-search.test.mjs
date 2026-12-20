@@ -375,7 +375,7 @@ test('a settled article anchor allows explicit search navigation but still takes
   function update(locks = {}) {
     const [finder, continuation] = render({
       route, articleFind: route.query.find, markdownRef: body, post: { slug: h.props.articleKey },
-      rememberedReading: {}, queueProgressUpdate() {}, continueReading() {},
+      rememberedReading: {}, readingPositionUnavailable: false, queueProgressUpdate() {}, continueReading() {},
       preparingAnchor: false, restoringReading: false, ...locks,
     }, []).children
     assert.equal(finder.props.query, h.props.query)

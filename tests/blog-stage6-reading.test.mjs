@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import vm from 'node:vm'
-import { compileScript, parse } from '@vue/compiler-sfc'
+import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc'
 import MarkdownIt from 'markdown-it/browser'
 import ts from 'typescript'
 import * as vue from 'vue'
@@ -13,7 +13,19 @@ const source = path => readFileSync(new URL(`../${path}`, import.meta.url), 'utf
 const article = source('src/views/BlogPostView.vue')
 const helper = source('src/lib/blog-reading-memory.ts')
 const transpile = text => ts.transpileModule(text, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true } }).outputText
-const compiled = transpile(compileScript(parse(article).descriptor, { id: 'stage6' }).content)
+const articleDescriptor = parse(article).descriptor
+const articleScript = compileScript(articleDescriptor, { id: 'stage6' })
+const compiled = transpile(articleScript.content)
+const asideMarkup = articleDescriptor.template.content.match(/<aside class="reading-memory"[\s\S]*?<\/aside>/)?.[0]
+assert.ok(asideMarkup, 'reading-memory aside source must be present')
+const asideTemplate = compileTemplate({ source: asideMarkup, filename: 'BlogPostView.vue', id: 'stage6-reading-memory', compilerOptions: { bindingMetadata: articleScript.bindings } })
+assert.deepEqual(asideTemplate.errors, [])
+const asideCompiled = transpile(asideTemplate.code)
+const asideRender = (() => {
+  const module = { exports: {} }
+  vm.runInNewContext(asideCompiled, { module, exports: module.exports, Date, require(id) { assert.equal(id, 'vue'); return vue } })
+  return module.exports.render
+})()
 const key = 'tangwz:blog-reading-progress'
 const noop = () => {}
 const deferred = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no }); return { promise, resolve, reject } }
@@ -81,9 +93,29 @@ function harness({ raw = null, blockedRead = false, blockedWrite = false, fetchP
   let rect = { top: 100, height: 2800, bottom: 2900 }
   const images = []
   const body = { getBoundingClientRect: () => rect, querySelectorAll: query => query === 'img' ? images : [], contains: () => false, isConnected: true }
+  const renderer = vue.createRenderer({
+    createElement: type => ({ type, props: {}, children: [], parent: null }),
+    createText: text => ({ type: '#text', text, children: [], parent: null }),
+    createComment: text => ({ type: '#comment', text, children: [], parent: null }),
+    setText(node, text) { node.text = text },
+    setElementText(node, text) { node.text = text; node.children = [] },
+    parentNode: node => node.parent,
+    nextSibling: node => { const siblings = node.parent?.children ?? []; return siblings[siblings.indexOf(node) + 1] ?? null },
+    insert(node, parent, anchor = null) { if (node.parent) { const old = node.parent.children; old.splice(old.indexOf(node), 1) }; node.parent = parent; const index = anchor ? parent.children.indexOf(anchor) : -1; parent.children.splice(index < 0 ? parent.children.length : index, 0, node) },
+    remove(node) { if (!node.parent) return; const siblings = node.parent.children; siblings.splice(siblings.indexOf(node), 1); node.parent = null },
+    patchProp(node, name, _old, value) { node.props[name] = value },
+  })
+  const asideRoot = vue.markRaw({ type: 'root', children: [], parent: null })
+  const asideApp = renderer.createApp({ setup: () => state, render: asideRender })
+  asideApp.mount(asideRoot)
+  const walk = (node, type) => [...(node.type === type ? [node] : []), ...(node.children ?? []).flatMap(child => walk(child, type))]
+  const asideView = () => {
+    const collect = node => node.type === '#comment' ? '' : `${node.text ?? ''}${(node.children ?? []).map(collect).join('')}`
+    return { texts: collect(asideRoot), buttons: walk(asideRoot, 'button').map(button => ({ ...button, text: collect(button) })) }
+  }
   let stopped = false
   return {
-    state, route, helpers, store, storage, timers, frames, listeners, scrolls, writes, reads, images, window, document, KeyboardEvent,
+    state, route, helpers, store, storage, timers, frames, listeners, scrolls, writes, reads, images, window, document, KeyboardEvent, asideView,
     setBlockedRead(value) { blockedRead = value }, failNextReads(count = 1) { failedReads = count },
     failNextStorageAccess(count = 1) { failedAccesses = count }, setModal(value) { modalOpen = value },
     async navigate(slug) { route.params.slug = slug; route.path = `/blog/${slug}`; await settle(); state.markdownRef.value = body; await settle() },
@@ -92,7 +124,7 @@ function harness({ raw = null, blockedRead = false, blockedWrite = false, fetchP
     emit(type, event = {}) { for (const fn of listeners.get(type) ?? []) fn(event) },
     tickTimers() { const callbacks = [...timers.values()]; timers.clear(); callbacks.forEach(fn => fn()) },
     tickFrames() { const callbacks = [...frames.values()]; frames.clear(); callbacks.forEach(fn => fn()) },
-    stop() { if (stopped) return; stopped = true; unmounted.forEach(fn => fn()); scope.stop() },
+    stop() { if (stopped) return; stopped = true; unmounted.forEach(fn => fn()); asideApp.unmount(); scope.stop() },
   }
 }
 const memory = (slug = 'essay', ratio = .6) => JSON.stringify([[slug, { ratio, updatedAt: 1000 }]])
@@ -666,6 +698,34 @@ test('restore ownership rejects hash, hidden/modal, body, slug and navigation ch
   }
 })
 
+test('an unreadable storage event hides cached resume data and a later healthy event restores it', async () => {
+  const h = harness({ raw: memory('essay', .4) })
+  try {
+    h.mount(); await h.navigate('essay'); h.tickFrames()
+    h.setBlockedRead(true)
+    h.emit('storage', { key, storageArea: h.window.localStorage, newValue: null })
+    await settle()
+    assert.equal(h.state.readingPositionUnavailable.value, true)
+    assert.equal(h.state.rememberedReading.value.ratio, .4, 'cached data remains available to export but not the rendered resume offer')
+    assert.doesNotMatch(h.asideView().texts, /正文约 40%/)
+    assert.match(h.asideView().texts, /暂时无法读取当前浏览器中的阅读位置/)
+    assert.doesNotMatch(h.asideView().texts, /开始滚动阅读后记录/)
+    assert.equal(h.asideView().buttons.length, 1)
+    assert.equal(h.asideView().buttons[0].text, '重试读取本机位置')
+    await h.state.continueReading()
+    assert.match(h.state.readingNotice.value, /暂时无法读取本机阅读位置/)
+    h.setBlockedRead(false)
+    h.emit('storage', { key, storageArea: h.window.localStorage, newValue: memory('essay', .8) })
+    await settle()
+    assert.equal(h.state.readingPositionUnavailable.value, false)
+    assert.equal(h.state.rememberedReading.value.ratio, .4)
+    assert.equal(h.state.readingNotice.value, '', 'healthy storage recovery clears the stale read-error notice')
+    assert.equal(h.asideView().buttons.length, 1)
+    assert.equal(h.asideView().buttons[0].text, '继续上次阅读')
+    assert.equal(h.scrolls.length, 0, 'recovery refreshes only the offer')
+  } finally { h.stop() }
+})
+
 test('storage events refresh the resume offer, ignore irrelevant keys, and never move the reader automatically', async () => {
   const h = harness({ raw: memory('essay', .4) })
   try {
@@ -839,6 +899,113 @@ test('layout deadline permits explicit restore with stalled images, and abort du
     assert.equal(h.frames.size, 0); assert.equal(h.timers.size, 0); assert.equal(h.listeners.size, 0)
     assert.equal(h.scrolls.length, 1)
   } finally { h.stop() }
+})
+
+test('reading offer distinguishes unavailable from empty and exposes retry through the native button', async () => {
+  const unavailable = harness()
+  try {
+    unavailable.helpers.readReadingMemory('another-article')
+    unavailable.setBlockedRead(true)
+    await unavailable.navigate('essay')
+    assert.equal(unavailable.state.readingPositionUnavailable.value, true)
+    assert.equal(unavailable.state.rememberedReading.value, null)
+    assert.match(unavailable.asideView().texts, /暂时无法读取当前浏览器中的阅读位置/)
+    assert.doesNotMatch(unavailable.asideView().texts, /开始滚动阅读后记录/)
+    assert.equal(unavailable.asideView().buttons.length, 1, 'unavailable state has only its retry action')
+    const retry = unavailable.asideView().buttons.find(button => button.text === '重试读取本机位置')
+    assert.ok(retry, 'the unavailable state offers a rendered retry control')
+    assert.equal(retry.props.type, 'button')
+    assert.equal(retry.props.class, 'continue-reading')
+    assert.match(article, /\.continue-reading:focus-visible\s*\{[^}]*outline:\s*2px solid/s, 'the native retry button keeps a visible keyboard focus indicator')
+    assert.equal(typeof retry.props.onClick, 'function')
+    assert.equal(unavailable.writes.length, 0)
+    unavailable.setBlockedRead(false)
+    retry.props.onClick()
+    await settle()
+    assert.equal(unavailable.state.readingPositionUnavailable.value, false)
+    assert.match(unavailable.asideView().texts, /开始滚动阅读后记录/)
+    assert.equal(unavailable.asideView().buttons.length, 0, 'confirmed empty storage does not offer resume')
+    assert.equal(unavailable.writes.length, 0, 'retry reads only')
+  } finally { unavailable.stop() }
+
+  const cached = harness({ raw: memory('essay', .4) })
+  try {
+    assert.equal(cached.helpers.readReadingMemory('essay').source, 'storage', 'prime a previously usable snapshot')
+    cached.setBlockedRead(true)
+    await cached.navigate('essay')
+    assert.equal(cached.state.readingPositionUnavailable.value, true)
+    assert.equal(cached.state.rememberedReading.value.ratio, .4, 'last-known record remains available for exports but is hidden from the resume offer while unavailable')
+    const retry = cached.asideView().buttons.find(button => button.text === '重试读取本机位置')
+    assert.ok(retry)
+    cached.setBlockedRead(false)
+    retry.props.onClick()
+    await settle()
+    assert.equal(cached.state.readingPositionUnavailable.value, false)
+    assert.match(cached.asideView().texts, /正文约 40%/)
+    const resume = cached.asideView().buttons.find(button => button.text === '继续上次阅读')
+    assert.ok(resume, 'successful retry reveals the existing explicit resume action')
+    assert.equal(resume.props.type, 'button')
+    assert.equal(typeof resume.props.onClick, 'function')
+    assert.equal(cached.writes.length, 0)
+  } finally { cached.stop() }
+})
+
+test('the first saved sample updates the existing resume offer for persistent and session-only positions', async () => {
+  for (const blockedWrite of [false, true]) {
+    const h = harness({ blockedWrite })
+    try {
+      h.mount(); await h.navigate('essay'); h.tickFrames()
+      assert.match(h.asideView().texts, /开始滚动阅读后记录/)
+      assert.equal(h.asideView().buttons.length, 0)
+      h.emit('wheel')
+      h.setRect({ top: -1000, height: 2800, bottom: 1800 }); h.emit('scroll')
+      h.tickTimers(); await settle()
+      assert.equal(h.state.rememberedReading.value.ratio, .5)
+      assert.equal(h.state.readingSessionOnly.value, blockedWrite)
+      assert.match(h.asideView().texts, /正文约 50%/)
+      if (blockedWrite) assert.match(h.asideView().texts, /仅在本次会话保留/)
+      else assert.doesNotMatch(h.asideView().texts, /仅在本次会话保留/)
+      assert.equal(h.asideView().buttons.length, 1)
+      const resume = h.asideView().buttons.find(button => button.text === '继续上次阅读')
+      assert.ok(resume, 'the current saved offer exposes the existing native continuation button')
+      assert.equal(resume.props.type, 'button')
+      assert.equal(typeof resume.props.onClick, 'function')
+      assert.equal(h.scrolls.length, 0, 'saving does not implicitly continue reading')
+      h.route.hash = '#heading'; await settle()
+      assert.equal(h.asideView().buttons[0].props.disabled, true, 'an explicit anchor still takes priority')
+      h.route.hash = ''; await settle()
+      const pending = h.asideView().buttons[0].props.onClick()
+      await settle(); h.tickFrames(); h.tickFrames(); await pending
+      assert.equal(h.scrolls.length, 1)
+      assert.equal(h.writes.length, blockedWrite ? 0 : 1, 'explicit resume does not add a persistent write')
+    } finally { h.stop() }
+  }
+})
+
+test('a saved-sample refresh adopts a newer position or removal instead of displaying the attempted sample', async () => {
+  for (const newer of [null, JSON.stringify([['essay', { ratio: .8, updatedAt: Date.now() + 1000 }]])]) {
+    const h = harness({ raw: memory('essay', .4) })
+    try {
+      h.mount(); await h.navigate('essay'); h.tickFrames()
+      h.emit('wheel')
+      h.setRect({ top: -1000, height: 2800, bottom: 1800 }); h.emit('scroll')
+      if (newer === null) h.store.delete(key)
+      else h.store.set(key, newer)
+      h.tickTimers(); await settle()
+      assert.equal(h.writes.length, 0, 'a stale sample cannot undo the competing change')
+      assert.equal(h.scrolls.length, 0)
+      if (newer === null) {
+        assert.equal(h.state.rememberedReading.value, null)
+        assert.equal(h.asideView().buttons.length, 0)
+        assert.match(h.asideView().texts, /开始滚动阅读后记录/)
+      } else {
+        assert.equal(h.state.rememberedReading.value.ratio, .8)
+        assert.match(h.asideView().texts, /正文约 80%/)
+        assert.equal(h.asideView().buttons.length, 1)
+      }
+      assert.doesNotMatch(h.asideView().texts, /正文约 50%/)
+    } finally { h.stop() }
+  }
 })
 
 test('user-driven scroll writes are throttled, body-relative, flushed by pagehide/slug/disposal and storage failure stays usable', async () => {
