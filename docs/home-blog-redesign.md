@@ -33,6 +33,15 @@
 
 保留原有入场设施、鼠标倾斜与明确的键盘焦点；动效用于一次性引导或交互反馈，不使用签名常驻流光。头像继续使用统一 Lightbox。保留减弱动态效果、触屏、长文本换行和外链提示。
 
+## Block105：系列别名筛选状态统一（2026-12-20，本地工程验收通过，交付核验见外部 STATUS）
+
+- BlogList 的目录解析与结果 predicate 已用 canonical collection key 合并 `系列:` 和 `系列：` 两种受支持前缀；侧栏 pressed／active 及点击 toggle 原先仍以原始 tag 字符串比较。若 URL 选择 `系列：Road`，但当前加载窗口首个合集 tag 为 `系列:Road`，结果会命中两个别名文章，却没有 pressed 的唯一侧栏 facet，点它还会把筛选拼写换掉而不能取消。
+- 修复只在 BlogList 视图内复用 `parseBlogCollectionTag(...).key` 作选择等价：已加载合集的当前/候选 facet、`selectedCollectionInfo` 与 toggle 都按同一个 canonical key；点击相同 key 的别名则清空，选择不同合集才采用新点击 tag，URL／快照的受支持原拼写不因渲染而重写。canonical parser 只合并系列冒号形式，不折叠系列名称、大小写或全／半角，不混淆专栏／系列，也未改变普通 tag 的 exact `includes`。无新访客控件、主页面板、站主入口、API、路由、存储、依赖或 Worker 修改。
+- 测试编译并执行 BlogList 真实合集 list template，遍历 actual facet vnode 的 `aria-pressed`、active class、label 与 click handler；两种加载顺序下从 URL 选择另一个 alias 后都应显示唯一选中并点击清除。覆盖查询及快照带来的原始 URL 拼写、其他 query/hash、ordinary `Topic` exactness、专栏、`Road`／`road`／`Ｒｏａｄ` distinct identity、无效点击无副作用、目录 kind 更换、摘要窗口变化与 canonical selectedInfo fallback。修复前使用 Block104 独立源码的测试 harness 对 press 与 alias-toggle 两类各复现一条失败；当前定向文件 **11/11**。早期模板source assertion、debounce settle及snapshot首次URL同步计数的测试断言失败已纠正，失败日志保留；不把早期轮次计入验收。
+- 最终聚焦 **112总／109通过／3既有build-gated skip／0失败／0取消／0todo**。唯一 serial acceptance attempt1 的 fresh `npm run check` 退出 **0**：Node **3,190总／3,183通过／7既有skip／0失败／0取消／0todo**；Worker／Functions／Vue类型、构建、**218资源引用／123扫描文件／缺失与孤儿0**及既有预算通过。同一 fresh build Stage4／5／6、BlogList／Post／Home Stage10 六门禁 **108/108**（**7／24／67／3／4／3**），全部0失败／取消／跳过／todo；**727源码／231产物**指纹一致。冷gzip JS／CSS：入口 **54,263／3,826 B**、Home **69,890／8,845 B**、BlogList **74,077／7,118 B**、Post **74,191／6,888 B**；BlogList JS 比未变 **74,500 B**限额低 **423 B**，无预算放宽。
+- CPU0、Node测试并发1、Node/vue-tsc heap **1,536 MiB**，不等待其他lane释放通知或干预其进程；辅助等待任务达到时限停止，主验收正常退出0。保留 **144条既有Vue fixture warnings**与本机 `%VITE_API_BASE%`／Nest 构建提示，不声称零warning。实际浏览器／视觉／Axe／读屏／实体设备未验；Node/SFC与本机gzip不代替这些验收或线上性能证据。
+- 严格 **2次代理执行**：一次只读测试契约定位、一次独立只读源码与当时测试diff审查，均无skill／嵌套委派，审查无findings；后补同契约测试覆盖由主协调者验收，无额外代理。严格四路径（两份文档、BlogList与本回归），**766个范围外跟踪文件**、两条受保护生产TODO及Block104更早历史不变；错误迁移不存在／未执行，新增凭证模式命中0（非完整secret audit）。完整证据在忽略目录 `output/block105-final/`；推前fetch后 `merge --ff-only origin/main` 为 Already up to date，`318bccd0097f85dcdc2c8956d18875c5c8e8878f` 保持为B祖先。全绿后单一署名提交、双端各推一次并认证 `ls-remote`，最终SHA及干净树只在外部STATUS核实记录；未合并B→main、不部署或操作生产／Cloudflare／Worker／Functions／Nest／A lane／subhub-worker，交付后停止等评审。
+
 ## Block104：Unicode 折叠后任一词搜索误命中空词（2026-12-20，本地工程验收通过，交付核验见外部 STATUS）
 
 - NFKC 会把 U+00A8 等 spacing accents 展开成 ASCII 空格加 combining mark。原 BlogList 非 phrase 查询在折叠后直接按空白切词，leading `''` 在 `any` 的 `terms.some(hits)` 中恒为真，使仅输入 spacing accent 的结果泛匹配所有已加载文章；`all`／`advanced` 也会把空 token 当无意义条件忽略，造成其余真实条件过宽。现仅对已折叠后的非 phrase token 过滤空字符串，不触碰 phrase 的整段字面语义，不过滤实际的非空 combining-mark token，也不改变 NFKC、大小写／希腊 final sigma、字段范围、附加条件及分页规则。

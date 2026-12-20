@@ -692,9 +692,10 @@ const browsableCollectionGroups = computed(() => browseBlogCollections(collectio
 const visibleCollectionGroups = computed(() => browsableCollectionGroups.value.slice(0, collectionVisibleLimit.value))
 const collectionGroupsTruncated = computed(() => browsableCollectionGroups.value.length > collectionVisibleLimit.value)
 watch([collectionSearch, collectionKind, collectionOrder], () => { collectionVisibleLimit.value = COLLECTION_DISPLAY_LIMIT })
+const selectedCollectionKey = computed(() => parseBlogCollectionTag(selectedCollection.value)?.key ?? '')
 const selectedCollectionInfo = computed(() => {
   if (!selectedCollection.value) return null
-  return collectionGroups.value.find(group => group.tag === selectedCollection.value)
+  return collectionGroups.value.find(group => group.key === selectedCollectionKey.value)
     ?? parseBlogCollectionTag(selectedCollection.value)
 })
 
@@ -882,7 +883,9 @@ function toggleTag(name: string): void {
 }
 
 function selectCollection(tag: string): void {
-  selectedCollection.value = selectedCollection.value === tag ? '' : tag
+  const key = parseBlogCollectionTag(tag)?.key
+  if (!key) return
+  selectedCollection.value = selectedCollectionKey.value === key ? '' : tag
   finishMobileFilterSelection()
 }
 
@@ -1059,8 +1062,8 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
               <li v-for="collection in visibleCollectionGroups" :key="collection.key">
                 <button
                   class="tag-chip collection-chip"
-                  :class="{ 'is-active': selectedCollection === collection.tag }"
-                  :aria-pressed="selectedCollection === collection.tag"
+                  :class="{ 'is-active': selectedCollectionKey === collection.key }"
+                  :aria-pressed="selectedCollectionKey === collection.key"
                   :aria-label="`${collection.kindLabel}：${collection.name}，已加载 ${collection.count} 篇`"
                   data-collection-option
                   type="button"

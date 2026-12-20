@@ -4,6 +4,15 @@ Status checked: 2026-12-20 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
+## B lane Block105 — 系列别名筛选状态统一（2026-12-20，本地工程验收通过，交付核验见外部 STATUS）
+
+- [x] 统一 BlogList 对 `系列:`／`系列：` 同一逻辑系列的当前筛选、侧栏选中反馈与点击取消：复用既有 canonical collection key，首个已加载标签仍决定目录呈现格式；普通标签、`专栏:`、系列名大小写／兼容字符及 URL 中用户拼写不做折叠或重写。访客简约、隐藏站主管理入口与主页无新面板不变；无新 API／路由／存储／依赖／Worker。
+- [x] 回归使用真实编译模板中的合集按钮 vnode props 和 click handler；两种加载顺序都验证系列冒号别名的结果／`aria-pressed`／active／清除，并覆盖专栏、名称大小写、兼容全宽字符、普通 `Topic` 精确标签、URL/hash 其他筛选保持、snapshot 原拼写及加载窗口变化。隔离 Block104 基线对“同义 facet pressed”与“以另一别名点击取消”两项分别失败；修复版定向文件 **11/11**，最终聚焦 **112总／109通过／3既有build-gated skip／0失败／0取消／0todo**。
+- [x] 唯一 serial acceptance attempt1 的 fresh `npm run check` 退出 **0**：Node **3,190总／3,183通过／7既有skip／0失败／0取消／0todo**；Worker／Functions／Vue 类型、构建、**218资源引用／123扫描文件／缺失与孤儿0**及既有预算通过。同一 fresh build 六门禁 **108/108**（Stage4／5／6／BlogList／Post／Home：**7／24／67／3／4／3**），全部门禁0失败／取消／跳过／todo；**727源码／231产物**指纹一致。冷gzip JS／CSS：入口 **54,263／3,826 B**、Home **69,890／8,845 B**、BlogList **74,077／7,118 B**、Post **74,191／6,888 B**；BlogList JS 在不变 **74,500 B**限额内余 **423 B**，未放宽预算。
+- [x] CPU0、Node测试并发1、Node与vue-tsc heap **1,536 MiB**，无等待其他lane释放通知或干预。保留 **144条既有Vue fixture warnings**及本机 `%VITE_API_BASE%`／Nest 构建提示，不声称零warning。辅助等待任务到时停止，主验收正常完成退出0。真实浏览器／视觉／Axe／读屏／实体设备未验；SFC与本机gzip不代替该类验收或线上性能结论。
+- [x] 严格 **2次代理执行**：一次只读测试契约定位、一次只读源码与当时测试diff复审，均未调用 skill／嵌套委派；复审无findings，后补同一契约的测试覆盖由主协调者验收，未追加代理。完整日志、敏感度、范围审计及指纹在忽略目录 `output/block105-final/`。范围严格四路径：本文件、博客设计记录、`src/views/BlogListView.vue`、`tests/blog-stage8-collections.test.mjs`；**766**个范围外跟踪文件及两条受保护生产TODO不变，错误迁移不存在／未执行，新增凭证模式命中0（不是完整secret audit）。
+- [x] 推前再次显式fetch并尝试合并 `origin/main`，返回 Already up to date；`318bccd0097f85dcdc2c8956d18875c5c8e8878f` 保持为B祖先。不合并B→main、不部署或操作生产／Cloudflare／Worker／Functions／Nest／A lane／subhub-worker。仅全绿后单一署名提交和每端各推一次；最终SHA、双推、认证 `ls-remote` 及干净树核实后只更新外部STATUS并停等评审。
+
 ## B lane Block104 — Unicode 折叠后任一词搜索误命中空词（2026-12-20，本地工程验收通过，交付核验见外部 STATUS）
 
 - [x] NFKC 可将间隔重音等兼容字符展开成前导 ASCII 空格加组合标记。`any`／`all`／`advanced` 模式原先直接以空白分词，leading token `''` 在任一词模式中总匹配，导致只搜 `¨` 等查询时所有已加载文章都成为结果。只对非 phrase 的分词结果丢弃空字符串；phrase 仍按原有规范化字面串匹配，真实组合重音 token 不移除。无访客新控件／主页面板／站主入口、API／路由／存储／依赖／Worker 改动。
