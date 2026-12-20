@@ -9,6 +9,31 @@ export interface VisitorJourneyRoute {
 }
 
 const stop = (id: VisitorJourneyStopId, label: string, entrance: string) => Object.freeze({ id, label, entrance })
+export const VISITOR_JOURNEY_ROUTE_HISTORY_LIMIT = 6
+
+/** Private, bounded edit history. It stores routes only, never visit facts or completion events. */
+export function createVisitorJourneyRouteEditor() {
+  let frames = [createVisitorJourneyRoute()!], cursor = 0
+  const view = () => Object.freeze({ route: frames[cursor]!, undo: cursor, redo: frames.length - cursor - 1 })
+  let state = view()
+  return Object.freeze({
+    getState: () => state,
+    apply(action: unknown, id?: unknown, direction?: unknown) {
+      if (action === 'undo' || action === 'redo') {
+        const target = cursor + (action === 'undo' ? -1 : 1)
+        if (target < 0 || target >= frames.length) return null
+        cursor = target
+      } else {
+        const next = applyVisitorJourneyRouteAction(frames[cursor], action, id, direction)
+        if (!next) return null
+        frames = [...frames.slice(0, cursor + 1), next].slice(-VISITOR_JOURNEY_ROUTE_HISTORY_LIMIT - 1)
+        cursor = frames.length - 1
+      }
+      // A fresh envelope also expires a callback after an undo/redo round trip (ABA).
+      return state = view()
+    },
+  })
+}
 
 export const VISITOR_JOURNEY_ROUTE_STOPS = Object.freeze([
   stop('pet', VISITOR_JOURNEY_LABELS.pet, '工具栏「摸摸猫」或猫咪互动卡'),
@@ -124,7 +149,7 @@ export function visitorJourneyRouteView(route: unknown, facts: unknown): Visitor
       else suggestion ??= row
     }
     Object.freeze(rows)
-    const title = current.presetId === 'custom' ? '我的临时探访清单' : presetDefinition(current.presetId)!.title
+    const title = current.presetId === 'custom' ? '自选小径' : presetDefinition(current.presetId)!.title
     const ending = suggestion ? `下一项自选建议：${suggestion.label}。` : '所选项目都已体验。'
     return Object.freeze({ title, rows, completed, count, summary: `${title}：已体验 ${completed}/${count} 项。${ending}` })
   } catch { return null }

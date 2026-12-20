@@ -132,10 +132,10 @@ test('panel requires trusted current-session events; reactions carry fixed mood 
   const card = panel.rewardButton('whole-visit')
   assert.ok(card)
   card.props.onClick(click(false))
-  assert.equal(panel.text().includes('满屋星笺 · 本次相伴'), false)
+  assert.equal(panel.text().includes('满屋星笺 · 离页清空'), false)
   card.props.onClick(click())
   await vue.nextTick()
-  assert.match(panel.text(), /满屋星笺 · 本次相伴/)
+  assert.match(panel.text(), /满屋星笺 · 离页清空/)
   const action = panel.byLabel('请求：安静陪伴')
   assert.ok(action)
   const staleHandler = action.props.onClick
@@ -153,7 +153,7 @@ test('panel requires trusted current-session events; reactions carry fixed mood 
   assert.equal(panel.byLabel('请求：安静陪伴').props.disabled, true)
   panel.props.sessionToken++
   await vue.nextTick()
-  assert.equal(panel.text().includes('满屋星笺 · 本次相伴'), false)
+  assert.equal(panel.text().includes('满屋星笺 · 离页清空'), false)
   staleHandler(click())
   assert.equal(panel.emitted.length, 1)
   assert.deepEqual([...panel.listeners.keys()], ['visibilitychange'])
@@ -498,11 +498,200 @@ test('route controls expire on disable, session, scene, facts and unmount withou
   }
 })
 
+test('route editor bounds immutable undo/redo history and branches only after a real edit', () => {
+  const editor = route.createVisitorJourneyRouteEditor()
+  const initial = editor.getState()
+  assert.deepEqual(Object.keys(initial).sort(), ['redo', 'route', 'undo'])
+  assert.deepEqual([initial.undo, initial.redo], [0, 0])
+  assert.ok(Object.isFrozen(editor) && Object.isFrozen(initial) && Object.isFrozen(initial.route.stops))
+  assert.equal(editor.apply('undo'), null)
+  assert.equal(editor.apply('redo'), null)
+  assert.equal(editor.apply('preset', 'company'), null)
+  assert.equal(editor.getState(), initial, 'a no-op does not add an undo entry')
+  const quiet = editor.apply('preset', 'quiet')
+  const changed = editor.apply('toggle', 'fire')
+  const moved = editor.apply('move', 'fire', -1)
+  assert.deepEqual(moved.route.stops, ['tea', 'curtain', 'fire', 'art'])
+  assert.deepEqual([moved.undo, moved.redo], [3, 0])
+  const back = editor.apply('undo')
+  assert.equal(back.route, changed.route)
+  assert.deepEqual([back.undo, back.redo], [2, 1])
+  assert.equal(editor.apply('move', 'tea', -1), null)
+  assert.equal(editor.apply('toggle', 'unknown'), null)
+  assert.equal(editor.apply('preset', 'custom'), null)
+  assert.equal(editor.getState(), back, 'invalid edits preserve the redo branch and its envelope')
+  assert.equal(editor.apply('redo').route, moved.route)
+  assert.equal(editor.apply('undo').route, changed.route)
+  const branch = editor.apply('toggle', 'pet')
+  assert.equal(branch.redo, 0)
+  assert.equal(editor.apply('redo'), null)
+  assert.deepEqual(branch.route.stops, ['tea', 'curtain', 'art', 'fire', 'pet'])
+  assert.deepEqual(quiet.route.stops, ['tea', 'curtain', 'art'], 'past snapshots never mutate')
+  while (editor.getState().undo) editor.apply('undo')
+  assert.equal(editor.getState().route, initial.route)
+  const roundTrip = editor.apply('redo')
+  assert.equal(roundTrip.route, quiet.route)
+  assert.notEqual(roundTrip, quiet, 'returning to a route must not revive an old callback envelope')
+})
+
+test('route editor retains at most six edits and matches a bounded reference history', () => {
+  assert.equal(route.VISITOR_JOURNEY_ROUTE_HISTORY_LIMIT, 6)
+  const editor = route.createVisitorJourneyRouteEditor()
+  let frames = [route.createVisitorJourneyRoute()], cursor = 0
+  const edits = [
+    ['preset', 'quiet'], ['toggle', 'fire'], ['move', 'art', -1], ['undo'], ['redo'],
+    ['preset', 'room'], ['toggle', 'curtain'], ['toggle', 'feed'], ['toggle', 'art'], ['move', 'art', -1],
+    ['toggle', 'pet'], ['preset', 'quiet'], ['preset', 'company'], ['undo'], ['undo'], ['redo'],
+    ['toggle', 'tea'], ['move', 'play', -1], ['undo'], ['preset', '__proto__'],
+  ]
+  for (const action of [...edits, ...edits, ...Array.from({ length: 10 }, () => ['undo']), ...Array.from({ length: 10 }, () => ['redo'])]) {
+    const [kind, id, direction] = action
+    const before = editor.getState()
+    let changed = false
+    if (kind === 'undo' || kind === 'redo') {
+      const target = cursor + (kind === 'undo' ? -1 : 1)
+      if (target >= 0 && target < frames.length) { cursor = target; changed = true }
+    } else {
+      const next = route.applyVisitorJourneyRouteAction(frames[cursor], kind, id, direction)
+      if (next) { frames = [...frames.slice(0, cursor + 1), next].slice(-7); cursor = frames.length - 1; changed = true }
+    }
+    const result = editor.apply(...action), current = editor.getState()
+    assert.equal(result !== null, changed)
+    assert.equal(result ?? before, current)
+    assert.deepEqual(current.route, frames[cursor])
+    assert.deepEqual([current.undo, current.redo], [cursor, frames.length - cursor - 1])
+    assert.ok(current.undo + current.redo <= 6)
+    assert.ok(Object.isFrozen(current) && Object.isFrozen(current.route) && Object.isFrozen(current.route.stops))
+  }
+  const other = route.createVisitorJourneyRouteEditor()
+  assert.deepEqual([other.getState().undo, other.getState().redo], [0, 0], 'editors never share their history')
+  assert.deepEqual(other.getState().route.stops, ['pet', 'feed', 'play'])
+})
+
+function routeHarness(panel) {
+  const surface = () => panel.all().find(value => value.props['data-journey-route'] !== undefined)
+  const control = (action, id) => panel.all().find(value => isRouteControl(value, action, id))
+  const send = async (action, id, event = click()) => {
+    const disclosure = surface(), button = control(action, id)
+    assert.ok(button, `missing ${action} ${id ?? ''}`)
+    disclosure.props.onClick(delegated(event, button, disclosure))
+    await vue.nextTick()
+  }
+  const open = async () => { const disclosure = surface(); disclosure.open = true; disclosure.props.onToggle({ currentTarget: disclosure }); await vue.nextTick() }
+  const counts = () => ['undo', 'redo'].map(action => Number(textOf(control(action)).match(/（(\d+)）/)[1]))
+  const rows = () => panel.all().filter(value => value.props['data-journey-route-stop'] !== undefined).map(value => value.props['data-journey-route-stop'])
+  return { surface, control, send, open, counts, rows }
+}
+
+test('route undo/redo restores only plans, keeps new real facts and invalidates ABA callbacks', async t => {
+  const panel = mount(journey.createVisitorJourneyState(4, 0, 3))
+  t.after(() => panel.app.unmount())
+  const guide = routeHarness(panel)
+  await guide.open()
+  assert.deepEqual(guide.counts(), [0, 0])
+  assert.ok(guide.control('undo').disabled && guide.control('redo').disabled)
+  assert.match(panel.text(), /最多 6 步撤回／重做，新编辑舍弃重做；只改路线，不改体验。收起或隐藏即清空/)
+  const group = panel.all().find(node => node.props['aria-label'] === '路线编辑')
+  assert.ok(panel.all().find(node => node.props.id === group.props['aria-describedby']), 'history controls reference their own boundary')
+  await guide.send('preset', 'quiet')
+  const staleHandler = guide.surface().props.onClick, staleChoice = guide.control('toggle', 'fire')
+  await guide.send('toggle', 'fire')
+  assert.deepEqual(guide.counts(), [2, 0])
+  await guide.send('undo')
+  assert.deepEqual(guide.rows(), ['tea', 'curtain', 'art'])
+  assert.deepEqual(guide.counts(), [1, 1])
+  staleHandler(delegated(click(), staleChoice, guide.surface()))
+  await vue.nextTick()
+  assert.deepEqual(guide.rows(), ['tea', 'curtain', 'art'], 'ABA cannot revalidate a handler from the original quiet plan')
+  panel.props.state = complete(panel.props.state, 1, 'tea')
+  await vue.nextTick()
+  const facts = panel.props.state
+  await guide.send('redo')
+  assert.deepEqual(guide.rows(), ['tea', 'curtain', 'art', 'fire'])
+  assert.match(panel.text(), /已体验 1\/4 项/)
+  await guide.send('undo')
+  assert.match(panel.text(), /已体验 1\/3 项/)
+  await guide.send('toggle', 'pet')
+  assert.deepEqual(guide.counts(), [2, 0])
+  assert.ok(guide.control('redo').disabled)
+  assert.equal(panel.props.state, facts)
+  assert.deepEqual(panel.emitted, [])
+})
+
+test('history uses current trusted events, rejects duplicate delivery and does not lose redo on blocked clicks', async t => {
+  const panel = mount(journey.createVisitorJourneyState(2, 0, 1))
+  t.after(() => panel.app.unmount())
+  const guide = routeHarness(panel)
+  await guide.open()
+  await guide.send('preset', 'quiet')
+  for (const event of [click(false), new TestMouseEvent('keydown'), Object.assign(click(), { isComposing: true }), Object.assign(click(), { keyCode: 229 }), (() => { const e = click(); e.preventDefault(); return e })()]) {
+    await guide.send('undo', undefined, event)
+    assert.deepEqual(guide.counts(), [1, 0])
+  }
+  const stale = guide.surface().props.onClick, undo = guide.control('undo')
+  stale(delegated(click(), undo, guide.surface()))
+  stale(delegated(click(), undo, guide.surface()))
+  await vue.nextTick()
+  assert.deepEqual(guide.counts(), [0, 1])
+  await guide.send('undo')
+  assert.deepEqual(guide.counts(), [0, 1], 'disabled boundary clicks do not consume history')
+  await guide.send('toggle', 'tea', click(false))
+  assert.deepEqual(guide.counts(), [0, 1], 'an untrusted branch edit cannot discard redo')
+  const oldFacts = guide.surface().props.onClick, redo = guide.control('redo')
+  panel.props.state = complete(panel.props.state, 1, 'cat')
+  await vue.nextTick()
+  oldFacts(delegated(click(), redo, guide.surface()))
+  await vue.nextTick()
+  assert.deepEqual(guide.counts(), [0, 1], 'a still-mounted history control cannot use stale facts')
+  await guide.send('redo')
+  assert.deepEqual(guide.counts(), [1, 0])
+  assert.deepEqual(panel.emitted, [])
+})
+
+test('all route lifecycle boundaries clear undo/redo, and old handlers cannot edit a reopened guide', async () => {
+  const cases = [
+    panel => { const d = routeHarness(panel).surface(); d.open = false; d.props.onToggle({ currentTarget: d }) },
+    panel => { panel.document.hidden = true; panel.listeners.get('visibilitychange')() },
+    panel => { panel.props.disabled = true },
+    panel => { panel.props.visible = false },
+    panel => { panel.props.sessionToken = 2; panel.props.state = journey.reduceVisitorJourney(panel.props.state, { type: 'session', sessionToken: 2 }) },
+    panel => { panel.props.sceneGeneration = 3; panel.props.state = journey.reduceVisitorJourney(panel.props.state, { type: 'scene', sceneGeneration: 3 }) },
+    panel => { panel.all().find(node => node.type === 'section').props.onCompositionstart({ stopPropagation() {} }) },
+  ]
+  for (const invalidate of cases) {
+    const panel = mount(journey.createVisitorJourneyState(2, 0, 1)), guide = routeHarness(panel)
+    try {
+      await guide.open(); await guide.send('preset', 'quiet'); await guide.send('undo')
+      assert.deepEqual(guide.counts(), [0, 1])
+      const stale = guide.surface().props.onClick
+      invalidate(panel)
+      await vue.nextTick()
+      assert.equal(guide.control('redo'), undefined)
+      panel.document.hidden = false; panel.listeners.get('visibilitychange')()
+      panel.props.visible = true; panel.props.disabled = false
+      await vue.nextTick()
+      panel.all().find(node => node.type === 'section').props.onCompositionend({ stopPropagation() {} })
+      await guide.open()
+      assert.deepEqual(guide.counts(), [0, 0])
+      assert.deepEqual(guide.rows(), ['pet', 'feed', 'play'])
+      stale(delegated(click(), guide.control('preset', 'quiet'), guide.surface()))
+      await vue.nextTick()
+      assert.deepEqual(guide.counts(), [0, 0])
+      await guide.send('preset', 'quiet')
+      const detached = guide.surface().props.onClick, oldSurface = guide.surface(), redo = guide.control('redo')
+      panel.app.unmount()
+      detached(delegated(click(), redo, oldSurface))
+      assert.deepEqual(panel.emitted, [])
+      assert.equal(panel.listeners.size, 0)
+    } finally { if (panel.listeners.size) panel.app.unmount() }
+  }
+})
+
 function textOf(value) { return value.text + value.children.map(textOf).join('') }
 
 test('the route is a default-collapsed, disclosure-local fixed guide with no navigation, storage or visitor entry', () => {
   assert.match(source, /h\('details', \{ ref: routeSurface[^}]*'data-journey-route': ''[^}]*open: routeOpen\.value/s)
-  assert.match(source, /安排一条自选探访小径（展开不触发互动）/)
+  assert.match(source, /自选探访小径（不触发互动）/)
   assert.match(source, /function routeButton[\s\S]*h\('button'[\s\S]*onClick: routeAction\.value/)
   assert.match(source, /const RouteContent = withCtx\(\(\) => \{[\s\S]*\}, getCurrentInstance\(\)\)/)
   assert.match(source, /const JourneyContent = withCtx\(\(\) => \{[\s\S]*?\}, getCurrentInstance\(\)\)/)

@@ -325,6 +325,13 @@ Shared project backlog. Agents should update this file when an item is completed
 
 ## Nest Cartoon Redesign (2026-12-12, Branch Only)
 
+### 第一百零七块 Nest：临时探访路线撤回与重做（2026-12-20，本地工程验收完成，交付核验见外部 STATUS）
+- [x] 沿用既有默认收起的小径，为预设切换、自选项目和顺序编辑提供最多六步撤回／重做；只存固定路线，不保存真实体验、时间、身份或文字。撤回后有效新编辑丢弃重做分支，无变化／无效操作不消耗历史；旧快照保持冻结，往返同一条路线也不复活旧事件闭包。
+- [x] 真实完成事实仍由原场景 reducer 更新；撤回／重做只用最新事实重新投影，不回退或补记体验、奖励、徽章或互动。折叠、隐藏、停用、会话／场景变化、IME开始和卸载同步清理历史；沿用可信事件、默认阻止、事实快照与代际守卫。无新增顶层入口、网络、存储、路由、计时器或 Three.js 资源。
+- [x] 最终冻结源码三文件聚焦 **65/65**、0失败／取消／跳过／todo；实际 fresh 串行 `npm run check` 退出 **0**：Node **3,123 总／3,116 pass／7个既有显式构建门控 skip／0 fail／0 cancelled／0 todo**，Worker／Functions／Vue类型、fresh Vite生产构建、资源完整性与原性能预算通过。随后同一fresh build六项Home／Blog显式门控 **24/24**、0失败／取消／跳过／todo，覆盖上述7个构建前skip；门控前后 **225** 个构建文件哈希一致。单CPU0、测试并发1、vue-tsc heap1536 MiB、其余Node heap768 MiB，package脚本未改；不等其他lane释放通知、不设连续60秒门槛、不干预其他工作树进程。日志 `output/nest-hundredseventh/focused-final3.log`、`full-check-accepted.log`、`build-gates-accepted.log`；主检查退出码与堆限制另有记录。
+- [x] fresh manifest三个dynamic-entry实际文件的Node zlib gzip：NestView **1,685 B**＋NestExperience **47,685 B**＋NestVisitorJourney **4,628 B**＝**53,998 B（≤54,000 B，余量2 B）**。未移至未计数chunk规避，原预算未放宽；三文件直加不是完整依赖闭包，本地gzip非线上传输／GPU／FPS。严格仅四路径，**758** 个保护跟踪文件哈希不变，TODO本块外逐字节与基线一致；新增凭据模式命中0（非完整secret audit）、`git diff --check`通过。汇总 `output/nest-hundredseventh/acceptance-final.json`。前序超限构建、重复reporter／证据文件及解析器失败或中断不计通过，保留记录；最终实际全量检查退出0后由串行postcheck补齐同构建门控，未把runner失败冒充整链成功。
+- 本块子代理 **0**（硬限≤2，含只读）；未调用工作流或审查skill。未运行浏览器、Axe、WebGL、视觉、读屏或真机验证，工程验收不替代这些验收。仓库文档推前一次完成；全绿后单一署名提交，origin／alt各显式使用专用SSH key与指定known-hosts推一次，`ls-remote`核完整SHA；推后仅外部STATUS更新并停等评审。不合main、不部署、不迁移、不操作生产／D1／Cloudflare。
+
 ### 第一百零六块 Nest：本页自选探访路线（2026-12-20，本地工程验收完成，待交付评审）
 - [x] 在既有折叠的「本次相伴小径」次级面板加入三个固定短路线与1–5项自选清单；仅含摸摸、喂饭、任选玩耍、茶杯、窗帘、壁炉、挂画，显示本次真实已体验项、无顺序要求的下一项自选建议与现有场景入口，可在清单内调整顺序。清单操作不触发场景、请求或完成。
 - [x] 只投影当前会话真实完成种类／物件集合；保留原 completion reducer 与场景 revision、会话及代际守卫。没有路线顺序要求、最优主张、奖励、自动导航、移动或互动；不增加持久化、自由文本、网络、计时器、场景资源或访客顶层入口。折叠、隐藏、禁用、会话／场景失效及卸载清空临时清单；旧回调、畸形／代理／访问器数据、IME、非可信及已阻止事件失败关闭。

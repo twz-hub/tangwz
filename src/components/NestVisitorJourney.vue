@@ -3,8 +3,8 @@ import { computed, getCurrentInstance, h, onBeforeUnmount, onMounted, ref, useId
 import { VISITOR_JOURNEY_CATEGORIES, VISITOR_JOURNEY_LABELS, visitorJourneyMood, visitorJourneyRewards, type VisitorJourneyReward, type VisitorJourneyState } from '@/nest/visitor-journey'
 import type { VisitorMood } from '@/nest/visitor-reaction'
 import {
-  VISITOR_JOURNEY_ROUTE_PRESETS, VISITOR_JOURNEY_ROUTE_STOPS, createVisitorJourneyRoute, applyVisitorJourneyRouteAction,
-  visitorJourneyRouteView, type VisitorJourneyRoute,
+  VISITOR_JOURNEY_ROUTE_PRESETS, VISITOR_JOURNEY_ROUTE_STOPS, createVisitorJourneyRouteEditor, VISITOR_JOURNEY_ROUTE_HISTORY_LIMIT,
+  visitorJourneyRouteView,
 } from '@/nest/visitor-journey-route'
 
 const props = withDefaults(defineProps<{
@@ -31,25 +31,29 @@ const available = computed(() => props.visible && !props.disabled && !hidden.val
 
 const routeOpen = ref(false)
 const routeSurface = ref<HTMLDetailsElement | null>(null)
-const route = ref<VisitorJourneyRoute | null>(null)
-const routeView = computed(() => visitorJourneyRouteView(route.value, props.state))
+let routeEditor: ReturnType<typeof createVisitorJourneyRouteEditor> | null = null
+const route = ref<ReturnType<ReturnType<typeof createVisitorJourneyRouteEditor>['getState']> | null>(null)
+const routeView = computed(() => visitorJourneyRouteView(route.value?.route, props.state))
 // Shared native construction only; one versioned disclosure listener owns all route edits.
 function routeButton(action: string, id: string, label: string, attrs: Record<string, unknown> = {}) {
   return h('button', { type: 'button', disabled: !available.value, 'data-route-action': action, 'data-route-id': id, ...attrs }, label)
 }
 const RouteContent = withCtx(() => {
-  const current = route.value, view = routeView.value
-  if (!current || !view) return null
+  const history = route.value, view = routeView.value
+  if (!history || !view) return null
+  const current = history.route
   return [
-    h('div', { class: 'route-presets' },
-      VISITOR_JOURNEY_ROUTE_PRESETS.map(item => routeButton('preset', item.id, item.title, { 'aria-pressed': current.presetId === item.id }))),
+    h('div', { class: 'route-presets', role: 'group', 'aria-label': '路线编辑', 'aria-describedby': id + '-route-boundary' }, [
+      ...VISITOR_JOURNEY_ROUTE_PRESETS.map(item => routeButton('preset', item.id, item.title, { 'aria-pressed': current.presetId === item.id })),
+      ...(['undo', 'redo'] as const).map(action => routeButton(action, '', `${action === 'undo' ? '撤回' : '重做'}（${history[action]}）`, { disabled: !available.value || !history[action] })),
+    ]),
     h('fieldset', { class: 'route-choices' }, [h('legend', `自选项目 · ${view.count}/5 项`),
       h('div', { class: 'route-choice-buttons' }, VISITOR_JOURNEY_ROUTE_STOPS.map(item => {
         const selected = current.stops.includes(item.id)
         return routeButton('toggle', item.id, item.label, { 'aria-pressed': selected, disabled: !available.value || (selected ? view.count === 1 : view.count === 5) })
       })),
     ]),
-    h('ol', { class: 'route-stops', 'aria-label': view.title + '：本页真实体验清单' }, view.rows.map((row, index) =>
+    h('ol', { class: 'route-stops', 'aria-label': view.title }, view.rows.map((row, index) =>
       h('li', { key: row.id, 'data-journey-route-stop': row.id, class: { completed: row.completed } }, [
         h('p', `${row.label} · ${row.completed ? '已体验' : '待体验'}：${row.entrance}`),
         h('div', { class: 'route-reorder' }, [-1, 1].map(direction => routeButton('move', row.id,
@@ -60,7 +64,7 @@ const RouteContent = withCtx(() => {
 function clearRoute(restoreFocus = false) {
   const surface = routeSurface.value, focused = surface?.contains(document.activeElement)
   if (surface) surface.open = false
-  routeOpen.value = false; route.value = null
+  routeOpen.value = false; route.value = null; routeEditor = null
   if (restoreFocus && focused && !document.hidden) surface?.querySelector('summary')?.focus()
 }
 function clear() {
@@ -79,8 +83,9 @@ function routeDisclosure(event: Event & { currentTarget: HTMLDetailsElement }) {
     return
   }
   if (!routeOpen.value) {
-    route.value = createVisitorJourneyRoute()
-    routeOpen.value = !!route.value
+    routeEditor = createVisitorJourneyRouteEditor()
+    route.value = routeEditor.getState()
+    routeOpen.value = true
   }
 }
 
@@ -93,7 +98,7 @@ const routeAction = computed(() => {
     const button = (event.target as Element | null)?.closest?.('button') as HTMLButtonElement | null
     if (surface?.open && event.currentTarget === surface && routeOpen.value && snapshot === route.value && facts === props.state
       && routeView.value && button && surface.contains(button) && !button.disabled && accepts(event, presentation, session, generation)) {
-      const next = applyVisitorJourneyRouteAction(snapshot, button.getAttribute('data-route-action'), button.getAttribute('data-route-id'), Number(button.getAttribute('data-route-direction')))
+      const next = routeEditor?.apply(button.getAttribute('data-route-action'), button.getAttribute('data-route-id'), Number(button.getAttribute('data-route-direction')))
       if (next) route.value = next
     }
   }
@@ -154,12 +159,12 @@ const JourneyContent = withCtx(() => {
       return h('li', { key: category, class: { completed } }, [h('span', { 'aria-hidden': 'true' }, completed ? '✓' : '○'),
         `${VISITOR_JOURNEY_LABELS[category]} · ${completed ? '已体验' : '未体验'}`])
     })),
-    h('p', { class: 'boundary' }, '玩耍任选逗猫棒或毛线球；屋内风物为茶杯、窗帘、壁炉和挂画，重复同一种不累加。全部都是自选体验，不必赶着完成。'),
+    h('p', { class: 'boundary' }, '玩耍任选逗猫棒或毛线球；风物含茶杯、窗帘、壁炉、挂画，同种不累加。全部都是自选体验。'),
     h('details', { ref: routeSurface, class: 'journey-route', 'data-journey-route': '', open: routeOpen.value,
       onToggle: routeDisclosure, onClick: routeAction.value }, [
-      h('summary', '安排一条自选探访小径（展开不触发互动）'),
+      h('summary', '自选探访小径（不触发互动）'),
       routeOpen.value && routeView.value ? h('div', [
-        h('p', { id: id + '-route-boundary', class: 'boundary' }, '体验顺序不限；收起或隐藏即清空，不会自动移动或互动。'),
+        h('p', { id: id + '-route-boundary', class: 'boundary' }, `体验顺序不限；不会自动移动或互动。最多 ${VISITOR_JOURNEY_ROUTE_HISTORY_LIMIT} 步撤回／重做，新编辑舍弃重做；只改路线，不改体验。收起或隐藏即清空。`),
         h('p', { id: id + '-route-status' }, routeView.value.summary),
         RouteContent(),
       ]) : null,
@@ -176,10 +181,10 @@ const JourneyContent = withCtx(() => {
         ]),
       ]))),
     reward && available.value ? h('div', { id: id + '-keepsake', class: 'keepsake', role: 'group', 'aria-label': reward.reward }, [
-      h('p', { class: 'reward-copy' }, reward.reward + ' · 本次相伴的小小纪念，离开页面就收起。'),
-      h('p', { id: id + '-mood' }, `固定心情建议：${reward.moodLabel}。欣赏不会让猫反应；下面的按钮只请求固定招呼，由场景与共享冷却决定是否接受，不代表互动完成。`),
+      h('p', { class: 'reward-copy' }, reward.reward + ' · 离页清空'),
+      h('p', { id: id + '-mood' }, '欣赏不触发反应；固定招呼仅请求，由场景与共享冷却决定是否接受，不代表互动完成。'),
       h('button', { type: 'button', disabled: requested.value || !available.value, 'aria-describedby': id + '-mood', onClick: requestReaction.value }, '请求：' + reward.moodLabel),
-      requested.value ? h('p', { role: 'status', 'aria-live': 'polite', 'aria-atomic': 'true' }, '已发出固定招呼请求，不表示场景接受或互动完成。') : null,
+      requested.value ? h('p', { role: 'status', 'aria-live': 'polite', 'aria-atomic': 'true' }, '已请求；不表示场景接受或互动完成。') : null,
     ]) : null,
   ])
 }, getCurrentInstance())
