@@ -834,23 +834,21 @@ function timeAgo(ts: number): string {
         <div class="wall-title">
           <div class="wall-heading-group">
             <h2>{{ wallTab === 'hot' ? '留言热榜' : '最近留言' }}</h2>
-            <div v-if="messages.length > 0" class="wall-tabs" role="tablist" aria-label="留言视图切换">
+            <div v-if="messages.length > 0" class="wall-tabs" role="group" aria-label="留言视图切换">
               <button
                 type="button"
-                role="tab"
                 class="wall-tab"
                 :class="{ 'is-active': wallTab === 'all' }"
-                :aria-selected="wallTab === 'all'"
+                :aria-pressed="wallTab === 'all'"
                 @click="wallTab = 'all'"
               >
                 全部留言
               </button>
               <button
                 type="button"
-                role="tab"
                 class="wall-tab"
                 :class="{ 'is-active': wallTab === 'hot' }"
-                :aria-selected="wallTab === 'hot'"
+                :aria-pressed="wallTab === 'hot'"
                 @click="wallTab = 'hot'"
               >
                 留言热榜

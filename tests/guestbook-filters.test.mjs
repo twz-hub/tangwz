@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import vm from 'node:vm'
 import ts from 'typescript'
+import { compileTemplate, parse } from '@vue/compiler-sfc'
+import * as vue from 'vue'
 
 const helperSource = readFileSync(new URL('../src/lib/guestbook-filters.ts', import.meta.url), 'utf8')
 const helperScript = ts.transpileModule(helperSource, {
@@ -213,4 +215,105 @@ test('GuestbookView wires local date pickers, visible threads, removable facet c
   assert.doesNotMatch(source, /class="wall glass"[^>]*v-reveal/)
   assert.doesNotMatch(source, /\.guestbook-page-loading\{[^}]*background:/)
   assert.match(source, /\.sk-list\{display:grid;gap:10px\}/)
+})
+
+const viewSource = readFileSync(new URL('../src/views/GuestbookView.vue', import.meta.url), 'utf8')
+const { descriptor: viewDescriptor } = parse(viewSource)
+const viewTemplate = compileTemplate({
+  source: viewDescriptor.template.content,
+  filename: 'GuestbookView.vue',
+  id: 'guestbook-wall-view-toggle',
+})
+assert.deepEqual(viewTemplate.errors, [])
+const viewTemplateModule = { exports: {} }
+vm.runInNewContext(ts.transpileModule(viewTemplate.code, {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+}).outputText, {
+  module: viewTemplateModule, exports: viewTemplateModule.exports,
+  require(id) {
+    assert.equal(id, 'vue')
+    return { ...vue, resolveComponent: name => name, resolveDirective: () => ({}), withDirectives: node => node }
+  },
+})
+
+// Exercise the actual full template with synthetic state; this is VNode/Node
+// coverage, not a browser, native keyboard, focus, or screen-reader result.
+function wallViewFixture({ count = 2, tab = 'all' } = {}) {
+  const context = {
+    messages: Array.from({ length: count }, (_, id) => ({ id })), wallTab: tab,
+    hasLinkageQuery: false, linkageDismissed: false, loading: false, loadFailed: false, refreshing: false,
+    avatarWallAuthors: [], filteredMessages: [], groupedMessages: { topLevel: [] },
+    visibleThreads: { topLevel: [], repliesByParent: {} }, hotLimit: 5,
+    readerOptionsOpen: false, readerJumpPending: false, filterQuery: '', activeFilterChips: [],
+    readerNavigationMessage: '', readerOptionSummary: '', readerMatchPosition: 0, readerMatchTotal: 0,
+    dateRange: { valid: true }, reactionSummary: { total: 0 },
+    replyNotifyEnabled: false, unreadReplyCount: 0, pinnedMessages: [], unpinnedMessages: [],
+  }
+  const nodes = () => {
+    const found = []
+    const visit = node => {
+      if (Array.isArray(node)) return node.forEach(visit)
+      if (!node || typeof node !== 'object') return
+      found.push(node)
+      if (Array.isArray(node.children)) node.children.forEach(visit)
+    }
+    visit(viewTemplateModule.exports.render(context, []))
+    return found
+  }
+  const group = () => nodes().find(node => node.props?.['aria-label'] === '留言视图切换')
+  const buttons = () => group()?.children.filter(node => node.type === 'button') ?? []
+  const text = node => typeof node.children === 'string' ? node.children.trim() : ''
+  return { context, nodes, group, buttons, text }
+}
+
+function assertWallViewSelection(fixture, selected) {
+  const group = fixture.group()
+  assert.equal(group.type, 'div')
+  assert.equal(group.props.role, 'group')
+  assert.deepEqual(Array.from(fixture.buttons(), fixture.text), ['全部留言', '留言热榜'])
+  assert.equal(fixture.buttons().filter(button => button.props['aria-pressed'] === true).length, 1)
+  for (const button of fixture.buttons()) {
+    const active = fixture.text(button) === selected
+    assert.equal(button.props.type, 'button')
+    assert.equal(button.props['aria-pressed'], active)
+    assert.equal(String(button.props.class).split(/\s+/).includes('is-active'), active)
+    for (const attribute of ['role', 'aria-selected', 'tabindex', 'aria-controls', 'onKeydown', 'onKeyup']) {
+      assert.equal(button.props[attribute], undefined, `keep ${attribute} native`)
+    }
+  }
+  assert.ok(fixture.nodes().every(node => !['tablist', 'tab', 'tabpanel'].includes(node.props?.role)))
+}
+
+test('public Guestbook view toggle exposes a named native button group and truthful initial selection', () => {
+  const fixture = wallViewFixture()
+  assertWallViewSelection(fixture, '全部留言')
+  assert.ok(fixture.nodes().some(node => node.type === 'h2' && fixture.text(node) === '最近留言'))
+})
+
+test('actual all/hot click bindings keep pressed state, active styling, heading and rendered mode aligned', () => {
+  const fixture = wallViewFixture()
+  for (const [index, selected, heading, mode] of [
+    [1, '留言热榜', '留言热榜', 'hot'], [1, '留言热榜', '留言热榜', 'hot'],
+    [0, '全部留言', '最近留言', 'all'], [0, '全部留言', '最近留言', 'all'],
+  ]) {
+    fixture.buttons()[index].props.onClick()
+    assert.equal(fixture.context.wallTab, mode)
+    assertWallViewSelection(fixture, selected)
+    assert.ok(fixture.nodes().some(node => node.type === 'h2' && fixture.text(node) === heading))
+    assert.equal(fixture.nodes().some(node => node.type === 'GuestbookHotBoard'), mode === 'hot')
+  }
+})
+
+test('wall view controls remain absent without loaded messages and selections stay instance-local', () => {
+  for (const overrides of [
+    { loading: true }, { loadFailed: true }, { loading: false, loadFailed: false },
+  ]) {
+    const empty = wallViewFixture({ count: 0 })
+    Object.assign(empty.context, overrides)
+    assert.equal(empty.group(), undefined)
+  }
+  const first = wallViewFixture(), second = wallViewFixture()
+  first.buttons()[1].props.onClick()
+  assertWallViewSelection(first, '留言热榜')
+  assertWallViewSelection(second, '全部留言')
 })

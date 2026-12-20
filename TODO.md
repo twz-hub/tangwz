@@ -1,5 +1,16 @@
 # Project TODO
 
+## C lane — Guestbook 留言视图切换使用真实按钮状态（2026-12-20，本地工程验收完成，交付核验见外部 STATUS）
+
+- [x] 将公开留言页“全部留言／留言热榜”的不完整 tablist/tab 改为带名称的原生按钮组，两个原按钮用 `aria-pressed` 表示与 `wallTab` 一致的互斥选择；重复激活不清空当前视图。保留可见名称、原选中样式、标题与 all/hot 条件渲染，不增加访客面板、管理入口或自定义键盘模型；组件 script／CSS、请求、存储、草稿、路由、依赖、API 与权限不改。
+- [x] 在既有 filters 测试中新增 3 项真实 Vue 全模板编译／VNode 回归，调用模板实际生成的 all/hot 点击处理器，核对具名组、原生按钮、唯一真实按下状态、样式、标题、热榜渲染、重复点击、无数据时无切换控件及实例独立；原 9 项回归原样保留。DOM 相关指令与子组件仅替身，不调用真实服务，不把 VNode 检查当作浏览器／键盘／焦点／读屏验收。父版本敏感性实验 **12 总／9 pass／3 预期 fail**，均在旧 `tablist` 处命中，不计通过。最终与阅读导航、草稿保护及隐藏管理边界聚焦 **55/55，0 fail／cancelled／skip／todo**。
+- [x] 唯一 CPU0 串行 runner `output/c-guestbook-wall-toggle-20261220/serial-20261220-030848-98923/` 三阶段均 exit 0，普通 Node heap **768 MiB**、测试并发 1、`vue-tsc` heap **1,536 MiB**，未等释放通知、未干预其它工作树。独立 fresh `npm run check` 于 **2026-12-20 11:09:07–11:36:24 +08:00** 退出 0：Node **3,434 总／3,427 pass／0 fail／0 cancelled／7 默认 build-gated skip／0 todo**；Worker／Functions 与 Vue 类型、生产构建、**引用 238 个资源（已扫描 134 个文件），缺失/孤儿 0**及全部原预算通过。同一 fresh 构建六份 post-build gates **24/24，0 fail／cancelled／skip／todo**，覆盖全部 7 个默认 skip，不把 skip 算通过；**809 项源／251 项产物**全链指纹一致，验收后只补本节文档。
+- [x] 原预算未放宽：首包 gzip JS/CSS **54,366／3,826 B**；Guestbook **84,350／7,472 B**（原 85,000／14,000 B）、About **67,294／7,189 B**（80,000／13,000 B）、Yearbook **89,755／10,205 B**（90,000／14,000 B），全部原检查通过；本地 gzip 不是线上传输或设备性能。保留 `%VITE_API_BASE%` 未设置及既有 Nest 动态导入／Vite 插件计时提示。
+- [x] 范围仅本节 TODO、`GuestbookView.vue` 与既有 `guestbook-filters.test.mjs`；806 个其它 tracked 路径、完整旧 TODO 正文、公开 Hub 双人门户 SHA-256 `2babd1c6b030540640a973bc57ed86c3b173a66564af7b5c6dd40d0fbf1e7107`、Home／Admin 隐藏站主工具与权限边界不变。精确重现组件 diff、script／CSS、源／产物指纹及 `git diff --check` 审计通过；新增行凭证 pattern 0 命中（非完整 secret audit）。错误迁移不存在且未触碰。
+- 历史失败不计通过：初次 AST 回归先有引号 SyntaxError，随后 41/42 是编译标签空白的 fixture 期望错误；修正后的 53/53 为加强前结果。完整模板夹具前两轮各 9/12，分别漏填 `visibleThreads` 与跨 VM 数组 realm 比较，日志 `focused-template-attempt*.log` 保留；补齐夹具并对数组使用宿主 `Array.from` 后才进入上述 55/55 及最终串行冻结验收。
+- 流程偏差：本块两次只读侦察后又误启动两次只读审查，实际 **4 次代理执行，超过用户子代理≤2**；额外工作流立即停止，无有效最终审查或结果采用，之后未再启动／恢复／嵌套代理。未做 Ego／真实浏览器／视觉／真机／读屏验收；未合并 main、部署、执行迁移、写生产数据或改 Cloudflare。
+- 文档推前完成；仅全绿后单一署名提交，origin／alt 各用专用 SSH key 与固定 known-hosts 推送一次，认证 `ls-remote` 核对完整 feature SHA 和 main ref；推后只更新外部 STATUS，确认干净后停等评审，不追加回填提交或推送。证据 `output/c-guestbook-wall-toggle-20261220/`。
+
 ## C lane — About 留言精选筛选使用真实按钮状态（2026-12-20，本地工程验收完成，交付核验见外部 STATUS）
 
 - [x] 将 About 留言精选分类原来无配套 tabpanel／Tab 键盘模型的 tablist/tab 改为带名称的原生按钮组，分类与主题按钮都以 `aria-pressed` 表示各自当前选择；保留原可见标签、选中样式、原生键盘操作和筛选算法，不新增访客面板或管理入口。分类、主题各保留一个有效选择，重复选择不清空；不修改 script／CSS、请求、存储、路由、依赖或后端。
