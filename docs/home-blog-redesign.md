@@ -33,6 +33,16 @@
 
 保留原有入场设施、鼠标倾斜与明确的键盘焦点；动效用于一次性引导或交互反馈，不使用签名常驻流光。头像继续使用统一 Lightbox。保留减弱动态效果、触屏、长文本换行和外链提示。
 
+## Block111：本机收藏空态与读取恢复（2026-12-21，本地工程验收完成，交付核验见外部 STATUS）
+
+- 在原BlogList的“只看收藏”路径区分当前确认无收藏、当前无法核实和已知收藏暂无公开内容。沿用 `tangwz:blog-bookmarks` 的字符串数组及共享ref／pending模型；拒绝读取、损坏JSON、错误结构和部分无效条目视为不可读，不丢弃本页已知状态、不覆盖损坏原文。恢复后以当前可读快照为底合并本标签页pending增删；缺key和有效 `[]` 仍确认空，quota／写入失败继续是会话内状态，不误当读取失败。localStorage没有CAS，仍不作真正并发read/set原子保证。
+- 原列表状态区只在不可读时增加原生44px“重试读取本机收藏”；继续失败保留当前按钮与焦点，成功同步聚焦持续存在的收藏筛选按钮并 `preventScroll`。不请求公共摘要或正文、不修改搜索history／预设、URL/hash或任何筛选、不自动清空收藏条件。没有pending时恢复不写存储；有pending时允许原refresh在可读底稿上保存这些已明确选择的变动，不能称为一律只读。复审发现并修复不可读重试曾触发saved-only缺页分页、以及另标签页恢复时卸载聚焦重试按钮会丢焦两处缺陷。
+- 懒加载 `BlogListEmpty` 为未核实状态提供独立空态说明，隐藏会误引导成普通未命中的搜索建议；正常确认空态保留“先浏览文章”指引。访客主页维持简约、写博客入口隐藏，不添加显眼面板、新API／路由／存储schema／依赖／轮询，不改Worker／Functions／Nest或其他lane。
+- 最终受影响定向 **123/123**（收藏／搜索／Stage12 36项及五个相邻BlogList fixture），0失败／取消／跳过／todo；编译真实重试模板handler并覆盖无效存储恢复、pending合并、不自动分页、URL／筛选保留和焦点返回。Ego不可用；Node／Vue内存renderer与测试stub不是实际浏览器焦点、视觉、Axe、读屏或实体设备验收。
+- 最终fresh attempt5 串行 `npm run check` 退出 **0**：Node **3,225总／3,218通过／7既有build-gated skip／0失败／0取消／0todo**，Worker／Functions类型、vue-tsc heap **1,536 MiB**、生产构建、资源检查和既有性能预算通过；CPU0、Node并发1／heap **768 MiB**。同一fresh产物 Stage4／5／6／BlogList／Post／Home六门禁 **112/112**（**7／24／71／3／4／3**），0失败／取消／跳过／todo；**729源／231产物**指纹贯穿验证并匹配磁盘。冷gzip JS／CSS：入口 **54,267／3,826 B**、Home **69,898／8,845 B**、BlogList **74,499／7,119 B**、Post **76,031／7,092 B**。BlogList JS 在不变 **74,500 B**限额内仅余 **1 B**，接近边界，未增预算；Nest shell＋deferred experience **1,685＋48,518＝50,203／54,000 B**，不含共享依赖／可选后代。gzip是本机度量，不代表线上或设备传输性能。
+- 早期attempt1仅范围前置失败；attempt2遇旧Stage12断言后被重启中断；attempt3在Node全量期间为纳入复审缺陷主动停止；attempt4因旧BlogList测试stub未提供新read-state／refresh而Node全量 **3,225总／3,210通过／8失败／7 skip**，未到类型／构建／门禁，均不计最终结果。补兼容默认和相邻回归后attempt5成功。全量保留 **318条Vue fixture warnings**、Stage6门禁35条及本机API变量／Nest构建提示，不声称零warning。CPU0、heap及每阶段立即启动均有证据；没有等其他lane释放通知或静默门槛，不声称整机独占。
+- 范围严格8路径：`TODO.md`、本文件、3份收藏实现／空态文件和3份回归；772个baseline tracked文件中 **764个范围外**未变。两条受保护生产TODO原文不变；错误迁移 `worker/migrations/0005_auth_rate_limit.sql`不存在／未执行；新增凭证模式命中0（有限模式扫描并非完整secret audit）；`git diff --check`通过。05:30重拉至06:12重启前0代理；之后1次只读workflow审查、无嵌套委派。提交／双推后外部STATUS记录最终SHA和核验；不合并B→main、不部署或操作生产／Cloudflare／其他lane／subhub-worker。完整证据位于忽略目录 `output/block111-final/`。
+
 ## Block110：阅读位置空态与存储恢复（2026-12-21，本地工程验收通过，交付核验见外部 STATUS）
 
 - 在既有懒加载文章页的紧凑“本机阅读进度”摘要内区分已确认无记录与当前无法读取；不可读时不展示缓存旧位置为可续读目标，而显示低调说明与原生“重试读取本机位置”按钮。重试只重读当前浏览器状态，不写入、不自动滚动；恢复后准确呈现当前记录或确认空态，原锚点优先和显式续读守卫不变。

@@ -77,7 +77,7 @@ test('the actual BlogList template wires compact typed suggestions without expan
   assert.match(script.content, /defineAsyncComponent<Component>\(\{\s*loader: \(\) => import\('@\/components\/BlogSearchHighlight\.vue'\)\.catch\(\(\) => BlogSearchTextFallback\)/)
   assert.doesNotMatch(script.content, /^import\s+BlogSearchHighlight/m)
   assert.match(source, /searchTooLong\.value \? \[\] : suggestLoadedBlogFilters\(/)
-  assert.match(descriptor.template.content, /v-if="searchSuggestions\.length" class="search-suggestions" aria-label="已加载标签建议"/)
+  assert.match(descriptor.template.content, /v-if="searchSuggestions\.length && !readUnavailable" class="search-suggestions" aria-label="已加载标签建议"/)
   assert.match(descriptor.template.content, /@click="selectSearchSuggestion\(suggestion\)"/)
   assert.match(source, /\.suggestion-chip[\s\S]*?min-height: 48px/)
   assert.match(descriptor.template.content, /feedLinksComponent/)

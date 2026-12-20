@@ -223,8 +223,18 @@ function clearArchiveFilter(): void {
   archiveFilter.value = { year: null, month: null }
 }
 const archiveLabel = computed(() => `${archiveFilter.value.year === null ? '所有已加载年份' : `${archiveFilter.value.year} 年`}${archiveFilter.value.month === null ? '' : ` · ${archiveFilter.value.month} 月`}`)
-const { savedSlugs, sessionOnly, toggleBookmark, removeBookmarks } = useBlogBookmarks()
+const bookmarkState = useBlogBookmarks()
+const { savedSlugs, sessionOnly, toggleBookmark, removeBookmarks } = bookmarkState
+const readUnavailable = bookmarkState.readUnavailable ?? ref(false)
+const refreshBookmarks = bookmarkState.refresh ?? (() => {})
 const savedToggle = ref<HTMLButtonElement>()
+const bookmarkRetryButton = ref<HTMLButtonElement>()
+let suppressBookmarkDiscovery = false
+watch(readUnavailable, (unavailable, wasUnavailable) => {
+  if (wasUnavailable && !unavailable && bookmarkRetryButton.value && document.activeElement === bookmarkRetryButton.value) {
+    savedToggle.value?.focus({ preventScroll: true })
+  }
+}, { flush: 'sync' })
 const postList = ref<HTMLUListElement>()
 const filtersOpen = ref(restored?.filtersOpen ?? false)
 const searchInput = ref<HTMLInputElement>()
@@ -402,6 +412,20 @@ function submitSearch(event: KeyboardEvent): void {
 function resetFilters(): void {
   savedOnly.value = false
   clearResultFilters()
+}
+
+function retryBookmarkRead(): void {
+  // Re-read the same local snapshot while preserving per-tab pending choices.
+  const retryHadFocus = bookmarkRetryButton.value != null && document.activeElement === bookmarkRetryButton.value
+  suppressBookmarkDiscovery = true
+  try {
+    refreshBookmarks()
+    if (!readUnavailable.value && !retryHadFocus) savedToggle.value?.focus({ preventScroll: true })
+  } finally {
+    // Let the saved-slug watcher observe a possible snapshot update without
+    // turning this explicit storage recovery into public article pagination.
+    void nextTick(() => { suppressBookmarkDiscovery = false })
+  }
 }
 
 const filterToggle = ref<HTMLButtonElement>()
@@ -659,6 +683,7 @@ watch(savedOnly, () => {
   if (!applyingPreset && savedOnly.value && missingSavedSlugs.value.length > 0) void loadMore()
 })
 watch(savedSlugs, () => {
+  if (suppressBookmarkDiscovery || readUnavailable.value) return
   if (savedOnly.value && missingSavedSlugs.value.length > 0) void loadMore()
 })
 
@@ -1196,7 +1221,11 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
             </header>
             <p id="blog-discovery-scope" class="discovery-note" role="status">{{ discoveryScope }}</p>
             <p v-if="searchTooLong" class="discovery-note" role="status">关键词最多 80 字，请缩短后再搜索；超长关键词不会匹配或高亮。</p>
-            <p v-if="sessionOnly" class="bookmark-note" role="status">收藏仅在本次浏览中保留。</p>
+            <div v-if="readUnavailable" class="bookmark-note">
+              <p role="status" aria-live="polite">本机收藏存储暂时无法读取；当前筛选沿用本次页面已知的收藏状态，请重试核对。</p>
+              <button ref="bookmarkRetryButton" class="saved-filter" type="button" @click="retryBookmarkRead">重试读取本机收藏</button>
+            </div>
+            <p v-else-if="sessionOnly" class="bookmark-note" role="status">收藏仅在本次浏览中保留。</p>
             <div v-if="searchMode === 'phrase' && search.trim() && filteredPosts.length && !loading && !errorText" class="search-location-bar" aria-label="搜索高亮位置导航">
               <span role="status" aria-live="polite">{{ activeSearchLocation < 0 ? `已加载结果中 ${searchLocationCount} 处高亮` : `第 ${activeSearchLocation + 1} / ${searchLocationCount} 处 · ${searchLocationLabel}` }}</span>
               <div class="search-location-actions">
@@ -1219,11 +1248,11 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
               <button class="btn ghost" type="button" @click="loadInitial">重试</button>
             </div>
             <div v-else-if="filteredPosts.length === 0" class="state">
-              <BlogListEmpty :saved-only="savedOnly" :has-saved="!!savedSlugs.size" :filtering="listFiltering"
+              <BlogListEmpty :saved-only="savedOnly" :has-saved="!!savedSlugs.size" :bookmarks-unavailable="readUnavailable" :filtering="listFiltering"
                 :has-posts="!!posts.length" :has-more="hasMore" :searching="!!search.trim() && !searchTooLong"
                 :has-facets="!!(activeTag || selectedCollection || archiveFiltering)"
                 @relax="relaxSearchFacets" @show-all="savedOnly = false; searchInput?.focus()" @edit="searchInput?.focus()" />
-              <ul v-if="searchSuggestions.length" class="search-suggestions" aria-label="已加载标签建议">
+              <ul v-if="searchSuggestions.length && !readUnavailable" class="search-suggestions" aria-label="已加载标签建议">
                 <li v-for="suggestion in searchSuggestions" :key="`${suggestion.kind}:${suggestion.value}`">
                   <button class="tag-chip suggestion-chip" type="button" :aria-label="`按已加载${suggestion.kind === 'collection' ? '专栏或系列' : '标签'}筛选：${suggestion.label}，${suggestion.count} 篇`" @click="selectSearchSuggestion(suggestion)">
                     <span>{{ suggestion.label }}</span><span class="tag-count">{{ suggestion.count }}</span>

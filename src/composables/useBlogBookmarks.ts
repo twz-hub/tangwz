@@ -3,23 +3,26 @@ import { onMounted, onUnmounted, ref, shallowRef } from 'vue'
 const KEY = 'tangwz:blog-bookmarks'
 const savedSlugs = shallowRef<ReadonlySet<string>>(new Set())
 const sessionOnly = ref(false)
+const readUnavailable = ref(false)
 const pending = new Map<string, boolean>()
 
 function decode(value: string | null): Set<string> {
-  if (!value) return new Set()
-  try {
-    const parsed: unknown = JSON.parse(value)
-    if (Array.isArray(parsed)) return new Set(parsed.filter((s): s is string => typeof s === 'string' && s.length > 0))
-  } catch { /* Ignore malformed local bookmarks. */ }
-  return new Set()
+  if (value === null) return new Set()
+  const parsed: unknown = JSON.parse(value)
+  // An unreadable or partly damaged snapshot is not a confirmed empty library.
+  if (!Array.isArray(parsed) || parsed.some(slug => typeof slug !== 'string' || !slug.length)) {
+    throw new Error('Invalid bookmark snapshot')
+  }
+  return new Set(parsed)
 }
 
 export function useBlogBookmarks() {
   function refresh(): void {
     let latest: Set<string>
     let readable = true
-    try { latest = decode(localStorage.getItem(KEY)) }
-    catch {
+    try {
+      latest = decode(localStorage.getItem(KEY))
+    } catch {
       readable = false
       latest = new Set(savedSlugs.value)
     }
@@ -29,6 +32,7 @@ export function useBlogBookmarks() {
       else latest.delete(slug)
     }
     savedSlugs.value = latest
+    readUnavailable.value = !readable
     if (!readable) {
       sessionOnly.value = true
       return
@@ -58,5 +62,5 @@ export function useBlogBookmarks() {
     refresh()
   }
 
-  return { savedSlugs, sessionOnly, toggleBookmark, removeBookmarks }
+  return { savedSlugs, sessionOnly, readUnavailable, refresh, toggleBookmark, removeBookmarks }
 }

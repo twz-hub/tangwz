@@ -4,6 +4,18 @@ Status checked: 2026-12-21 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
+## B lane Block111 — 本机收藏空态、读取错误与重试恢复（2026-12-21，本地工程验收完成，交付核验见外部 STATUS）
+
+- [x] 在原BlogList收藏筛选内区分确认无收藏、当前无法核实和已知收藏暂无公开内容。读取被拒、损坏JSON、错误结构或混合无效项不再静默当成空集，也不覆盖原始存储；保留本页已知状态与pending选择。恢复读取后，按最新可读快照合并本标签页待保存的增删，不回写其他标签页已删除的无关旧项。真实不存在的key／有效空数组仍是确认空态，配额失败仅提示会话内保留。
+- [x] 读取不可用时在原列表状态区提供44px原生“重试读取本机收藏”按钮；继续失败保留重试、不移焦，读取成功同步将焦点放回持续存在的“只看收藏”，不跳滚动、不改关键词／标签／专栏／其他URL条件、不请求文章或自动取消筛选。空态与搜索修复建议不把未核实收藏说成已确认没有，原惰性加载的 `BlogListEmpty` 保留；首页和隐藏写博客入口不改，无新增主页面板／API／路由／存储schema／依赖。
+- [x] 重启恢复后原定向集合 **99/99**；只读复审发现失败读取时替换同值Set会触发saved-only自动分页，以及跨标签恢复时聚焦中的重试按钮会卸载丢焦。两处均已在本地修正：不可读和显式重试不会因Set身份变化启动公开分页；存储事件恢复会将仍在重试按钮上的焦点以 `preventScroll` 返回持久收藏按钮。包含实际编译的重试模板handler、新增外部恢复焦点场景和 saved-only 不请求断言的三文件定向回归 **36/36**，0失败／取消／跳过／todo；实际测试过程中保留Vue fixture warnings。composable挂载／卸载检查storage listener，Stage12既有静态断言随保护条件更新，未删或跳测试。
+- [x] 受影响定向 **123/123**（收藏／搜索／Stage12 36项及五个相邻BlogList fixture），0失败／取消／跳过／todo；编译实际重试模板handler，验证 unreadable 不自动分页及跨标签恢复时把焦点返回收藏按钮。
+- [x] 最终fresh attempt5：串行 `npm run check` 退出 **0**，Node **3,225总／3,218通过／7既有build-gated skip／0失败／0取消／0todo**，Worker／Functions类型、vue-tsc heap **1,536 MiB**、生产构建、资源引用与既有性能预算通过；CPU0、Node并发1／heap **768 MiB**。同一fresh build Stage4／5／6／BlogList／Post／Home **112/112**（**7／24／71／3／4／3**），门禁0失败／取消／跳过／todo；**729源／231产物**SHA-256指纹通过全部门禁且匹配磁盘。BlogList冷gzip JS／CSS **74,499／7,119 B**，JS距未变 **74,500 B**上限仅余 **1 B**；Nest shell＋deferred experience gzip **1,685＋48,518＝50,203 B／54,000 B**，不含共享依赖／可选后代。预算未放宽。
+- 过程记录：attempt1仅范围前置失败；attempt2旧Stage12断言失败后运行时中断；attempt3为采纳复审发现主动停止；attempt4全量 **3,225总／3,210通过／8失败／7 skip**，未到vue-tsc／构建／门禁，均不计验收。attempt4兼容测试替身缺少read-state／refresh导致失败，补安全默认和相邻回归后最终通过。attempt5保留 **318条Vue fixture warnings**、Stage6门禁35条及本机API变量／Nest构建提示，不声称零warning。Node／Vue内存renderer和本机gzip不是浏览器／读屏／实体设备或线上性能验收；Ego不可用，未运行真实浏览器／视觉／Axe／读屏／实体设备验收。全量和六门禁证据在忽略目录 `output/block111-final/`。
+- 最终8路径范围、两条受保护生产TODO、错误迁移不存在／未执行、credential-pattern扫描限制和历史记录见下方设计文档；开块及恢复后fetch／`merge --ff-only origin/main`均为Already up to date，main仍为B祖先。05:30至06:12重启前0代理；之后1次只读workflow review，无嵌套委派。未等待其他lane释放／干预进程。不合并B→main、不部署、不操作生产／Cloudflare／Worker／Functions／Nest／其他lane／subhub-worker。
+- [x] 已完成8路径最终scope／受保护TODO／迁移／有限凭证模式审计，`git diff --check`通过；source与产物SHA-256在fresh检查和全部门禁后匹配工作区。记录：`output/block111-final/scope-audit-final.json`、`precommit-verification.json`。
+- 待创建一个署名提交、origin／alt各用专用key与固定known-hosts推一次并认证 `ls-remote`；仅完成后把SHA／推送／干净树记外部STATUS，随后停等评审。开块和重启后fresh fetch／`merge --ff-only origin/main`均为Already up to date，main仍为B祖先。不合并B→main、不部署、不操作生产／Cloudflare／其他lane／subhub-worker。
+
 ## B lane Block110 — 阅读位置空态、存储错误与恢复（2026-12-21，本地工程验收通过，交付核验见外部 STATUS）
 
 - [x] 在原文章“本机阅读进度”区区分当前确认无记录与读取不可用；后者隐藏不可验证缓存并给原生键盘可达的只读重试，不写存储、不自动定位；恢复后如实回到空态或展示当前有效记录。首次节流样本落盘／保留到会话后重新读取权威结果，刷新原摘要与继续阅读按钮；不乐观覆盖跨标签页新值或清除。

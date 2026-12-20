@@ -39,13 +39,17 @@ function harness({ storage = memoryStorage(), initial = rows(0), restored = true
   const scope = vue.effectScope(), mounted = [], unmounted = [], timers = new Map(), calls = [], snapshots = []
   let timerId = 0, leave
   const savedSlugs = vue.shallowRef(new Set())
+  const bookmarkUnavailable = vue.ref(false)
+  const bookmarkSessionOnly = vue.ref(false)
+  let bookmarkRetry = () => {}
+  const document = { activeElement: null, addEventListener: noop, removeEventListener: noop }
+  const savedToggle = vue.markRaw({ focusCalls: [], focus(options) { this.focusCalls.push(options); document.activeElement = 'saved-toggle' } })
   const route = vue.reactive({ name: 'blog', path: '/blog', fullPath: '/blog', query, hash: '#keep' })
   const router = {
     async replace({ query, hash }) { route.query = query; route.hash = hash },
     resolve(path) { return { query: Object.fromEntries(new URL(path, 'https://test.invalid').searchParams) } },
   }
   const media = { matches: false, addEventListener: noop, removeEventListener: noop }
-  const document = { addEventListener: noop, removeEventListener: noop }
   const window = { matchMedia: () => media, get localStorage() { if (storage instanceof Error) throw storage; return storage } }
   const imports = {
     'vue-router': { useRoute: () => route, useRouter: () => router, onBeforeRouteLeave: fn => { leave = fn } },
@@ -54,7 +58,8 @@ function harness({ storage = memoryStorage(), initial = rows(0), restored = true
     '@/composables/useProfileHome': { useProfileHome: () => ({ homePath: vue.computed(() => '/') }) },
     '@/composables/useCoupleProfile': { useCoupleProfile: () => vue.ref(null) },
     '@/composables/usePausableInterval': { usePausableInterval: noop },
-    '@/composables/useBlogBookmarks': { useBlogBookmarks: () => ({ savedSlugs, sessionOnly: vue.ref(false), toggleBookmark: noop,
+    '@/composables/useBlogBookmarks': { useBlogBookmarks: () => ({ savedSlugs, sessionOnly: bookmarkSessionOnly, readUnavailable: bookmarkUnavailable,
+      refresh: () => bookmarkRetry(), toggleBookmark: noop,
       removeBookmarks(slugs) { savedSlugs.value = new Set([...savedSlugs.value].filter(slug => !slugs.includes(slug))) } }) },
     '@/composables/blogBrowseCache': {
       trackBlogBrowseNavigation: noop, clearBlogBrowseSnapshot: noop, saveBlogBrowseSnapshot: snapshot => snapshots.push(snapshot),
@@ -80,8 +85,10 @@ function harness({ storage = memoryStorage(), initial = rows(0), restored = true
     },
   })
   const state = scope.run(() => module.exports.default.setup({}, { expose: noop }))
+  state.savedToggle.value = savedToggle
   return {
-    state, calls, savedSlugs, route, snapshots, storage,
+    state, calls, savedSlugs, route, snapshots, storage, bookmarkUnavailable, savedToggle, document,
+    setBookmarkRefresh(callback) { bookmarkRetry = callback },
     mount() { for (const fn of mounted) fn() },
     leave() { leave({ name: 'blog-post' }, route) },
     unmount() { for (const fn of unmounted) fn(); scope.stop() },
@@ -89,6 +96,138 @@ function harness({ storage = memoryStorage(), initial = rows(0), restored = true
   }
 }
 const values = value => Array.from(value)
+function evaluate(text, dependencies) {
+  const module = { exports: {} }
+  vm.runInNewContext(ts.transpileModule(text, { compilerOptions: {
+    module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true,
+  } }).outputText, { module, exports: module.exports, require(id) {
+    assert.ok(Object.hasOwn(dependencies, id), `Unexpected template dependency: ${id}`)
+    return dependencies[id]
+  } })
+  return module.exports
+}
+function nodes(node) {
+  if (!node || typeof node !== 'object') return []
+  return [node, ...(Array.isArray(node.children) ? node.children.flatMap(nodes) : [])]
+}
+function text(node) {
+  if (typeof node === 'string') return node
+  if (!node || node.type === vue.Comment) return ''
+  return Array.isArray(node.children) ? node.children.map(text).join('') : typeof node.children === 'string' ? node.children : ''
+}
+const bookmarkTemplate = descriptor.template.content.match(/<div v-if="readUnavailable" class="bookmark-note">[\s\S]*?<p v-else-if="sessionOnly"[^>]*>[\s\S]*?<\/p>/)[0]
+const compiledBookmarkStatus = compileTemplate({ source: bookmarkTemplate, filename: 'BlogListView.vue', id: 'bookmark-status',
+  compilerOptions: { bindingMetadata: script.bindings } })
+assert.deepEqual(compiledBookmarkStatus.errors, [])
+const renderBookmarkStatus = evaluate(compiledBookmarkStatus.code, { vue }).render
+const emptyDescriptor = parse(readFileSync(new URL('../src/components/BlogListEmpty.vue', import.meta.url), 'utf8')).descriptor
+const emptyScript = compileScript(emptyDescriptor, { id: 'bookmark-empty', inlineTemplate: true })
+const emptyComponent = evaluate(emptyScript.content, { vue, './EmptyState.vue': {} }).default
+function renderEmpty(options = {}) {
+  const props = { savedOnly: true, hasSaved: false, bookmarksUnavailable: false, filtering: false,
+    hasPosts: true, hasMore: false, searching: false, hasFacets: false, ...options }
+  return emptyComponent.setup(props, { expose: noop, emit: noop })({}, [])
+}
+function emptyMessage(tree) { return nodes(tree).find(node => node.props?.text)?.props.text }
+
+test('saved-filter empty output separates unavailable, confirmed empty and non-public bookmarks', () => {
+  for (const hasSaved of [false, true]) {
+    for (const hasMore of [false, true]) {
+      const output = renderEmpty({ bookmarksUnavailable: true, hasSaved, hasMore, filtering: true, searching: true, hasFacets: true })
+      assert.equal(emptyMessage(output), '本机收藏状态尚未核实')
+      assert.match(text(output), /此时列表不代表已核实的收藏内容/)
+      assert.doesNotMatch(text(output), /先浏览文章|换个已加载标签|保留关键词/)
+      assert.equal(nodes(output).filter(node => node.type === 'button').length, 0, 'do not suggest another filter as storage recovery')
+    }
+  }
+  const empty = renderEmpty()
+  assert.equal(emptyMessage(empty), '还没有收藏文章')
+  assert.match(text(empty), /先浏览文章，点击书签即可加入本机收藏/)
+  assert.doesNotMatch(text(empty), /尚未核实|此时列表/)
+  assert.equal(emptyMessage(renderEmpty({ hasSaved: true })), '收藏的文章目前没有公开内容')
+  assert.equal(emptyMessage(renderEmpty({ hasSaved: true, hasMore: true })), '已加载范围内暂无收藏内容')
+  assert.equal(emptyMessage(renderEmpty({ savedOnly: false, bookmarksUnavailable: true, filtering: true })), '已加载文章中没有匹配项')
+})
+
+test('native bookmark retry preserves URL, all active filters and public loading; success restores persistent control focus', async () => {
+  const query = { saved: '1', q: 'needle', tag: 'Notes', collection: '系列:Road', source: 'keep' }
+  const h = harness({ initial: [], query })
+  try {
+    h.bookmarkUnavailable.value = true
+    h.savedSlugs.value = new Set(['known-outside-loaded-posts'])
+    const retryElement = {}
+    h.state.bookmarkRetryButton.value = retryElement
+    h.document.activeElement = retryElement
+    h.mount()
+    await settle()
+    assert.equal(h.calls.length, 0, 'unreadable bookmark state never starts saved-only pagination')
+    assert.equal(h.state.filteredPosts.value.length, 0)
+    assert.equal(h.state.hasMore.value, true)
+    const before = JSON.stringify({ query: h.route.query, hash: h.route.hash, filters: h.state.currentFilters.value })
+    const output = () => renderBookmarkStatus({}, [], {}, vue.proxyRefs(h.state))
+    assert.match(text(output()), /本机收藏存储暂时无法读取/)
+    const button = nodes(output()).find(node => node.type === 'button')
+    assert.equal(button.props.type, 'button')
+    assert.equal(button.props.tabindex, undefined, 'the retry stays in native keyboard tab order')
+    assert.equal(button.props.disabled, undefined)
+    assert.match(text(button), /重试读取本机收藏/)
+    assert.match(source, /bookmarks-unavailable="readUnavailable"/)
+    assert.match(source, /<button ref="bookmarkRetryButton" class="saved-filter" type="button" @click="retryBookmarkRead">/)
+    assert.match(source, /\.saved-filter:focus-visible\s*\{[^}]*outline:/)
+
+    let reads = 0
+    h.setBookmarkRefresh(() => {
+      reads++
+      h.savedSlugs.value = new Set(h.savedSlugs.value)
+      if (reads > 1) {
+        h.savedSlugs.value = new Set([...h.savedSlugs.value, 'recovered-outside-loaded-posts'])
+        h.bookmarkUnavailable.value = false
+      }
+    })
+    button.props.onClick()
+    await settle()
+    assert.equal(reads, 1)
+    assert.equal(h.bookmarkUnavailable.value, true)
+    assert.deepEqual(h.savedToggle.focusCalls, [], 'failed retry keeps focus on its still-mounted button')
+    assert.equal(h.calls.length, 0, 'failed retry never paginates public articles')
+    assert.equal(nodes(output()).filter(node => node.type === 'button').length, 1)
+
+    nodes(output()).find(node => node.type === 'button').props.onClick()
+    await settle()
+    assert.equal(reads, 2)
+    assert.equal(h.bookmarkUnavailable.value, false)
+    assert.equal(h.savedToggle.focusCalls.length, 1)
+    assert.equal(h.savedToggle.focusCalls[0].preventScroll, true)
+    assert.equal(nodes(output()).filter(node => node.type === 'button').length, 0)
+    assert.equal(h.calls.length, 0, 'successful retry never paginates public articles')
+    assert.equal(JSON.stringify({ query: h.route.query, hash: h.route.hash, filters: h.state.currentFilters.value }), before)
+    assert.equal(h.calls.length, 0, 'retry never requests more public articles')
+    assert.equal(h.storage.writes.length, 0, 'retry never saves search history or presets')
+  } finally { h.unmount() }
+})
+
+test('external bookmark storage recovery returns focus from the disappearing retry button', async () => {
+  const h = harness({ initial: [], query: { saved: '1' } })
+  try {
+    h.bookmarkUnavailable.value = true
+    h.mount()
+    await settle()
+    const retryElement = 'retry-button'
+    h.state.bookmarkRetryButton.value = retryElement
+    h.document.activeElement = retryElement
+    assert.equal(h.state.bookmarkRetryButton.value, retryElement)
+    assert.equal(h.document.activeElement, h.state.bookmarkRetryButton.value)
+
+    // A storage event from another tab makes the recovery control disappear.
+    h.bookmarkUnavailable.value = false
+    await settle()
+    assert.equal(h.bookmarkUnavailable.value, false)
+    assert.equal(h.savedToggle.focusCalls.length, 1)
+    assert.equal(h.savedToggle.focusCalls[0].preventScroll, true)
+    assert.equal(h.document.activeElement, 'saved-toggle')
+    assert.equal(h.calls.length, 0)
+  } finally { h.unmount() }
+})
 
 test('loaded filter suggestions prioritize match quality across facets, then tag and loaded-count ties', () => {
   const suggestions = suggestLoadedBlogFilters(' garden ', false, [
