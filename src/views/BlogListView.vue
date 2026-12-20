@@ -736,7 +736,7 @@ const filteredPosts = computed(() => {
   if (/[\ud800-\udfff]/u.test(keyword)) return []
   const tag = activeTag.value
   const collection = selectedCollection.value
-  const alternateCollection = collection[2] ? collection.slice(0, 2) + (collection[2] === ':' ? '：' : ':') + collection.slice(3) : ''
+  const alternateCollection = collection.startsWith('系列:') ? '系列：' + collection.slice(3) : collection.startsWith('系列：') ? '系列:' + collection.slice(3) : ''
   let source = savedOnly.value ? savedPosts.value : posts.value
   const matchDate = matchArchive.value
   if (matchDate && archiveFiltering.value) source = source.filter(post => matchDate(post, archiveFilter.value))

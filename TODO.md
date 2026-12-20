@@ -1,8 +1,17 @@
 # Project TODO
 
-Status checked: 2026-12-20 (Asia/Shanghai)
+Status checked: 2026-12-21 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
+
+## B lane Block108 — 专栏结果与目录身份边界一致（2026-12-21，本地工程验收通过，交付核验见外部 STATUS）
+
+- [x] 修复BlogList结果predicate为任意合集交换冒号，导致选择canonical专栏 `专栏:Road` 时把普通精确标签 `专栏：Road` 文章也纳入的问题。仅对受支持的 `系列:`／`系列：` 生成另一冒号别名，专栏沿用原精确成员规则；名称大小写／字面全宽字符、普通标签、URL与snapshot原拼写不折叠或重写，catalog／directory parser保持原样。
+- [x] 新增回归复用真实编译BlogList script、facet template与实际click handler，四条摘要分别带半角／全角冒号的专栏／系列标签，核对canonical计数、选择后结果和目录一致，并保留普通全角冒号标签精确筛选；现有用例继续覆盖两种系列别名及两种加载顺序。单文件 **12/12**；同一测试隔离注入Block107 `52cc2cf` git-show源码为 **12总／11通过／1失败**，唯一失败正是误纳入 `column-fullwidth`，当前同12项全过；未替换tracked源码。
+- [x] 唯一计入的串行 attempt3：最终聚焦 **130总／127通过／3既有build-gated skip／0失败／0取消／0todo**；fresh `npm run check` 完整退出 **0**：Node **3,208总／3,201通过／7既有build-gated skip／0失败／0取消／0todo**，Worker／Functions／Vue类型、生产构建、**218资源引用／123扫描文件／缺失与孤儿0**及既有预算通过。同一fresh build的Stage4／5／6、BlogList／Post／Home六门禁 **108/108**（**7／24／67／3／4／3**），各门禁0失败／取消／跳过／todo；**729源码／231产物**SHA-256指纹贯穿验收且匹配磁盘。
+- [x] 同构建冷gzip JS／CSS：入口 **54,276／3,826 B**、Home **69,909／8,845 B**、BlogList **74,174／7,119 B**、Post **74,214／6,888 B**；BlogList JS在未变 **74,500 B**上限内余 **326 B**，Nest外壳＋延迟experience主chunk gzip **1,686＋48,532＝50,218／54,000 B**（不含共享依赖／可选后代，非静态闭包），均未放宽预算。CPU0、Node测试并发1、Node heap **768 MiB**、vue-tsc heap **1,536 MiB**（显式vue-tsc覆盖已核实），未等待其他lane释放通知或干预进程。全量记录 **316条Vue fixture warnings**及本机API变量／Nest构建提示，不声称零warning。
+- [x] 严格 **2次只读代理执行**（契约定位、最终独立源码与回归复审），代理未调用skill或嵌套委派；复审无未解决阻塞，未追加或恢复代理。工程日志、敏感度、审查、范围与指纹证据在忽略目录 `output/block108-final/`。回归使用Node／Vue setup及facet vnode handler，相关服务／DOM／定时器是既有桩，不代表完整浏览器渲染／端到端验收；真实浏览器／视觉／Axe／读屏／实体设备未验，本机gzip非线上传输或设备性能。全量Vue lifecycle fixture warnings保留，不声称零warning。attempt1和attempt2的focused suite均通过，但各自fresh npm run check在Node测试阶段中断，无成功终态，均不计完整验收；最终只计入后续完整退出0且同构建六门禁通过的fresh attempt。早期敏感度验证的Node heap为1536 MiB，保留其历史证据；本次fresh验收除vue-tsc显式1536 MiB外，其余Node heap均为768 MiB。各启跑采样按进程与可用内存检查后立即运行，无连续60秒门槛；启跑后曾观测到其他工作树测试／verify与本块聚焦或构建阶段重叠，未停止或干预其他进程，不声称整机独占。早期新增用例的cleanup笔误及敏感度脚本对默认spec reporter的提取不匹配已修正，均非最终验收；reporter precheck日志另存。
+- [x] 范围严格 4 路径：`TODO.md`、`docs/home-blog-redesign.md`、`src/views/BlogListView.vue`、`tests/blog-stage8-collections.test.mjs`；**768个范围外tracked文件**、Block107及更早文档和两条受保护生产TODO不变；错误 `worker/migrations/0005_auth_rate_limit.sql` 不存在／未执行，新增凭证模式命中0（模式扫描不是完整secret audit）。访客简约、站主入口隐藏、主页无新增面板；无模板／CSS／API／路由／存储／依赖／Worker／Functions／Nest改动。推前显式fetch与 `merge --ff-only origin/main` 返回Already up to date，`9e0ce7f7334557248e8fd68e0a6cb0fa3d8eafd4` 保持为B祖先；只在全绿后单一署名提交、每端各push一次与认证ls-remote，最终SHA／双端refs／干净树仅在外部STATUS记录并停等评审。不合并B→main，不部署、迁移、写生产数据、改Cloudflare或触碰其他lane／subhub-worker。
 
 ## B lane Block107 — 可选博客工具加载失败局部恢复（2026-12-20，本地工程验收通过，交付核验见外部 STATUS）
 

@@ -239,6 +239,35 @@ test('collection identity preserves kind, literal name case and exact ordinary t
   }
 })
 
+test('only the explicitly supported series colon alias expands collection filtering', async () => {
+  const rows = [post('column-ascii', '专栏:Road'), post('column-fullwidth', '专栏：Road'),
+    post('series-ascii', '系列:Road'), post('series-fullwidth', '系列：Road')]
+  const h = createHarness({ posts: rows })
+  try {
+    await settle()
+    assert.deepEqual(extractBlogCollections(rows).map(group => [group.key, group.count]), [
+      ['column:Road', 1], ['series:Road', 2],
+    ])
+    const directory = loadedBlogCollectionDirectory(rows, '专栏:Road')
+    assert.deepEqual(Array.from(directory, item => item.slug), ['column-ascii'])
+
+    const selectedColumn = collectionButtons(h.state).find(button => button.props['aria-label'] === '专栏：Road，已加载 1 篇')
+    assert.ok(selectedColumn)
+    selectedColumn.props.onClick()
+    await settle()
+    assert.equal(h.state.selectedCollection.value, '专栏:Road')
+    assert.deepEqual(Array.from(h.state.filteredPosts.value, item => item.slug), ['column-ascii'])
+    assert.deepEqual(Array.from(loadedBlogCollectionDirectory(h.state.filteredPosts.value, h.state.selectedCollection.value), item => item.slug), ['column-ascii'])
+
+    h.state.selectedCollection.value = ''
+    h.state.activeTag.value = '专栏：Road'
+    await settle()
+    assert.deepEqual(Array.from(h.state.filteredPosts.value, item => item.slug), ['column-fullwidth'],
+      'an unsupported collection-like spelling remains an ordinary exact tag')
+    assert.deepEqual(h.calls.filter(call => call.query || call.fetch), [])
+  } finally { h.stop() }
+})
+
 test('canonical selection follows URL aliases, restored snapshots and changing loaded groups without writing its spelling', async () => {
   const h = createHarness({ posts: [post('full', '系列：Road')], query: {},
     listPath: '/blog?collection=' + encodeURIComponent('系列:Road') })
