@@ -62,6 +62,11 @@ function loadRecentStickers(): string[] {
 const sensitiveHints = computed(() => findGuestbookSensitiveHints(props.nickname, props.content))
 const remainingCharacters = computed(() => Math.max(0, GUESTBOOK_CONTENT_LIMIT - props.content.length))
 const isNearLimit = computed(() => props.content.length >= GUESTBOOK_CONTENT_LIMIT - 50)
+const capacityAnnouncement = computed(() => {
+  if (remainingCharacters.value === 0) return `留言已达 ${GUESTBOOK_CONTENT_LIMIT} 字上限，请删减后再继续输入。`
+  if (isNearLimit.value) return `留言接近 ${GUESTBOOK_CONTENT_LIMIT} 字上限，剩余不超过 50 字。`
+  return ''
+})
 const targetDescription = computed(() => props.replyTarget
   ? `当前只是在公开留言中回应 @${props.replyTarget.nickname}，不会建立私密线程或发送通知。`
   : '留言会公开显示在留言板上；不填写昵称也可以匿名发布。')
@@ -171,10 +176,10 @@ function submit(): void {
 
     <div class="gb-sticker-toolbar" role="group" aria-label="插入表情包">
       <span class="gb-toolbar-label">表情包</span>
-      <span v-if="content.includes('[')" class="gb-toolbar-meta" aria-live="polite">
+      <span v-if="content.includes('[')" class="gb-toolbar-meta">
         已插入 {{ content.match(/\[[^\]]+\]/g)?.length ?? 0 }} 个
       </span>
-      <span class="gb-toolbar-meta" aria-live="polite">
+      <span class="gb-toolbar-meta">
         <template v-if="content.length === 0">可写 {{ GUESTBOOK_CONTENT_LIMIT }} 字</template>
         <template v-else-if="remainingCharacters === 0">已达上限</template>
         <template v-else>还可输入 {{ remainingCharacters }} 字</template>
@@ -201,6 +206,7 @@ function submit(): void {
         {{ stickerPanelOpen ? '收起表情' : '更多表情 ▾' }}
       </button>
     </div>
+    <span class="sr-only" role="status" aria-live="polite" aria-atomic="true">{{ capacityAnnouncement }}</span>
 
     <GuestbookStickerPopover
       v-if="stickerPanelOpen"

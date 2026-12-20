@@ -1,5 +1,15 @@
 # Project TODO
 
+## C lane — Guestbook 输入计数按容量区间精简播报（2026-12-20，工程验收完成，交付核验见外部 STATUS）
+
+- [x] 留言发布器的剩余字数与表情数量保持实时可见，但不再将这两项逐字更新的工具栏文字设为 live region；独立 sr-only polite/atomic 状态只在正常、接近上限（450–499）和达到上限（≥500）区间间切换，同一区间输入、删除或等长替换不重复更新状态文本，清空后恢复静默。
+- [x] 沿用原 500 UTF-16 code unit 限制、textarea 描述与 maxlength、IME 向父级转发、表情拒绝提示、发布成功／错误反馈及本页草稿保护；无新可见面板、请求、存储、依赖、路由或管理入口。新增 4 项真实编译 SFC/VM 与模板回归；修复前单文件 6/10、4 项新增失败证明灵敏度，不计验收通过。修复后与草稿导航、隐藏管理工具合并聚焦 **40/40，0 fail／cancelled／skip／todo**，无真实服务调用。
+- [x] 唯一 CPU0 串行 runner `output/c-visitor-refinement-20261220/block-20261220-005120/serial-20261220-011345-161193/` 三阶段均 exit 0；普通 Node heap **768 MiB**、测试并发 1、`vue-tsc` 使用 **1,536 MiB**。fresh `npm run check` 于 **2026-12-20 09:14:31–09:39:27 +08:00** 退出 0：Node **3,420 总／3,413 pass／0 fail／0 cancelled／7 默认 build-gated skip／0 todo**；Worker／Functions 与 Vue 类型、生产构建、**238 个资源引用／134 个扫描文件／缺失与孤儿 0**及所有原性能预算通过。同一 fresh 构建六份 post-build gates **24/24，0 fail／cancelled／skip／todo**，覆盖 7 个默认 skip；聚焦三文件 **40/40，0 fail／cancelled／skip／todo**。809 项源文件与 251 项构建产物指纹验收期间一致；验收后仅更新本节文档。CPU0 串行执行，未等待资源释放通知。
+- [x] 预算未放宽：首包 gzip JS/CSS **54,370／3,826 B**；GuestbookView **84,373／7,471 B**（原限额 **85,000／14,000 B**，JS 余量 627 B）；NestView **56,055／4,534 B**、Three **159,441 B**，均通过原预算。保留本机构建的 `%VITE_API_BASE%` 未设置、既有 Nest 动态导入及 Vite 插件计时提示；本机 gzip 不代表线上传输或设备性能。
+- [x] 最终范围仅本节 TODO、`GuestbookComposer.vue` 与既有 `guestbook-composer.test.mjs`；806 个其它 tracked 文件不变，Hub 双人门户 SHA-256 保持 `2babd1c6b030540640a973bc57ed86c3b173a66564af7b5c6dd40d0fbf1e7107`，Home／Admin 隐藏站主工具、旧 TODO 正文及组件样式不变。`git diff --check` 与推前审计通过；错误迁移不存在且未触碰。证据 `output/c-visitor-refinement-20261220/block-20261220-005120/`。
+- 本块此前两次只读代理调用均未完成，不计有效审查；之后不再新增／恢复代理。Ego 不可用，未做浏览器、视觉、真机或真实屏幕阅读器验收；Node／SFC 断言不是这些验收。未干预其它工作树，不合并 main、不部署、不执行迁移、不操作生产数据／Cloudflare，错误 `0005_auth_rate_limit.sql` 不触碰。
+- 文档推前完成；仅全绿后创建单一署名提交，origin／alt 各用专用 SSH key 与固定 known-hosts 推送一次，认证 `ls-remote` 核对完整 feature SHA 与 main ref；推后只更新外部 STATUS、确认工作区干净即停等评审。
+
 ## C lane — About 技能详情仅对明确选择播报精简状态（2026-12-20，本地工程验收完成，交付核验见外部 STATUS）
 
 - [x] 移除 About 技能详情整张丰富内容面板上的 `aria-live="polite"`，避免图谱 hover 切换、鼠标移动时将长篇详情和多个控件反复作为 live 内容播报；保留可见技能详情与选择交互。
