@@ -46,6 +46,7 @@ const RouteContent = withCtx(() => {
     h('div', { class: 'route-presets', role: 'group', 'aria-label': '路线编辑', 'aria-describedby': id + '-route-boundary' }, [
       ...VISITOR_JOURNEY_ROUTE_PRESETS.map(item => routeButton('preset', item.id, item.title, { 'aria-pressed': current.presetId === item.id })),
       ...(['undo', 'redo'] as const).map(action => routeButton(action, '', `${action === 'undo' ? '撤回' : '重做'}（${history[action]}）`, { disabled: !available.value || !history[action] })),
+      routeButton('prune', '', '从路线移除已体验项', { disabled: !available.value || !view.completed || view.completed === view.count }),
     ]),
     h('fieldset', { class: 'route-choices' }, [h('legend', `自选项目 · ${view.count}/5 项`),
       h('div', { class: 'route-choice-buttons' }, VISITOR_JOURNEY_ROUTE_STOPS.map(item => {
@@ -98,7 +99,7 @@ const routeAction = computed(() => {
     const button = (event.target as Element | null)?.closest?.('button') as HTMLButtonElement | null
     if (surface?.open && event.currentTarget === surface && routeOpen.value && snapshot === route.value && facts === props.state
       && routeView.value && button && surface.contains(button) && !button.disabled && accepts(event, presentation, session, generation)) {
-      const next = routeEditor?.apply(button.getAttribute('data-route-action'), button.getAttribute('data-route-id'), Number(button.getAttribute('data-route-direction')))
+      const next = routeEditor?.apply(button.getAttribute('data-route-action'), button.getAttribute('data-route-id'), Number(button.getAttribute('data-route-direction')), facts)
       if (next) route.value = next
     }
   }

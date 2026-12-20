@@ -61,7 +61,7 @@ import { isVisitorGreetingMood } from '@/nest/visitor-greetings'
 import type { CatInteractionAction } from '@/nest/cat-interaction-cards'
 import { shouldHandleActionMenuNavigation } from '@/nest/accessibility-policy'
 import type { RoomTimeMode, VisitorMood, VisitorReactionResult } from '@/nest/visitor-reaction'
-import { createVisitorJourneyState, reduceVisitorJourney, type VisitorJourneyState } from '@/nest/visitor-journey'
+import { createVisitorJourneyState, reduceVisitorJourney, visitorJourneyRewards, type VisitorJourneyState } from '@/nest/visitor-journey'
 import { sampleCatStatus, type CatStatusSnapshot } from '@/nest/cat-status'
 import { getShelfBook, type ReadingBookId, type ShelfBookId } from '@/nest/bookshelf-catalog'
 import type { JournalBook } from '@/lib/nest-journal'
@@ -157,8 +157,6 @@ let gameReplayKeepsakeHandler: (boardId: unknown, report: (result: ReturnType<Vi
 const challengeBestMoves = ref<number | null>(null)
 let gameRecordResetHandler: () => void = () => {}
 let gameRecordModule: typeof import('@/nest/game-record') | null = null
-let visitorJourneyModule: typeof import('@/nest/visitor-journey') | null = null
-let visitorJourneyComponentLoaded = false
 const visitorJourney = shallowRef<VisitorJourneyState>(createVisitorJourneyState())
 let journeySessionToken = 0
 const visitorJourneyOpen = ref(false)
@@ -757,15 +755,11 @@ async function loadJourneyPanel(panel: number): Promise<void> {
   if (!actionsOpen.value || localPanel.value !== 'visitor-journey' || panel !== panelToken || disposed || document.hidden) return
   const token = ++journeySessionToken, generation = sceneGeneration
   visitorJourney.value = Object.freeze({ ...visitorJourney.value, sessionToken: token })
-  visitorJourneyOpen.value = true
-  if (!visitorJourneyModule) visitorJourneyModule = await import('@/nest/visitor-journey')
-  if (disposed || token !== journeySessionToken || generation !== sceneGeneration || document.hidden || !actionsOpen.value || localPanel.value !== 'visitor-journey' || panel !== panelToken) return
-  if (!visitorJourneyComponentLoaded) {
-    NestVisitorJourneyComponent.value = (await import('@/components/NestVisitorJourney.vue')).default
-    visitorJourneyComponentLoaded = true
+  if (!NestVisitorJourneyComponent.value) {
+    const component = (await import('@/components/NestVisitorJourney.vue')).default
+    if (disposed || token !== journeySessionToken || generation !== sceneGeneration || document.hidden || !actionsOpen.value || localPanel.value !== 'visitor-journey' || panel !== panelToken) return
+    NestVisitorJourneyComponent.value = component
   }
-  if (disposed || token !== journeySessionToken || generation !== sceneGeneration || document.hidden || !actionsOpen.value || localPanel.value !== 'visitor-journey' || panel !== panelToken) return
-  visitorJourney.value = Object.freeze({ ...visitorJourney.value, sessionToken: token })
   visitorJourneyOpen.value = true
 }
 
@@ -778,7 +772,7 @@ function toggleVisitorJourney(): void {
 function requestJourneyReaction(event: MouseEvent, mood: VisitorMood, token: number, targetGeneration: number): void {
   if (!visitorJourneyOpen.value || token !== journeySessionToken || targetGeneration !== sceneGeneration
     || !actionsOpen.value || !visitorReactionAvailable.value || inputOverlayBlocked.value || document.hidden
-    || !visitorJourneyModule?.visitorJourneyRewards(visitorJourney.value).some(reward => reward.earned && reward.mood === mood)
+    || !NestVisitorJourneyComponent.value || !visitorJourneyRewards(visitorJourney.value).some(reward => reward.earned && reward.mood === mood)
     || !(event instanceof MouseEvent) || event.type !== 'click' || !event.isTrusted) return
   acceptVisitorReaction(performance.now(), () => scene?.reactToVisitor?.(mood) === true)
 }
@@ -1149,7 +1143,7 @@ function toggleLocalPanel(panel: NonNullable<typeof localPanel.value>): void {
     reminderHandler = panel === 'status'
       ? createReminderHandler(token, scene, sceneGeneration)
       : () => {}
-    if (panel === 'visitor-journey') { visitorJourneyOpen.value = true; void loadJourneyPanel(token) }
+    if (panel === 'visitor-journey') void loadJourneyPanel(token)
     if (panel === 'cat-interactions') {
       catInteractionSessionToken = token
       catInteractionSceneGeneration = sceneGeneration
@@ -1528,8 +1522,6 @@ async function initialize(): Promise<void> {
         if (next.roomAmbience) roomAmbience.value = next.roomAmbience
         if (next.roomFestival !== undefined) roomFestival.value = next.roomFestival
         if (next.roomFestivalSeasonal !== undefined) roomFestivalSeasonal.value = next.roomFestivalSeasonal
-        // Seed the new scene's sticky revision before routing real callbacks.
-        if (visitorJourneyModule && visitorJourney.value.sceneGeneration < generation) visitorJourney.value = visitorJourneyModule.reduceVisitorJourney(visitorJourney.value, { type: 'scene', sceneGeneration: generation, revision: next.interaction?.revision ?? 0 })
         // Consume sticky revisions even when hidden/ineligible, but never award them then.
         recordInteraction(next.interaction, recordCare)
         if (actionsOpen.value && localPanel.value === 'status') sampleCatStatusSnapshot(next)

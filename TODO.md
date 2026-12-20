@@ -325,6 +325,14 @@ Shared project backlog. Agents should update this file when an item is completed
 
 ## Nest Cartoon Redesign (2026-12-12, Branch Only)
 
+### 第一百零八块 Nest：临时路线已体验项整理（2026-12-21，本地工程验收完成，交付核验中）
+- [x] 既有默认折叠的小径中增加「从路线移除已体验项」：仅可信显式点击才按当前真实事实移除所选已体验项，保留未体验项顺序，作为一步可撤回编辑。无已体验项或全部已体验时不操作、不产生空路线、不消耗历史或清除重做；redo只恢复原快照，不按新事实重新删项。
+- [x] 保留事实快照、当前会话／场景、可信／默认阻止／IME及ABA旧处理器守卫，生命周期沿用原清理；不改完成reducer／奖励／进度，无新顶层入口、网络、存储、路由、计时器或Three.js资源。移除已静态导入模型的重复动态加载句柄、组件就绪布尔副本与不可达的重复场景播种；组件仍按需加载，await后先验证当前session／generation／panel再发布，反应仍由组件就绪与canonical奖励资格守卫。不将实现移至未计量chunk、不放宽原预算。
+- [x] 冻结源码Nest聚焦 **72/72**，0失败／取消／跳过／todo。fresh串行 `npm run check` 退出 **0**：Node **3,130总／3,123 pass／7个显式构建门控skip／0 fail／0 cancelled／0 todo**；Worker／Functions／Vue类型检查、fresh Vite生产构建、92项资源完整性和所有既有性能预算通过。同一fresh build六项Home／Blog显式门控 **24/24**，0失败／取消／跳过／todo，覆盖全量检查的7个skip；门控前后 **224** 个构建文件哈希一致。单CPU0、测试并发1、vue-tsc heap1536MiB、其余Node heap768MiB；仓库脚本与预算未改。
+- [x] 三个manifest dynamic-entry实际文件Node zlib gzip：NestView **1,686 B**＋NestExperience **47,588 B**＋NestVisitorJourney **4,697 B**＝**53,971 B（≤54,000 B，余量29 B）**；同一fresh构建BlogList冷静态闭包JS gzip **73,578 B（≤74,500 B）**。前者仅三个entry文件直加，不冒充依赖闭包；gzip估算不代表线上传输／GPU显存／FPS。最终报告 `output/nest-hundredeighth/clean-recovery/acceptance.json`、`nest-bundle.json`；此前两次中断轮保留原日志、均明确不计通过。
+- [x] 预提交范围审计限定7个授权路径，**756**个保护跟踪文件哈希、TODO本块外逐字节一致；新增凭据模式命中0（非完整secret audit），`git diff --check`通过。预提交证据 `output/nest-hundredeighth/delivery-precommit-audit.json`。交付约束：仅本分支单一署名提交；origin／alt各用对应专用SSH key与指定known-hosts推送一次并 `ls-remote` 核完整SHA，推后仅更新外部STATUS，不合并main、不部署，随后停止等评审。
+- 子代理总数硬限≤2（含只读、workflow）：本块一个只读范围代理，最多再用一个只读审查，不嵌套委派。上一块26ac83e已获用户评审通过，本块不合并main、不部署、不迁移、不操作生产／D1／Cloudflare。工程验收不冒充浏览器／Axe／WebGL／视觉／读屏／实体设备验收。
+
 ### 第一百零七块 Nest：临时探访路线撤回与重做（2026-12-20，本地工程验收完成，交付核验见外部 STATUS）
 - [x] 沿用既有默认收起的小径，为预设切换、自选项目和顺序编辑提供最多六步撤回／重做；只存固定路线，不保存真实体验、时间、身份或文字。撤回后有效新编辑丢弃重做分支，无变化／无效操作不消耗历史；旧快照保持冻结，往返同一条路线也不复活旧事件闭包。
 - [x] 真实完成事实仍由原场景 reducer 更新；撤回／重做只用最新事实重新投影，不回退或补记体验、奖励、徽章或互动。折叠、隐藏、停用、会话／场景变化、IME开始和卸载同步清理历史；沿用可信事件、默认阻止、事实快照与代际守卫。无新增顶层入口、网络、存储、路由、计时器或 Three.js 资源。

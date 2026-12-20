@@ -687,6 +687,118 @@ test('all route lifecycle boundaries clear undo/redo, and old handlers cannot ed
   }
 })
 
+test('pruning an itinerary uses only current completed selections, preserving order and immutable visit facts', () => {
+  const facts = ['cat', 'yarn', 'tea', 'curtain'].reduce((value, kind, index) => complete(value, index + 1, kind), journey.createVisitorJourneyState(3, 0, 7))
+  const current = { presetId: 'custom', stops: ['fire', 'pet', 'art', 'play', 'tea'] }
+  const before = JSON.stringify({ current, facts })
+  const next = route.applyVisitorJourneyRouteAction(current, 'prune', undefined, undefined, facts)
+  assert.deepEqual(next, { presetId: 'custom', stops: ['fire', 'art'] })
+  assert.ok(Object.isFrozen(next) && Object.isFrozen(next.stops))
+  assert.equal(JSON.stringify({ current, facts }), before, 'neither input routes nor canonical visit facts are mutated')
+  assert.equal(route.applyVisitorJourneyRouteAction(next, 'prune', undefined, undefined, facts), null, 'completed but unselected items cannot consume an edit')
+  assert.deepEqual(route.applyVisitorJourneyRouteAction({ presetId: 'custom', stops: ['tea', 'fire'] }, 'prune', undefined, undefined, facts).stops, ['fire'])
+  assert.equal(route.applyVisitorJourneyRouteAction({ presetId: 'custom', stops: ['tea'] }, 'prune', undefined, undefined, facts), null, 'a fully experienced route never becomes empty')
+  assert.equal(route.applyVisitorJourneyRouteAction(route.createVisitorJourneyRoute(), 'prune', undefined, undefined, journey.createVisitorJourneyState()), null)
+})
+
+test('pruning rejects malformed or accessor facts without evaluating getters and keeps redo on every no-op', () => {
+  const editor = route.createVisitorJourneyRouteEditor()
+  editor.apply('preset', 'quiet')
+  editor.apply('undo')
+  const initial = editor.getState(), facts = journey.createVisitorJourneyState()
+  let reads = 0
+  const accessor = Object.defineProperty({ ...facts }, 'categories', { enumerable: true, get() { reads++; throw new Error('not data') } })
+  const arrayAccessor = ['pet']
+  Object.defineProperty(arrayAccessor, '0', { enumerable: true, get() { reads++; return 'pet' } })
+  const iterator = ['pet']
+  Object.defineProperty(iterator, Symbol.iterator, { get() { reads++; throw new Error('not iterated') } })
+  const hidden = Object.defineProperty({ ...facts }, 'extra', { value: true })
+  const proxy = new Proxy({}, { ownKeys() { throw new Error('unreadable') } })
+  for (const bad of [undefined, null, {}, accessor, hidden, proxy, { ...facts, categories: arrayAccessor }, { ...facts, categories: iterator },
+    { ...facts, categories: new Array(1) }, { ...facts, categories: ['pet', 'pet'] }, { ...facts, categories: ['objects'] },
+    { ...facts, objects: ['tea'] }, { ...facts, sessionToken: -1 }, { ...facts, lastRevision: NaN }, { ...facts, [Symbol('extra')]: true }]) {
+    assert.equal(editor.apply('prune', undefined, undefined, bad), null)
+    assert.equal(editor.getState(), initial, 'rejected facts preserve the exact history envelope and redo branch')
+  }
+  const all = ['cat', 'feed', 'wand'].reduce((value, kind, index) => complete(value, index + 1, kind), facts)
+  for (const noChange of [facts, all]) {
+    assert.equal(editor.apply('prune', undefined, undefined, noChange), null)
+    assert.equal(editor.getState(), initial)
+  }
+  assert.equal(reads, 0)
+  const foreign = vm.runInNewContext('({sessionToken:0, sceneGeneration:0, lastRevision:1, categories:["pet"], objects:[]})')
+  assert.deepEqual(editor.apply('prune', undefined, undefined, foreign).route.stops, ['feed', 'play'])
+  assert.equal(editor.getState().redo, 0, 'a real prune edit branches once')
+})
+
+test('pruning is one bounded history edit and redo restores its snapshot rather than pruning against newer facts', () => {
+  const editor = route.createVisitorJourneyRouteEditor()
+  const firstFacts = complete(journey.createVisitorJourneyState(), 1, 'cat')
+  const original = editor.getState()
+  const pruned = editor.apply('prune', undefined, undefined, firstFacts)
+  assert.deepEqual([pruned.undo, pruned.redo], [1, 0])
+  assert.deepEqual(pruned.route.stops, ['feed', 'play'])
+  const newerFacts = complete(firstFacts, 2, 'feed')
+  assert.equal(editor.apply('undo').route, original.route)
+  const restored = editor.apply('redo', undefined, undefined, newerFacts)
+  assert.equal(restored.route, pruned.route)
+  assert.deepEqual(restored.route.stops, ['feed', 'play'], 'redo is not a second prune against the new feed fact')
+  assert.equal(route.visitorJourneyRouteView(restored.route, newerFacts).completed, 1)
+  assert.notEqual(restored, pruned, 'restoration does not revive a prior event envelope')
+  for (let index = 0; index < 8; index++) {
+    editor.apply('preset', 'company')
+    editor.apply('prune', undefined, undefined, firstFacts)
+  }
+  assert.equal(editor.getState().undo, 6)
+  assert.equal(editor.getState().redo, 0)
+})
+
+test('prune control is explicit and undoable, tracks new facts without auto-editing and rejects stale facts and blocked events', async t => {
+  const panel = mount(journey.createVisitorJourneyState(2, 0, 1)), guide = routeHarness(panel)
+  t.after(() => panel.app.unmount())
+  await guide.open()
+  assert.ok(guide.control('prune').disabled)
+  assert.equal(textOf(guide.control('prune')), '从路线移除已体验项')
+  const group = panel.all().find(node => node.props['aria-label'] === '路线编辑')
+  assert.ok(group.contains(guide.control('prune')))
+  panel.props.state = complete(panel.props.state, 1, 'cat')
+  await vue.nextTick()
+  assert.deepEqual(guide.rows(), ['pet', 'feed', 'play'], 'completion itself never edits a route')
+  assert.deepEqual(guide.counts(), [0, 0])
+  assert.equal(guide.control('prune').disabled, false)
+  for (const event of [click(false), new TestMouseEvent('keydown'), Object.assign(click(), { isComposing: true }), Object.assign(click(), { keyCode: 229 }), (() => { const event = click(); event.preventDefault(); return event })()]) {
+    await guide.send('prune', undefined, event)
+    assert.deepEqual(guide.rows(), ['pet', 'feed', 'play'])
+    assert.deepEqual(guide.counts(), [0, 0])
+  }
+  await guide.send('prune')
+  assert.deepEqual(guide.rows(), ['feed', 'play'])
+  assert.deepEqual(guide.counts(), [1, 0])
+  await guide.send('undo')
+  const stale = guide.surface().props.onClick, button = guide.control('prune')
+  panel.props.state = complete(panel.props.state, 2, 'feed')
+  await vue.nextTick()
+  stale(delegated(click(), button, guide.surface()))
+  await vue.nextTick()
+  assert.deepEqual(guide.rows(), ['pet', 'feed', 'play'])
+  assert.deepEqual(guide.counts(), [0, 1])
+  await guide.send('redo')
+  assert.deepEqual(guide.rows(), ['feed', 'play'], 'redo restores the original two-stop snapshot')
+  assert.match(panel.text(), /已体验 1\/2 项/)
+  await guide.send('prune')
+  assert.deepEqual(guide.rows(), ['play'])
+  assert.deepEqual(guide.counts(), [2, 0])
+  panel.props.state = complete(panel.props.state, 3, 'yarn')
+  await vue.nextTick()
+  assert.ok(guide.control('prune').disabled)
+  const facts = panel.props.state
+  await guide.send('prune')
+  assert.deepEqual(guide.rows(), ['play'])
+  assert.deepEqual(guide.counts(), [2, 0])
+  assert.equal(panel.props.state, facts)
+  assert.deepEqual(panel.emitted, [])
+})
+
 function textOf(value) { return value.text + value.children.map(textOf).join('') }
 
 test('the route is a default-collapsed, disclosure-local fixed guide with no navigation, storage or visitor entry', () => {

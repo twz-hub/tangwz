@@ -45,7 +45,7 @@ const renderView = state => templateModule.exports.render({}, [], {}, vue.proxyR
 const nodes = node => !node || typeof node !== 'object' ? [] : [node, ...(Array.isArray(node.children) ? node.children.flatMap(nodes) : [])]
 const vnodeText = node => typeof node === 'string' ? node : typeof node?.children === 'string' ? node.children : (node?.children ?? []).map(vnodeText).join('')
 
-function view({ storageFails = false, atlasFails = false, catModule = {}, enhancedModule = {}, stored = {}, documentHidden = false } = {}) {
+function view({ storageFails = false, atlasFails = false, catModule = {}, enhancedModule = {}, stored = {}, documentHidden = false, journeyImport = { default: { name: 'NestVisitorJourney' } } } = {}) {
   const module = { exports: {} }
   const writes = []
   const loads = []
@@ -74,7 +74,7 @@ function view({ storageFails = false, atlasFails = false, catModule = {}, enhanc
     '@/components/NestStation.vue': { default: {} },
     '@/components/NestCatDiaryLane13.vue': { default: {} },
     '@/components/NestVisitorActivity.vue': { default: {} },
-    '@/components/NestVisitorJourney.vue': { default: { name: 'NestVisitorJourney' } },
+    '@/components/NestVisitorJourney.vue': journeyImport,
     '@/components/NestDecorationPlanner.vue': { default: {} },
     '@/components/NestWeatherPreview.vue': { default: {} },
     '@/components/NestVisitorNote.vue': { default: {} },
@@ -968,6 +968,67 @@ test('opening a journey synchronizes its session before lazy imports can race a 
   assert.deepEqual([...state.visitorJourney.value.categories], ['pet'])
   state.recordInteraction({ kind: 'cat', revision: 1 })
   assert.equal(state.visitorJourney.value.categories.length, 1)
+})
+
+test('journey component loading is the only lazy import and stale async sessions cannot publish a panel', async () => {
+  for (const invalidate of [
+    ({ state }) => { state.toggleVisitorJourney() },
+    ({ state }) => { state.toggleLocalPanel('status') },
+    ({ state }) => { state.actionsOpen.value = false },
+    ({ state, document }) => { document.hidden = true; state.pageHidden() },
+    ({ state }) => { state.sceneGeneration++ },
+    ({ unmount }) => { unmount() },
+  ]) {
+    let resolveComponent
+    const fixture = view({ journeyImport: new Promise(resolve => { resolveComponent = resolve }) })
+    const { state, loads, writes } = fixture
+    state.scene.dispose = () => {}
+    state.ready.value = true; state.settledInside.value = true; state.actionsOpen.value = true
+    state.toggleVisitorJourney()
+    state.recordInteraction({ kind: 'cat', revision: 1 })
+    const factWrites = structuredClone(writes)
+    assert.equal(state.visitorJourneyOpen.value, false, 'not ready before its component loads')
+    await Promise.resolve()
+    invalidate(fixture)
+    resolveComponent({ default: { name: 'StaleJourney' } })
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(state.NestVisitorJourneyComponent.value, null, 'expired component resolution cannot publish into the live session')
+    assert.equal(state.visitorJourneyOpen.value, false)
+    assert.equal(loads.filter(id => id === '@/nest/visitor-journey').length, 1, 'canonical facts module is only imported once statically')
+    assert.equal(loads.filter(id => id === '@/components/NestVisitorJourney.vue').length, 1)
+    assert.deepEqual(writes, factWrites, 'opening a viewer does not add persistence writes beyond genuine completion')
+  }
+})
+
+test('a loaded journey reuses its component without a second module handle and gates fixed reactions until ready', async () => {
+  let resolveComponent
+  const { state, loads, MouseEvent, writes } = view({ journeyImport: new Promise(resolve => { resolveComponent = resolve }) })
+  state.ready.value = true; state.settledInside.value = true; state.actionsOpen.value = true
+  const reactions = []
+  state.scene = { reactToVisitor: mood => { reactions.push(mood); return true }, stopMoving() {} }
+  state.toggleVisitorJourney()
+  state.recordInteraction({ kind: 'cat', revision: 1 })
+  const factWrites = structuredClone(writes)
+  const trusted = () => Object.assign(new MouseEvent(), { type: 'click', isTrusted: true })
+  state.requestJourneyReaction(trusted(), 'curious', state.visitorJourney.value.sessionToken, state.sceneGeneration)
+  assert.deepEqual(reactions, [], 'loading is not readiness')
+  resolveComponent({ default: { name: 'ReadyJourney' } })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(state.visitorJourneyOpen.value, true)
+  assert.deepEqual([...state.visitorJourney.value.categories], ['pet'])
+  state.requestJourneyReaction(trusted(), 'calm', state.visitorJourney.value.sessionToken, state.sceneGeneration)
+  assert.deepEqual(reactions, [], 'an unearned fixed mood remains ineligible')
+  state.requestJourneyReaction(trusted(), 'curious', state.visitorJourney.value.sessionToken, state.sceneGeneration)
+  assert.deepEqual(reactions, ['curious'])
+  const oldToken = state.visitorJourney.value.sessionToken
+  state.toggleVisitorJourney()
+  state.requestJourneyReaction(trusted(), 'curious', oldToken, state.sceneGeneration)
+  assert.deepEqual(reactions, ['curious'], 'closed sessions cannot request reactions')
+  state.toggleVisitorJourney()
+  assert.equal(state.visitorJourneyOpen.value, true)
+  assert.equal(loads.filter(id => id === '@/components/NestVisitorJourney.vue').length, 1)
+  assert.equal(loads.filter(id => id === '@/nest/visitor-journey').length, 1)
+  assert.deepEqual(writes, factWrites, 'the route panel and fixed reaction do not add persistent writes')
 })
 
 test('challenge wins update only visit-local challenge best, not the original memory record or badge', async () => {

@@ -68,6 +68,17 @@ test('loading copy announces cold-start stages and recoverable route-module fail
   assert.match(entrySource, /prefers-reduced-motion: reduce/)
 })
 
+test('journey keeps one static fact model and a guarded lazy component rather than a duplicate dynamic model loader', () => {
+  const experience = readFileSync(new URL('../src/components/NestExperience.vue', import.meta.url), 'utf8')
+  assert.match(experience, /import \{ createVisitorJourneyState, reduceVisitorJourney, visitorJourneyRewards, type VisitorJourneyState \} from '@\/nest\/visitor-journey'/)
+  assert.doesNotMatch(experience, /visitorJourneyModule|visitorJourneyComponentLoaded|await import\('@\/nest\/visitor-journey'\)/)
+  assert.equal(experience.split("await import('@/components/NestVisitorJourney.vue')").length - 1, 1)
+  assert.match(experience, /const component = \(await import\('@\/components\/NestVisitorJourney\.vue'\)\)\.default[\s\S]*?token !== journeySessionToken[\s\S]*?generation !== sceneGeneration[\s\S]*?panel !== panelToken\) return\s+NestVisitorJourneyComponent\.value = component/)
+  assert.match(experience, /!NestVisitorJourneyComponent\.value \|\| !visitorJourneyRewards\(visitorJourney\.value\)/)
+  assert.match(experience, /visitorJourney\.value = createVisitorJourneyState\(generation, 0, journeySessionToken\)/)
+  assert.match(experience, /if \(disposed \|\| generation !== sceneGeneration\) return[\s\S]*?recordInteraction\(next\.interaction, recordCare\)/)
+})
+
 test('toolbar labels are visible text inside original targets and do not replace accessible names', () => {
   const experience = readFileSync(new URL('../src/components/NestExperience.vue', import.meta.url), 'utf8')
   for (const label of ['主页', '电台', '音乐', '互动']) {

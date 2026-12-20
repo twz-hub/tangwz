@@ -18,13 +18,13 @@ export function createVisitorJourneyRouteEditor() {
   let state = view()
   return Object.freeze({
     getState: () => state,
-    apply(action: unknown, id?: unknown, direction?: unknown) {
+    apply(action: unknown, id?: unknown, direction?: unknown, facts?: unknown) {
       if (action === 'undo' || action === 'redo') {
         const target = cursor + (action === 'undo' ? -1 : 1)
         if (target < 0 || target >= frames.length) return null
         cursor = target
       } else {
-        const next = applyVisitorJourneyRouteAction(frames[cursor], action, id, direction)
+        const next = applyVisitorJourneyRouteAction(frames[cursor], action, id, direction, facts)
         if (!next) return null
         frames = [...frames.slice(0, cursor + 1), next].slice(-VISITOR_JOURNEY_ROUTE_HISTORY_LIMIT - 1)
         cursor = frames.length - 1
@@ -155,10 +155,16 @@ export function visitorJourneyRouteView(route: unknown, facts: unknown): Visitor
   } catch { return null }
 }
 
-export function applyVisitorJourneyRouteAction(route: unknown, action: unknown, id: unknown, direction?: unknown): VisitorJourneyRoute | null {
+export function applyVisitorJourneyRouteAction(route: unknown, action: unknown, id: unknown, direction?: unknown, facts?: unknown): VisitorJourneyRoute | null {
   try {
     const current = routeSnapshot(route)
     if (!current) return null
+    if (action === 'prune') {
+      const visit = factsSnapshot(facts)
+      if (!visit) return null
+      const remaining = current.stops.filter(id => !hasCompleted(visit, id))
+      return remaining.length && remaining.length < current.stops.length ? freezeRoute('custom', remaining) : null
+    }
     if (action === 'preset') return current.presetId === id ? null : createVisitorJourneyRoute(id)
     if (action === 'toggle') {
       const item = stopDefinition(id), selected = current.stops.includes(id as VisitorJourneyStopId)
