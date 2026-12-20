@@ -1,7 +1,11 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
+import { computed, getCurrentInstance, h, onBeforeUnmount, onMounted, ref, useId, watch, withCtx } from 'vue'
 import { VISITOR_JOURNEY_CATEGORIES, VISITOR_JOURNEY_LABELS, visitorJourneyMood, visitorJourneyRewards, type VisitorJourneyReward, type VisitorJourneyState } from '@/nest/visitor-journey'
 import type { VisitorMood } from '@/nest/visitor-reaction'
+import {
+  VISITOR_JOURNEY_ROUTE_PRESETS, VISITOR_JOURNEY_ROUTE_STOPS, createVisitorJourneyRoute, applyVisitorJourneyRouteAction,
+  visitorJourneyRouteView, type VisitorJourneyRoute,
+} from '@/nest/visitor-journey-route'
 
 const props = withDefaults(defineProps<{
   state: VisitorJourneyState
@@ -25,24 +29,92 @@ const rewards = computed(() => visitorJourneyRewards(props.state))
 const selected = computed(() => rewards.value.find(reward => reward.id === opened.value && reward.earned))
 const available = computed(() => props.visible && !props.disabled && !hidden.value && validScene.value)
 
-function clear(): void { epoch.value++; opened.value = null; requested.value = false; composing.value = false }
-function accepts(event: MouseEvent, version: number, session: number, generation: number): boolean {
+const routeOpen = ref(false)
+const routeSurface = ref<HTMLDetailsElement | null>(null)
+const route = ref<VisitorJourneyRoute | null>(null)
+const routeView = computed(() => visitorJourneyRouteView(route.value, props.state))
+// Shared native construction only; one versioned disclosure listener owns all route edits.
+function routeButton(action: string, id: string, label: string, attrs: Record<string, unknown> = {}) {
+  return h('button', { type: 'button', disabled: !available.value, 'data-route-action': action, 'data-route-id': id, ...attrs }, label)
+}
+const RouteContent = withCtx(() => {
+  const current = route.value, view = routeView.value
+  if (!current || !view) return null
+  return [
+    h('div', { class: 'route-presets' },
+      VISITOR_JOURNEY_ROUTE_PRESETS.map(item => routeButton('preset', item.id, item.title, { 'aria-pressed': current.presetId === item.id }))),
+    h('fieldset', { class: 'route-choices' }, [h('legend', `自选项目 · ${view.count}/5 项`),
+      h('div', { class: 'route-choice-buttons' }, VISITOR_JOURNEY_ROUTE_STOPS.map(item => {
+        const selected = current.stops.includes(item.id)
+        return routeButton('toggle', item.id, item.label, { 'aria-pressed': selected, disabled: !available.value || (selected ? view.count === 1 : view.count === 5) })
+      })),
+    ]),
+    h('ol', { class: 'route-stops', 'aria-label': view.title + '：本页真实体验清单' }, view.rows.map((row, index) =>
+      h('li', { key: row.id, 'data-journey-route-stop': row.id, class: { completed: row.completed } }, [
+        h('p', `${row.label} · ${row.completed ? '已体验' : '待体验'}：${row.entrance}`),
+        h('div', { class: 'route-reorder' }, [-1, 1].map(direction => routeButton('move', row.id,
+          (direction < 0 ? '提前' : '后移') + row.label, { key: direction, 'data-route-direction': direction, disabled: !available.value || (direction < 0 ? index === 0 : index === view.count - 1) }))),
+      ]))),
+  ]
+}, getCurrentInstance())
+function clearRoute(restoreFocus = false) {
+  const surface = routeSurface.value, focused = surface?.contains(document.activeElement)
+  if (surface) surface.open = false
+  routeOpen.value = false; route.value = null
+  if (restoreFocus && focused && !document.hidden) surface?.querySelector('summary')?.focus()
+}
+function clear() {
+  epoch.value++
+  opened.value = null
+  requested.value = false
+  composing.value = false
+  clearRoute(false)
+}
+
+function routeDisclosure(event: Event & { currentTarget: HTMLDetailsElement }) {
+  const { currentTarget: surface } = event
+  if (surface !== routeSurface.value) return
+  if (!surface.open || !active || !available.value || document.hidden || composing.value) {
+    if (routeOpen.value || surface.open) clearRoute(true)
+    return
+  }
+  if (!routeOpen.value) {
+    route.value = createVisitorJourneyRoute()
+    routeOpen.value = !!route.value
+  }
+}
+
+// One versioned handler serves all temporary controls; detached stale handlers expire.
+const routeAction = computed(() => {
+  const snapshot = route.value, facts = props.state, presentation = epoch.value
+  const session = props.sessionToken, generation = props.sceneGeneration
+  return (event: MouseEvent) => {
+    const surface = routeSurface.value
+    const button = (event.target as Element | null)?.closest?.('button') as HTMLButtonElement | null
+    if (surface?.open && event.currentTarget === surface && routeOpen.value && snapshot === route.value && facts === props.state
+      && routeView.value && button && surface.contains(button) && !button.disabled && accepts(event, presentation, session, generation)) {
+      const next = applyVisitorJourneyRouteAction(snapshot, button.getAttribute('data-route-action'), button.getAttribute('data-route-id'), Number(button.getAttribute('data-route-direction')))
+      if (next) route.value = next
+    }
+  }
+})
+
+function accepts(event: MouseEvent, version: number, session: number, generation: number) {
   return active && available.value && !document.hidden && !composing.value && version === epoch.value
     && session === props.sessionToken && generation === props.sceneGeneration
-    && event instanceof MouseEvent && event.type === 'click' && event.isTrusted
+    && event.type === 'click' && event.isTrusted && !event.defaultPrevented
+    && !('isComposing' in event && event.isComposing) && !('keyCode' in event && event.keyCode === 229)
 }
 
 // Each rendered closure expires on hide/close/session/scene change, including detached DOM nodes.
-const openHandlers = computed(() => {
+function openRewardHandler(reward: VisitorJourneyReward) {
   const version = epoch.value, session = props.sessionToken, generation = props.sceneGeneration
-  // Depend on the same presentation revision as the action handler.
-  void opened.value; void hidden.value; void props.visible; void props.disabled; void props.state
-  return Object.fromEntries(rewards.value.map(reward => [reward.id, (event: MouseEvent) => {
-    if (!accepts(event, version, session, generation) || !visitorJourneyMood(props.state, reward.id)) return
+  return (event: MouseEvent) => {
+    if (!accepts(event, version, session, generation) || !visitorJourneyMood(props.state, reward)) return
     clear()
-    opened.value = reward.id
-  }])) as Record<VisitorJourneyReward, (event: MouseEvent) => void>
-})
+    opened.value = reward
+  }
+}
 const requestReaction = computed(() => {
   const version = epoch.value, session = props.sessionToken, generation = props.sceneGeneration
   const reward = opened.value
@@ -54,8 +126,8 @@ const requestReaction = computed(() => {
     emit('react', event, mood, session, generation)
   }
 })
-function visibilityChanged(): void { hidden.value = document.hidden; if (hidden.value) clear() }
-function guardKeyboard(event: KeyboardEvent): void {
+function visibilityChanged() { hidden.value = document.hidden; if (hidden.value) clear() }
+function guardKeyboard(event: KeyboardEvent) {
   if (composing.value || event.isComposing || event.keyCode === 229) {
     event.stopPropagation()
     if (['Enter', ' ', 'Escape'].includes(event.key)) event.preventDefault()
@@ -63,48 +135,75 @@ function guardKeyboard(event: KeyboardEvent): void {
   }
   if (event.key !== 'Tab' && event.key !== 'Escape') event.stopPropagation()
 }
-watch(() => [props.visible, props.disabled, props.sessionToken, props.sceneGeneration, props.state.sessionToken, props.state.sceneGeneration], clear, { flush: 'sync' })
+watch([
+  () => props.visible, () => props.disabled, () => props.sessionToken, () => props.sceneGeneration,
+  () => props.state.sessionToken, () => props.state.sceneGeneration,
+], clear, { flush: 'sync' })
 watch(() => props.state, () => { if (opened.value && !visitorJourneyMood(props.state, opened.value)) clear() }, { flush: 'sync' })
 onMounted(() => { document.addEventListener('visibilitychange', visibilityChanged); visibilityChanged() })
 onBeforeUnmount(() => { active = false; clear(); document.removeEventListener('visibilitychange', visibilityChanged) })
-</script>
 
-<template>
-  <section v-if="visible && validScene" class="visitor-journey" :aria-labelledby="`${id}-title`" :aria-describedby="`${id}-boundary`"
-    @keydown="guardKeyboard" @keyup="guardKeyboard" @focusout="composing = false"
-    @compositionstart.stop="clear(); composing = true" @compositionend.stop="composing = false">
-    <h3 :id="`${id}-title`">这一趟的相伴小径</h3>
-    <p :id="`${id}-boundary`">只记本次页面里的真实互动；查看、留言和请求招呼都不算完成。纸饰仅在本页展示，不保存、不上传，也不改变本机徽章或解锁物件。</p>
-    <ul class="visit-facts" aria-label="本次真实互动类别">
-      <li v-for="category in VISITOR_JOURNEY_CATEGORIES" :key="category" :class="{ completed: state.categories.includes(category) }">
-        <span aria-hidden="true">{{ state.categories.includes(category) ? '✓' : '○' }}</span>
-        {{ VISITOR_JOURNEY_LABELS[category] }} · {{ state.categories.includes(category) ? '已体验' : '未体验' }}
-      </li>
-    </ul>
-    <p class="boundary">玩耍任选逗猫棒或毛线球；屋内风物为茶杯、窗帘、壁炉和挂画，重复同一种不累加。全部都是自选体验，不必赶着完成。</p>
-    <ol class="journey-rewards" aria-label="本次相伴纸饰">
-      <li v-for="reward in rewards" :key="reward.id" :class="{ earned: reward.earned }" :data-journey-reward="reward.id">
-        <svg viewBox="0 0 64 64" width="64" height="64" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true" focusable="false">
-          <circle cx="32" cy="32" r="30" class="seal" />
-          <path :d="reward.path" stroke-linejoin="round" />
-        </svg>
-        <div><h4>{{ reward.title }}</h4><span class="reward-state">{{ reward.earned ? '本次已获得' : '尚未获得 · 自选' }}</span><p>{{ reward.description }}</p>
-          <button v-if="reward.earned" type="button" :disabled="!available" :aria-expanded="opened === reward.id" :aria-controls="`${id}-keepsake`"
-            @click="openHandlers[reward.id]($event)">欣赏{{ reward.reward }}</button>
-        </div>
-      </li>
-    </ol>
-    <div v-if="selected && available" :id="`${id}-keepsake`" class="keepsake" role="group" :aria-label="selected.reward">
-      <p class="reward-copy">{{ selected.reward }} · 本次相伴的小小纪念，离开页面就收起。</p>
-      <p :id="`${id}-mood`">固定心情建议：{{ selected.moodLabel }}。欣赏不会让猫反应；下面的按钮只请求固定招呼，由场景与共享冷却决定是否接受，不代表互动完成。</p>
-      <button type="button" :disabled="requested || !available" :aria-describedby="`${id}-mood`" @click="requestReaction">请求：{{ selected.moodLabel }}</button>
-      <p v-if="requested" role="status" aria-live="polite" aria-atomic="true">已发出固定招呼请求，不表示场景接受或互动完成。</p>
-    </div>
-  </section>
-</template>
+const JourneyContent = withCtx(() => {
+  if (!props.visible || !validScene.value) return null
+  const reward = selected.value
+  return h('section', { class: 'visitor-journey', 'aria-labelledby': id + '-title', onKeydown: guardKeyboard, onKeyup: guardKeyboard,
+    onCompositionstart: (event: CompositionEvent) => { event.stopPropagation(); clear(); composing.value = true }, onCompositionend: (event: CompositionEvent) => { event.stopPropagation(); composing.value = false } }, [
+    h('h3', { id: id + '-title' }, '这一趟的相伴小径'),
+    h('ul', { class: 'visit-facts', 'aria-label': '本次真实互动类别' }, VISITOR_JOURNEY_CATEGORIES.map(category => {
+      const completed = props.state.categories.includes(category)
+      return h('li', { key: category, class: { completed } }, [h('span', { 'aria-hidden': 'true' }, completed ? '✓' : '○'),
+        `${VISITOR_JOURNEY_LABELS[category]} · ${completed ? '已体验' : '未体验'}`])
+    })),
+    h('p', { class: 'boundary' }, '玩耍任选逗猫棒或毛线球；屋内风物为茶杯、窗帘、壁炉和挂画，重复同一种不累加。全部都是自选体验，不必赶着完成。'),
+    h('details', { ref: routeSurface, class: 'journey-route', 'data-journey-route': '', open: routeOpen.value,
+      onToggle: routeDisclosure, onClick: routeAction.value }, [
+      h('summary', '安排一条自选探访小径（展开不触发互动）'),
+      routeOpen.value && routeView.value ? h('div', [
+        h('p', { id: id + '-route-boundary', class: 'boundary' }, '体验顺序不限；收起或隐藏即清空，不会自动移动或互动。'),
+        h('p', { id: id + '-route-status' }, routeView.value.summary),
+        RouteContent(),
+      ]) : null,
+    ]),
+    h('ol', { class: 'journey-rewards' }, rewards.value.map(item =>
+      h('li', { key: item.id, class: { earned: item.earned }, 'data-journey-reward': item.id }, [
+        h('svg', { viewBox: '0 0 64 64', width: '64', height: '64', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.5', 'aria-hidden': 'true', focusable: 'false' }, [
+          h('circle', { cx: '32', cy: '32', r: '30', class: 'seal' }),
+          h('path', { d: item.path, 'stroke-linejoin': 'round' }),
+        ]),
+        h('div', [h('h4', item.title), h('span', { class: 'reward-state' }, item.earned ? '本次已获得' : '尚未获得 · 自选'), h('p', item.description),
+          item.earned ? h('button', { type: 'button', disabled: !available.value, 'aria-expanded': opened.value === item.id,
+            'aria-controls': id + '-keepsake', onClick: openRewardHandler(item.id) }, '欣赏' + item.reward) : null,
+        ]),
+      ]))),
+    reward && available.value ? h('div', { id: id + '-keepsake', class: 'keepsake', role: 'group', 'aria-label': reward.reward }, [
+      h('p', { class: 'reward-copy' }, reward.reward + ' · 本次相伴的小小纪念，离开页面就收起。'),
+      h('p', { id: id + '-mood' }, `固定心情建议：${reward.moodLabel}。欣赏不会让猫反应；下面的按钮只请求固定招呼，由场景与共享冷却决定是否接受，不代表互动完成。`),
+      h('button', { type: 'button', disabled: requested.value || !available.value, 'aria-describedby': id + '-mood', onClick: requestReaction.value }, '请求：' + reward.moodLabel),
+      requested.value ? h('p', { role: 'status', 'aria-live': 'polite', 'aria-atomic': 'true' }, '已发出固定招呼请求，不表示场景接受或互动完成。') : null,
+    ]) : null,
+  ])
+}, getCurrentInstance())
+</script>
+<template><JourneyContent /></template>
 
 <style scoped>
 .visitor-journey { min-width: 0; color: #fff; font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; }
+.journey-route { margin: 12px 0; border-block: 1px solid #ffffff50; }
+.journey-route > summary { min-height: 44px; padding: 10px 4px; cursor: pointer; font-weight: 600; }
+.route-presets, .route-choice-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-block: 8px; }
+.route-presets button { flex: 1 1 140px; text-align: left; }
+.route-presets .boundary, .route-choices .boundary { display: block; }
+.route-status { margin-block: 8px; padding: 8px; border-inline-start: 2px solid #ffffff90; }
+.route-choices { min-width: 0; margin: 8px 0; padding: 8px; border: 1px dashed #ffffff60; border-radius: 8px; }
+.route-choices legend { padding-inline: 6px; }
+.route-choice-buttons button[aria-pressed="true"] { border-style: solid; box-shadow: inset 0 -2px #fff; }
+.route-stops { display: grid; gap: 8px; margin: 8px 0; padding: 0; list-style: none; }
+.route-stops li { min-width: 0; padding: 8px; border: 1px dashed #ffffff55; border-radius: 8px; }
+.route-stops li.completed { border-style: solid; }
+.route-reorder { display: flex; gap: 6px; }
+.route-reorder button { min-width: 52px; padding-inline: 8px; }
+.journey-route button:focus-visible, .journey-route summary:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+.journey-route button:disabled { opacity: .55; }
 h3, h4, p { margin: 0 0 8px; }
 h3 { font-size: 17px; } h4 { font-size: 15px; }
 p, .reward-state { color: #e0e8df; }

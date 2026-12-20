@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId, watch, type Component } from 'vue'
 
 import NestStation from '@/components/NestStation.vue'
 import NestVisitorNote from '@/components/NestVisitorNote.vue'
@@ -349,9 +349,70 @@ const icons = {
   bowl: 'M6 20h12c1.1 0 2-.9 2-2v-2H4v2c0 1.1.9 2 2 2zm12-11c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zM4 7c-1.1 0-2 .9-2 2 0 1.1.9 2 2 2s2-.9 2-2-.9-2-2-2zm14 7H6c-1.1 0-2 .9-2 2v2h16v-2c0-1.1-.9-2-2-2z',
   bird: 'M21 10.5c0-3-2.5-5.5-5.5-5.5-1.2 0-2.3.4-3.2 1L4 2.5v3.1l4.6 3.1C8.2 9.7 8 10.8 8 12c0 4.4 3.6 8 8 8h3l2 2v-2.5c.9-1.1 1.5-2.5 1.5-4 0-1.6-.6-3-1.5-4.1V10.5zM17.5 12a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3z',
   water: 'M12 2c-4 5.3-7 9.1-7 12.5a7 7 0 0 0 14 0C19 11.1 16 7.3 12 2zm0 17a4.5 4.5 0 0 1-4.5-4.5c0-.6.1-1.2.3-1.8A4.5 4.5 0 0 1 12 8.5a4.5 4.5 0 0 1 4.2 4.2c.2.6.3 1.2.3 1.8A4.5 4.5 0 0 1 12 19z',
+  bench: 'M4 4h16v8H4V4zm-2 9h20v4h-2v4h-2v-4H6v4H4v-4H2v-4z',
+  tree: 'M12 2 5 11h4v3h6v-3h4L12 2zM9 16h6v2H9v-2zm1 4h4v2h-4v-2z',
+  bed: 'M19 7H5c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V9c0-1.1-.9-2-2-2zm0 12H5V9h14v10z',
 }
 
 let scene: EnhancedNestSceneType | null = null
+
+const toolbarTools = computed(() => {
+  const g = busy.value, r = !roomActionsEnabled.value, s = state.value
+  const tools = !inside.value ? [
+    ['garden', '庭院', '庭院漫游', icons.room, () => scene?.visit('garden'), g],
+    ['bench', '长椅', '坐长椅', icons.bench, () => scene?.visit('bench'), g],
+    ['gardenLight', '灯光', s.gardenLightsOn ? '关庭院灯' : '开庭院灯', icons.gardenLight, () => scene?.activate('gardenLight'), g, s.gardenLightsOn],
+    ['chime', '风铃', '轻碰风铃', icons.chime, () => scene?.activate('chime'), g],
+    ['birdbath', '饮水', '小鸟饮水', icons.bird, () => scene?.activate('birdbath'), g],
+    ['tree', '摇树', '摇一摇树', icons.tree, () => scene?.activate('tree'), g],
+    ['swing', '秋千', '荡秋千', icons.swing, () => scene?.activate('swing'), g || inside.value],
+  ] as const : walking.value ? [
+    ['tv', '电视', channelNames[s.tvChannel], icons.tv, () => scene?.activate('tv'), r, undefined, s.tvChannel > 0],
+    ['lamp', '灯光', s.lightsOn ? '关灯' : '开灯', icons.lamp, () => scene?.activate('lamp'), r, s.lightsOn],
+    ['pet', '摸猫', '摸摸猫', icons.heart, petCat, r],
+    ['feed', '喂猫', '喂猫咪', icons.bowl, () => scene?.activate('feed'), r],
+    ['plant', '浇水', '给绿萝浇水', icons.water, () => scene?.activate('plant'), r],
+    ['fire', '添火', '添一把火', icons.fire, () => scene?.activate('fire'), r],
+    ['bed', s.lying ? '起身' : '躺下', s.lying ? '起身' : '躺在床上', icons.bed, () => scene?.activate('bed'), r, s.lying],
+  ] as const : []
+  return [...tools, ...zoomActions.map(zoom => {
+    const label = zoom ? '放大' : '缩小'
+    return [zoom ? 'in' : 'out', label, label, zoom ? icons.plus : icons.minus, () => scene?.zoom(zoom), g] as const
+  })]
+})
+const simpleTools = computed(() => [
+  ['庭院', icons.home, !inside.value && !walking.value, () => changeView('far')],
+  ['全景', icons.overview, inside.value && !walking.value, () => changeView('overview')],
+  ['进屋', icons.room, inside.value && walking.value, () => changeView('walk')],
+  ['喝杯热茶', icons.tea, undefined, () => performAction('tea')],
+  [state.value.bookOpen ? '合上手账' : '翻开手账', icons.book, state.value.bookOpen, () => performAction('book')],
+  [state.value.curtainsOpen ? '拉上窗帘' : '拉开窗帘', icons.curtain, !state.value.curtainsOpen, () => performAction('curtain')],
+  ['换幅挂画', icons.art, undefined, () => performAction('art')],
+  ['拨动毛线球', icons.yarn, undefined, () => playToy('yarn')],
+] as const)
+const headerTools = [
+  ['书架', '打开书架', icons.book, openJournal],
+  ['还原', '还原视角', icons.reset, resetView],
+] as const
+const zoomActions = [false, true] as const
+// Reuse only rendering. Original toggle functions and child event guards remain the owners.
+function panelTool(id: NonNullable<typeof localPanel.value>, controls: string, label: string, component: Component | null,
+  props: Record<string, unknown>, run = () => toggleLocalPanel(id), open = actionsOpen.value && localPanel.value === id) {
+  return [id, controls, label, component, props, run, open] as const
+}
+const localPanelTools = computed(() => {
+  // Session-bound callback variables are refreshed by the synchronous panel watcher.
+  void localPanel.value
+  return [
+    panelTool('growth', 'nest-cat-care', '麦麦陪伴手记', NestCatGrowth, { state: catGrowth.value, onGreet: greetFromGrowth }),
+    panelTool('shop', 'nest-decoration-shop', '小窝装饰目录', NestDecorationShop, { state: roomGrowth.value, storageAvailable: growthStored.value, disabled: !visitorReactionAvailable.value, onToggle: shopToggleHandler }),
+    panelTool('achievement-wall', 'nest-achievement-wall', '本机探访徽章', NestAchievementWall, { state: achievements.value, storageAvailable: achievementsStored.value }),
+    panelTool('status', 'nest-cat-status', '麦麦现在的状态', NestCatStatus, { snapshot: catStatus.value, reminder: routineReminder.value, history: routineReminderHistory.value, onReminder: reminderHandler }),
+    panelTool('visitor-journey', 'nest-visitor-journey', '本次相伴小径', NestVisitorJourneyComponent.value, { state: visitorJourney.value, sessionToken: journeySessionToken, sceneGeneration, visible: actionsOpen.value && visitorReactionAvailable.value, disabled: !visitorReactionAvailable.value, onReact: requestJourneyReaction }, toggleVisitorJourney, localPanel.value === 'visitor-journey'),
+    panelTool('collection', 'nest-cat-collection', '本次猫图鉴', NestCatCollection, { state: catCollection.value, onReset: resetCatCollection }),
+    panelTool('board', 'nest-visitor-board', '本页访客留言板', NestVisitorBoard, { board: visitorBoard }),
+  ]
+})
 let observer: ResizeObserver | null = null
 let disposed = false
 let readyFrame = 0
@@ -1671,15 +1732,10 @@ onBeforeUnmount(() => {
           <span class="tool-label" aria-hidden="true">音乐</span>
           <span class="nest-tooltip">停止昼夜音乐</span>
         </button>
-        <button class="nest-icon" type="button" aria-label="打开书架" :disabled="!ready || busy" @click="openJournal">
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.book" /></svg>
-          <span class="tool-label" aria-hidden="true">书架</span>
-          <span class="nest-tooltip">打开书架</span>
-        </button>
-        <button class="nest-icon" type="button" aria-label="还原视角" :disabled="!ready || busy" @click="resetView">
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.reset" /></svg>
-          <span class="tool-label" aria-hidden="true">还原</span>
-          <span class="nest-tooltip">还原视角</span>
+        <button v-for="[label, title, path, run] in headerTools" :key="label" class="nest-icon" type="button" :aria-label="title" :disabled="!ready || busy" :onClick="run">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="path" /></svg>
+          <span class="tool-label" aria-hidden="true">{{ label }}</span>
+          <span class="nest-tooltip">{{ title }}</span>
         </button>
       </div>
     </header>
@@ -1743,106 +1799,21 @@ onBeforeUnmount(() => {
 
     <footer v-if="ready" class="nest-controls">
       <div class="view-switch" role="group" aria-label="小窝视角">
-        <button type="button" :aria-pressed="!inside && !walking" :disabled="busy" @click="changeView('far')">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path :d="icons.home" /></svg>
-          <span>庭院</span>
-        </button>
-        <button type="button" :aria-pressed="inside && !walking" :disabled="busy" @click="changeView('overview')">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path :d="icons.overview" /></svg>
-          <span>全景</span>
-        </button>
-        <button type="button" :aria-pressed="inside && walking" :disabled="busy" @click="changeView('walk')">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path :d="icons.room" /></svg>
-          <span>进屋</span>
+        <button v-for="[label, path, pressed, run] in simpleTools.slice(0, 3)" :key="path" type="button" :aria-pressed="pressed" :disabled="busy" :onClick="run">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path :d="path" /></svg>
+          <span>{{ label }}</span>
         </button>
       </div>
       <div class="interaction-row" role="group" :aria-label="inside ? (walking ? '小窝互动' : '视角工具') : '庭院互动'">
-        <template v-if="!inside">
-          <button class="nest-icon" type="button" aria-label="庭院漫游" :disabled="busy" @click="scene?.visit('garden')">
-            <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.room" /></svg>
-            <span class="tool-label" aria-hidden="true">庭院</span>
-            <span class="nest-tooltip">庭院漫游</span>
-          </button>
-          <button class="nest-icon" type="button" aria-label="坐长椅" :disabled="busy" @click="scene?.visit('bench')">
-            <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M4 4h16v8H4V4zm-2 9h20v4h-2v4h-2v-4H6v4H4v-4H2v-4z" /></svg>
-            <span class="tool-label" aria-hidden="true">长椅</span>
-            <span class="nest-tooltip">坐长椅</span>
-          </button>
-          <button class="nest-icon" type="button" aria-label="庭院灯" :aria-pressed="state.gardenLightsOn" :disabled="busy" @click="scene?.activate('gardenLight')">
-            <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.gardenLight" /></svg>
-            <span class="tool-label" aria-hidden="true">灯光</span>
-            <span class="nest-tooltip">{{ state.gardenLightsOn ? '关庭院灯' : '开庭院灯' }}</span>
-          </button>
-          <button class="nest-icon" type="button" aria-label="轻碰风铃" :disabled="busy" @click="scene?.activate('chime')">
-            <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.chime" /></svg>
-            <span class="tool-label" aria-hidden="true">风铃</span>
-            <span class="nest-tooltip">轻碰风铃</span>
-          </button>
-          <button class="nest-icon" type="button" aria-label="小鸟饮水" :disabled="busy" @click="scene?.activate('birdbath')">
-            <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.bird" /></svg>
-            <span class="tool-label" aria-hidden="true">饮水</span>
-            <span class="nest-tooltip">小鸟饮水</span>
-          </button>
-          <button class="nest-icon" type="button" aria-label="摇一摇树" :disabled="busy" @click="scene?.activate('tree')">
-            <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M12 2 5 11h4v3h6v-3h4L12 2zM9 16h6v2H9v-2zm1 4h4v2h-4v-2z" /></svg>
-            <span class="tool-label" aria-hidden="true">摇树</span>
-            <span class="nest-tooltip">摇一摇树</span>
-          </button>
-          <button class="nest-icon" type="button" aria-label="荡秋千" :disabled="busy || inside" @click="scene?.activate('swing')">
-            <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.swing" /></svg>
-            <span class="tool-label" aria-hidden="true">秋千</span>
-            <span class="nest-tooltip">荡秋千</span>
+        <template v-for="[id, label, title, path, run, disabled, pressed, on] in toolbarTools" :key="id">
+          <span v-if="id === 'out' && (!inside || walking)" class="tool-divider" aria-hidden="true"></span>
+          <button class="nest-icon" type="button" :data-nest-tool="id" :aria-label="id === 'tv' ? '切换电视：' + title : id === 'gardenLight' ? '庭院灯' : id === 'lamp' ? '落地灯' : title" :aria-pressed="pressed" :disabled="disabled" :onClick="run">
+            <svg viewBox="0 0 24 24" :width="id === 'pet' || id === 'fire' ? 19 : 20" :height="id === 'pet' || id === 'fire' ? 19 : 20" fill="currentColor" aria-hidden="true"><path :d="path" /></svg>
+            <span class="tool-label" aria-hidden="true">{{ label }}</span>
+            <span class="nest-tooltip">{{ title }}</span>
+            <span v-if="on !== undefined" class="state-dot" :class="{ 'is-on': on }" aria-hidden="true"></span>
           </button>
         </template>
-        <template v-else-if="walking">
-          <button class="nest-icon" type="button" :aria-label="`切换电视：${channelNames[state.tvChannel]}`" :disabled="!roomActionsEnabled" @click="scene?.activate('tv')">
-            <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.tv" /></svg>
-            <span class="tool-label" aria-hidden="true">电视</span>
-            <span class="nest-tooltip">{{ channelNames[state.tvChannel] }}</span>
-            <span class="state-dot" :class="{ 'is-on': state.tvChannel > 0 }" aria-hidden="true"></span>
-          </button>
-          <button class="nest-icon" type="button" aria-label="落地灯" :aria-pressed="state.lightsOn" :disabled="!roomActionsEnabled" @click="scene?.activate('lamp')">
-            <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.lamp" /></svg>
-            <span class="tool-label" aria-hidden="true">灯光</span>
-            <span class="nest-tooltip">{{ state.lightsOn ? '关灯' : '开灯' }}</span>
-          </button>
-          <button class="nest-icon" type="button" aria-label="摸摸猫" :disabled="!roomActionsEnabled" @click="petCat">
-            <svg viewBox="0 0 24 24" width="19" height="19" fill="currentColor" aria-hidden="true"><path :d="icons.heart" /></svg>
-            <span class="tool-label" aria-hidden="true">摸猫</span>
-            <span class="nest-tooltip">摸摸猫</span>
-          </button>
-          <button class="nest-icon" type="button" aria-label="喂猫咪" :disabled="!roomActionsEnabled" @click="scene?.activate('feed')">
-            <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.bowl" /></svg>
-            <span class="tool-label" aria-hidden="true">喂猫</span>
-            <span class="nest-tooltip">喂猫咪</span>
-          </button>
-          <button class="nest-icon" type="button" aria-label="给绿萝浇水" :disabled="!roomActionsEnabled" @click="scene?.activate('plant')">
-            <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.water" /></svg>
-            <span class="tool-label" aria-hidden="true">浇水</span>
-            <span class="nest-tooltip">给绿萝浇水</span>
-          </button>
-          <button class="nest-icon" type="button" aria-label="添一把火" :disabled="!roomActionsEnabled" @click="scene?.activate('fire')">
-            <svg viewBox="0 0 24 24" width="19" height="19" fill="currentColor" aria-hidden="true"><path :d="icons.fire" /></svg>
-            <span class="tool-label" aria-hidden="true">添火</span>
-            <span class="nest-tooltip">添一把火</span>
-          </button>
-          <button class="nest-icon" type="button" :aria-label="state.lying ? '起身' : '躺在床上'" :aria-pressed="state.lying" :disabled="!roomActionsEnabled" @click="scene?.activate('bed')">
-            <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M19 7H5c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V9c0-1.1-.9-2-2-2zm0 12H5V9h14v10z" /></svg>
-            <span class="tool-label" aria-hidden="true">{{ state.lying ? '起身' : '躺下' }}</span>
-            <span class="nest-tooltip">{{ state.lying ? '起身' : '躺在床上' }}</span>
-          </button>
-        </template>
-        <span v-if="!inside || walking" class="tool-divider" aria-hidden="true"></span>
-        <button class="nest-icon" type="button" aria-label="缩小" :disabled="busy" @click="scene?.zoom(false)">
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.minus" /></svg>
-          <span class="tool-label" aria-hidden="true">缩小</span>
-          <span class="nest-tooltip">缩小</span>
-        </button>
-        <button class="nest-icon" type="button" aria-label="放大" :disabled="busy" @click="scene?.zoom(true)">
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.plus" /></svg>
-          <span class="tool-label" aria-hidden="true">放大</span>
-          <span class="nest-tooltip">放大</span>
-        </button>
         <div v-if="inside" ref="actionsRef" class="room-actions" @keydown="actionsKey" @focusout="(event) => { if (!actionsRef?.contains(event.relatedTarget as Node)) actionsOpen = false }">
           <button
             ref="actionsButton"
@@ -1957,25 +1928,9 @@ onBeforeUnmount(() => {
               <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.art" /></svg>
               <span>{{ atlasLoading ? '正在翻开图鉴…' : `物件图鉴 · ${discoveredObjects.length}/6` }}</span>
             </button>
-            <button type="button" @click="performAction('tea')">
-              <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.tea" /></svg>
-              <span>喝杯热茶</span>
-            </button>
-            <button type="button" :aria-pressed="state.bookOpen" @click="performAction('book')">
-              <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.book" /></svg>
-              <span>{{ state.bookOpen ? '合上手账' : '翻开手账' }}</span>
-            </button>
-            <button type="button" :aria-pressed="!state.curtainsOpen" @click="performAction('curtain')">
-              <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.curtain" /></svg>
-              <span>{{ state.curtainsOpen ? '拉上窗帘' : '拉开窗帘' }}</span>
-            </button>
-            <button type="button" @click="performAction('art')">
-              <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.art" /></svg>
-              <span>换幅挂画</span>
-            </button>
-            <button type="button" @click="playToy('yarn')">
-              <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="icons.yarn" /></svg>
-              <span>拨动毛线球</span>
+            <button v-for="[label, path, pressed, run] in simpleTools.slice(3)" :key="path" type="button" :aria-pressed="pressed" :onClick="run">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path :d="path" /></svg>
+              <span>{{ label }}</span>
             </button>
             <button type="button" @click="playToy('wand')">
               <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="m4 21 12-17c4 2 4 6 2 8"/><circle cx="17" cy="15" r="2"/></svg>
@@ -1995,32 +1950,21 @@ onBeforeUnmount(() => {
               <span>本次翻牌排行榜</span>
             </button>
             <div v-if="leaderboardOpen" id="nest-local-ranking" class="room-diary"><NestVisitorLeaderboard :state="leaderboard" @clear="clearLeaderboard" /></div>
-            <button type="button" :aria-expanded="actionsOpen && localPanel === 'growth'" aria-controls="nest-cat-care" @click="toggleLocalPanel('growth')">麦麦陪伴手记</button>
-            <div v-if="actionsOpen && localPanel === 'growth'" id="nest-cat-care" class="room-diary"><NestCatGrowth :state="catGrowth" @greet="greetFromGrowth" /></div>
-            <button type="button" :aria-expanded="actionsOpen && localPanel === 'shop'" aria-controls="nest-decoration-shop" @click="toggleLocalPanel('shop')">小窝装饰目录</button>
-            <div v-if="actionsOpen && localPanel === 'shop'" id="nest-decoration-shop" class="room-diary"><NestDecorationShop :state="roomGrowth" :storage-available="growthStored" :disabled="!visitorReactionAvailable" @toggle="shopToggleHandler" /></div>
-            <button type="button" :aria-expanded="actionsOpen && localPanel === 'achievement-wall'" aria-controls="nest-achievement-wall" @click="toggleLocalPanel('achievement-wall')">本机探访徽章</button>
-            <div v-if="actionsOpen && localPanel === 'achievement-wall'" id="nest-achievement-wall" class="room-diary"><NestAchievementWall :state="achievements" :storage-available="achievementsStored" /></div>
-            <button type="button" :aria-expanded="actionsOpen && localPanel === 'status'" aria-controls="nest-cat-status" @click="toggleLocalPanel('status')">麦麦现在的状态</button>
-            <div v-if="actionsOpen && localPanel === 'status'" id="nest-cat-status" class="room-diary"><NestCatStatus :snapshot="catStatus" :reminder="routineReminder" :history="routineReminderHistory" @reminder="reminderHandler" /></div>
-            <button type="button" :aria-expanded="localPanel === 'visitor-journey'" aria-controls="nest-visitor-journey" @click="toggleVisitorJourney">本次相伴小径</button>
-            <div v-if="actionsOpen && localPanel === 'visitor-journey' && NestVisitorJourneyComponent" id="nest-visitor-journey" class="room-diary">
-              <component :is="NestVisitorJourneyComponent" :state="visitorJourney" :session-token="journeySessionToken" :scene-generation="sceneGeneration" :visible="actionsOpen && visitorReactionAvailable" :disabled="!visitorReactionAvailable" @react="requestJourneyReaction" />
-            </div>
-            <button type="button" :aria-expanded="visitorActivityOpen" aria-controls="nest-visitor-activity" @click="toggleVisitorActivity">本次访问足迹贴纸</button>
-            <div class="room-diary"><NestVisitorActivity :log="visitorActivityLog" :visible="visitorActivityOpen" @close="toggleVisitorActivity" /></div>
-            <button type="button" :aria-expanded="decorationPlannerOpen" aria-controls="nest-decoration-planner" @click="toggleDecorationPlanner">墙饰摆放预演</button>
-            <div v-if="actionsOpen && decorationPlannerOpen" id="nest-decoration-planner" class="room-diary">
-              <NestDecorationPlanner :state="roomGrowth" :selected-layout="furnitureLayout" :theme="roomFestival" :disabled="!visitorReactionAvailable" @select-layout="selectFurniture" @toggle-decoration="toggleDecoration" />
-            </div>
-            <button type="button" :aria-expanded="actionsOpen && localPanel === 'collection'" aria-controls="nest-cat-collection" @click="toggleLocalPanel('collection')">本次猫图鉴</button>
-            <div v-if="actionsOpen && localPanel === 'collection'" id="nest-cat-collection" class="room-diary"><NestCatCollection :state="catCollection" @reset="resetCatCollection" /></div>
-            <button type="button" :aria-expanded="actionsOpen && localPanel === 'board'" aria-controls="nest-visitor-board" @click="toggleLocalPanel('board')">本页访客留言板</button>
-            <div v-if="actionsOpen && localPanel === 'board'" id="nest-visitor-board" class="room-diary"><NestVisitorBoard :board="visitorBoard" /></div>
+            <template v-for="[id, controls, label, component, props, run, open] in localPanelTools" :key="id">
+              <!-- Activity and planner keep their original position and component lifetimes. -->
+              <template v-if="id === 'collection'">
+                <button type="button" :aria-expanded="visitorActivityOpen" aria-controls="nest-visitor-activity" @click="toggleVisitorActivity">本次访问足迹贴纸</button>
+                <div class="room-diary"><NestVisitorActivity :log="visitorActivityLog" :visible="visitorActivityOpen" @close="toggleVisitorActivity" /></div>
+                <button type="button" :aria-expanded="decorationPlannerOpen" aria-controls="nest-decoration-planner" @click="toggleDecorationPlanner">墙饰摆放预演</button>
+                <div v-if="actionsOpen && decorationPlannerOpen" id="nest-decoration-planner" class="room-diary">
+                  <NestDecorationPlanner :state="roomGrowth" :selected-layout="furnitureLayout" :theme="roomFestival" :disabled="!visitorReactionAvailable" @select-layout="selectFurniture" @toggle-decoration="toggleDecoration" />
+                </div>
+              </template>
+              <button type="button" :aria-expanded="open" :aria-controls="controls" :onClick="run">{{ label }}</button>
+              <div v-if="actionsOpen && open && component" :id="controls" class="room-diary"><component :is="component" v-bind="props" /></div>
+            </template>
             <button type="button" :aria-expanded="actionsOpen && localPanel === 'cat-interactions'" aria-controls="nest-cat-interactions" @click="toggleLocalPanel('cat-interactions')">猫咪互动卡</button>
-            <div v-if="actionsOpen && localPanel === 'cat-interactions'" id="nest-cat-interactions" class="room-local-feature">
-              <NestCatInteractionCards :disabled="!visitorReactionAvailable" :receipt="catInteractionReceipt" :session-token="catInteractionSessionToken" :scene-generation="catInteractionSceneGeneration" @perform="performCatInteraction" />
-            </div>
+            <div v-if="actionsOpen && localPanel === 'cat-interactions'" id="nest-cat-interactions" class="room-local-feature"><NestCatInteractionCards :disabled="!visitorReactionAvailable" :receipt="catInteractionReceipt" :session-token="catInteractionSessionToken" :scene-generation="catInteractionSceneGeneration" @perform="performCatInteraction" /></div>
             <button type="button" :aria-expanded="actionsOpen && localPanel === 'greetings'" aria-controls="nest-visitor-greetings" @click="toggleLocalPanel('greetings')">给麦麦打个招呼</button>
             <div v-if="actionsOpen && localPanel === 'greetings'" id="nest-visitor-greetings" class="room-local-feature">
               <NestVisitorGreetings :disabled="!actionsOpen || !visitorReactionAvailable" :status="greetingStatus" @greet="greetVisitor" />

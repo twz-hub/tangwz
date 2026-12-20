@@ -6,9 +6,12 @@ import { compileScript, compileStyle, parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
 import * as vue from 'vue'
 import * as journey from '../src/nest/visitor-journey.ts'
+import * as route from '../src/nest/visitor-journey-route.ts'
 
 const componentPath = new URL('../src/components/NestVisitorJourney.vue', import.meta.url)
+const routePath = new URL('../src/nest/visitor-journey-route.ts', import.meta.url)
 const source = readFileSync(componentPath, 'utf8')
+const routeSource = readFileSync(routePath, 'utf8')
 const parsed = parse(source, { filename: componentPath.pathname })
 assert.deepEqual(parsed.errors, [])
 const compiled = ts.transpileModule(compileScript(parsed.descriptor, { id: 'visitor-journey-test', inlineTemplate: true }).content, {
@@ -17,28 +20,39 @@ const compiled = ts.transpileModule(compileScript(parsed.descriptor, { id: 'visi
 assert.deepEqual(compiled.diagnostics, [])
 
 class TestMouseEvent extends Event {
-  constructor(type = 'click', trusted = true) { super(type); Object.defineProperty(this, 'isTrusted', { value: trusted }) }
+  constructor(type = 'click', trusted = true) { super(type, { cancelable: true }); Object.defineProperty(this, 'isTrusted', { value: trusted }) }
 }
 const click = (trusted = true) => new TestMouseEvent('click', trusted)
+const currentTarget = (event, button) => Object.defineProperties(event, { currentTarget: { value: button }, target: { value: button } })
+const delegated = (event, button, surface) => Object.defineProperties(event, { currentTarget: { value: surface }, target: { value: button } })
+const isRouteControl = (node, action, id) => node.props['data-route-action'] === action && (id === undefined || node.props['data-route-id'] === id)
 
 function mount(initialState = journey.createVisitorJourneyState(), initialProps = {}) {
-  const node = type => vue.markRaw({ type, text: '', children: [], props: {}, parent: null })
+  const node = type => vue.markRaw({ type, text: '', children: [], props: {}, parent: null, open: false,
+    getAttribute(name) { const value = this.props?.[name]; return value === undefined ? null : String(value) },
+    closest(selector) { return selector === this.type ? this : this.parent?.closest(selector) ?? null },
+    get disabled() { return this.props.disabled === true },
+    focus() { document.activeElement = this },
+    contains(target) { return this === target || this.children.some(child => child.contains?.(target)) },
+    querySelector(selector) { return selector === 'summary' ? this.children.find(child => child.type === 'summary') ?? this.children.map(child => child.querySelector?.(selector)).find(Boolean) : null } })
   const root = node('root')
   const renderer = vue.createRenderer({
     createElement: node, createText: text => Object.assign(node('#text'), { text }), createComment: text => Object.assign(node('#comment'), { text }),
     setText(value, text) { value.text = text }, setElementText(value, text) { value.text = text; value.children = [] },
     patchProp(value, key, _old, next) { value.props[key] = next },
+    setScopeId(value, id) { (value.scopeIds ??= new Set()).add(id) },
     parentNode: value => value.parent, nextSibling(value) { const siblings = value.parent?.children ?? []; return siblings[siblings.indexOf(value) + 1] ?? null },
     insert(value, parent, anchor = null) { if (value.parent) value.parent.children.splice(value.parent.children.indexOf(value), 1); value.parent = parent; const index = anchor ? parent.children.indexOf(anchor) : -1; parent.children.splice(index < 0 ? parent.children.length : index, 0, value) },
     remove(value) { if (value.parent) value.parent.children.splice(value.parent.children.indexOf(value), 1); value.parent = null },
   })
   const listeners = new Map()
-  const document = { hidden: false, addEventListener(name, fn) { listeners.set(name, fn) }, removeEventListener(name, fn) { if (listeners.get(name) === fn) listeners.delete(name) } }
+  const document = { hidden: false, activeElement: null, addEventListener(name, fn) { listeners.set(name, fn) }, removeEventListener(name, fn) { if (listeners.get(name) === fn) listeners.delete(name) } }
   const module = { exports: {} }
   const context = { module, exports: module.exports, document, MouseEvent: TestMouseEvent,
-    require(name) { if (name === 'vue') return vue; if (name === '@/nest/visitor-journey') return journey; if (name === '@/nest/visitor-reaction') return {}; assert.fail(`Unexpected import ${name}`) } }
+    require(name) { if (name === 'vue') return vue; if (name === '@/nest/visitor-journey') return journey; if (name === '@/nest/visitor-journey-route') return route; if (name === '@/nest/visitor-reaction') return {}; assert.fail(`Unexpected import ${name}`) } }
   for (const name of ['fetch', 'localStorage', 'sessionStorage', 'setTimeout', 'setInterval', 'requestAnimationFrame']) Object.defineProperty(context, name, { get() { assert.fail(`unexpected ${name}`) } })
   vm.runInNewContext(compiled.outputText, context)
+  module.exports.default.__scopeId = 'data-v-journey-test'
   const props = vue.reactive({ state: initialState, sessionToken: initialState.sessionToken, sceneGeneration: initialState.sceneGeneration, visible: true, disabled: false, ...initialProps })
   const emitted = []
   const app = renderer.createApp({ render: () => vue.h(module.exports.default, { ...props, onReact: (...args) => emitted.push(args) }) })
@@ -171,6 +185,338 @@ test('hide, disable, scene generation and unmount clear selected keepsakes witho
   assert.equal(panel.selectedKeepsake(), undefined)
   panel.app.unmount()
   assert.equal(panel.listeners.size, 0)
+})
+
+test('route presets and custom lists are fixed, bounded projections of real visit facts', () => {
+  assert.deepEqual(route.VISITOR_JOURNEY_ROUTE_PRESETS.map(item => item.id), ['company', 'quiet', 'room'])
+  assert.ok(route.VISITOR_JOURNEY_ROUTE_PRESETS.every(item => item.stops.length >= 1 && item.stops.length <= route.VISITOR_JOURNEY_ROUTE_LIMIT))
+  let facts = journey.createVisitorJourneyState(7, 0, 4)
+  const preset = route.createVisitorJourneyRoute('company')
+  assert.deepEqual(preset.stops, ['pet', 'feed', 'play'])
+  assert.equal(Object.isFrozen(preset) && Object.isFrozen(preset.stops), true)
+  let view = route.visitorJourneyRouteView(preset, facts)
+  assert.equal(view.completed, 0)
+  assert.equal(view.rows.length - view.completed, 3)
+  assert.equal(view.rows.find(row => !row.completed).id, 'pet')
+  assert.match(view.summary, /下一项自选建议：摸摸麦麦/)
+
+  // Real facts may arrive in any order and do not imply a prescribed itinerary.
+  for (const [revision, kind] of [[1, 'feed'], [2, 'tea'], [3, 'wand'], [4, 'cat'], [5, 'tea'], [6, 'yarn']]) {
+    facts = complete(facts, revision, kind)
+  }
+  view = route.visitorJourneyRouteView(preset, facts)
+  assert.equal(view.completed, 3)
+  assert.equal(view.rows.length - view.completed, 0)
+  assert.equal(view.rows.find(row => !row.completed), undefined)
+  assert.match(view.summary, /所选项目都已体验/)
+  assert.deepEqual(view.rows.map(row => row.completed), [true, true, true])
+  assert.deepEqual([...route.visitorJourneyRouteView(preset, facts).rows.map(row => row.id)], ['pet', 'feed', 'play'])
+
+  const quiet = route.createVisitorJourneyRoute('quiet')
+  const quietView = route.visitorJourneyRouteView(quiet, facts)
+  assert.deepEqual([...quietView.rows.map(row => [row.id, row.completed])], [['tea', true], ['curtain', false], ['art', false]])
+  assert.equal(quietView.rows.find(row => !row.completed).id, 'curtain')
+  assert.match(quietView.summary, /下一项自选建议：看看窗帘/)
+  assert.equal(quietView.rows.find(row => row.id === 'tea').entrance, '更多互动「喝杯热茶」')
+  assert.equal(quietView.rows.some(row => row.id === 'unknown'), false)
+})
+
+test('route edits are immutable, unique, bounded, reorderable and cannot change visit facts', () => {
+  let current = route.createVisitorJourneyRoute('company')
+  assert.equal(route.applyVisitorJourneyRouteAction(current, 'unsupported', 'pet'), null)
+  assert.equal(route.applyVisitorJourneyRouteAction(current, 'move', 'pet', 0), null)
+  const original = current
+  current = route.applyVisitorJourneyRouteAction(current, 'toggle', 'tea')
+  current = route.applyVisitorJourneyRouteAction(current, 'toggle', 'fire')
+  assert.equal(route.applyVisitorJourneyRouteAction(current, 'toggle', 'art'), null, 'the fifth-stop cap rejects a sixth item')
+  current = route.applyVisitorJourneyRouteAction(current, 'toggle', 'pet')
+  assert.equal(current.presetId, 'custom')
+  assert.deepEqual(current.stops, ['feed', 'play', 'tea', 'fire'])
+  assert.deepEqual(original.stops, ['pet', 'feed', 'play'], 'edits never mutate preset snapshots')
+  current = route.applyVisitorJourneyRouteAction(current, 'toggle', 'art')
+  assert.equal(current.stops.length, route.VISITOR_JOURNEY_ROUTE_LIMIT)
+  assert.equal(route.applyVisitorJourneyRouteAction(current, 'toggle', 'curtain'), null)
+  const facts = journey.createVisitorJourneyState(3)
+  const beforeFacts = JSON.stringify(facts)
+  assert.deepEqual(route.applyVisitorJourneyRouteAction(current, 'move', 'feed', 1).stops.slice(0, 2), ['play', 'feed'])
+  assert.equal(route.applyVisitorJourneyRouteAction(current, 'move', 'art', 1), null, 'last row cannot move beyond the list')
+  assert.equal(route.applyVisitorJourneyRouteAction(current, 'move', 'absent', -1), null)
+  assert.equal(route.applyVisitorJourneyRouteAction(current, 'move', 'feed', 0), null)
+  assert.equal(route.applyVisitorJourneyRouteAction(current, 'move', 'feed', '1'), null)
+  assert.equal(JSON.stringify(facts), beforeFacts)
+  const custom = route.applyVisitorJourneyRouteAction(current, 'move', 'art', -1)
+  assert.deepEqual(custom.stops, ['feed', 'play', 'tea', 'art', 'fire'])
+  assert.equal(Object.isFrozen(custom.stops), true)
+
+  assert.equal(route.createVisitorJourneyRoute('__proto__'), null)
+  assert.equal(route.visitorJourneyRouteView({ presetId: 'company', stops: ['pet', 'pet'] }, facts), null)
+  assert.equal(route.visitorJourneyRouteView({ presetId: 'company', stops: ['pet', 'feed'] }, facts), null)
+  assert.equal(route.visitorJourneyRouteView({ presetId: 'custom', stops: ['pet', 'feed', 'play', 'tea', 'fire', 'art'] }, facts), null)
+  assert.equal(route.visitorJourneyRouteView({ presetId: 'custom', stops: ['pet', 'feed', 'play', 'tea', 'fire'] }, { ...facts, objects: ['tea', 'tea'] }), null)
+  assert.equal(route.visitorJourneyRouteView({ presetId: 'custom', stops: ['pet'] }, { ...facts, categories: ['pet', 'objects'] }), null)
+  assert.equal(route.visitorJourneyRouteView({ presetId: 'custom', stops: ['pet'] }, { ...facts, lastRevision: -1 }), null)
+  const throwing = new Proxy([], { get() { throw new Error('malformed route') } })
+  assert.equal(route.visitorJourneyRouteView({ presetId: 'custom', stops: throwing }, facts), null)
+  const malformedFacts = new Proxy({}, { get() { throw new Error('malformed facts') } })
+  assert.equal(route.visitorJourneyRouteView({ presetId: 'custom', stops: ['pet'] }, malformedFacts), null)
+  assert.equal(route.visitorJourneyRouteView({ presetId: 'custom', stops: throwing }, facts), null)
+  let getterReads = 0
+  const accessorRoute = Object.defineProperty({ stops: ['pet'] }, 'presetId', { enumerable: true, get() { getterReads++; return 'custom' } })
+  assert.equal(route.visitorJourneyRouteView(accessorRoute, facts), null)
+  assert.equal(getterReads, 0, 'untrusted getters are rejected without evaluation')
+  assert.equal(route.visitorJourneyRouteView({ presetId: 'custom', stops: ['pet'], extra: true }, facts), null)
+  const extraStops = ['pet']; extraStops.note = 'invalid'
+  assert.equal(route.visitorJourneyRouteView({ presetId: 'custom', stops: extraStops }, facts), null)
+  assert.equal(route.visitorJourneyRouteView(null, facts), null)
+
+  const single = Object.freeze({ presetId: 'custom', stops: Object.freeze(['tea']) })
+  assert.equal(route.applyVisitorJourneyRouteAction(single, 'toggle', 'tea'), null, 'the last selected stop cannot be removed')
+  assert.equal(route.visitorJourneyRouteView(single, facts).rows.length, 1)
+  assert.equal(route.visitorJourneyRouteView(current, facts).rows.length, route.VISITOR_JOURNEY_ROUTE_LIMIT)
+  for (const malformed of [[], new Array(2), ['pet', , 'feed'], ['pet', '__proto__'], ['pet', 'pet']]) {
+    assert.equal(route.visitorJourneyRouteView({ presetId: 'custom', stops: malformed }, facts), null)
+  }
+  for (const malformed of [{ ...facts, categories: new Array(1) }, { ...facts, objects: new Array(1) },
+    { ...facts, sessionToken: NaN }, { ...facts, sceneGeneration: '3' },
+    { ...facts, categories: [], objects: ['tea'] }]) {
+    assert.equal(route.visitorJourneyRouteView(single, malformed), null)
+  }
+  const foreign = vm.runInNewContext('({presetId:"custom", stops:["tea", "pet"]})')
+  const foreignView = route.visitorJourneyRouteView(foreign, facts)
+  assert.deepEqual([...foreignView.rows.map(row => row.id)], ['tea', 'pet'])
+  assert.equal(Object.isFrozen(foreignView) && Object.isFrozen(foreignView.rows) && foreignView.rows.every(Object.isFrozen), true)
+})
+
+test('route snapshots reject array accessors and hidden extras without invoking getters or iterators', () => {
+  const facts = journey.createVisitorJourneyState()
+  let reads = 0
+  const accessor = ['pet']
+  Object.defineProperty(accessor, '0', { enumerable: true, get() { reads++; return 'pet' } })
+  const ownIterator = ['pet']
+  Object.defineProperty(ownIterator, Symbol.iterator, { get() { reads++; throw new Error('must not iterate input') } })
+  const hidden = ['pet']
+  Object.defineProperty(hidden, 'extra', { value: 'not route data' })
+  const inherited = new Array(1)
+  Object.setPrototypeOf(inherited, { 0: 'pet' })
+  const extraSymbol = Object.assign(['pet'], { [Symbol('extra')]: true })
+  for (const stops of [accessor, ownIterator, hidden, inherited, extraSymbol]) {
+    const value = { presetId: 'custom', stops }
+    assert.equal(route.visitorJourneyRouteView(value, facts), null)
+    assert.equal(route.applyVisitorJourneyRouteAction(value, 'toggle', 'tea'), null)
+  }
+  const safe = { presetId: 'custom', stops: ['pet'] }
+  const badFacts = { ...facts, categories: accessor }
+  assert.equal(route.visitorJourneyRouteView(safe, badFacts), null)
+  const symbolRecord = { ...safe, [Symbol('extra')]: true }
+  assert.equal(route.visitorJourneyRouteView(symbolRecord, facts), null)
+  const hiddenRecord = Object.defineProperty({ ...safe }, 'extra', { value: true })
+  assert.equal(route.visitorJourneyRouteView(hiddenRecord, facts), null)
+  const throwing = new Proxy(['pet'], { ownKeys() { throw new Error('descriptor unavailable') } })
+  assert.equal(route.visitorJourneyRouteView({ ...safe, stops: throwing }, facts), null)
+  const inheritedIterator = ['pet']
+  Object.setPrototypeOf(inheritedIterator, { [Symbol.iterator]() { reads++; throw new Error('not called') } })
+  assert.equal(route.visitorJourneyRouteView({ ...safe, stops: inheritedIterator }, facts).rows[0].id, 'pet')
+  assert.equal(reads, 0)
+})
+
+test('route view exposes its immutable item count', () => {
+  const facts = journey.createVisitorJourneyState()
+  assert.equal(route.visitorJourneyRouteView({ presetId: 'custom', stops: ['tea'] }, facts).count, 1)
+  assert.equal(route.visitorJourneyRouteView(route.createVisitorJourneyRoute('room'), facts).count, 5)
+  assert.equal(Object.isFrozen(route.visitorJourneyRouteView(route.createVisitorJourneyRoute('room'), facts)), true)
+})
+
+test('route interaction stays inside the collapsed visit panel and cannot request or write scene actions', async t => {
+  const state = ['cat', 'tea'].reduce((value, kind, index) => complete(value, index + 1, kind), journey.createVisitorJourneyState(9, 0, 2))
+  const panel = mount(state)
+  t.after(() => panel.app.unmount())
+  const routeDisclosure = panel.all().find(value => value.props['data-journey-route'] !== undefined)
+  assert.ok(routeDisclosure)
+  assert.equal(routeDisclosure.open, false, 'the route starts collapsed')
+  routeDisclosure.open = true
+  routeDisclosure.props.onToggle({ currentTarget: routeDisclosure })
+  await vue.nextTick()
+  assert.match(panel.text(), /自选探访小径/)
+  assert.match(panel.text(), /已体验 1\/3 项/)
+  assert.match(panel.text(), /下一项自选建议：喂一口饭/)
+  assert.match(panel.text(), /体验顺序不限/)
+  assert.match(panel.text(), /不会自动移动或互动/)
+
+  const routeActionHandler = routeDisclosure.props.onClick
+  const presetButton = id => panel.all().find(value => isRouteControl(value, 'preset', id))
+  const routeClick = button => routeDisclosure.props.onClick(delegated(click(), button, routeDisclosure))
+  assert.ok(presetButton('company'))
+  const choices = panel.all().filter(value => isRouteControl(value, 'toggle'))
+  assert.equal(choices.length, 7)
+  assert.equal(choices.filter(value => value.props['aria-pressed'] === true).length, 3)
+  assert.ok(choices.every(value => typeof value.props.disabled === 'boolean'))
+  assert.equal(choices.every(value => value.props.onClick === undefined), true, 'route controls delegate to the enclosing disclosure')
+  assert.equal(routeDisclosure.props.onClick, routeActionHandler, 'the route disclosure owns the shared versioned click handler')
+  assert.ok(panel.all().filter(value => !value.type.startsWith('#') && value.type !== 'root').every(value => value.scopeIds?.has('data-v-journey-test')),
+    'rendered native descendants retain the parent scoped-style context')
+  const stalePresetButton = presetButton('quiet')
+  const stalePreset = routeDisclosure.props.onClick
+  stalePreset(delegated(click(false), stalePresetButton, routeDisclosure))
+  assert.equal(presetButton('company').props['aria-pressed'], true)
+  stalePreset(delegated(click(), stalePresetButton, routeDisclosure))
+  await vue.nextTick()
+  assert.equal(presetButton('quiet').props['aria-pressed'], true)
+  assert.match(panel.text(), /看看窗帘/)
+  assert.equal(panel.emitted.length, 0, 'route controls never emit the existing cat reaction event')
+
+  const oldChoice = panel.all().find(value => isRouteControl(value, 'toggle', 'fire'))
+  const oldToggle = routeDisclosure.props.onClick
+  const prevented = click()
+  prevented.preventDefault()
+  assert.equal(prevented.defaultPrevented, true)
+  oldToggle(delegated(prevented, oldChoice, routeDisclosure))
+  await vue.nextTick()
+  assert.equal(panel.all().find(value => isRouteControl(value, 'toggle', 'fire')).props['aria-pressed'], false,
+    'prevented events cannot edit a temporary route')
+  const composing = click()
+  Object.defineProperty(composing, 'isComposing', { value: true })
+  oldToggle(delegated(composing, oldChoice, routeDisclosure))
+  await vue.nextTick()
+  assert.equal(panel.all().find(value => isRouteControl(value, 'toggle', 'fire')).props['aria-pressed'], false,
+    'IME composition events cannot edit a temporary route')
+  oldToggle(delegated(click(), oldChoice, routeDisclosure))
+  await vue.nextTick()
+  assert.equal(panel.all().find(value => isRouteControl(value, 'toggle', 'fire')).props['aria-pressed'], true)
+  assert.notEqual(routeDisclosure.props.onClick, oldToggle, 'the bound listener is replaced with each route snapshot')
+  oldToggle(delegated(click(), oldChoice, routeDisclosure))
+  await vue.nextTick()
+  assert.equal(panel.all().find(value => isRouteControl(value, 'toggle', 'fire')).props['aria-pressed'], true,
+    'a captured handler cannot toggle a second time after its route snapshot changes')
+
+  const beforeFacts = JSON.stringify(panel.props.state)
+  assert.match(panel.text(), /下一项自选建议：看看窗帘/)
+  assert.equal(panel.buttons().some(value => textOf(value).includes('建议')), false, 'the next-item suggestion is informational, not an action')
+  const initialRows = panel.all().filter(value => value.props['data-journey-route-stop'] !== undefined)
+  assert.deepEqual(initialRows.map(value => value.props['data-journey-route-stop']), ['tea', 'curtain', 'art', 'fire'])
+  const artRow = initialRows.find(value => value.props['data-journey-route-stop'] === 'art')
+  routeClick(panel.all(artRow).find(value => isRouteControl(value, 'move', 'art') && value.props['data-route-direction'] === -1))
+  await vue.nextTick()
+  const reorderedRows = panel.all().filter(value => value.props['data-journey-route-stop'] !== undefined)
+  assert.deepEqual(reorderedRows.map(value => value.props['data-journey-route-stop']), ['tea', 'art', 'curtain', 'fire'])
+  assert.match(panel.text(), /下一项自选建议：换幅挂画/)
+  assert.equal(JSON.stringify(panel.props.state), beforeFacts, 'reading or reordering the next suggestion changes no completion')
+  assert.equal(panel.emitted.length, 0, 'route controls never emit the existing cat reaction event')
+
+  panel.props.state = complete(panel.props.state, 4, 'curtain')
+  await vue.nextTick()
+  const curtainRow = panel.all().find(value => value.props['data-journey-route-stop'] === 'curtain')
+  assert.match(textOf(curtainRow), /已体验/)
+  assert.match(panel.text(), /下一项自选建议：换幅挂画/)
+  assert.equal(panel.emitted.length, 0, 'only the genuine fact state can mark an itinerary item complete')
+})
+
+test('route collapse, menu invalidation, hiding and unmount reject detached controls and clear the temporary list', async t => {
+  const state = ['cat', 'feed', 'tea'].reduce((value, kind, index) => complete(value, index + 1, kind), journey.createVisitorJourneyState(5))
+  const panel = mount(state)
+  const disclosure = panel.all().find(value => value.props['data-journey-route'] !== undefined)
+  disclosure.open = true
+  disclosure.props.onToggle({ currentTarget: disclosure })
+  await vue.nextTick()
+  const oldButton = panel.all().find(value => isRouteControl(value, 'preset', 'quiet'))
+  const oldHandler = disclosure.props.onClick
+  panel.document.activeElement = oldButton
+  disclosure.open = false
+  disclosure.props.onToggle({ currentTarget: disclosure })
+  await vue.nextTick()
+  assert.equal(panel.document.activeElement, disclosure.children.find(value => value.type === 'summary'),
+    'collapsing a focused route restores focus to its disclosure summary')
+  oldHandler(delegated(click(), oldButton, disclosure))
+  assert.equal(panel.all().some(value => isRouteControl(value, 'preset')), false)
+  assert.equal(panel.emitted.length, 0)
+
+  disclosure.open = true
+  disclosure.props.onToggle({ currentTarget: disclosure })
+  await vue.nextTick()
+  const hiddenButton = panel.all().find(value => isRouteControl(value, 'preset', 'quiet'))
+  const hiddenHandler = disclosure.props.onClick
+  panel.document.hidden = true
+  panel.listeners.get('visibilitychange')()
+  await vue.nextTick()
+  hiddenHandler(delegated(click(), hiddenButton, disclosure))
+  assert.equal(panel.all().some(value => isRouteControl(value, 'preset')), false)
+  assert.equal(panel.emitted.length, 0)
+
+  panel.document.hidden = false
+  panel.listeners.get('visibilitychange')()
+  await vue.nextTick()
+  panel.props.visible = false
+  await vue.nextTick()
+  assert.equal(panel.all().some(value => value.props['data-journey-route'] !== undefined), false)
+  panel.app.unmount()
+  assert.equal(panel.listeners.size, 0)
+})
+
+test('route controls expire on disable, session, scene, facts and unmount without restoring old lists', async () => {
+  const initial = journey.createVisitorJourneyState(12, 0, 3)
+  for (const invalidate of [
+    panel => { panel.props.disabled = true },
+    panel => { panel.props.state = journey.reduceVisitorJourney(panel.props.state, { type: 'session', sessionToken: 4 }); panel.props.sessionToken = 4 },
+    panel => { panel.props.state = journey.reduceVisitorJourney(panel.props.state, { type: 'scene', sceneGeneration: 13 }); panel.props.sceneGeneration = 13 },
+  ]) {
+    const panel = mount(initial)
+    const disclosure = panel.all().find(value => value.props['data-journey-route'] !== undefined)
+    disclosure.open = true
+    disclosure.props.onToggle({ currentTarget: disclosure })
+    await vue.nextTick()
+    const staleButton = panel.all().find(value => isRouteControl(value, 'preset', 'quiet'))
+    const stale = disclosure.props.onClick
+    invalidate(panel)
+    await vue.nextTick()
+    stale(delegated(click(), staleButton, disclosure))
+    assert.equal(disclosure.open, false)
+    assert.equal(panel.all().some(value => isRouteControl(value, 'toggle')), false)
+    panel.props.disabled = false
+    await vue.nextTick()
+    disclosure.open = true
+    disclosure.props.onToggle({ currentTarget: disclosure })
+    await vue.nextTick()
+    assert.equal(panel.all().find(value => isRouteControl(value, 'preset', 'company')).props['aria-pressed'], true)
+    const liveQuietButton = panel.all().find(value => isRouteControl(value, 'preset', 'quiet'))
+    assert.equal(disclosure.contains(liveQuietButton), true)
+    stale(delegated(click(), liveQuietButton, disclosure))
+    await vue.nextTick()
+    assert.equal(panel.all().find(value => isRouteControl(value, 'preset', 'company')).props['aria-pressed'], true)
+    const staleFactsButton = panel.all().find(value => isRouteControl(value, 'toggle', 'tea'))
+    const staleFacts = disclosure.props.onClick
+    panel.props.state = complete(panel.props.state, 1, 'tea')
+    await vue.nextTick()
+    assert.equal(disclosure.contains(staleFactsButton), true, 'facts invalidation must reject a still-mounted control')
+    staleFacts(delegated(click(), staleFactsButton, disclosure))
+    await vue.nextTick()
+    assert.equal(panel.all().find(value => isRouteControl(value, 'toggle', 'tea')).props['aria-pressed'], false)
+    const detachedButton = panel.all().find(value => isRouteControl(value, 'preset', 'quiet'))
+    const detached = disclosure.props.onClick
+    panel.app.unmount()
+    detached(delegated(click(), detachedButton, disclosure))
+    assert.equal(panel.emitted.length, 0)
+    assert.equal(panel.listeners.size, 0)
+  }
+})
+
+function textOf(value) { return value.text + value.children.map(textOf).join('') }
+
+test('the route is a default-collapsed, disclosure-local fixed guide with no navigation, storage or visitor entry', () => {
+  assert.match(source, /h\('details', \{ ref: routeSurface[^}]*'data-journey-route': ''[^}]*open: routeOpen\.value/s)
+  assert.match(source, /安排一条自选探访小径（展开不触发互动）/)
+  assert.match(source, /function routeButton[\s\S]*h\('button'[\s\S]*onClick: routeAction\.value/)
+  assert.match(source, /const RouteContent = withCtx\(\(\) => \{[\s\S]*\}, getCurrentInstance\(\)\)/)
+  assert.match(source, /const JourneyContent = withCtx\(\(\) => \{[\s\S]*?\}, getCurrentInstance\(\)\)/)
+  assert.match(source, /体验顺序不限/)
+  assert.match(source, /不会自动移动或互动/)
+  assert.match(source, /snapshot === route\.value/)
+  assert.match(source, /facts === props\.state/)
+  assert.match(source, /event\.defaultPrevented/)
+  assert.equal(route.VISITOR_JOURNEY_ROUTE_LIMIT, 5)
+  assert.doesNotMatch(parsed.descriptor.template.content, /<input\b|<textarea\b|contenteditable|localStorage|sessionStorage/)
+  assert.doesNotMatch(parsed.descriptor.scriptSetup.content, /localStorage|sessionStorage|fetch\s*\(|sendBeacon|setTimeout|setInterval|scene\.(?:visit|activate)|emit\(['"](?:visit|navigate)/)
+  const styles = parsed.descriptor.styles[0]
+  assert.equal(styles.scoped, true)
+  assert.deepEqual(compileStyle({ source: styles.content, filename: componentPath.pathname, id: 'journey-route-test', scoped: true }).errors, [])
 })
 
 test('panel keeps text, storage, network, persistence and scene-writing outside its API', () => {

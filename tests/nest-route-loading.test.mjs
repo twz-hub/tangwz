@@ -70,12 +70,40 @@ test('loading copy announces cold-start stages and recoverable route-module fail
 
 test('toolbar labels are visible text inside original targets and do not replace accessible names', () => {
   const experience = readFileSync(new URL('../src/components/NestExperience.vue', import.meta.url), 'utf8')
-  for (const label of ['主页', '电台', '音乐', '书架', '还原', '庭院', '长椅', '灯光', '风铃', '饮水', '摇树', '秋千', '电视', '摸猫', '喂猫', '浇水', '添火', '缩小', '放大', '互动']) {
+  for (const label of ['主页', '电台', '音乐', '互动']) {
     assert.ok(experience.includes(`>${label}</span>`), label)
   }
+  for (const label of ['长椅', '灯光', '风铃', '饮水', '摇树', '秋千', '电视', '摸猫', '喂猫', '浇水', '添火']) {
+    assert.ok(experience.includes(`'${label}'`), label)
+  }
+  for (const label of ['书架', '还原', '庭院', '全景', '进屋', '喝杯热茶', '换幅挂画', '拨动毛线球']) assert.ok(experience.includes(`'${label}'`), label)
+  for (const label of ['麦麦陪伴手记', '小窝装饰目录', '本机探访徽章', '麦麦现在的状态', '本次猫图鉴', '本页访客留言板']) assert.ok(experience.includes(`'${label}'`), label)
+  assert.match(experience, /v-for="\[id, controls, label, component, props, run, open\] in localPanelTools"/)
+  assert.match(experience, /<component :is="component" v-bind="props" \/>/)
+  assert.match(experience, /panelTool\('visitor-journey', 'nest-visitor-journey', '本次相伴小径'/)
+  assert.match(experience, /v-if="id === 'collection'"[\s\S]*@click="toggleVisitorActivity"[\s\S]*@click="toggleDecorationPlanner"[\s\S]*:aria-expanded="open"[^>]*:onClick="run"/)
+  assert.match(experience, /const NestCatGrowth = defineAsyncComponent[\s\S]*const NestCatCollection = defineAsyncComponent[\s\S]*const NestVisitorBoard = defineAsyncComponent/)
+  assert.match(experience, /const NestCatInteractionCards = defineAsyncComponent/)
+  assert.match(experience, /v-for="\[id, label, title, path, run, disabled, pressed, on\] in toolbarTools"/)
+  assert.match(experience, /v-for="\[id, label, title, path, run, disabled, pressed, on\] in toolbarTools"[^]*?\s*:onClick="run"/)
+  for (const handler of ['onGreet: greetFromGrowth', 'onToggle: shopToggleHandler', 'onReset: resetCatCollection', 'onReminder: reminderHandler', 'onReact: requestJourneyReaction']) assert.ok(experience.includes(handler), handler)
+  for (const kind of ['game', 'photo', 'wall', 'photos']) assert.equal(experience.split(`@click="openFeature('${kind}')"`).length - 1, 1, `${kind} keeps exactly one original entry`)
+  assert.match(experience, /<NestVisitorGreetings\b/)
+  assert.match(experience, /<NestCatInteractionCards\b/)
+  assert.match(experience, /state\.value\.bookOpen \? '合上手账' : '翻开手账'/)
+  assert.match(experience, /state\.value\.curtainsOpen \? '拉上窗帘' : '拉开窗帘'/)
+  assert.match(experience, /class="tool-label" aria-hidden="true">\{\{ label \}\}/)
+  assert.match(experience, /:aria-label="id === 'tv' \? '切换电视：' \+ title : id === 'gardenLight' \? '庭院灯' : id === 'lamp' \? '落地灯' : title"/)
+  assert.match(experience, /:disabled="disabled" :onClick="run"/)
+  assert.match(experience, /v-for="\[label, title, path, run\] in headerTools"[^>]*:aria-label="title"[^>]*:disabled="!ready \|\| busy"[^>]*:onClick="run"/)
+  assert.match(experience, /v-for="\[label, path, pressed, run\] in simpleTools\.slice\(0, 3\)"[^>]*:disabled="busy"[^>]*:onClick="run"/)
+  assert.match(experience, /v-for="\[label, path, pressed, run\] in simpleTools\.slice\(3\)"[^>]*:onClick="run"/)
+  assert.match(experience, /zoomActions\.map\(zoom/)
+  assert.match(experience, /\(\) => scene\?\.zoom\(zoom\), g/)
+  assert.match(experience, /id === 'out' && \(!inside \|\| walking\)/)
   assert.match(experience, /\.nest-controls \.nest-icon, \.nest-top \.nest-icon \{[^}]*grid-template-rows: 18px 14px/)
   assert.match(experience, /\.nest-icon \{[^}]*flex: 0 0 44px/s)
-  assert.match(experience, /class="tool-label" aria-hidden="true">\{\{ state\.lying \? '起身' : '躺下' \}\}/)
+  assert.match(experience, /s\.lying \? '起身' : '躺下'/)
   assert.match(experience, /\.tool-label \{ display: block/)
   assert.match(experience, /@media \(max-width: 400px\) \{[^}]*grid-template-columns: minmax\(0, 1fr\) minmax\(0, 1fr\); grid-template-areas: "start tools" "heading heading"/)
   assert.match(experience, /\.nest-heading \{ grid-area: heading; min-width: 0; \}/)

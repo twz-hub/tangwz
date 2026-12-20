@@ -325,6 +325,15 @@ Shared project backlog. Agents should update this file when an item is completed
 
 ## Nest Cartoon Redesign (2026-12-12, Branch Only)
 
+### 第一百零六块 Nest：本页自选探访路线（2026-12-20，本地工程验收完成，待交付评审）
+- [x] 在既有折叠的「本次相伴小径」次级面板加入三个固定短路线与1–5项自选清单；仅含摸摸、喂饭、任选玩耍、茶杯、窗帘、壁炉、挂画，显示本次真实已体验项、无顺序要求的下一项自选建议与现有场景入口，可在清单内调整顺序。清单操作不触发场景、请求或完成。
+- [x] 只投影当前会话真实完成种类／物件集合；保留原 completion reducer 与场景 revision、会话及代际守卫。没有路线顺序要求、最优主张、奖励、自动导航、移动或互动；不增加持久化、自由文本、网络、计时器、场景资源或访客顶层入口。折叠、隐藏、禁用、会话／场景失效及卸载清空临时清单；旧回调、畸形／代理／访问器数据、IME、非可信及已阻止事件失败关闭。
+- [x] 最新冻结源码六文件 Nest 聚焦 **78/78**、0失败／取消／跳过／todo；最终实际 fresh 串行 `npm run check` 退出0：Node **3,118 总／3,111 pass／7个既有显式构建门控 skip／0 fail／0 cancelled／0 todo**，Worker／Functions／Vue类型检查、fresh Vite 生产构建、资源完整性与所有原性能预算通过。之后同一 fresh build 显式补跑六项 Home／Blog 门控 **24/24**，0失败／取消／跳过／todo，覆盖全量检查中的7个构建前 skip；门控前后 **225** 个构建文件 SHA-256 一致。串行单 CPU0、测试并发1、vue-tsc heap1536 MiB、其他Node heap768 MiB；运行脚本及既有预算未改。主检查日志 `output/nest-hundredsixth/repair-20261220/full-check-safe5.log`，同构建门控及验证记录在同目录。
+- [x] Nest 目标三个 manifest dynamic-entry chunk gzip：`NestView` **1,684 B**＋`NestExperience` **47,688 B**＋`NestVisitorJourney` **4,482 B**＝**53,854 B**（≤54,000 B；原57,000 B硬上限及其他预算未放宽）。记录来自 full-check fresh manifest、实际 emitted files 与 Node zlib gzip；另有 Nest 静态闭包 JS/CSS **55,916/4,534 B**、首包 **54,232/3,826 B**。三 chunk直加不冒充完整依赖闭包；本地gzip估算不代表线上传输、GPU显存或FPS。
+- [x] 冻结范围严格7路径，源实现非空非注释增加 **370**、删除 **197**、净增 **173** 行（计量不含测试／注释）；**756** 个受保护跟踪文件哈希与 225 个 fresh build 文件哈希通过，TODO 本块外逐字节保持基线不变，新增凭据模式检查命中0（非完整 secret audit）。含真实会话、同实例、事实快照、事件可信／默认阻止与IME验证的聚焦回归，以及访客简约源码／编译模板检查；后者不冒充浏览器视觉或读屏验收。证据 `output/nest-hundredsixth/repair-20261220/`。Ego不可用；浏览器／Axe／WebGL／桌面窄屏横屏及实体设备验收未运行。
+- 交付边界：本块先前至少启动4个代理（两只读侦察及两次意外工作流启动），超过≤2限制；如实记录偏差，本续轮未再启动子代理且未采用工作流结果。只允许对本块7路径单一署名提交；origin／alt 使用各自专用SSH key与指定known-hosts各推一次，并以 `ls-remote` 核对完整分支 SHA；提交／双端核验后仅更新外部 STATUS 并停止等评审。未合并main、不部署、不执行迁移或生产／D1／Cloudflare操作。
+
+
 ### 第一百零五块 Nest：回放步骤目录与临时夹页对照（2026-12-18，本地工程验收完成，交付核验见外部 STATUS）
 - 从保留工作树继续，未丢弃脏区；本块开始已以指定 origin key fresh fetch 并 `merge --ff-only origin/main`，结果 Already up to date，基线 `HEAD=346943848fb5d2b884c53f089daa467996a0669b`、`origin/main=802a15971e083b5e72401a4256a9b894bd95d2ae`。严格仅改 `NestYarnPush.vue`、新增 `yarn-push-replay-trail.ts`、两份相应 Nest 测试与本 TODO，共5路径；实现非空新增 **310**、删除 **0**、净增 **310** 行（不含测试／注释）。本块共两名串行只读子代理（规划、审查），续验未再启动代理。
 - [x] 在已有只读回放内默认折叠已走步骤目录：全部／推动／本步归位筛选，每页最多6项；显式点击或同类前后跳转才移动回看位置，不解题、不代走。目录与筛选不新增游戏或贴纸事件。路径重新经过 canonical 回放校验，忽略外部显示注解，损坏／稀疏／错序／超限帧拒绝投影，不另造游戏规则。

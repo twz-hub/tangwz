@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import vm from 'node:vm'
-import { compileScript, parse } from '@vue/compiler-sfc'
+import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
 import * as vue from 'vue'
 import * as objectContent from '../src/content/nest-objects.ts'
@@ -30,8 +30,20 @@ import * as routineReminder from '../src/nest/routine-reminder.ts'
 import * as ambienceRotation from '../src/nest/room-ambience-rotation.ts'
 
 const { descriptor } = parse(readFileSync(new URL('../src/components/NestExperience.vue', import.meta.url), 'utf8'))
-const script = compileScript(descriptor, { id: 'nest-view-input' }).content.replaceAll('import.meta.env.DEV', 'false')
-const compiled = ts.transpileModule(script, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
+const scriptSetup = compileScript(descriptor, { id: 'nest-view-input' })
+const script = scriptSetup.content.replaceAll('import.meta.env.DEV', 'false')
+const compilerOptions = { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 }
+const compiled = ts.transpileModule(script, { compilerOptions }).outputText
+const viewTemplate = compileTemplate({ source: descriptor.template.content, filename: 'NestExperience.vue', id: 'nest-view-input', compilerOptions: { bindingMetadata: scriptSetup.bindings, hoistStatic: false } })
+assert.deepEqual(viewTemplate.errors, [])
+const templateModule = { exports: {} }
+vm.runInNewContext(ts.transpileModule(viewTemplate.code, { compilerOptions }).outputText, {
+  module: templateModule, exports: templateModule.exports,
+  require(name) { assert.equal(name, 'vue'); return { ...vue, resolveComponent: name => ({ name }), withDirectives: vnode => vnode } },
+})
+const renderView = state => templateModule.exports.render({}, [], {}, vue.proxyRefs(state), {}, {})
+const nodes = node => !node || typeof node !== 'object' ? [] : [node, ...(Array.isArray(node.children) ? node.children.flatMap(nodes) : [])]
+const vnodeText = node => typeof node === 'string' ? node : typeof node?.children === 'string' ? node.children : (node?.children ?? []).map(vnodeText).join('')
 
 function view({ storageFails = false, atlasFails = false, catModule = {}, enhancedModule = {}, stored = {}, documentHidden = false } = {}) {
   const module = { exports: {} }
@@ -115,6 +127,141 @@ function view({ storageFails = false, atlasFails = false, catModule = {}, enhanc
   }
   return { state, moves, captures, down, writes, loads, frames, document, sceneStats, MouseEvent: TestMouseEvent, advance: ms => { now += ms }, unmount: () => unmounted.forEach(fn => fn()) }
 }
+
+test('shared toolbar preserves garden, room and overview tools, names, flags and original actions', () => {
+  const { state, writes } = view()
+  const calls = []
+  state.scene = { visit: id => calls.push(['visit', id]), activate: id => calls.push(['activate', id]), zoom: value => calls.push(['zoom', value]) }
+  state.settledInside.value = false
+  state.state.value = { ...state.state.value, phase: 'far', mode: 'overview', gardenLightsOn: false }
+  const tools = () => [...state.toolbarTools.value].filter(([id]) => id !== 'in' && id !== 'out')
+  assert.deepEqual(tools().map(([id, label]) => [id, label]), [['garden', '庭院'], ['bench', '长椅'], ['gardenLight', '灯光'], ['chime', '风铃'], ['birdbath', '饮水'], ['tree', '摇树'], ['swing', '秋千']])
+  assert.deepEqual(tools().map(([, , title]) => title), ['庭院漫游', '坐长椅', '开庭院灯', '轻碰风铃', '小鸟饮水', '摇一摇树', '荡秋千'])
+  assert.ok(tools().every(([, , , path, run, disabled]) => !disabled && path.length > 10 && typeof run === 'function'))
+  tools().forEach(([, , , , run]) => run())
+  assert.deepEqual(calls.splice(0), [['visit', 'garden'], ['visit', 'bench'], ...['gardenLight', 'chime', 'birdbath', 'tree', 'swing'].map(id => ['activate', id])])
+  state.state.value.gardenLightsOn = true
+  assert.equal(tools()[2][6], true)
+  assert.equal(tools()[2][2], '关庭院灯')
+  state.state.value.phase = 'entering'
+  assert.ok(tools().every(([, , , , , disabled]) => disabled))
+  assert.deepEqual([...state.zoomActions], [false, true])
+
+  state.settledInside.value = true
+  state.state.value = { ...state.state.value, phase: 'inside', mode: 'overview' }
+  assert.equal(tools().length, 0, 'overview does not expose walk-only room actions')
+  assert.deepEqual([...state.zoomActions], [false, true])
+  const zoomTools = state.toolbarTools.value.filter(([id]) => id === 'in' || id === 'out')
+  assert.deepEqual([...zoomTools].map(([id, label, title]) => [id, label, title]), [['out', '缩小', '缩小'], ['in', '放大', '放大']])
+  zoomTools.forEach(([, , , , run]) => run())
+  assert.deepEqual(calls.splice(0), [['zoom', false], ['zoom', true]])
+  state.state.value = { ...state.state.value, mode: 'walk', tvChannel: 2, lightsOn: true, lying: false }
+  assert.deepEqual(tools().map(([, label]) => label), ['电视', '灯光', '摸猫', '喂猫', '浇水', '添火', '躺下'])
+  assert.deepEqual(tools().map(([, , title]) => title), ['山间暮色', '关灯', '摸摸猫', '喂猫咪', '给绿萝浇水', '添一把火', '躺在床上'])
+  assert.equal(tools()[0][7], true)
+  assert.equal(tools()[1][6], true)
+  assert.ok(tools().every(([, , , , , disabled]) => !disabled))
+  tools().filter(([id]) => id !== 'pet').forEach(([, , , , run]) => run())
+  assert.deepEqual(calls.splice(0), ['tv', 'lamp', 'feed', 'plant', 'fire', 'bed'].map(id => ['activate', id]))
+  assert.equal(tools()[2][4], state.petCat, 'pet still passes through its original modal guard')
+  state.state.value.lying = true
+  state.state.value.lightsOn = false
+  state.state.value.tvChannel = 0
+  assert.equal(tools()[6][1], '起身')
+  assert.equal(tools()[6][6], true)
+  assert.equal(tools()[1][2], '开灯')
+  assert.equal(tools()[0][7], false)
+  state.state.value.phase = 'leaving'
+  assert.ok(tools().every(([, , , , , disabled]) => disabled))
+  assert.deepEqual(writes, [], 'rendering and executing original toolbar actions creates no new persistence')
+
+  assert.deepEqual([...state.simpleTools.value.slice(0, 3)].map(([label, , pressed]) => [label, !!pressed]), [
+    ['庭院', false], ['全景', false], ['进屋', true],
+  ])
+  const views = []
+  state.scene = { stopMoving() {}, leaveNest: () => views.push('far'), inspectRoom: () => views.push('overview'), enterNest: () => views.push('walk') }
+  state.simpleTools.value.slice(0, 3).forEach(([, , , run]) => run())
+  assert.deepEqual(views, ['far', 'overview', 'walk'])
+  assert.deepEqual([...state.headerTools].map(([label, title]) => [label, title]), [['书架', '打开书架'], ['还原', '还原视角']])
+  assert.ok(state.headerTools.every(([, , path, run]) => path.length > 10 && typeof run === 'function'))
+  const objectCalls = []
+  state.ready.value = true
+  state.error.value = false
+  state.settledInside.value = true
+  state.state.value = { ...state.state.value, phase: 'inside', mode: 'overview', bookOpen: false, curtainsOpen: true }
+  state.scene = { stopMoving() {}, activate: id => objectCalls.push(id), playCatToy: id => { objectCalls.push(id); return true } }
+  assert.deepEqual([...state.simpleTools.value.slice(3)].map(([label]) => label), ['喝杯热茶', '翻开手账', '拉上窗帘', '换幅挂画', '拨动毛线球'])
+  state.simpleTools.value.slice(3).forEach(([, , , run]) => run())
+  assert.deepEqual(objectCalls, ['tea', 'book', 'curtain', 'art', 'yarn'])
+  state.state.value.bookOpen = true
+  state.state.value.curtainsOpen = false
+  assert.equal(state.simpleTools.value[4][0], '合上手账')
+  assert.equal(state.simpleTools.value[4][2], true)
+  assert.equal(state.simpleTools.value[5][0], '拉开窗帘')
+  assert.equal(state.simpleTools.value[5][2], true)
+  assert.ok(state.simpleTools.value.slice(3).every(([, , pressed]) => pressed === undefined || typeof pressed === 'boolean'))
+  assert.deepEqual(writes, [], 'shared view and menu rendering adds no persistence')
+  state.state.value = { ...state.state.value, bookOpen: false, curtainsOpen: true, phase: 'inside', mode: 'walk' }
+})
+
+test('shared menu disclosures retain their exact order and guarded listener props', () => {
+  const { state, writes } = view()
+  const panels = () => [...state.localPanelTools.value]
+  assert.deepEqual(panels().map(([id, , label]) => [id, label]), [
+    ['growth', '麦麦陪伴手记'], ['shop', '小窝装饰目录'], ['achievement-wall', '本机探访徽章'],
+    ['status', '麦麦现在的状态'], ['visitor-journey', '本次相伴小径'], ['collection', '本次猫图鉴'], ['board', '本页访客留言板'],
+  ])
+  assert.equal(panels()[0][4].onGreet, state.greetFromGrowth)
+  assert.equal(panels()[1][4].onToggle, state.shopToggleHandler)
+  assert.equal(panels()[2][4].storageAvailable, state.achievementsStored.value)
+  assert.equal(panels()[3][4].onReminder, state.reminderHandler)
+  assert.equal(panels()[4][4].onReact, state.requestJourneyReaction)
+  assert.equal(panels()[4][5], state.toggleVisitorJourney)
+  assert.equal(panels()[5][4].onReset, state.resetCatCollection)
+  assert.equal(panels()[6][4].board, state.visitorBoard)
+  state.localPanel.value = 'shop'
+  assert.ok(state.shopToggleHandler)
+  assert.equal(panels()[1][4].onToggle, state.shopToggleHandler, 'a new session-bound callback is read after panel change')
+  assert.deepEqual(writes, [], 'reading disclosure metadata adds no persistence')
+})
+
+test('compiled menu retains the original interleaved order, unique dialog entries and SVG primitives', () => {
+  const { state, writes } = view()
+  state.ready.value = true
+  state.settledInside.value = true
+  state.actionsOpen.value = true
+  const rendered = nodes(renderView(state))
+  const panel = rendered.find(node => node.props?.id === 'nest-object-actions')
+  assert.ok(panel)
+  const direct = children => children.flatMap(node => node?.type === vue.Fragment ? direct(node.children) : [node])
+  const buttons = direct(panel.children).filter(node => node?.type === 'button')
+  const labels = buttons.map(node => vnodeText(node).trim())
+  const start = labels.indexOf('麦麦小游戏合集')
+  assert.deepEqual(Array.from(labels.slice(start, start + 16)), [
+    '麦麦小游戏合集', '本机成就徽章', '本次翻牌排行榜', '麦麦陪伴手记', '小窝装饰目录', '本机探访徽章',
+    '麦麦现在的状态', '本次相伴小径', '本次访问足迹贴纸', '墙饰摆放预演', '本次猫图鉴', '本页访客留言板',
+    '猫咪互动卡', '给麦麦打个招呼', '房间拍照', '本机纸条墙',
+  ])
+  assert.equal(labels[start + 16], '访客合影墙 · 本机临时')
+  for (const label of ['麦麦小游戏合集', '房间拍照', '本机纸条墙', '访客合影墙 · 本机临时']) {
+    assert.equal(labels.filter(value => value === label).length, 1)
+    const button = buttons.find(node => vnodeText(node).trim() === label)
+    assert.equal(button.props['aria-haspopup'], 'dialog')
+    assert.equal(button.props.disabled, false)
+    const svg = nodes(button).find(node => node.type === 'svg')
+    assert.equal(svg.props.fill, 'none')
+    assert.equal(svg.props['stroke-width'], '1.7')
+  }
+  const gameRects = nodes(buttons[start]).filter(node => node.type === 'rect').map(node => node.props)
+  assert.deepEqual(gameRects.map(({ x, y, width, height, rx }) => [x, y, width, height, rx]), [
+    ['3', '4', '7', '7', '1'], ['14', '4', '7', '7', '1'], ['3', '14', '7', '7', '1'], ['14', '14', '7', '7', '1'],
+  ])
+  for (const [label, cx, cy, r] of [['房间拍照', '12', '13', '4'], ['访客合影墙 · 本机临时', '9', '10', '2']]) {
+    const circle = nodes(buttons.find(node => vnodeText(node).trim() === label)).find(node => node.type === 'circle')
+    assert.deepEqual([circle.props.cx, circle.props.cy, circle.props.r], [cx, cy, r])
+  }
+  assert.deepEqual(writes, [], 'rendering the original menu never writes visitor state')
+})
 
 test('scene initialization defers both implementations and retains replacement, resize and ready lifecycle', async () => {
   const calls = []
