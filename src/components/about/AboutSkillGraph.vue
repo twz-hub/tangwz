@@ -52,6 +52,7 @@ const activeProject = ref<string | null>(null)
 const searchQuery = ref<string>('')
 const selectedSkillId = ref<string>('vue')
 const hoveredSkillId = ref<string | null>(null)
+const skillSelectionAnnouncement = ref('')
 const radarSeriesFilter = ref<'all' | 'tangwz' | 'lixq'>('all')
 const {
   state: copyState,
@@ -263,6 +264,7 @@ function resetSkillFilters(): void {
 function selectSkill(id: string): void {
   selectedSkillId.value = id
   const target = skillMap.value.get(id)
+  if (target) skillSelectionAnnouncement.value = `已选择技能：${target.name}。`
   if (target && !isNodeMatchingFilter(target)) {
     resetSkillFilters()
   }
@@ -788,7 +790,8 @@ async function copySkillMatrix(): Promise<void> {
     </div>
 
     <!-- 底部技能详情、实战亮点与演进路径卡 -->
-    <div class="skill-detail glass-chip" aria-live="polite">
+    <div class="skill-detail glass-chip">
+      <p class="sr-only" role="status" aria-live="polite" aria-atomic="true">{{ skillSelectionAnnouncement }}</p>
       <div class="skill-detail-top">
         <div class="skill-detail-title-row">
           <span
@@ -952,6 +955,7 @@ async function copySkillMatrix(): Promise<void> {
 .skill-tree-rel-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .skill-empty { border-radius: 14px; padding: 16px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
 .skill-detail { border-radius: 14px; display: grid; align-content: start; padding: 14px; gap: 8px; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 .skill-detail-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .skill-detail-title-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .skill-detail-name { font-size: 16px; font-weight: 700; color: var(--text-strong); }

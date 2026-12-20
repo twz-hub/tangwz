@@ -1,5 +1,16 @@
 # Project TODO
 
+## C lane — About 技能详情仅对明确选择播报精简状态（2026-12-20，本地工程验收完成，交付核验见外部 STATUS）
+
+- [x] 移除 About 技能详情整张丰富内容面板上的 `aria-live="polite"`，避免图谱 hover 切换、鼠标移动时将长篇详情和多个控件反复作为 live 内容播报；保留可见技能详情与选择交互。
+- [x] 新增独立的 sr-only polite/atomic 状态，仅在明确选择技能时播报简短技能名；hover 不改变播报，访客复制、图谱数据、请求／存储和站主管理边界不变。聚焦 `about-skill-matrix-copy`、`about-profile-resume`、`admin-visitor-tools` **41/41，0 fail／cancelled／skip／todo**。
+- [x] 唯一 CPU0 串行 runner `output/c-about-skill-announcement-20261220/serial-20261220-002528-54911/` 三阶段均 exit 0；普通 Node heap **768 MiB**、测试并发 1、`vue-tsc` 日志确认 heap **1,536 MiB**，未等资源释放通知。fresh `npm run check` 于 **2026-12-20 08:25:43–08:45:29 +08:00** 退出 0：Node **3,416 总／3,409 pass／0 fail／0 cancelled／7 默认 build-gated skip／0 todo**；Worker／Functions 与 Vue 类型、生产构建、**238 个资源引用／134 个扫描文件／缺失与孤儿 0**及全部原性能预算通过。同一 fresh 构建六份 post-build gates 于 **08:45:32–08:45:52** **24/24，0 fail／cancelled／skip／todo**，覆盖原 7 个默认 skip；809 项源文件与 251 项产物指纹验收期间保持一致，验后仅补本节文档。
+- [x] 预算未放宽：首包 gzip JS/CSS **54,370／3,826 B**；About 路由 **67,305／7,189 B**（原限额 **80,000／13,000 B**）；Yearbook 路由 **89,769／10,205 B**（原限额 **90,000／14,000 B**，JS 余量 231 B），所有原 bundle／路由检查通过。本机 gzip 非线上传输或设备性能。保留 `%VITE_API_BASE%` 未设置、既有 Nest 动态导入及 Vite 插件计时提示。
+- [x] 范围严格 3 个预期路径：本节 TODO、`AboutSkillGraph.vue` 及其既有回归；script 业务模型、图谱数据、复制行为、请求／存储／路由不变。公开 Hub 双人门户 SHA-256 保持 `2babd1c6b030540640a973bc57ed86c3b173a66564af7b5c6dd40d0fbf1e7107`，Home／Admin 隐藏站主工具、Worker／Functions、依赖及旧 TODO 正文不改；`git diff --check` 与源／产物指纹复核通过。
+- [x] 首轮包装器曾因错误的制表符转义断言以 exit 1 结束，但 focused／fresh check／类型／构建／六份门控实际均 exit 0，不计为项目失败；修正 runner 后以上唯一串行结果为正式验收。
+- 流程偏差：本块两次只读侦察因 API 403 未产出结果，后续又启动 1 个独立审查但会话结束前未完成，实际尝试超过用户 **子代理≤2** 硬限；没有采用失败／未完成结果，此后不再新增代理，不宣称数量合规。Ego 不可用，未做浏览器／视觉／真机／读屏验收；未干预其它工作树进程。未合并 main、部署、执行迁移、写生产数据或修改 Cloudflare，错误 `0005_auth_rate_limit.sql` 不触碰。
+- 文档推前完成；全绿后创建单一署名提交，origin／alt 各用专用 SSH key 与固定 known-hosts 推送一次，并认证 `ls-remote` 核实 feature SHA 与 main ref；推后仅更新外部 STATUS，确认工作区干净即停等评审，不追加回填提交或推送。
+
 ## C lane — Yearbook 跨页联动状态提示避免重复播报（2026-12-20，本地工程验收完成，交付核验见外部 STATUS）
 
 - [x] 修复进入年度回忆册带 place/date/highlight 查询后，多种展示模式把同一“跨页联动高亮”重复渲染为多个 `role="status"` / `aria-live="polite"` 的问题：页面顶端保留唯一共享提示，移除挑选区和年度报告内的重复副本；关闭行为、联动高亮条件和不同模式内容不变。

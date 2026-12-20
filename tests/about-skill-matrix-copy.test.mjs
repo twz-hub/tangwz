@@ -215,6 +215,25 @@ test('unmount discards late permission rejection and cannot create new copy work
   assert.equal(timers.size, 0)
 })
 
+test('skill detail avoids announcing hover-driven content while deliberate selection gets concise feedback', async t => {
+  const { state } = fixture(t)
+  assert.equal(state.skillSelectionAnnouncement.value, '')
+  state.hoveredSkillId.value = 'ts'
+  assert.equal(state.skillSelectionAnnouncement.value, '', 'pointer hover must not announce the changing detail panel')
+  state.selectSkill('ts')
+  const selected = skills.DEFAULT_SKILL_NODES.find(node => node.id === 'ts')
+  assert.ok(selected)
+  assert.equal(state.selectedSkillId.value, 'ts')
+  assert.equal(state.skillSelectionAnnouncement.value, `已选择技能：${selected.name}。`)
+})
+
+test('skill detail markup keeps the rich panel outside live regions and exposes only the atomic selection status', () => {
+  assert.match(source, /<div class="skill-detail glass-chip">\s*<p class="sr-only" role="status" aria-live="polite" aria-atomic="true">\{\{ skillSelectionAnnouncement \}\}<\/p>/)
+  assert.doesNotMatch(source, /<div class="skill-detail glass-chip" aria-live=/)
+  assert.match(source, /const skillSelectionAnnouncement = ref\(''\)/)
+  assert.match(source, /if \(target\) skillSelectionAnnouncement\.value = `已选择技能：\$\{target\.name\}。`/)
+})
+
 test('copy retains the existing visible control and accessible feedback with no new data source or persistence', () => {
   assert.match(source, /aria-label="复制 Markdown 技能矩阵"/)
   assert.match(source, /@click="copySkillMatrix"/)
