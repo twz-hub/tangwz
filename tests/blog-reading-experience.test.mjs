@@ -33,7 +33,7 @@ const response = (slug, previous = null, next = null, tags) => ({ post: full(slu
 
 // Execute the compiled, actual script setup with Vue's own refs/computed/watchers.
 // Lifecycle registration is captured so disposal is exercised without a browser DOM.
-function articleHarness({ fetchPost, fetchPosts = async () => ({ posts: [], hasMore: false }), mobile = false }) {
+function articleHarness({ fetchPost, fetchPosts = async () => ({ posts: [], hasMore: false }), mobile = false, replaceRoute }) {
   const scope = vue.effectScope()
   const mounted = [], unmounted = [], metadata = [], frames = new Map(), listeners = new Map(), observers = []
   const elements = new Map()
@@ -41,8 +41,8 @@ function articleHarness({ fetchPost, fetchPosts = async () => ({ posts: [], hasM
   let frameId = 0
   let exposedState
   const route = vue.reactive({ params: { slug: '' }, path: '/blog/', query: {}, hash: '' })
-  const body = { contains: target => target?.parentElement === body }
-  const document = { body, activeElement: body, documentElement: { scrollHeight: 10000 }, getElementById: id => elements.get(id) ?? null }
+  const body = { contains: target => target?.parentElement === body, querySelectorAll: () => [] }
+  const document = { body, activeElement: body, hidden: false, documentElement: { scrollHeight: 10000 }, getElementById: id => elements.get(id) ?? null }
   const window = {
     innerHeight: 800, scrollY: 0,
     requestAnimationFrame(fn) { frames.set(++frameId, fn); return frameId },
@@ -62,6 +62,7 @@ function articleHarness({ fetchPost, fetchPosts = async () => ({ posts: [], hasM
       useRoute: () => route,
       useRouter: () => ({ replace: async (value) => {
         replacements.push({ value, outlineOpen: exposedState?.outlineRef.value?.open })
+        if (replaceRoute) return replaceRoute(value, route)
         Object.assign(route, value)
       } }),
     },
@@ -466,6 +467,340 @@ test('mobile TOC selection folds details before replacing the hash and focuses t
     assert.equal(focused, true)
     assert.equal(scrolled, false, 'new hash navigation lets the router perform scrolling')
     assert.equal(h.state.activeHeadingId.value, 'second-section')
+  } finally { h.unmount() }
+})
+
+test('article TOC filters normalized headings and provides bounded keyboard navigation', async () => {
+  const h = articleHarness({ fetchPost: async slug => ({
+    post: { ...full(slug, ''), content_md: '## Ａlpha introduction\n\nText\n\n## 中文目录\n\nMore\n\n### 中文细节\n\nEnd' },
+    previous: null, next: null,
+  }) })
+  try {
+    await h.navigate('outline')
+    assert.equal(Array.from(h.state.renderedArticle.value.headings, item => item.title).join('|'), 'Ａlpha introduction|中文目录|中文细节')
+    h.state.outlineQuery.value = 'alpha'
+    assert.equal(Array.from(h.state.outlineHeadings.value, item => item.title).join('|'), 'Ａlpha introduction', 'NFKC finds compatibility-width title text without rewriting its anchor ID')
+    h.state.outlineQuery.value = '中文'
+    assert.equal(Array.from(h.state.outlineHeadings.value, item => item.id).join('|'), '中文目录|中文细节')
+    h.state.outlineQuery.value = '不存在'
+    assert.equal(h.state.outlineHeadings.value.length, 0)
+
+    const focused = []
+    const input = vue.markRaw({ focus: () => focused.push('input') })
+    const links = ['first', 'second', 'last'].map(id => vue.markRaw({ id, focus: () => focused.push(id) }))
+    const navigated = []
+    links.forEach(link => { link.click = () => navigated.push(link.id) })
+    h.state.outlineSearchRef.value = input
+    h.state.outlineRef.value = { querySelectorAll: () => links }
+    const key = (target, value, overrides = {}) => {
+      let prevented = false
+      h.state.onOutlineKeydown({ target, key: value, keyCode: 0, isComposing: false, defaultPrevented: false,
+        ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, preventDefault: () => { prevented = true }, ...overrides })
+      return prevented
+    }
+    assert.equal(key(input, 'ArrowDown'), true)
+    assert.equal(focused.at(-1), 'first')
+    assert.equal(key(links[0], 'ArrowDown'), true)
+    assert.equal(focused.at(-1), 'second')
+    assert.equal(key(links[1], 'End'), true)
+    assert.equal(focused.at(-1), 'last')
+    assert.equal(key(links[2], 'ArrowDown'), true)
+    assert.equal(focused.at(-1), 'last', 'arrow movement stops at the final visible match')
+    assert.equal(key(input, 'Enter'), true)
+    assert.deepEqual(navigated, ['first'], 'Enter activates the matching native anchor rather than only focusing it')
+    h.state.outlineQuery.value = '中文'
+    assert.equal(key(input, 'Escape'), true)
+    assert.equal(h.state.outlineQuery.value, '')
+    assert.equal(focused.at(-1), 'input')
+    assert.equal(key(input, 'Escape'), false, 'an empty filter leaves Escape untouched')
+    assert.equal(key(input, 'ArrowDown', { isComposing: true }), false, 'IME retains its native arrow behavior')
+    assert.equal(key(input, 'Enter', { keyCode: 229 }), false, 'IME composition confirmation is not navigation')
+    assert.equal(key(links[0], 'Home', { shiftKey: true }), false, 'modified keys are not intercepted')
+
+    const template = parse(source).descriptor.template.content
+    assert.match(template, /<details ref="outlineRef" class="post-outline"[^>]*@keydown="onOutlineKeydown"/)
+    assert.match(template, /筛选目录标题/)
+    assert.match(template, /没有匹配的目录标题/)
+    assert.match(template, /本文没有二级或三级标题/)
+    assert.match(template, /链接中的章节锚点无效或已不存在/)
+    assert.match(template, /@click="recoverMissingAnchor"/)
+  } finally { h.unmount() }
+})
+
+test('empty article outlines remain explained without hiding valid non-TOC fragments', async () => {
+  const h = articleHarness({ fetchPost: async slug => ({
+    post: { ...full(slug, ''), content_md: 'Only a paragraph, with no navigable second- or third-level headings.' },
+    previous: null, next: null,
+  }) })
+  const pageTarget = { id: 'related-reading-title', contains: node => node === h.state.pageRef.value }
+  const page = { contains: node => node === pageTarget, querySelectorAll: () => [pageTarget] }
+  try {
+    await h.navigate('no-headings')
+    assert.equal(h.state.renderedArticle.value.headings.length, 0)
+    h.state.markdownRef.value = { contains: () => false, querySelectorAll: () => [] }
+    h.state.pageRef.value = page
+    page.querySelectorAll = () => [pageTarget]
+    h.elements.set(pageTarget.id, pageTarget)
+    h.route.hash = '#related-reading-title'
+    await settle()
+    assert.equal(h.state.missingAnchor.value, false, 'valid page-level related targets are not misreported as missing')
+    h.state.pageRef.value.querySelectorAll = () => []
+    h.route.hash = '#paragraph-anchor'
+    await settle()
+    assert.equal(h.state.missingAnchor.value, true, 'an absent body paragraph fragment is surfaced even without TOC headings')
+  } finally { h.unmount() }
+})
+
+test('stale and malformed fragments recover by clearing only the hash and preserving route context', async () => {
+  const h = articleHarness({ fetchPost: async slug => response(slug, null, null, '') })
+  const titleFocus = []
+  const title = { focus: options => titleFocus.push(options) }
+  const button = {}
+  try {
+    await h.navigate('essay')
+    const body = { contains: () => false, querySelectorAll: () => [] }
+    h.state.markdownRef.value = body
+    h.state.pageRef.value = vue.markRaw({ contains: () => false, querySelectorAll: () => [] })
+    h.state.titleRef.value = title
+    h.route.query = { find: 'literal phrase', tag: 'Notes', keep: 'yes' }
+    h.route.hash = '#old-section'
+    await settle()
+    assert.equal(h.state.missingAnchor.value, true)
+    h.document.activeElement = button
+    await h.state.recoverMissingAnchor({ currentTarget: button })
+    assert.equal(h.route.hash, '')
+    assert.equal(h.route.path, '/blog/essay')
+    assert.deepEqual(JSON.parse(JSON.stringify(h.route.query)), { find: 'literal phrase', tag: 'Notes', keep: 'yes' })
+    assert.equal(h.state.articleFind.value, 'literal phrase')
+    assert.deepEqual(JSON.parse(JSON.stringify(h.replacements[0].value)), {
+      path: '/blog/essay', query: { find: 'literal phrase', tag: 'Notes', keep: 'yes' }, hash: '',
+    })
+    assert.equal(h.state.missingAnchor.value, false)
+    assert.equal(titleFocus.length, 1, 'keyboard focus moves to a stable article title after the recovery control disappears')
+
+    h.route.hash = '#%E0%A4%A'
+    await settle()
+    assert.equal(h.state.missingAnchor.value, true, 'malformed percent encoding is recoverable')
+    await h.state.recoverMissingAnchor({ currentTarget: button })
+    assert.equal(h.route.hash, '')
+    assert.equal(titleFocus.length, 2)
+  } finally { h.unmount() }
+})
+
+test('failed fragment recovery is announced, retryable, and stale recovery cannot affect a new article', async () => {
+  let fail = true
+  const h = articleHarness({ fetchPost: async slug => response(slug, null, null, ''), replaceRoute: async (value, route) => {
+    if (fail) throw new Error('navigation failed')
+    Object.assign(route, value)
+  } })
+  const button = {}
+  try {
+    await h.navigate('essay')
+    h.state.markdownRef.value = { contains: () => false, querySelectorAll: () => [] }
+    h.state.pageRef.value = vue.markRaw({ contains: () => false, querySelectorAll: () => [] })
+    h.route.hash = '#gone'
+    await settle()
+    await h.state.recoverMissingAnchor({ currentTarget: button })
+    assert.equal(h.state.missingAnchor.value, true)
+    assert.match(h.state.anchorRecoveryError.value, /暂时无法移除锚点/)
+    assert.equal(h.state.anchorRecoveryPending.value, false)
+
+    fail = false
+    await h.state.recoverMissingAnchor({ currentTarget: button })
+    assert.equal(h.route.hash, '')
+    assert.equal(h.state.anchorRecoveryError.value, '')
+
+    const pending = deferred()
+    const stale = articleHarness({ fetchPost: async slug => response(slug, null, null, ''), replaceRoute: () => pending.promise })
+    try {
+      await stale.navigate('old')
+      stale.state.markdownRef.value = { contains: () => false, querySelectorAll: () => [] }
+      stale.state.pageRef.value = vue.markRaw({ contains: () => false, querySelectorAll: () => [] })
+      stale.route.hash = '#gone'
+      await settle()
+      const recovery = stale.state.recoverMissingAnchor({ currentTarget: button })
+      assert.equal(stale.state.anchorRecoveryPending.value, true)
+      await stale.navigate('new')
+      assert.equal(stale.state.anchorRecoveryPending.value, false, 'new article loading invalidates the old recovery state')
+      pending.reject(new Error('superseded navigation'))
+      await recovery
+      assert.equal(stale.state.anchorRecoveryError.value, '')
+      assert.equal(stale.state.post.value.slug, 'new')
+    } finally { stale.unmount() }
+  } finally { h.unmount() }
+})
+
+function installAnchorTargets(h, ids = ['first', 'second']) {
+  const targets = ids.map(id => vue.markRaw({
+    id, tagName: 'H2', isConnected: true, classList: { add: noop, remove: noop },
+    getBoundingClientRect: () => ({ top: 100 }), contains: () => false,
+    focus() { h.document.activeElement = this; this.focusCount++ }, focusCount: 0,
+    scrollIntoView: noop,
+  }))
+  const links = targets.map(target => vue.markRaw({
+    getAttribute: () => `#${encodeURIComponent(target.id)}`, closest() { return this },
+    focus() { h.document.activeElement = this },
+  }))
+  h.state.markdownRef.value = vue.markRaw({
+    getBoundingClientRect: () => ({ top: 0, height: 1000 }),
+    contains: target => targets.includes(target),
+    querySelectorAll: selector => selector === 'h2[id], h3[id]' ? targets : [],
+  })
+  h.state.pageRef.value = vue.markRaw({ contains: target => targets.includes(target), querySelectorAll: () => targets })
+  h.state.outlineRef.value = vue.markRaw({ open: true })
+  for (const target of targets) h.elements.set(target.id, target)
+  const click = index => h.state.onHeadingLink({
+    button: 0, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false,
+    target: links[index], preventDefault: noop,
+  })
+  return { targets, links, click }
+}
+
+test('TOC routing failures preserve context, announce a retry and restore only its own hidden focus', async () => {
+  let mode = 'reject'
+  const h = articleHarness({ fetchPost: async slug => response(slug, null, null, ''), mobile: true,
+    replaceRoute: async (value, route) => {
+      if (mode === 'reject') throw new Error('offline')
+      if (mode === 'success') Object.assign(route, value)
+    },
+  })
+  try {
+    await h.navigate('essay')
+    const { targets, links, click } = installAnchorTargets(h)
+    h.route.query = { find: '正文', keep: ['one', 'two'] }
+    h.document.activeElement = links[0]
+    await settle()
+    await click(0)
+    assert.equal(h.route.hash, '')
+    assert.match(h.state.anchorNavigationError.value, /章节定位暂时失败/)
+    assert.equal(h.state.outlineRef.value.open, true)
+    assert.equal(h.document.activeElement, links[0])
+    assert.equal(targets[0].focusCount, 0)
+    mode = 'cancel'
+    await click(0)
+    assert.match(h.state.anchorNavigationError.value, /章节定位暂时失败/, 'resolved but aborted router navigation is also retryable')
+    mode = 'success'
+    await click(0)
+    assert.equal(h.state.anchorNavigationError.value, '')
+    assert.equal(h.route.hash, '#first')
+    assert.equal(h.route.query.find, '正文')
+    assert.equal(h.route.query.keep.join('|'), 'one|two')
+    assert.equal(h.state.outlineRef.value.open, false)
+    assert.equal(h.document.activeElement, targets[0])
+  } finally { h.unmount() }
+})
+
+test('competing TOC requests and article replacement discard late failures without stealing newer focus', async () => {
+  const first = deferred()
+  let calls = 0
+  const h = articleHarness({ fetchPost: async slug => response(slug, null, null, ''), mobile: true,
+    replaceRoute: async (value, route) => { if (++calls === 1) return first.promise; Object.assign(route, value) },
+  })
+  try {
+    await h.navigate('essay')
+    const { targets, links, click } = installAnchorTargets(h)
+    h.document.activeElement = links[0]
+    const old = click(0)
+    await settle()
+    assert.equal(h.replacements.length, 1)
+    h.document.activeElement = links[1]
+    await click(1)
+    assert.equal(h.document.activeElement, targets[1])
+    first.reject(new Error('superseded'))
+    await old
+    assert.equal(h.state.anchorNavigationError.value, '')
+    assert.equal(h.route.hash, '#second')
+    assert.equal(targets[0].focusCount, 0)
+    assert.equal(h.document.activeElement, targets[1])
+  } finally { h.unmount() }
+
+  for (const change of ['article', 'focus', 'query', 'hash', 'unmount']) {
+    const pending = deferred()
+    const g = articleHarness({ fetchPost: async slug => response(slug, null, null, ''),
+      replaceRoute: async (value, route) => { await pending.promise; if (change === 'focus') Object.assign(route, value) },
+    })
+    try {
+      await g.navigate('old')
+      const { targets, links, click } = installAnchorTargets(g)
+      g.document.activeElement = links[0]
+      const work = click(0)
+      await settle()
+      const newerFocus = {}
+      if (change === 'article') await g.navigate('new')
+      if (change === 'focus') g.document.activeElement = newerFocus
+      if (change === 'query') g.route.query = { find: 'newer context' }
+      if (change === 'hash') g.route.hash = '#second'
+      if (change === 'unmount') g.unmount()
+      pending.resolve()
+      await work
+      assert.equal(g.state.anchorNavigationError.value, '', change)
+      assert.equal(targets[0].focusCount, 0, change)
+      if (change === 'focus') assert.equal(g.document.activeElement, newerFocus)
+    } finally { g.unmount() }
+  }
+})
+
+test('fragment recovery releases pending state after competing anchors and respects newer focus', async () => {
+  for (const change of ['focus', 'hash', 'toc', 'query', 'unmount']) {
+    const pending = deferred()
+    let calls = 0
+    const h = articleHarness({ fetchPost: async slug => response(slug, null, null, ''),
+      replaceRoute: async (value, route) => {
+        if (++calls === 1) { await pending.promise; if (change === 'focus') Object.assign(route, value) }
+        else Object.assign(route, value)
+      },
+    })
+    let titleFocus = 0
+    try {
+      await h.navigate('essay')
+      const { click } = installAnchorTargets(h)
+      h.state.titleRef.value = { focus: () => { titleFocus++ } }
+      h.route.hash = '#gone'
+      await settle()
+      const button = {}
+      h.document.activeElement = button
+      const work = h.state.recoverMissingAnchor({ currentTarget: button })
+      await settle()
+      assert.equal(h.state.anchorRecoveryPending.value, true)
+      const newerFocus = {}
+      if (change === 'focus') h.document.activeElement = newerFocus
+      if (change === 'hash') h.route.hash = '#first'
+      if (change === 'toc') await click(1)
+      if (change === 'query') h.route.query = { find: 'newer context' }
+      if (change === 'unmount') h.unmount()
+      pending.resolve()
+      await work
+      assert.equal(h.state.anchorRecoveryError.value, '', change)
+      assert.equal(titleFocus, 0, change)
+      assert.equal(h.state.anchorRecoveryPending.value, false, change)
+      if (change === 'focus') assert.equal(h.document.activeElement, newerFocus)
+    } finally { h.unmount() }
+  }
+})
+
+test('fragment detection waits for readiness and accepts current targets despite outgoing duplicate IDs', async () => {
+  const h = articleHarness({ fetchPost: async slug => response(slug, null, null, '') })
+  try {
+    await h.navigate('essay')
+    const { targets } = installAnchorTargets(h)
+    h.elements.set('first', { contains: () => false })
+    h.route.hash = '#first'
+    await settle()
+    assert.equal(h.state.missingAnchor.value, false, 'current page target wins over an outgoing duplicate ID')
+    h.route.hash = '#main-content'
+    await settle()
+    assert.equal(h.state.missingAnchor.value, false)
+    h.state.preparingAnchor.value = true
+    h.route.hash = '#gone'
+    await settle()
+    assert.equal(h.state.missingAnchor.value, false, 'image/layout preparation must settle first')
+    h.state.preparingAnchor.value = false
+    await settle()
+    assert.equal(h.state.missingAnchor.value, true)
+    h.state.loading.value = true
+    await settle()
+    assert.equal(h.state.missingAnchor.value, false)
+    assert.equal(targets[0].focusCount, 0, 'detection alone never moves focus')
   } finally { h.unmount() }
 })
 

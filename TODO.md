@@ -4,6 +4,16 @@ Status checked: 2026-12-21 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
+## B lane Block109 — 文章目录筛选与失效锚点恢复（2026-12-21，本地工程验收通过，交付核验见外部 STATUS）
+
+- [x] 加深既有收拢式目录：至少5节才出现最多80字符的NFKC／小写标题筛选；保留原Unicode锚点ID及URL拼写。筛选结果和无二／三级标题状态均有说明；有效目录路由保留 `find` 等全部query。键盘在原details内可达：输入框方向键进入结果、Enter前往首项、Escape清除并留在输入框；结果链接方向键／Home／End限于当前显示目标、边界不环绕，IME与修饰键不接管。无筛选结果有明确恢复文字，原生目录项保留44px目标与焦点环。
+- [x] 无效／损坏锚点在文章、相关锚点准备与Vue DOM patch完成后才检测；目标验证优先于document-wide查找，避免转场旧页重复ID遮盖当前状态，并接受 `main-content`、当前文章及其页面内的有效目标。显式恢复只清hash并保留路径与所有query（含正文搜索），失败用alert提供重试；页面／文章／竞争锚点变化取消迟到结果，卸载释放pending，焦点只在仍属旧触发点／body时转至标题。
+- [x] 回归覆盖筛选规范化和键盘、无标题空态、有效页面级／文章锚点、缺失与非法编码片段、query保留、路由拒绝／静默未导航后重试、连续TOC选择，以及改文章／hash／query／焦点和卸载期间的迟到回包。修正后聚焦 **80总／79通过／1既有fresh-build专属skip／0失败／0取消／0todo**，日志 `output/block109-final/focused-anchor-iteration3.log`；此前两项失败复现及竞态测试的待清理问题均已修正，不计早期轮次。
+- [x] 唯一计入的fresh `npm run check` 退出 **0**：Node **3,216总／3,209通过／7个既有build-gated skip／0失败／0取消／0todo**；Worker／Functions类型、`vue-tsc`（heap **1,536 MiB**）、生产构建、**218项资源引用／123扫描文件／缺失与孤儿0**及原预算通过。CPU0、Node测试并发1、Node heap **768 MiB**。同一fresh build六个Stage4／5／6／BlogList／Post／Home门禁 **108/108**（**7／24／67／3／4／3**），各0失败／取消／跳过／todo；729源文件与231产物哈希贯穿门禁且与磁盘一致。
+- [x] 同构建冷gzip JS／CSS：入口 **54,259／3,826 B**、Home **69,890／8,845 B**、BlogList **74,155／7,119 B**、Post **75,843／7,090 B**。BlogList JS距未变 **74,500 B**上限余 **345 B**；Nest外壳＋延迟experience为 **1,684＋48,536＝50,220 B**，低于 **54,000 B**。两项预算未放宽；gzip是本机估算，非线上传输或设备性能证据。全量保留 **316条Vue fixture lifecycle warnings**、本机 `%VITE_API_BASE%` 未设置提示及Nest构建提示，不声称零warning。Node／Vue setup不是实际浏览器渲染、视觉、Axe、读屏或实体设备验收；这些未运行。证据在忽略目录 `output/block109-final/`。
+- [x] 范围严格 **5路径**：`TODO.md`、`docs/home-blog-redesign.md`、`src/views/BlogPostView.vue`、`tests/blog-block94-simplicity.test.mjs`、`tests/blog-reading-experience.test.mjs`；基线772个tracked文件中 **767个范围外文件**未变，两条受保护生产TODO不变，错误 `worker/migrations/0005_auth_rate_limit.sql` 不存在／未执行；新增凭证模式命中0（不是完整secret audit）。访客简约、站主入口隐藏、主页无新面板；无BlogList／Worker／Functions／Nest／API／路由／存储／依赖改动。过程偏差：两个只读scout之外误启动第3个只读审查，立即停止且不采用结果，超过≤2硬限；不再启动／恢复代理，不声称独立最终审查放行。中间一次门禁调用器误把测试路径传给 `env` 而未执行测试，另一次指纹比较顺序断言错误；两者均不计通过，随后正确串行重跑六门禁并逐文件验证源／产物hash。
+- 推前已用origin专用key显式fetch并 `merge --ff-only origin/main`，返回Already up to date；`origin/main`=`9e0ce7f7334557248e8fd68e0a6cb0fa3d8eafd4` 保持为B祖先，未合并B→main。已完成全绿检查与范围审计；全绿后单一署名提交、origin／alt各push一次并认证 `ls-remote`，推后仅更新外部STATUS并停等评审。绝不合并B→main、不部署、不操作生产数据／Cloudflare／其他lane／subhub-worker。
+
 ## B lane Block108 — 专栏结果与目录身份边界一致（2026-12-21，本地工程验收通过，交付核验见外部 STATUS）
 
 - [x] 修复BlogList结果predicate为任意合集交换冒号，导致选择canonical专栏 `专栏:Road` 时把普通精确标签 `专栏：Road` 文章也纳入的问题。仅对受支持的 `系列:`／`系列：` 生成另一冒号别名，专栏沿用原精确成员规则；名称大小写／字面全宽字符、普通标签、URL与snapshot原拼写不折叠或重写，catalog／directory parser保持原样。

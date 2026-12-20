@@ -83,7 +83,7 @@ test('article tools use one explicit lazy disclosure and keep reading essentials
   assert.match(template, /@open="openReadingTools"/)
   assert.match(template, /@close="closeReadingTools"/)
   assert.match(template, /<aside class="reading-memory"/)
-  assert.match(template, /<details v-if="renderedArticle\.headings\.length" ref="outlineRef"/)
+  assert.match(template, /<details ref="outlineRef" class="post-outline"/)
   assert.match(template, /v-html="renderedArticle\.html"/)
   assert.equal((template.match(/<BlogToolDisclosure/g) ?? []).length, 1)
   assert.equal((template.match(/<div class="paragraph-tools">/g) ?? []).length, 1)

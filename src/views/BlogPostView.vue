@@ -32,6 +32,8 @@ const post = ref<PostFull | null>(null)
 const { savedSlugs, sessionOnly, toggleBookmark } = useBlogBookmarks()
 const loading = ref(true)
 const preparingAnchor = ref(false)
+const anchorRecoveryError = ref('')
+const anchorNavigationError = ref('')
 const errorText = ref('')
 const canRetry = ref(false)
 const titleRef = ref<HTMLElement>()
@@ -348,6 +350,92 @@ const renderedArticle = computed(() => {
 })
 
 const activeHeadingTitle = computed(() => renderedArticle.value.headings.find(({ id }) => id === activeHeadingId.value)?.title ?? '')
+const outlineQuery = ref('')
+const outlineSearchRef = ref<HTMLInputElement>()
+const outlineStatusId = `${readingProgressTitleId}-outline`
+const outlineHeadings = computed(() => {
+  const terms = outlineQuery.value.slice(0, 80).normalize('NFKC').toLowerCase().trim().split(/\s+/).filter(Boolean)
+  return renderedArticle.value.headings.filter(heading => {
+    const title = heading.title.normalize('NFKC').toLowerCase()
+    return terms.every(term => title.includes(term))
+  })
+})
+const missingAnchor = ref(false)
+// Resolve after Vue has patched the article and its related-reading heading,
+// not during render against an outgoing/missing body. No polling is needed.
+watch([() => route.hash, post, loading, preparingAnchor, markdownRef, pageRef], () => {
+  missingAnchor.value = false
+  if (!route.hash || !post.value || loading.value || preparingAnchor.value || !markdownRef.value) return
+  try {
+    const id = decodeURIComponent(route.hash.slice(1))
+    if (id === 'main-content') return
+    const page = pageRef.value
+    const target = document.getElementById(id)
+    if (target && (markdownRef.value.contains(target) || page?.contains(target) || target.contains(page ?? null))) return
+    // A transition-overlapped outgoing page can temporarily own a duplicate ID.
+    missingAnchor.value = !Array.from(page?.querySelectorAll<HTMLElement>('[id]') ?? []).some(element => element.id === id)
+  } catch { missingAnchor.value = true }
+}, { flush: 'post' })
+const anchorRecoveryPending = ref(false)
+let anchorNavigationRevision = 0
+
+function clearOutlineQuery(): void {
+  outlineQuery.value = ''
+  outlineSearchRef.value?.focus()
+}
+function onOutlineKeydown(event: KeyboardEvent): void {
+  if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
+  const links = Array.from(outlineRef.value?.querySelectorAll<HTMLAnchorElement>('nav a[href^="#"]') ?? [])
+  const index = links.indexOf(event.target as HTMLAnchorElement)
+  const searching = event.target === outlineSearchRef.value
+  if (searching && event.key === 'Escape' && outlineQuery.value) {
+    event.preventDefault()
+    clearOutlineQuery()
+    return
+  }
+  if (!links.length || (!searching && index < 0)) return
+  let next: number
+  if (event.key === 'ArrowDown' || (searching && event.key === 'Enter')) next = searching ? 0 : Math.min(index + 1, links.length - 1)
+  else if (event.key === 'ArrowUp') next = searching ? links.length - 1 : Math.max(0, index - 1)
+  else if (!searching && event.key === 'Home') next = 0
+  else if (!searching && event.key === 'End') next = links.length - 1
+  else return
+  event.preventDefault()
+  if (searching && event.key === 'Enter') links[next]?.click()
+  else links[next]?.focus()
+}
+
+async function recoverMissingAnchor(event: MouseEvent): Promise<void> {
+  if (!missingAnchor.value || anchorRecoveryPending.value || disposed || document.hidden) return
+  const id = loadId
+  const body = markdownRef.value
+  const hash = route.hash
+  const path = route.path
+  const query = route.query
+  const queryKey = JSON.stringify(query)
+  const trigger = event.currentTarget
+  const recoveryRevision = ++anchorNavigationRevision
+  anchorRecoveryPending.value = true
+  anchorRecoveryError.value = ''
+  try {
+    await router.replace({ path, query, hash: '' })
+    await nextTick()
+    if (disposed || recoveryRevision !== anchorNavigationRevision || id !== loadId || body !== markdownRef.value || route.path !== path || JSON.stringify(route.query) !== queryKey) return
+    if (route.hash) {
+      if (route.hash === hash) anchorRecoveryError.value = '暂时无法移除锚点，请重试；也可继续阅读正文。'
+      return
+    }
+    // Removing the notice must not leave keyboard focus on a detached button.
+    // A newer deliberate focus choice, however, belongs to the visitor.
+    if (!document.hidden && (document.activeElement === trigger || document.activeElement === document.body)) titleRef.value?.focus({ preventScroll: true })
+  } catch {
+    if (!disposed && recoveryRevision === anchorNavigationRevision && id === loadId && body === markdownRef.value && route.path === path && route.hash === hash && JSON.stringify(route.query) === queryKey) {
+      anchorRecoveryError.value = '暂时无法移除锚点，请重试；也可继续阅读正文。'
+    }
+  } finally {
+    if (recoveryRevision === anchorNavigationRevision && id === loadId && body === markdownRef.value) anchorRecoveryPending.value = false
+  }
+}
 
 function clearCopyTimers(): void {
   for (const timer of copyTimers.values()) window.clearTimeout(timer)
@@ -356,6 +444,11 @@ function clearCopyTimers(): void {
 }
 
 async function loadPost(slug: string): Promise<void> {
+  outlineQuery.value = ''
+  anchorRecoveryError.value = ''
+  anchorNavigationError.value = ''
+  anchorNavigationRevision++
+  anchorRecoveryPending.value = false
   closeReadingTools()
   flushReadingMemory()
   cancelReadingRestore()
@@ -512,6 +605,14 @@ function headingForHash(hash: string): HTMLElement | null {
   }
 }
 
+watch(() => route.hash, () => {
+  anchorRecoveryError.value = ''
+  anchorNavigationError.value = ''
+  anchorRecoveryPending.value = false
+  // Successful local navigation changes this hash too; only a competing action
+  // or article load invalidates its revision. Awaiters also recheck route identity.
+}, { flush: 'sync' })
+
 // 路由用 replaceState 切换锚点时，浏览器不会同步更新 :target。
 watch([() => route.hash, markdownRef], ([hash], _previous, onCleanup) => {
   if (!post.value) return
@@ -547,22 +648,48 @@ async function onHeadingLink(event: MouseEvent): Promise<void> {
   const target = headingForHash(hash)
   if (!target) return
   const articleId = loadId
+  const navigationRevision = ++anchorNavigationRevision
+  anchorRecoveryPending.value = false
+  const body = markdownRef.value
+  const path = route.path
+  const query = route.query
+  const queryKey = JSON.stringify(query)
+  const originalHash = route.hash
+  const focusOrigin = document.activeElement
+  const outline = outlineRef.value
+  const wasOpen = outline?.open ?? false
+  const nextHash = `#${target.id}`
+  const current = (): boolean => !disposed && navigationRevision === anchorNavigationRevision
+    && articleId === loadId && body === markdownRef.value && target.isConnected
+    && route.path === path && JSON.stringify(route.query) === queryKey
   event.preventDefault()
+  anchorNavigationError.value = ''
   // Fold before the router measures the target, so hiding the menu cannot shift the final anchor.
-  if (outlineRef.value && window.matchMedia('(max-width: 720px)').matches) {
-    outlineRef.value.open = false
+  if (outline && window.matchMedia('(max-width: 720px)').matches) {
+    outline.open = false
     await nextTick()
   }
-  if (articleId !== loadId || !target.isConnected) return
-  const nextHash = `#${target.id}`
-  if (route.hash !== nextHash) await router.replace({ query: route.query, hash: nextHash })
-  else {
-    const behavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'
-    target.scrollIntoView({ block: 'start', behavior })
-  }
-  if (articleId === loadId && target.isConnected) {
+  if (!current() || route.hash !== originalHash) return
+  try {
+    if (route.hash !== nextHash) await router.replace({ query, hash: nextHash })
+    else {
+      const behavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'
+      target.scrollIntoView({ block: 'start', behavior })
+    }
+    if (!current()) return
+    if (route.hash !== nextHash) {
+      if (route.hash === originalHash) throw new Error('Anchor navigation did not complete')
+      return
+    }
     activeHeadingId.value = target.id
-    target.focus({ preventScroll: true })
+    if (!document.hidden && (document.activeElement === focusOrigin || document.activeElement === document.body)) target.focus({ preventScroll: true })
+  } catch {
+    if (!current() || route.hash !== originalHash) return
+    anchorNavigationError.value = '章节定位暂时失败，请重试目录链接；正文仍可继续阅读。'
+    if (outline && wasOpen && !document.hidden && (document.activeElement === link || document.activeElement === document.body)) {
+      outline.open = true
+      link.focus({ preventScroll: true })
+    }
   }
 }
 
@@ -937,6 +1064,8 @@ onMounted(() => {
 })
 onUnmounted(() => {
   disposed = true
+  anchorNavigationRevision++
+  anchorRecoveryPending.value = false
   flushReadingMemory()
   cancelReadingRestore()
   ++loadId
@@ -1243,18 +1372,34 @@ watch(readingProgressSummary, (next, previous) => {
           <p v-if="readingSessionOnly" role="status">浏览器存储受限，阅读位置仅在本次会话保留。</p>
           <p v-if="readingNotice" role="status" aria-live="polite">{{ readingNotice }}</p>
         </aside>
-        <details v-if="renderedArticle.headings.length" ref="outlineRef" class="post-outline" @toggle="queueProgressUpdate">
-          <summary>目录 <span>{{ renderedArticle.headings.length }} 节<template v-if="activeHeadingId"> · {{ activeHeadingTitle }}</template></span></summary>
-          <nav aria-label="文章目录" @click="onHeadingLink">
+        <details ref="outlineRef" class="post-outline" @toggle="queueProgressUpdate" @keydown="onOutlineKeydown">
+          <summary>目录 <span v-if="renderedArticle.headings.length">{{ outlineQuery ? `${outlineHeadings.length} / ` : '' }}{{ renderedArticle.headings.length }} 节<template v-if="activeHeadingId"> · {{ activeHeadingTitle }}</template></span><span v-else>本文没有可导航的小节</span></summary>
+          <div v-if="renderedArticle.headings.length >= 5" class="outline-filter">
+            <label :for="`${outlineStatusId}-query`">筛选目录标题</label>
+            <input :id="`${outlineStatusId}-query`" ref="outlineSearchRef" v-model="outlineQuery" type="search" maxlength="80" autocomplete="off" placeholder="输入标题关键词" :aria-describedby="outlineStatusId" />
+            <button v-if="outlineQuery" type="button" class="outline-clear" @click="clearOutlineQuery">清除筛选</button>
+            <p :id="outlineStatusId" class="outline-status" role="status" aria-live="polite" aria-atomic="true">{{ outlineQuery ? (outlineHeadings.length ? `找到 ${outlineHeadings.length} 个匹配标题。方向键可在筛选结果间移动，Enter 前往首个结果，Escape 清除筛选。` : '没有匹配的目录标题；按 Escape 或使用清除筛选按钮恢复全部标题。') : '可按标题筛选；输入框聚焦时，方向键移动到目录链接，Enter 前往首个结果。' }}</p>
+          </div>
+          <nav v-if="outlineHeadings.length" aria-label="文章目录" @click="onHeadingLink">
             <a
-              v-for="heading in renderedArticle.headings"
+              v-for="heading in outlineHeadings"
               :key="heading.id"
               :href="`#${encodeURIComponent(heading.id)}`"
               :class="{ 'is-nested': heading.level === 3 }"
               :aria-current="activeHeadingId === heading.id ? 'location' : undefined"
             >{{ heading.title }}</a>
           </nav>
+          <p v-else-if="renderedArticle.headings.length" class="outline-empty">没有匹配的章节。清除筛选后可浏览完整目录。</p>
+          <p v-else class="outline-empty">本文没有二级或三级标题，可直接阅读正文；其他正文锚点仍可正常打开。</p>
         </details>
+        <p v-if="anchorNavigationError" class="outline-empty" role="alert">{{ anchorNavigationError }}</p>
+        <div v-if="missingAnchor" class="anchor-recovery">
+          <p role="status" aria-live="polite" aria-atomic="true">链接中的章节锚点无效或已不存在，正文仍可继续阅读。</p>
+          <button type="button" class="continue-reading" :disabled="anchorRecoveryPending" @click="recoverMissingAnchor">
+            {{ anchorRecoveryPending ? '正在清除失效锚点…' : '清除失效锚点，继续阅读正文' }}
+          </button>
+          <p v-if="anchorRecoveryError" role="alert">{{ anchorRecoveryError }}</p>
+        </div>
         <!-- markdown-it 已关闭 raw HTML，内容来自自己后台，v-html 安全 -->
         <BlogArticleSearch v-if="articleFind" :body="markdownRef" :query="articleFind" :article-key="post.slug" :disabled="restoringReading || preparingAnchor" @ready="queueProgressUpdate" />
         <div
@@ -1432,6 +1577,17 @@ watch(readingProgressSummary, (next, previous) => {
 .post-outline summary { min-height: 44px; padding-block: 10px; line-height: 24px; cursor: pointer; overflow-wrap: anywhere; }
 .post-outline summary span { margin-left: 8px; font-size: 12px; color: var(--blog-ink-muted); }
 .post-outline nav { display: grid; padding-bottom: 8px; }
+.outline-filter { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 6px 10px; padding: 2px 0 10px; }
+.outline-filter label,.outline-status { grid-column: 1 / -1; color: var(--blog-ink-muted); font-size: 12px; }
+.outline-filter input { min-width: 0; min-height: 44px; padding: 8px 10px; border: 1px solid var(--blog-line); border-radius: 7px; background: var(--surface-0); color: var(--blog-ink-strong); font: inherit; }
+.outline-filter input:focus-visible,.outline-clear:focus-visible,.anchor-recovery button:focus-visible { outline: 2px solid var(--accent-soft); outline-offset: 2px; }
+.outline-clear { min-height: 44px; padding: 8px 10px; border: 1px solid var(--blog-line); border-radius: 7px; background: var(--surface-0); color: var(--blog-ink-strong); font: inherit; cursor: pointer; }
+.outline-status { margin: 0; line-height: 1.5; }
+.outline-empty { margin: 0; padding: 4px 0 12px; color: var(--blog-ink-muted); font-size: 13px; line-height: 1.6; }
+.anchor-recovery { margin-top: 14px; padding: 10px 0; border-inline-start: 2px solid var(--accent); color: var(--blog-ink-muted); font-size: 13px; }
+.anchor-recovery > p { margin-inline-start: 12px; }
+.anchor-recovery > button { margin-inline-start: 12px; }
+.anchor-recovery [role='alert'] { margin-top: 8px; color: var(--blog-ink-strong); }
 .post-outline a { min-height: 44px; padding: 11px 10px; overflow-wrap: anywhere; }
 .post-outline a.is-nested { padding-left: 24px; }
 .post-outline a:is(:hover,:focus-visible,[aria-current='location']) { color: var(--blog-ink-strong); background: var(--glass-hover); }

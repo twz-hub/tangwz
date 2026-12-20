@@ -33,6 +33,14 @@
 
 保留原有入场设施、鼠标倾斜与明确的键盘焦点；动效用于一次性引导或交互反馈，不使用签名常驻流光。头像继续使用统一 Lightbox。保留减弱动态效果、触屏、长文本换行和外链提示。
 
+## Block109：文章目录筛选与失效锚点恢复（2026-12-21，本地工程验收通过，交付核验见外部 STATUS）
+
+- 继续扩展既有原生收拢式文章目录，不改变访客首页，也不增加主页面板或显眼工具区。长目录（至少5个可导航标题）提供最多80字符的本机即时标题筛选；NFKC／小写匹配不改原章节ID或链接字面，筛选结果为空时保留明确说明与恢复方式。无二／三级标题时目录仍说明可直接阅读，其他正文锚点不受影响。
+- 目录键盘交互限定在原生details内：输入框Escape清空且保留输入焦点；输入框方向键／Enter进入当前匹配标题，目录链接方向键与Home／End在当前可见目标中移动、边界不环绕，IME／修饰键保持原生行为。有效选择仍通过路由定位并保留所有query（含 `find`）。文章与锚点准备、Vue DOM patch完成后才判定片段失效；验证目标优先于document-wide查找，可接受当前文章页内／相关阅读的有效锚点及 `#main-content`，不把转场旧页重复ID当作当前页目标。无效／非法百分号编码fragment提供低调提示，显式恢复仅清hash、保留路径及完整query；路由失败或静默未导航可重试。文章／路由竞争和卸载会丢弃迟到结果，焦点只在仍位于即将消失的恢复控件或body时移动到文章标题。
+- 聚焦回归最终 **80总／79通过／1个既有fresh-build专属skip／0失败／0取消／0todo**。fresh `npm run check`退出 **0**：Node **3,216总／3,209通过／7个既有build-gated skip／0失败／0取消／0todo**，Worker／Functions类型、显式heap **1,536 MiB**的vue-tsc、生产构建和 **218项资源引用／123扫描文件／缺失与孤儿0**均通过。CPU0、Node测试并发1、Node heap **768 MiB**。同一build的Stage4／5／6／BlogList／Post／Home六门禁 **108/108**（7／24／67／3／4／3），无失败／取消／跳过／todo；**729源／231产物**SHA-256指纹跨门禁不变并匹配磁盘。
+- 同构建冷gzip JS／CSS：入口 **54,259／3,826 B**、Home **69,890／8,845 B**、BlogList **74,155／7,119 B**、Post **75,843／7,090 B**；BlogList JS距未变 **74,500 B**上限余 **345 B**。Nest壳＋延迟experience **1,684＋48,536＝50,220 B**，未超过 **54,000 B**；未放宽预算。全量保留 **316条Vue fixture lifecycle warnings**、本机 `%VITE_API_BASE%` 提示及Nest构建提示，不声称零warning。Node／Vue setup测试与gzip不代表真实浏览器、布局／视觉、Axe、读屏、实体设备或线上性能验收；这些未运行。中间一次门禁调用器把测试路径误作env命令、另一次指纹顺序比较错误，均不计通过；正确串行重跑的六门禁及逐文件指纹核对通过。早期两个锚点回归失败和stage18旧静态断言调整后的轮次亦不计最终结果。
+- 严格五路径：`TODO.md`、本文件、`src/views/BlogPostView.vue`、`tests/blog-block94-simplicity.test.mjs`、`tests/blog-reading-experience.test.mjs`；**767个范围外tracked文件**及Block108和更早历史保持不变，两条受保护生产TODO未改，错误 `worker/migrations/0005_auth_rate_limit.sql` 不存在／未执行；新增凭证模式命中0（不是完整secret audit）。访客简约、站主入口隐藏、主页无新增面板；未改BlogList／Worker／Functions／Nest／API／路由／持久化／依赖。推前已用origin专用key显式fetch并 `merge --ff-only origin/main`，返回Already up to date；`origin/main`=`9e0ce7f7334557248e8fd68e0a6cb0fa3d8eafd4` 保持为B祖先，未合并B→main。两个只读scout之外误启动第三个只读审查后立即停止、不采用其结果，超过用户≤2硬限；不再启动／恢复代理，不声称独立最终审查放行。全绿后单一署名提交，origin／alt各仅push一次并认证 `ls-remote`；本地证据在忽略目录 `output/block109-final/`。不合并B→main、不部署、不操作生产数据／Cloudflare／其他lane／subhub-worker。
+
 ## Block108：专栏结果与目录身份边界一致（2026-12-21，本地工程验收通过，交付核验见外部 STATUS）
 
 - 修复BlogList结果predicate为任意合集交换冒号，导致选择canonical专栏 `专栏:Road` 时把普通精确标签 `专栏：Road` 文章也纳入的问题。仅对受支持的 `系列:`／`系列：` 生成另一冒号别名，专栏沿用原精确成员规则；名称大小写／字面全宽字符、普通标签、URL与snapshot原拼写不折叠或重写，catalog／directory parser保持原样。
