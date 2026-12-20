@@ -4,6 +4,15 @@ Status checked: 2026-12-20 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
+## B lane Block106 — 断点关闭本机工具时保留键盘焦点（2026-12-20，本地工程验收通过，过程超限，交付核验见外部 STATUS）
+
+- [x] 修复桌面进入≤900px且移动筛选收起时，已聚焦的本机工具子控件随 `v-if` 卸载而失去焦点：先记录焦点是否属于工具区，关闭工具后立即聚焦仍保留的原生 `summary`，使用 `preventScroll`。不新增延迟焦点任务，访客随后移焦不会被抢回；原侧栏历史焦点取消逻辑、移动筛选展开时及移动→桌面行为不变。访客简约、站主管理入口隐藏、主页无新增面板；无新 API／路由／存储／依赖／Worker。
+- [x] 新增专用回归编译真实 BlogList SFC，调用实际 mounted 媒体监听，覆盖关闭前同步恢复、较新焦点不被抢回、区外焦点、已聚焦摘要、移动筛选展开、反向断点、侧栏历史取消、连续断点及卸载清理，另核实摘要位于条件工具正文外。定向文件 **9/9**；隔离 Block105 `cad2028` 基线 **9总／7通过／2失败**，当前版本同九项全过。最终聚焦 **121总／118通过／3既有build-gated skip／0失败／0取消／0todo**。
+- [x] attempt1 fresh `npm run check` 完整退出 **0**：Node **3,199总／3,192通过／7既有skip／0失败／0取消／0todo**；Worker／Functions／Vue类型、生产构建、**218资源引用／123扫描文件／缺失与孤儿0**及既有预算通过。原六门禁流程在会话结束时停在Stage6、未完成，不计整体通过；续跑保留已完成的fresh全量结果，经指纹核对，在同一构建重跑全部六门禁 **108/108**（Stage4／5／6／BlogList／Post／Home：**7／24／67／3／4／3**），无门禁失败／取消／跳过／todo，未重建替换产物。**728源码／231产物**指纹保持一致。
+- [x] 冷gzip JS／CSS：入口 **54,262／3,826 B**、Home **69,897／8,845 B**、BlogList **74,098／7,119 B**、Post **74,201／6,888 B**；BlogList JS在不变 **74,500 B**上限内余 **402 B**，未放宽预算。此前聊天误报74,162 B，以同构建报告74,098 B为准。CPU0、Node并发1、Node／vue-tsc heap **1,536 MiB**；无等待其他lane释放通知或干预，保留 **144条既有Vue fixture warnings**及本机API变量／Nest构建提示，不声称零warning。Node/SFC及本机gzip不代表真实浏览器／视觉／Axe／读屏／实体设备或线上性能验收；这些未运行。
+- [x] 流程偏差：实际累计 **6次代理执行**（两个workflow scout、两个误重复直接scout、一个workflow review，续跑又误启动一次review后停止），超过用户 **≤2硬限**；均已停止，不再启动或恢复代理，**无独立审查 clearance**。不能把工程验证通过表述成过程合规。证据与真实计数在忽略目录 `output/block106-final/`。
+- [x] 范围严格四路径：本文件、博客设计记录、`src/views/BlogListView.vue`、`tests/blog-stage8-focus-recovery.test.mjs`；**767个范围外跟踪文件**、Block105及更早文档历史与两条受保护生产TODO不变，错误迁移不存在／未执行，新增凭证模式命中0（不是完整secret audit）。推前显式fetch后fast-forward到已含Block105的上游 `9e0ce7f7334557248e8fd68e0a6cb0fa3d8eafd4`，其源码树与 `cad2028`完全一致；续跑再次fetch及merge为Already up to date。不合并B→main，不部署或操作生产／Cloudflare／Worker／Functions／Nest／A lane／subhub-worker。仅全绿后单一署名提交与双端各推一次，最终SHA／认证ls-remote／干净树只在外部STATUS核实记录，随后停等评审。
+
 ## B lane Block105 — 系列别名筛选状态统一（2026-12-20，本地工程验收通过，交付核验见外部 STATUS）
 
 - [x] 统一 BlogList 对 `系列:`／`系列：` 同一逻辑系列的当前筛选、侧栏选中反馈与点击取消：复用既有 canonical collection key，首个已加载标签仍决定目录呈现格式；普通标签、`专栏:`、系列名大小写／兼容字符及 URL 中用户拼写不做折叠或重写。访客简约、隐藏站主管理入口与主页无新面板不变；无新 API／路由／存储／依赖／Worker。

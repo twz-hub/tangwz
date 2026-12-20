@@ -520,7 +520,11 @@ function syncLayout(): void {
   const wasMobile = mobileLayout.value
   mobileLayout.value = mobileQuery?.matches ?? false
   if (!wasMobile && mobileLayout.value && !filtersOpen.value) {
+    const focusWasInTools = listTools.value?.contains(document.activeElement)
     closeListTools()
+    // The summary persists when v-if removes focused tool controls. Focus it now,
+    // before removal, without queuing a transfer that could steal newer focus.
+    if (focusWasInTools) listTools.value?.querySelector('summary')?.focus({ preventScroll: true })
     // Search-input Arrow navigation queues its focus transfer across nextTick.
     // Invalidate that transfer on desktop -> closed-mobile transitions too.
     // The closed mobile sidebar is display:none; cancel every queued transfer.
