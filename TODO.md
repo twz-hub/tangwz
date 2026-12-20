@@ -451,6 +451,14 @@ Shared project backlog. Agents should update this file when an item is completed
 
 ## Nest Cartoon Redesign (2026-12-12, Branch Only)
 
+### 第一百零九块 Nest：访客路线键盘完整流程（2026-12-21，本地验收完成，交付核验中）
+- [x] 在既有默认折叠路线内补键盘路径：原生 `details`／`summary` 与按钮继续负责展开、Tab／Shift+Tab 顺序导航及 Enter／空格激活，不造焦点陷阱或新快捷键；小径内提供紧凑提示。路线内首次 Escape 只收起并清除临时路线／历史、焦点还给 summary，阻止它同时关闭父级“更多互动”；按住 Escape 的重复事件仍隔离，之后一次独立 Escape 可关父菜单并回到原触发器。路线外 Escape 仍交父级处理。
+- [x] 组合期间不拦原生 Tab；Escape 保留 IME 默认取消，同时隔离父级关闭。组件 composition 状态、`isComposing` 或 legacy 229 均触发 Enter keydown 阻止，且不让组合事件驱动场景键盘；keyup 不阻断。已 defaultPrevented 的 Escape 不覆盖上游决定。原有可信点击、真实事实／会话／场景／route-editor guards 与生命周期清理保持；不增加保存、网络、计时器、场景写入或显眼访客入口。
+- [x] 冻结源码三文件 Nest 聚焦 **75/75**，0失败／取消／跳过／todo。实际 fresh 串行 `npm run check` 退出 **0**：Node **3,216总／3,209通过／7个既有构建门控skip／0失败／0取消／0todo**；Worker／Functions／Vue类型、fresh Vite生产构建和全部既有性能预算通过。资源检查 **217项引用／123个扫描文件／缺失与孤儿0**。CPU0、测试并发1、Vue heap1536MiB、其余Node heap768MiB；保留91条既有 `useId()` fixture warnings、2条本机 `%VITE_API_BASE%` 提示，不声称零warning。
+- [x] 同一 fresh build 的六个既有Blog／Home显式门控 **24/24**，0失败／取消／跳过／todo，覆盖完整检查内7个构建前skip；门控前后**229个产物 SHA-256 全一致**。Nest三 dynamic entry 实际文件 gzip **1,685＋47,589＋4,701＝53,975 B（≤54,000，余25 B）**；BlogList cold JS **74,081 B（≤74,500，余419 B）**。仅为Node zlib压缩的三入口直加与静态冷闭包估算，不代表线上传输／GPU／FPS；未移至未计chunk且未调预算。报告与日志在忽略目录 `output/nest-hundredninth/`：主检查 `check-final.log`、聚焦 `focused-final2.log`、门控 `build-gates-final2.log`、gzip `measurement-final.json`。
+- [x] 对照 merge 基线 `aeff3f82e33f7ddd615a48f687f1ea2636c5fed6` 完成范围审计：771个跟踪路径只有授权四个文件改变，TODO本块外逐字节一致，`git diff --check`通过，无未授权文件。route fake renderer只模拟 keyboard-generated click 委托／冒泡；NestExperience另测 `onPageKey` 父菜单关闭／回焦，不冒充浏览器原生按键默认动作、真实Tab次序、读屏或实体设备验收。流程偏差如实记录：本块累计启动4个只读子代理，超过用户≤2硬限制；重启后未再启动任何代理。
+- 交付边界：只在本 `wz/*` 分支创建一个带署名提交，origin／alt 各以专用 key、指定 known-hosts push一次并 `ls-remote` 核对完整SHA与main未变；更新外部 STATUS 后停止等评审。不部署／上线、不执行迁移、不操作生产／D1／Cloudflare。
+
 ### 第一百零八块 Nest：临时路线已体验项整理（2026-12-21，本地工程验收完成，交付核验中）
 - [x] 既有默认折叠的小径中增加「从路线移除已体验项」：仅可信显式点击才按当前真实事实移除所选已体验项，保留未体验项顺序，作为一步可撤回编辑。无已体验项或全部已体验时不操作、不产生空路线、不消耗历史或清除重做；redo只恢复原快照，不按新事实重新删项。
 - [x] 保留事实快照、当前会话／场景、可信／默认阻止／IME及ABA旧处理器守卫，生命周期沿用原清理；不改完成reducer／奖励／进度，无新顶层入口、网络、存储、路由、计时器或Three.js资源。移除已静态导入模型的重复动态加载句柄、组件就绪布尔副本与不可达的重复场景播种；组件仍按需加载，await后先验证当前session／generation／panel再发布，反应仍由组件就绪与canonical奖励资格守卫。不将实现移至未计量chunk、不放宽原预算。

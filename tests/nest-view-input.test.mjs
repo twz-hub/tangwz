@@ -626,6 +626,21 @@ test('visitor modal excludes station, reading, atlas, camera, joystick and page 
   assert.deepEqual(moves, [])
 })
 
+test('parent Escape closes the menu left available by a collapsed route and restores its trigger', () => {
+  const { state } = view()
+  let focus = 0
+  state.actionsOpen.value = true
+  state.localPanel.value = 'visitor-journey'
+  state.actionsButton.value = { focus: () => { focus++ } }
+  const event = { key: 'Escape', isComposing: false, keyCode: 0, defaultPrevented: false,
+    preventDefault() { this.defaultPrevented = true } }
+  state.onPageKey(event)
+  assert.equal(event.defaultPrevented, true)
+  assert.equal(state.actionsOpen.value, false)
+  assert.equal(state.localPanel.value, undefined)
+  assert.equal(focus, 1)
+})
+
 test('trusted room ambience selection forwards allowlisted mode without persistent writes', () => {
   const { state, writes, MouseEvent } = view()
   const modes=[]

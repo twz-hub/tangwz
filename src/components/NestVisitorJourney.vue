@@ -3,7 +3,7 @@ import { computed, getCurrentInstance, h, onBeforeUnmount, onMounted, ref, useId
 import { VISITOR_JOURNEY_CATEGORIES, VISITOR_JOURNEY_LABELS, visitorJourneyMood, visitorJourneyRewards, type VisitorJourneyReward, type VisitorJourneyState } from '@/nest/visitor-journey'
 import type { VisitorMood } from '@/nest/visitor-reaction'
 import {
-  VISITOR_JOURNEY_ROUTE_PRESETS, VISITOR_JOURNEY_ROUTE_STOPS, createVisitorJourneyRouteEditor, VISITOR_JOURNEY_ROUTE_HISTORY_LIMIT,
+  VISITOR_JOURNEY_ROUTE_PRESETS, VISITOR_JOURNEY_ROUTE_STOPS, createVisitorJourneyRouteEditor,
   visitorJourneyRouteView,
 } from '@/nest/visitor-journey-route'
 
@@ -105,11 +105,10 @@ const routeAction = computed(() => {
   }
 })
 
-function accepts(event: MouseEvent, version: number, session: number, generation: number) {
+function accepts(event: MouseEvent & Partial<Pick<KeyboardEvent, 'isComposing' | 'keyCode'>>, version: number, session: number, generation: number) {
   return active && available.value && !document.hidden && !composing.value && version === epoch.value
     && session === props.sessionToken && generation === props.sceneGeneration
-    && event.type === 'click' && event.isTrusted && !event.defaultPrevented
-    && !('isComposing' in event && event.isComposing) && !('keyCode' in event && event.keyCode === 229)
+    && event.type === 'click' && event.isTrusted && !event.defaultPrevented && !event.isComposing && event.keyCode !== 229
 }
 
 // Each rendered closure expires on hide/close/session/scene change, including detached DOM nodes.
@@ -134,12 +133,14 @@ const requestReaction = computed(() => {
 })
 function visibilityChanged() { hidden.value = document.hidden; if (hidden.value) clear() }
 function guardKeyboard(event: KeyboardEvent) {
+  if (event.key === 'Tab') return
   if (composing.value || event.isComposing || event.keyCode === 229) {
-    event.stopPropagation()
-    if (['Enter', ' ', 'Escape'].includes(event.key)) event.preventDefault()
-    return
+    if (event.type === 'keydown' && event.key === 'Enter') event.preventDefault()
+  } else if (event.key === 'Escape') {
+    if (event.type !== 'keydown' || !routeSurface.value?.contains(event.target as Node) || !(routeOpen.value || event.repeat)) return
+    if (!event.defaultPrevented && !event.repeat) { event.preventDefault(); clearRoute(true) }
   }
-  if (event.key !== 'Tab' && event.key !== 'Escape') event.stopPropagation()
+  event.stopPropagation()
 }
 watch([
   () => props.visible, () => props.disabled, () => props.sessionToken, () => props.sceneGeneration,
@@ -165,8 +166,8 @@ const JourneyContent = withCtx(() => {
       onToggle: routeDisclosure, onClick: routeAction.value }, [
       h('summary', '自选探访小径（不触发互动）'),
       routeOpen.value && routeView.value ? h('div', [
-        h('p', { id: id + '-route-boundary', class: 'boundary' }, `体验顺序不限；不会自动移动或互动。最多 ${VISITOR_JOURNEY_ROUTE_HISTORY_LIMIT} 步撤回／重做，新编辑舍弃重做；只改路线，不改体验。收起或隐藏即清空。`),
-        h('p', { id: id + '-route-status' }, routeView.value.summary),
+        h('p', { id: id + '-route-boundary', class: 'boundary' }, 'Tab/Shift+Tab 浏览，Enter/空格操作，Escape 收起并回标题。顺序自选，不自动移动/互动。'),
+        h('p', routeView.value.summary),
         RouteContent(),
       ]) : null,
     ]),
@@ -198,8 +199,6 @@ const JourneyContent = withCtx(() => {
 .journey-route > summary { min-height: 44px; padding: 10px 4px; cursor: pointer; font-weight: 600; }
 .route-presets, .route-choice-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-block: 8px; }
 .route-presets button { flex: 1 1 140px; text-align: left; }
-.route-presets .boundary, .route-choices .boundary { display: block; }
-.route-status { margin-block: 8px; padding: 8px; border-inline-start: 2px solid #ffffff90; }
 .route-choices { min-width: 0; margin: 8px 0; padding: 8px; border: 1px dashed #ffffff60; border-radius: 8px; }
 .route-choices legend { padding-inline: 6px; }
 .route-choice-buttons button[aria-pressed="true"] { border-style: solid; box-shadow: inset 0 -2px #fff; }
