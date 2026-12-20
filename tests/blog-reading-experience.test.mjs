@@ -446,7 +446,7 @@ test('mobile TOC selection folds details before replacing the hash and focuses t
     await h.navigate('essay')
     h.state.markdownRef.value = body
     h.state.outlineRef.value = outline
-    h.route.query = { q: '中文', tag: 'Notes' }
+    h.route.query = { q: '中文', tag: 'Notes', find: '正文' }
     await settle()
     const anchor = { getAttribute: () => '#second-section', closest: () => anchor }
     let prevented = false
@@ -460,7 +460,9 @@ test('mobile TOC selection folds details before replacing the hash and focuses t
     assert.equal(h.replacements[0].outlineOpen, false, 'details must close before router.replace')
     assert.equal(h.replacements[0].value.query.q, '中文')
     assert.equal(h.replacements[0].value.query.tag, 'Notes')
+    assert.equal(h.replacements[0].value.query.find, '正文')
     assert.equal(h.replacements[0].value.hash, '#second-section')
+    assert.equal(h.state.articleFind.value, '正文', 'TOC navigation keeps the article search active')
     assert.equal(focused, true)
     assert.equal(scrolled, false, 'new hash navigation lets the router perform scrolling')
     assert.equal(h.state.activeHeadingId.value, 'second-section')

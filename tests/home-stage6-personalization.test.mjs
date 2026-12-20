@@ -7,7 +7,8 @@ import ts from 'typescript'
 import * as vue from 'vue'
 
 const source = name => readFileSync(new URL(`../${name}`, import.meta.url), 'utf8')
-const homeSource = source('src/views/HomeView.vue')
+const homeSource = source('src/components/HomeManagementPanel.vue')
+const publicHomeSource = source('src/views/HomeView.vue')
 const greetingSource = source('src/components/HomeGreeting.vue')
 const compile = text => ts.transpileModule(compileScript(parse(text).descriptor, { id: 'home-stage6' }).content, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
@@ -71,26 +72,22 @@ function greetingHarness({ hour = 10, minute = 59, second = 58, millisecond = 50
   }
 }
 
-function homeHarness({ minimalMode = false } = {}) {
+function homeHarness({ active = true } = {}) {
   const unmounted = [], calls = []
-  const route = vue.reactive({ meta: { profile: 'tangwz' } })
-  const minimal = vue.ref(minimalMode)
+  const props = vue.reactive({ profileKey: 'tangwz', active })
   const scope = vue.effectScope()
   const component = evaluate(homeCode, {
-    vue: { ...vue, onUnmounted: fn => unmounted.push(fn) },
-    'vue-router': { useRoute: () => route },
-    '@/composables/useSiteConfig': { resolveProfile: key => ({ name: `Configured ${key}` }) },
-    '@/composables/useMinimal': { useMinimal: () => ({ minimal, toggle() { minimal.value = !minimal.value } }) },
-    '@/lib/home-appearance': {},
-    '@/lib/home-widget-market': { loadHomeWidgetPreferences: () => ['music', 'podcast', 'countdown'] },
+    vue: { ...vue, useId: () => 'stage6-test', onUnmounted: fn => unmounted.push(fn) },
+    '@/composables/useSiteConfig': { resolveProfile: key => ({ name: `Configured ${key}`, sites: [{ name: 'Blog' }, { name: 'Love' }] }) },
+    '@/lib/home-appearance': { encodeHomeAppearance: () => '{}', homeAtmospheres: {}, isHomeAtmosphere: () => true, moveHomeShortcut: order => order, readHomeAppearance: (_raw, order) => ({ order, theme: 'original' }) },
     '@/lib/api': { fetchPosts(limit, offset, signal) {
       const pending = Promise.withResolvers()
       calls.push({ limit, offset, signal, ...pending })
       return pending.promise
     } },
-  })
-  const state = scope.run(() => component.setup({}, { expose() {} }))
-  return { state, calls, route, minimal,
+  }, { window: { localStorage: { getItem: () => null, setItem() {} } } })
+  const state = scope.run(() => component.setup(props, { expose() {} }))
+  return { state, calls, props,
     unmount() { scope.stop(); unmounted.forEach(fn => fn()) },
   }
 }
@@ -155,7 +152,7 @@ test('hidden tabs stop greeting timers; visibility rereads local clock and unmou
   assert.equal(h.timers.size, 0, 'an already queued callback must not restart after disposal')
 })
 
-test('sorting defaults to API latest order and only stable-partitions the fetched three without mutation or more requests', async () => {
+test('management discovery requests only three public summaries and sorting stays local to that snapshot', async () => {
   const h = homeHarness()
   try {
     assert.equal(h.state.recommendationSort.value, 'latest')
@@ -185,7 +182,7 @@ test('current-profile ranking follows switched config identity and stale summary
   const h = homeHarness()
   try {
     h.state.recommendationSort.value = 'profile'
-    h.route.meta.profile = 'lixq'
+    h.props.profileKey = 'lixq'
     await flush()
     assert.equal(h.calls[0].signal.aborted, true)
     h.calls[1].resolve({ posts: [post('tangwz'), post('lixq-new', 'lixq'), post('lixq-old', 'lixq')], hasMore: false })
@@ -198,51 +195,53 @@ test('current-profile ranking follows switched config identity and stale summary
   } finally { h.unmount() }
 })
 
-test('sort selection does not defeat minimal-mode skips, cancellation, errors, or disposal; a fresh mount defaults latest', async () => {
-  const h = homeHarness({ minimalMode: true })
+test('sort selection does not defeat inactive-panel skips, cancellation, errors, or disposal; a fresh mount defaults latest', async () => {
+  const h = homeHarness({ active: false })
   h.state.recommendationSort.value = 'profile'
-  h.route.meta.profile = 'lixq'
+  h.props.profileKey = 'lixq'
   await flush()
   assert.equal(h.calls.length, 0)
-  h.minimal.value = false
+  h.props.active = true
   await flush()
   assert.equal(h.calls.length, 1)
-  h.minimal.value = true
+  h.props.active = false
   assert.equal(h.calls[0].signal.aborted, true)
   h.calls[0].resolve({ posts: [post('hidden')], hasMore: false })
   await flush()
   assert.deepEqual(slugs(h.state.recommendedPosts.value), [])
-  h.minimal.value = false
+  h.props.active = true
   await flush()
   h.calls[1].reject(new Error('offline'))
   await flush()
   assert.equal(h.state.latestStatus.value, 'error')
   assert.deepEqual(slugs(h.state.recommendedPosts.value), [])
-  h.route.meta.profile = 'tangwz'
+  h.props.profileKey = 'tangwz'
   await flush()
   h.unmount()
   assert.equal(h.calls[2].signal.aborted, true)
   h.calls[2].resolve({ posts: [post('disposed')], hasMore: false })
   await flush()
   assert.deepEqual(slugs(h.state.recommendedPosts.value), [])
-  const fresh = homeHarness({ minimalMode: true })
+  const fresh = homeHarness({ active: false })
   assert.equal(fresh.state.recommendationSort.value, 'latest')
   fresh.unmount()
 })
 
-test('secondary greeting and native sort control compile with honest bounded scope, labels and no identity entrance gate', () => {
+test('management-only greeting and sorting compile with honest bounded scope while visitors have no such sections', () => {
   for (const text of [homeSource, greetingSource]) {
     const { descriptor, errors } = parse(text)
     assert.deepEqual(errors, [])
     assert.deepEqual(compileTemplate({ source: descriptor.template.content, filename: 'home-stage6.vue', id: 'home-stage6' }).errors, [])
   }
-  assert.match(homeSource, /<HomeGreeting \/>\s*<HeroCard \/>/)
+  assert.match(homeSource, /<HomeGreeting \/>\s*<h2>主页本机工具<\/h2>/)
   assert.match(homeSource, /<label class="latest-sort">\s*<span>文章排序<\/span>\s*<select v-model="recommendationSort" aria-describedby="home-latest-scope">/)
   assert.match(homeSource, /<option value="latest">最新发布<\/option>/)
   assert.match(homeSource, /<option value="profile">当前主页作者优先<\/option>/)
   assert.match(homeSource, /id="home-latest-scope"[^>]*>仅排列本次读取的最新公开文章（最多 3 篇），不筛选或补取。/)
   assert.match(homeSource, /v-for="\(post, index\) in recommendedPosts"/)
   assert.match(homeSource, /\.latest-sort select:focus-visible,[\s\S]*outline: 2px solid/)
+  assert.doesNotMatch(publicHomeSource, /HomeGreeting|latest-sort|recent|最近写下|HomeTimeline|HomeOptionalTools|fetchPosts/)
+  assert.match(homeSource, /<HomeGreeting \/>/)
   assert.match(greetingSource, /title="问候按访客设备的本地时间显示"/)
   assert.doesNotMatch(greetingSource, /aria-live|role="status"|animation:|opacity:|Hello World|欢迎回来/)
 })

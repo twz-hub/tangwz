@@ -8,7 +8,7 @@ import * as vue from 'vue'
 
 const source = readFileSync(new URL('../src/components/HomeTimeline.vue', import.meta.url), 'utf8')
 import { buildHomeActivityWall } from '../src/lib/home-activity-wall.ts'
-const homeSource = readFileSync(new URL('../src/views/HomeView.vue', import.meta.url), 'utf8')
+const homeSource = readFileSync(new URL('../src/components/HomeManagementPanel.vue', import.meta.url), 'utf8')
 const descriptor = parse(source).descriptor
 const script = compileScript(descriptor, { id: 'home-stage7-timeline' }).content
 const code = ts.transpileModule(script.replaceAll('import.meta.env.VITE_API_BASE', 'undefined'), {
@@ -121,11 +121,14 @@ test('profile changes and disposal abort active work and discard transports that
   assert.equal(h.state.moments.value.length, 0)
 })
 
-test('timeline source stays public, image-free in the template, and advertises its finite payload limitation', () => {
+test('management timeline stays public, image-free in the template, and advertises its finite payload limitation', () => {
   assert.match(source, /\/api\/couple\/moments\?limit=\$\{MOMENT_LIMIT\}/)
   assert.match(source, /credentials: 'omit'/)
   assert.match(homeSource, /不展示动态照片，但接口仍传输图片数据/)
   assert.doesNotMatch(source, /<img|new Image|preload|localStorage|Authorization/)
+  assert.doesNotMatch(readFileSync(new URL('../src/views/HomeView.vue', import.meta.url), 'utf8'), /HomeTimeline|HomeOptionalTools|fetchPosts|最近的片段/)
   assert.match(homeSource, /min-height: 44px/)
   assert.match(homeSource, /overflow-wrap: anywhere/)
+  assert.match(homeSource, /import\('@\/components\/HomeTimeline\.vue'\)/)
+  assert.doesNotMatch(readFileSync(new URL('../src/views/HomeView.vue', import.meta.url), 'utf8'), /HomeTimeline|fetchPosts|最近的片段/)
 })

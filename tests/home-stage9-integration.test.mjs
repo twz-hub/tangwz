@@ -7,7 +7,8 @@ import ts from 'typescript'
 import * as vue from 'vue'
 
 const read = path => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')
-const home = read('src/views/HomeView.vue')
+const home = read('src/components/HomeManagementPanel.vue')
+const publicHome = read('src/views/HomeView.vue')
 const optional = read('src/components/HomeOptionalTools.vue')
 const descriptor = parse(optional).descriptor
 const script = compileScript(descriptor, { id: 'home-stage9-optional' })
@@ -18,7 +19,7 @@ function setup({ active = true } = {}) {
   const scope = vue.effectScope(), unmounted = [], requests = []
   const props = vue.reactive({ active, profileKey: 'tangwz' })
   const imports = {
-    vue: { ...vue, onUnmounted: fn => unmounted.push(fn) },
+    vue: { ...vue, useId: () => 'stage9-optional', onUnmounted: fn => unmounted.push(fn) },
     '@/lib/home-widget-market': { loadHomeWidgetPreferences: () => ['music', 'podcast', 'countdown'] },
   }
   const code = ts.transpileModule(script.content.replace("import('@/lib/home-media-tools')", '__loadMediaTools()'), {
@@ -33,7 +34,11 @@ function setup({ active = true } = {}) {
   return { state, props, requests, unmount() { scope.stop(); unmounted.forEach(fn => fn()) } }
 }
 
-test('optional Home modules stay behind one explicit Home chunk; media remains click-loaded and player-free when closed', () => {
+test('optional Home modules stay behind the authenticated manager; media remains click-loaded and player-free when closed', () => {
+  assert.doesNotMatch(publicHome, /HomeOptionalTools|HomeFootprints|home-media-tools|HomeTimeline|fetchPosts/)
+  const entry = read('src/components/HomeManagementEntry.vue')
+  assert.match(entry, /await import\('@\/components\/HomeManagementPanel\.vue'\)/)
+  assert.match(read('src/views/AdminView.vue'), /<HomeManagementEntry v-if="myAuthor !== 'unknown'/)
   const homeCompiled = compileScript(parse(home).descriptor, { id: 'stage9-home' }).content
   assert.match(homeCompiled, /import\('@\/components\/HomeOptionalTools\.vue'\)/)
   assert.doesNotMatch(homeCompiled, /HomeFootprints|home-media-tools|Home(?:MusicStatus|PodcastPlayer|Countdown|WidgetMarket)/)
@@ -42,7 +47,7 @@ test('optional Home modules stay behind one explicit Home chunk; media remains c
   assert.match(optional, /import\('@\/components\/HomeFootprints\.vue'\)/)
   assert.match(optional, /import\('\@\/lib\/home-media-tools'\)/)
   assert.doesNotMatch(optional, /<audio|new Audio|autoplay|modulepreload|prefetch/)
-  assert.deepEqual(compileTemplate({ source: parse(home).descriptor.template.content, filename: 'HomeView.vue', id: 'stage9-home' }).errors, [])
+  assert.deepEqual(compileTemplate({ source: parse(home).descriptor.template.content, filename: 'HomeManagementPanel.vue', id: 'stage9-home' }).errors, [])
   assert.deepEqual(compileTemplate({ source: descriptor.template.content, filename: 'HomeOptionalTools.vue', id: 'stage9-optional' }).errors, [])
 })
 

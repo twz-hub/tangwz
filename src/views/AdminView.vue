@@ -19,6 +19,7 @@ import { uploadImage } from '@/lib/api'
 import { markdownImageSizeTitle } from '@/lib/markdown-image-size'
 import { fileToPhotoBlobWithDimensions, fileToPhotoDataUrlWithDimensions, fileToSquircleDataUrl, imageFilesFrom, safeStorage } from '@/utils'
 import PageNav from '@/components/PageNav.vue'
+import HomeManagementEntry from '@/components/HomeManagementEntry.vue'
 
 const TOKEN_KEY = 'tangwz:admin-token'
 // 历史迁移键：早期版本少打了 w 且没带 tangwz: 前缀，读后即删；不要按命名约定"纠正"它
@@ -580,6 +581,10 @@ function formatDate(ts: number): string {
         </header>
 
         <p v-if="message" class="message enter" role="status">{{ message }}</p>
+
+        <!-- The route hint is not authorization. Unknown identities cannot mount
+             local profile management, and logout tears down pending child work. -->
+        <HomeManagementEntry v-if="myAuthor !== 'unknown'" :key="`${sessionId}-${myAuthor}`" :author="myAuthor" />
 
         <!-- 系统设置：头像按登录身份只显示自己的，公告/此刻全站共用 -->
         <section v-if="myAuthor !== 'unknown'" class="settings glass enter" style="--d: 0.16s">

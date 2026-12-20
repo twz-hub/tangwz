@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, h, nextTick, onMounted, onUnmounted, ref, shallowRef, watch, type Component } from 'vue'
-import { onBeforeRouteLeave, useRoute, useRouter, type LocationQueryRaw, type LocationQueryValue } from 'vue-router'
+import { onBeforeRouteLeave, useRoute, useRouter, type LocationQueryRaw, type LocationQueryValue, type RouteLocationRaw } from 'vue-router'
 
 const SocialLinks = defineAsyncComponent(() => import('@/components/SocialLinks.vue'))
 const PageFooter = defineAsyncComponent(() => import('@/components/PageFooter.vue'))
@@ -101,6 +101,40 @@ const currentFilters = computed<BlogFilters>(() => ({
 const optionsOpen = ref(false)
 const queueOpen = ref(false)
 const infoOpen = ref(false)
+const listToolsOpen = ref(false)
+const listTools = ref<HTMLDetailsElement>()
+let listToolRevision = 0
+function closeListTools(): void {
+  listToolRevision++
+  listToolsOpen.value = optionsOpen.value = queueOpen.value = infoOpen.value = reportOpen.value = false
+  reportPanel.value = undefined
+  archivePanel.value = undefined
+  // Keep the loaded date predicate: folding tools must not silently stop an
+  // active archive filter while its year/month label remains in the results.
+  reportLoading.value = reportError.value = archiveLoading.value = archiveError.value = false
+  if (listTools.value) listTools.value.open = false
+}
+function toggleListTools(event: MouseEvent): void {
+  const target = event.target as HTMLElement | null
+  const summary = target?.closest('summary')
+  if (!summary || summary.parentElement !== event.currentTarget) return
+  event.preventDefault()
+  if (listToolsOpen.value) closeListTools()
+  else {
+    listToolsOpen.value = true
+    if (listTools.value) listTools.value.open = true
+  }
+}
+function escapeListTools(event: KeyboardEvent): void {
+  const target = event.target as HTMLElement | null
+  if (target?.closest('details') !== event.currentTarget) return
+  if (event.defaultPrevented || !plainSearchKey(event) || event.key !== 'Escape' || !listToolsOpen.value ||
+    (event.target as HTMLElement | null)?.closest?.('input,textarea,select,[contenteditable="true"],[role="dialog"]')) return
+  event.preventDefault()
+  event.stopPropagation()
+  closeListTools()
+  listTools.value?.querySelector('summary')?.focus({ preventScroll: true })
+}
 function optionalPanel(loader: () => Promise<{ default: Component }>) {
   return defineAsyncComponent({ loader, errorComponent: () => h('p', { role: 'alert' }, '工具未加载，请收起后重新打开。') })
 }
@@ -134,13 +168,14 @@ const reportError = ref(false)
 async function toggleReadingReport(event: Event): Promise<void> {
   reportOpen.value = (event.currentTarget as HTMLDetailsElement).open
   if (!reportOpen.value || reportPanel.value || reportLoading.value || disposed) return
+  const revision = listToolRevision
   reportLoading.value = true
   reportError.value = false
   try {
     const component = (await import('@/components/BlogReadingYearReport.vue')).default
-    if (!disposed) reportPanel.value = component
-  } catch { if (!disposed) reportError.value = true }
-  finally { if (!disposed) reportLoading.value = false }
+    if (!disposed && revision === listToolRevision) reportPanel.value = component
+  } catch { if (!disposed && revision === listToolRevision) reportError.value = true }
+  finally { if (!disposed && revision === listToolRevision) reportLoading.value = false }
 }
 function closeReadingReport(): void {
   reportOpen.value = false
@@ -156,17 +191,18 @@ const archiveError = ref(false)
 const matchArchive = shallowRef<typeof matchesBlogArchiveFilter>()
 async function openArchive(event?: Event): Promise<void> {
   if ((event && !(event.currentTarget as HTMLDetailsElement).open) || archivePanel.value || archiveLoading.value || disposed) return
+  const revision = listToolRevision
   archiveError.value = false
   archiveLoading.value = true
   try {
     const [panel, dates] = await Promise.all([import('@/components/BlogAnnualArchive.vue'), import('@/lib/blog-archive')])
-    if (disposed) return
+    if (disposed || revision !== listToolRevision) return
     matchArchive.value = dates.matchesBlogArchiveFilter
     archivePanel.value = panel.default
   } catch {
-    if (!disposed) archiveError.value = true
+    if (!disposed && revision === listToolRevision) archiveError.value = true
   } finally {
-    if (!disposed) archiveLoading.value = false
+    if (!disposed && revision === listToolRevision) archiveLoading.value = false
   }
 }
 const archiveFiltering = computed(() => archiveFilter.value.year !== null || archiveFilter.value.month !== null)
@@ -484,6 +520,7 @@ function syncLayout(): void {
   const wasMobile = mobileLayout.value
   mobileLayout.value = mobileQuery?.matches ?? false
   if (!wasMobile && mobileLayout.value && !filtersOpen.value) {
+    closeListTools()
     // Search-input Arrow navigation queues its focus transfer across nextTick.
     // Invalidate that transfer on desktop -> closed-mobile transitions too.
     // The closed mobile sidebar is display:none; cancel every queued transfer.
@@ -550,6 +587,7 @@ onBeforeRouteLeave((to, from) => {
 })
 onUnmounted(() => {
   disposed = true
+  closeListTools()
   cancelHistoryFocus()
   resetSearchLocation()
   searchLocations = []
@@ -654,9 +692,10 @@ const browsableCollectionGroups = computed(() => browseBlogCollections(collectio
 const visibleCollectionGroups = computed(() => browsableCollectionGroups.value.slice(0, collectionVisibleLimit.value))
 const collectionGroupsTruncated = computed(() => browsableCollectionGroups.value.length > collectionVisibleLimit.value)
 watch([collectionSearch, collectionKind, collectionOrder], () => { collectionVisibleLimit.value = COLLECTION_DISPLAY_LIMIT })
+const selectedCollectionKey = computed(() => parseBlogCollectionTag(selectedCollection.value)?.key ?? '')
 const selectedCollectionInfo = computed(() => {
   if (!selectedCollection.value) return null
-  return collectionGroups.value.find(group => group.tag === selectedCollection.value)
+  return collectionGroups.value.find(group => group.key === selectedCollectionKey.value)
     ?? parseBlogCollectionTag(selectedCollection.value)
 })
 
@@ -689,7 +728,9 @@ const filteredPosts = computed(() => {
   const scope = searchScope.value
   const clauses = searchClauses.value.map(c => ({ ...c, value: foldSearchText(c.value) }))
   if (!keyword && !tag && !collection && !clauses.length && order === 'loaded') return source
-  const terms = mode === 'phrase' ? [keyword] : keyword.split(/\s+/u)
+  // NFKC can introduce leading spaces (e.g. spacing accents); an empty token
+  // must not make every summary match in any-word mode. Keep phrases literal.
+  const terms = mode === 'phrase' ? [keyword] : keyword.split(/\s+/u).filter(Boolean)
   const scores = new Map<PostSummary, number>()
   const matches = source.filter(post => {
     const author = foldSearchText(authorName(post.author))
@@ -810,10 +851,11 @@ function matchingSearchTags(tags: string): string[] {
   const needle = foldSearchText(search.value.trim())
   return [...new Set(tags.split(',').map(tag => tag.trim()))].filter(tag => tag && foldSearchText(tag).includes(needle))
 }
-function searchArticleTarget(slug: string): string | { path: string; query: { find: string } } {
+function searchArticleTarget(slug: string): RouteLocationRaw {
+  const target = { name: 'blog-post', params: { slug } }
   const find = searchMode.value === 'phrase' ? search.value.trim() : ''
   return find && !searchTooLong.value && !/[\ud800-\udfff]/u.test(find)
-    ? { path: `/blog/${slug}`, query: { find } } : `/blog/${slug}`
+    ? { ...target, query: { find } } : target
 }
 function relaxSearchFacets(): void {
   activeTag.value = ''
@@ -841,7 +883,9 @@ function toggleTag(name: string): void {
 }
 
 function selectCollection(tag: string): void {
-  selectedCollection.value = selectedCollection.value === tag ? '' : tag
+  const key = parseBlogCollectionTag(tag)?.key
+  if (!key) return
+  selectedCollection.value = selectedCollectionKey.value === key ? '' : tag
   finishMobileFilterSelection()
 }
 
@@ -1018,8 +1062,8 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
               <li v-for="collection in visibleCollectionGroups" :key="collection.key">
                 <button
                   class="tag-chip collection-chip"
-                  :class="{ 'is-active': selectedCollection === collection.tag }"
-                  :aria-pressed="selectedCollection === collection.tag"
+                  :class="{ 'is-active': selectedCollectionKey === collection.key }"
+                  :aria-pressed="selectedCollectionKey === collection.key"
                   :aria-label="`${collection.kindLabel}：${collection.name}，已加载 ${collection.count} 篇`"
                   data-collection-option
                   type="button"
@@ -1066,36 +1110,42 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
             <SocialLinks class="profile-socials" />
           </section>
 
-          <details class="archive-disclosure" @toggle="optionsOpen = ($event.currentTarget as HTMLDetailsElement).open">
-            <summary>热门词 · 搜索历史 · 组合筛选与本机方案{{ refined ? ' · 已启用' : '' }}</summary>
-            <BlogSearchOptions v-if="optionsOpen" :filters="currentFilters" :decode="decodeClauses"
-              :tags="savedOnly ? savedTags : allTags" :posts="savedOnly ? savedPosts : posts"
-              :history="searchHistory" :can-undo="!!removedSearchHistory.length" :session-only="historySessionOnly"
-              @apply="applyFilters" @remove="removeHistory" @undo="undoHistoryRemoval" />
-          </details>
-          <details class="archive-disclosure" @toggle="queueOpen = ($event.currentTarget as HTMLDetailsElement).open">
-            <summary>本机阅读清单 · 离线全文搜索 · 订阅提醒</summary>
-            <BlogReadingQueue v-if="queueOpen" :posts="posts" :results="filteredPosts" :saved="savedSlugs" />
-          </details>
-
-          <details v-if="!loading && !errorText" class="archive-disclosure" @toggle="openArchive">
-            <summary>年度归档</summary>
-            <component :is="archivePanel" v-if="archivePanel" v-model="archiveFilter" :posts="posts" :partial="hasMore" />
-            <p v-else-if="archiveLoading" role="status">正在加载年度归档…</p>
-            <button v-else-if="archiveError" class="saved-filter" type="button" @click="openArchive()">年度归档加载失败，重试</button>
-          </details>
-
-          <details v-if="!loading && !errorText" ref="reportDetails" class="archive-disclosure" @toggle="toggleReadingReport">
-            <summary>本机阅读年报</summary>
-            <component :is="reportPanel" v-if="reportOpen && reportPanel" :open="reportOpen" @close="closeReadingReport" />
-            <p v-else-if="reportLoading" role="status">正在加载本机阅读年报…</p>
-            <p v-else-if="reportError" role="status">年报工具加载失败，请收起后重试。</p>
+          <details ref="listTools" class="archive-disclosure visitor-tools-disclosure" :open="listToolsOpen" @click="toggleListTools" @keydown="escapeListTools">
+            <summary>更多本机工具与站点信息</summary>
+            <div v-if="listToolsOpen" class="visitor-tools-content">
+              <p class="discovery-note">搜索、筛选、收藏和阅读文章无需打开此处。下面的功能只在当前浏览器运行，不修改公开文章；打开后才加载对应工具。</p>
+              <details class="archive-disclosure" @toggle="optionsOpen = ($event.currentTarget as HTMLDetailsElement).open">
+                <summary>热门词 · 搜索历史 · 组合筛选与本机方案{{ refined ? ' · 已启用' : '' }}</summary>
+                <BlogSearchOptions v-if="optionsOpen" :filters="currentFilters" :decode="decodeClauses"
+                  :tags="savedOnly ? savedTags : allTags" :posts="savedOnly ? savedPosts : posts"
+                  :history="searchHistory" :can-undo="!!removedSearchHistory.length" :session-only="historySessionOnly"
+                  @apply="applyFilters" @remove="removeHistory" @undo="undoHistoryRemoval" />
+              </details>
+              <details class="archive-disclosure" @toggle="queueOpen = ($event.currentTarget as HTMLDetailsElement).open">
+                <summary>本机阅读清单 · 离线全文搜索 · 订阅提醒</summary>
+                <BlogReadingQueue v-if="queueOpen" :posts="posts" :results="filteredPosts" :saved="savedSlugs" />
+              </details>
+              <details v-if="!loading && !errorText" class="archive-disclosure" @toggle="openArchive">
+                <summary>年度归档</summary>
+                <component :is="archivePanel" v-if="archivePanel" v-model="archiveFilter" :posts="posts" :partial="hasMore" />
+                <p v-else-if="archiveLoading" role="status">正在加载年度归档…</p>
+                <button v-else-if="archiveError" class="saved-filter" type="button" @click="openArchive()">年度归档加载失败，重试</button>
+              </details>
+              <details v-if="!loading && !errorText" ref="reportDetails" class="archive-disclosure" @toggle="toggleReadingReport">
+                <summary>本机阅读年报</summary>
+                <component :is="reportPanel" v-if="reportOpen && reportPanel" :open="reportOpen" @close="closeReadingReport" />
+                <p v-else-if="reportLoading" role="status">正在加载本机阅读年报…</p>
+                <p v-else-if="reportError" role="status">年报工具加载失败，请收起后重试。</p>
+              </details>
+              <details class="archive-disclosure" @toggle="infoOpen = ($event.currentTarget as HTMLDetailsElement).open">
+                <summary>站点信息与已加载文章统计</summary>
+                <BlogListInfo v-if="infoOpen" :posts="posts" :has-more="hasMore" :tag-count="allTags.length" :format-date="formatDate" />
+              </details>
+            </div>
           </details>
 
           <BlogCollectionDirectory v-if="selectedCollectionInfo" :key="selectedCollectionInfo.tag"
             :collection="selectedCollectionInfo" :posts="posts" :format-date="formatDate" />
-
-          <!-- 文章列表 -->
           <section class="posts glass enter" style="--d: 0.22s" :aria-busy="loading || loadingMore">
             <header ref="resultsHeader" class="posts-header">
               <div class="posts-heading">
@@ -1199,11 +1249,6 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
               </button>
             </div>
           </section>
-
-          <details class="archive-disclosure" @toggle="infoOpen = ($event.currentTarget as HTMLDetailsElement).open">
-            <summary>站点信息与已加载文章统计</summary>
-            <BlogListInfo v-if="infoOpen" :posts="posts" :has-more="hasMore" :tag-count="allTags.length" :format-date="formatDate" />
-          </details>
         </div>
       </div>
     </main>
@@ -1580,6 +1625,12 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
 }
 
 .archive-disclosure { min-width: 0; }
+.visitor-tools-disclosure { margin-top: 18px; padding: 0 14px; border: 1px solid var(--blog-line); border-radius: 10px; background: rgba(255,255,255,.025); }
+.visitor-tools-disclosure > summary { color: var(--blog-ink-strong); }
+.visitor-tools-content { min-width: 0; padding-bottom: 8px; }
+.visitor-tools-content > .archive-disclosure { margin-top: 10px; border-top: 1px solid var(--blog-line); }
+.visitor-tools-content > .archive-disclosure:first-of-type { margin-top: 0; }
+.visitor-tools-content .discovery-note { margin: 4px 0 10px; }
 .archive-disclosure summary:focus-visible { outline: 2px solid var(--accent-soft); outline-offset: 2px; }
 .archive-disclosure summary { min-height: 44px; padding: 10px 12px; line-height: 24px; cursor: pointer; }
 
