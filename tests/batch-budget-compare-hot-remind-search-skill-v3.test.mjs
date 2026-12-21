@@ -38,17 +38,6 @@ import {
   buildRemindersIcsCalendar,
 } from '../src/lib/todoReminders.ts'
 
-import {
-  buildRouteEntries,
-  buildQuickActionEntries,
-  postsToSearchEntries,
-  isSubsequenceMatch,
-  computeFuzzyTokenScore,
-  searchHubEntriesV2,
-  sortHubSearchEntries,
-  evaluateHubInstantCommand,
-  togglePinnedQuery,
-} from '../src/lib/hubSearch.ts'
 
 import {
   DEFAULT_SKILL_NODES,
@@ -278,60 +267,6 @@ test('todoReminders v2 supports smart presets, batch overdue snooze, quiet hours
   assert.match(ics, /SUMMARY:马上开会预警/)
   assert.match(ics, /RRULE:FREQ=WEEKLY/)
   assert.match(ics, /TRIGGER:-PT30M/)
-})
-
-test('hubSearch v3 supports pinyin/alias/subsequence fuzzy matching, instant math/date commands, sorting, and pinned queries', () => {
-  assert.equal(isSubsequenceMatch('情侣册', '情侣年度回忆册'), true)
-  assert.equal(isSubsequenceMatch('旅预', '旅行预算'), true)
-  assert.equal(isSubsequenceMatch('无关', '情侣年度回忆册'), false)
-
-  const routes = buildRouteEntries('Tangwz', 'Lixq')
-  const actions = buildQuickActionEntries()
-  const posts = postsToSearchEntries([
-    { slug: 'p1', title: '旧文章', summary: 'A', tags: '前端', author: 'tangwz', created_at: 100, updated_at: 100 },
-    { slug: 'p2', title: '新文章', summary: 'B', tags: '前端', author: 'lixq', created_at: 500, updated_at: 500 },
-  ])
-  const all = [...routes, ...actions, ...posts]
-
-  // Pinyin initials lookup: 'qlkj' -> 情侣空间, 'hyc' -> 年度回忆册
-  const qlHits = searchHubEntriesV2(all, 'qlkj')
-  assert.ok(qlHits.some((e) => e.id === 'route:love'))
-
-  const hycHits = searchHubEntriesV2(all, 'hyc')
-  assert.ok(hycHits.some((e) => e.id === 'route:memories'))
-
-  // Subsequence match: '回忆册' or '年册' -> 年度回忆册
-  const subHits = searchHubEntriesV2(all, '年册')
-  assert.ok(subHits.some((e) => e.id === 'route:memories'))
-  assert.ok(computeFuzzyTokenScore(routes.find((r) => r.id === 'route:memories'), '年册').score > 0)
-
-  // Sort by newest
-  const newestPosts = sortHubSearchEntries(posts, 'newest')
-  assert.equal(newestPosts[0].id, 'post:p2')
-
-  // Instant math calculator
-  const mathAns = evaluateHubInstantCommand('= (120 + 80) * 2.5')
-  assert.ok(mathAns)
-  assert.equal(mathAns.type, 'math')
-  assert.equal(mathAns.primaryValue, '= 500')
-  assert.equal(mathAns.copyText, '500')
-
-  // Instant anniversary counter
-  const nowMs = Date.UTC(2026, 11, 12, 8, 0, 0)
-  const loveAns = evaluateHubInstantCommand('纪念日', { anniversary: '2024-05-20', nowMs })
-  assert.ok(loveAns)
-  assert.equal(loveAns.type, 'anniversary')
-  assert.match(loveAns.primaryValue, /\d+ 天/)
-
-  const dateAns = evaluateHubInstantCommand('date:2026-12-31', { nowMs })
-  assert.ok(dateAns)
-  assert.equal(dateAns.type, 'date')
-
-  // Pinned queries toggle
-  const pins1 = togglePinnedQuery([], '  #前端 笔记 ')
-  assert.deepEqual(pins1, ['#前端 笔记'])
-  const pins2 = togglePinnedQuery(pins1, '#前端 笔记')
-  assert.deepEqual(pins2, [])
 })
 
 test('aboutSkillGraph v3 computes 4-domain radar metrics, SVG polygon points, owner synergy, project stack inspector, and markdown export', () => {

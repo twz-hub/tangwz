@@ -31,12 +31,6 @@ test('TodosCollabPanel renders smoothness ratio and reset filter button', () => 
   assert.match(src, /handoffFilter !== 'all'/)
 })
 
-test('HubCommandBar renders quick command mode toggle button', () => {
-  const src = readSrc('src/components/HubCommandBar.vue')
-  assert.match(src, /切换快捷指令模式/)
-  assert.match(src, /&gt; 指令/)
-})
-
 test('TravelMapAggregation renders clickable top destination pill', () => {
   const source = readSrc('src/components/travel/TravelMapAggregation.vue')
   assert.match(source, /最常去：/)
@@ -65,26 +59,3 @@ test('TodosView renders untagged todo filter pill', () => {
   assert.match(source, /__untagged__/)
 })
 
-test('HubDataCards separates card navigation from order and pin controls', () => {
-  const source = readSrc('src/components/HubDataCards.vue')
-  const card = source.match(/<article\b[\s\S]*?<\/article>/)?.[0]
-  assert.ok(card, 'each data card has a non-interactive article wrapper')
-  const navigation = card.match(/<RouterLink\b[\s\S]*?<\/RouterLink>/)?.[0]
-  assert.ok(navigation, 'the title is a real route link')
-  assert.doesNotMatch(navigation, /<button\b|role="button"/)
-  assert.equal([...card.matchAll(/<button\b/g)].length, 3, 'both order controls and the pin control remain separate')
-  assert.match(card, /<\/RouterLink>\s*<div class="metric-top-right" role="group"/)
-  assert.doesNotMatch(card, /@keydown\.(enter|space)|@click="router\.push/)
-})
-
-test('HubDataCards renders clickable attention notification pill', () => {
-  const source = readSrc('src/components/HubDataCards.vue')
-  assert.match(source, /<article[\s\S]*?class="glass hub-metric-card spotlight"/)
-  assert.match(source, /<RouterLink[\s\S]*?class="metric-card-link"[\s\S]*?:to="card\.to"[\s\S]*?\/?>/)
-  assert.match(source, /\.metric-card-link::after\s*\{[^}]*position:\s*absolute;[^}]*z-index:\s*1;/s)
-  assert.match(source, /\.metric-top-right button\s*\{[^}]*z-index:\s*2;/s)
-  assert.doesNotMatch(source, /class="glass hub-metric-card spotlight"[\s\S]*?role="button"/)
-  assert.match(source, /通知：需关注/)
-  assert.match(source, /quickFilterMode === 'attention' \? 'all' : 'attention'/)
-  assert.doesNotMatch(source, /<button[\s\S]*?role="status"[\s\S]*?\n\s*通知：需关注/)
-})

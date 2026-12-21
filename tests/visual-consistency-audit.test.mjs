@@ -16,10 +16,9 @@ const TARGET_FILES = [
   'src/views/YearbookView.vue',
   'src/views/GuestbookView.vue',
   'src/views/TodosView.vue',
-  'src/components/HubDataCards.vue',
 ]
 
-test('all 5 pages/components use unified card radius (12px) without legacy 10px/14px/15px/0.75rem/1rem drift', () => {
+test('all 4 pages/components use unified card radius (12px) without legacy 10px/14px/15px/0.75rem/1rem drift', () => {
   for (const rel of TARGET_FILES) {
     const style = readPageStyles(rel)
     assert.ok(style.length > 0, `${rel} should have a <style> block`)
@@ -28,7 +27,7 @@ test('all 5 pages/components use unified card radius (12px) without legacy 10px/
   }
 })
 
-test('all 5 pages/components avoid sub-11px micro font-size', () => {
+test('all 4 pages/components avoid sub-11px micro font-size', () => {
   for (const rel of TARGET_FILES) {
     const style = readPageStyles(rel)
     assert.doesNotMatch(style, /font-size:\s*(10px|10\.5px)\b/, `${rel} has sub-11px font-size`)

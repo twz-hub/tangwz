@@ -34,16 +34,6 @@ import {
   toggleTodoSubtask,
   upsertTodoSubtask,
 } from '../src/lib/todosCollab.ts'
-import {
-  HUB_MOOD_OPTIONS,
-  HUB_POMO_PRESETS,
-  computeHubCountdownSummary,
-  filterHubQuotes,
-  formatPomoClock,
-  normalizeHubDailyState,
-  recordFocusCompletion,
-  toggleQuoteFavorite,
-} from '../src/lib/hubWidgets.ts'
 
 const read = (rel) => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8')
 
@@ -277,38 +267,3 @@ test('Todos Collaboration v2 manages subtasks, handoff states, synergy board, an
   assert.match(todosVue, /协作看板/)
 })
 
-test('Hub Widgets v2 computes anniversary/milestone countdowns, focus presets, quote favorites, and daily state', () => {
-  assert.equal(HUB_POMO_PRESETS.length, 4)
-  assert.equal(HUB_MOOD_OPTIONS.length, 5)
-  assert.equal(formatPomoClock(25 * 60), '25:00')
-
-  const rec1 = recordFocusCompletion(null, '2026-12-12', 25 * 60)
-  assert.deepEqual(rec1, { date: '2026-12-12', sessions: 1, focusMinutes: 25 })
-  const rec2 = recordFocusCompletion(rec1, '2026-12-12', 45 * 60)
-  assert.deepEqual(rec2, { date: '2026-12-12', sessions: 2, focusMinutes: 70 })
-
-  const favs1 = toggleQuoteFavorite([], 'q-shine')
-  assert.deepEqual(favs1, ['q-shine'])
-  const favQuotes = filterHubQuotes('all', true, favs1)
-  assert.equal(favQuotes.length, 1)
-  assert.equal(favQuotes[0]?.id, 'q-shine')
-
-  const countdown = computeHubCountdownSummary('2023-05-20', new Date('2026-12-12T10:00:00Z'))
-  assert.ok(countdown.daysTogether > 1000)
-  assert.equal(countdown.nextAnniversaryDate, '2027-05-20')
-  assert.ok(countdown.nextMilestoneDays >= countdown.daysTogether)
-
-  const daily = normalizeHubDailyState(
-    { date: '2026-12-12', mood: 'sparkle', memo: '今天也很开心', focusSessions: 3, focusMinutes: 75 },
-    '2026-12-12',
-  )
-  assert.equal(daily.mood, 'sparkle')
-  assert.equal(daily.focusSessions, 3)
-
-  const rolledDaily = normalizeHubDailyState(daily, '2026-12-13')
-  assert.equal(rolledDaily.focusSessions, 0)
-  assert.equal(rolledDaily.memo, '今天也很开心')
-
-  const hubVue = read('src/views/HubView.vue')
-  assert.match(hubVue, /HubWidgetsBar/)
-})

@@ -36,16 +36,6 @@ import {
   formatReminderBriefingMarkdown,
   resolveEscalationTier,
 } from '../src/lib/todoReminders.ts'
-import {
-  HUB_COMMAND_MACROS,
-  buildQuickActionEntries,
-  buildRouteEntries,
-  evaluateHubInstantCommand,
-  parseHubSearchQuery,
-  postsToSearchEntries,
-  recordEntryUsage,
-  searchHubEntriesV2,
-} from '../src/lib/hubSearch.ts'
 
 const read = (rel) => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8')
 
@@ -260,64 +250,9 @@ test('Todos Reminders v3 supports workdays/biweekly repeat rules, conflict detec
   assert.match(rcVue, /advanceRecurringReminderWithStreak/)
 })
 
-test('Hub Search v4 supports exclusion/category/author filters, command macros, currency/unit/color instant converters, and usage frequency boost', () => {
-  assert.ok(HUB_COMMAND_MACROS.length >= 3)
-  const parsedMacro = parseHubSearchQuery('macro:trip')
-  assert.deepEqual(parsedMacro.tokens, ['旅行', '清单'])
-
-  const parsedFilter = parseHubSearchQuery('cat:life author:tangwz -小窝 旅行')
-  assert.equal(parsedFilter.categoryFilter, 'life')
-  assert.equal(parsedFilter.authorFilter, 'tangwz')
-  assert.deepEqual(parsedFilter.excludedTerms, ['小窝'])
-
-  const routes = buildRouteEntries('Tangwz', 'Lixq')
-  const actions = buildQuickActionEntries()
-  const posts = postsToSearchEntries([
-    { slug: 'a1', title: '前端笔记 A', summary: 'S', tags: '前端', author: 'tangwz', created_at: 100, updated_at: 100 },
-    { slug: 'a2', title: '前端笔记 B', summary: 'S', tags: '前端', author: 'lixq', created_at: 100, updated_at: 100 },
-  ])
-  const all = [...routes, ...actions, ...posts]
-
-  // Exclude filter removes matching entries
-  const lifeNoNest = searchHubEntriesV2(all, 'cat:life -小窝')
-  assert.ok(lifeNoNest.length > 0)
-  assert.ok(lifeNoNest.every((e) => e.id !== 'route:nest'))
-
-  // Usage frequency boost prioritizes frequently opened entry on tie
-  const usage = recordEntryUsage({}, 'post:a2')
-  const rankedWithUsage = searchHubEntriesV2(posts, '前端笔记', { usageCounts: usage })
-  assert.equal(rankedWithUsage[0].id, 'post:a2')
-
-  // Currency converter
-  const fx = evaluateHubInstantCommand('10000 jpy to cny')
-  assert.ok(fx)
-  assert.equal(fx.type, 'currency')
-  assert.equal(fx.primaryValue, '480.00 CNY')
-
-  // Unit converter
-  const unit = evaluateHubInstantCommand('10 km to mi')
-  assert.ok(unit)
-  assert.equal(unit.type, 'unit')
-  assert.match(unit.primaryValue, /6\.21/)
-
-  // Hex color converter
-  const color = evaluateHubInstantCommand('#6366f1')
-  assert.ok(color)
-  assert.equal(color.type, 'color')
-  assert.equal(color.primaryValue, 'rgb(99, 102, 241)')
-
-  const cmdVue = read('src/components/HubCommandBar.vue')
-  assert.match(cmdVue, /HUB_COMMAND_MACROS/)
-  assert.match(cmdVue, /recordEntryUsage/)
-  assert.match(cmdVue, /scopeCountMap\[tab\.key\]/)
-  assert.match(cmdVue, /hub-search-footer/)
-  assert.match(cmdVue, /正在加载文章索引/)
-})
-
-test('Visible UI deepening strips are rendered in all five target components', () => {
+test('Visible UI deepening strips are rendered in all four target components', () => {
   assert.match(read('src/components/TravelBudgetCalc.vue'), /travel-budget-health-strip/)
   assert.match(read('src/components/yearbook/YearbookComparePanel.vue'), /yb-cmp-delta-strip/)
   assert.match(read('src/components/guestbook/GuestbookHotBoard.vue'), /gb-hot-momentum-strip/)
   assert.match(read('src/components/todos/TodosReminderCenter.vue'), /rc-rhythm-strip/)
-  assert.match(read('src/components/HubCommandBar.vue'), /hub-search-status-strip/)
 })

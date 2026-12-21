@@ -279,46 +279,6 @@ test('todosCalendar v2: workload levels, week view model, rescheduling, and agen
   assert.ok(md.includes('打包行李'))
 })
 
-test('hubDataCards v2: vitality index, category filter, pinned cards, sparkline, and markdown', async () => {
-  const {
-    buildHubDataSummary,
-    computeSiteVitalityIndex,
-    togglePinnedHubCard,
-    filterAndSortHubCards,
-    buildCardSparklinePoints,
-    formatHubDataMarkdown,
-  } = await loadTsModule('src/lib/hubDataCards.ts')
-
-  const report = buildHubDataSummary({
-    anniversary: '2023-05-20',
-    blogSince: '2026-10-24',
-    nowMs: Date.UTC(2026, 11, 12),
-    posts: [{ slug: 'p1', title: 'Hello', author: 'tangwz', created_at: Date.UTC(2026, 11, 10) }],
-    guestbook: [{ id: 1, nickname: 'A', content: 'Hi', created_at: Date.UTC(2026, 11, 11) }],
-    wishes: [{ id: 1, done: true }],
-    devices: [{ id: 'tangwz-pc', name: 'PC', online: true, author: 'tangwz' }],
-  })
-
-  const vitality = computeSiteVitalityIndex(report)
-  assert.ok(vitality.score >= 10 && vitality.score <= 100)
-
-  const pins = togglePinnedHubCard([], 'devices')
-  assert.deepEqual(pins, ['devices'])
-
-  const sorted = filterAndSortHubCards(report.cards, { category: 'all', pinnedIds: pins })
-  assert.equal(sorted[0].id, 'devices')
-
-  const loveOnly = filterAndSortHubCards(report.cards, { category: 'love' })
-  assert.equal(loveOnly.length, 2)
-
-  const poly = buildCardSparklinePoints([1, 3, 2, 5], 56, 18)
-  assert.equal(poly.split(' ').length, 4)
-
-  const md = formatHubDataMarkdown(report)
-  assert.ok(md.includes('# 全站实时脉冲摘要'))
-  assert.ok(md.includes('站点活力指数'))
-})
-
 test('aboutGuestbookHighlights v2: theme classification, search/sort, friend roll, spotlight, and digest', async () => {
   const {
     classifyMessageTheme,

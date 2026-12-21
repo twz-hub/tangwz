@@ -32,16 +32,6 @@ import {
   getDayAgenda,
 } from '../src/lib/todosCalendar.ts'
 
-import {
-  buildRouteEntries,
-  buildQuickActionEntries,
-  postsToSearchEntries,
-  parseHubSearchQuery,
-  searchHubEntriesV2,
-  highlightSearchMatch,
-  extractPopularPostTags,
-  recordSearchHistory,
-} from '../src/lib/hubSearch.ts'
 
 import {
   DEFAULT_TIMELINE_MILESTONES,
@@ -284,45 +274,6 @@ test('todos calendar builds 42-day month grid, maps due/created/habit items, and
   const dec24 = getDayAgenda(model, '2026-12-24')
   assert.ok(dec24)
   assert.deepEqual(dec24.habitCheckins, ['早睡'])
-})
-
-test('hub search v2 parses scope/tag prefixes, ranks multi-token queries, highlights segments safely, and manages history', () => {
-  const parsedAction = parseHubSearchQuery('> 极简')
-  assert.equal(parsedAction.scope, 'action')
-  assert.equal(parsedAction.cleanQuery, '极简')
-
-  const parsedTag = parseHubSearchQuery('post: #vue 笔记')
-  assert.equal(parsedTag.scope, 'post')
-  assert.equal(parsedTag.tagFilter, 'vue')
-  assert.deepEqual(parsedTag.tokens, ['笔记'])
-
-  const routes = buildRouteEntries('Tangwz', 'Lixq')
-  const actions = buildQuickActionEntries()
-  const posts = [
-    { slug: 'vue-guide', title: 'Vue 3 液态玻璃实践笔记', summary: '手写毛玻璃组件', tags: 'Vue, CSS, 前端', author: 'tangwz', created_at: 100, updated_at: 200 },
-  ]
-  const allEntries = [...routes, ...actions, ...postsToSearchEntries(posts)]
-
-  const actionHits = searchHubEntriesV2(allEntries, '> 极简')
-  assert.ok(actionHits.length > 0)
-  assert.equal(actionHits[0].kind, 'action')
-
-  const tagHits = searchHubEntriesV2(allEntries, '#vue 笔记')
-  assert.equal(tagHits.length, 1)
-  assert.equal(tagHits[0].id, 'post:vue-guide')
-
-  const segments = highlightSearchMatch('Vue 3 液态玻璃实践笔记', '液态 笔记')
-  assert.deepEqual(
-    segments.filter((s) => s.matched).map((s) => s.text),
-    ['液态', '笔记'],
-  )
-
-  const popularTags = extractPopularPostTags(posts)
-  assert.equal(popularTags.length, 3)
-  assert.equal(popularTags[0].count, 1)
-
-  const hist = recordSearchHistory(['旅行', '回忆册'], '旅行', 5)
-  assert.deepEqual(hist, ['旅行', '回忆册'])
 })
 
 test('about timeline v3 filters by query/tag/major, groups phases, compares milestones, and exports markdown', () => {

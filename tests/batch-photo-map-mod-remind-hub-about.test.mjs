@@ -240,45 +240,6 @@ test('todoReminders: buckets reminders, builds center model, and computes snooze
   assert.equal(nextMonthly, '2026-02-28T09:00')
 })
 
-test('hubDataCards: builds 6 metric cards and summary metrics from site snapshot', async () => {
-  const { buildHubDataSummary } = await loadTsModule('src/lib/hubDataCards.ts')
-
-  const nowMs = Date.UTC(2026, 11, 12, 8, 0, 0)
-  const report = buildHubDataSummary({
-    nowMs,
-    anniversary: '2024-05-20',
-    blogSince: '2026-10-24',
-    posts: [
-      { slug: 'a', title: 'Vue3 实践', author: 'tangwz', created_at: nowMs - 86400_000 },
-      { slug: 'b', title: 'Worker 边缘限频', author: 'tangwz', created_at: nowMs - 86400_000 * 5 },
-    ],
-    guestbook: [
-      { id: 1, nickname: '访客A', content: '加油', created_at: nowMs - 3600_000 },
-      { id: 2, nickname: '访客B', content: '好看', created_at: nowMs - 86400_000 * 10 },
-    ],
-    wishes: [
-      { id: 1, done: true },
-      { id: 2, done: false },
-    ],
-    devices: [
-      { id: 'tangwz-pc', name: 'PC', online: true, author: 'tangwz' },
-      { id: 'lixq-phone', name: 'Phone', online: false, author: 'lixq' },
-    ],
-    habitCompletedToday: 3,
-    habitTotal: 4,
-  })
-
-  assert.equal(report.cards.length, 6)
-  assert.equal(report.cards[0].id, 'days')
-  assert.ok(report.daysTogether > 500)
-  assert.equal(report.postCount, 2)
-  assert.equal(report.guestbookCount, 2)
-  assert.equal(report.recentGuestbook7d, 1)
-  assert.equal(report.wishCompletionPct, 50)
-  assert.equal(report.onlineDeviceCount, 1)
-  assert.equal(report.totalDeviceCount, 2)
-})
-
 test('aboutGuestbookHighlights: ranks and filters featured guestbook messages', async () => {
   const { selectFeaturedGuestbook } = await loadTsModule('src/lib/aboutGuestbookHighlights.ts')
 
