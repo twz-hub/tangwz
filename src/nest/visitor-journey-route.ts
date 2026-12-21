@@ -134,6 +134,21 @@ export function createVisitorJourneyRoute(presetId: unknown = 'company'): Visito
   return preset ? freezeRoute(preset.id, preset.stops) : null
 }
 
+/** A short versioned text code contains only a fixed route plan, never visit facts. */
+export function encodeVisitorJourneyRoute(value: unknown): string | null {
+  try {
+    const current = routeSnapshot(value)
+    return current ? `nest1:${current.presetId}:${current.stops.join(',')}` : null
+  } catch { return null }
+}
+
+/** Reject non-text, oversized, unknown and malformed codes before constructing fixed data. */
+export function decodeVisitorJourneyRoute(value: unknown): VisitorJourneyRoute | null {
+  if (typeof value !== 'string' || value.length > 64) return null
+  const code = value.trim(), match = code.length <= 64 && /^nest1:(company|quiet|room|custom):([a-z]+(?:,[a-z]+)*)$/.exec(code)
+  return match ? routeSnapshot({ presetId: match[1], stops: match[2]!.split(',') }) : null
+}
+
 /** A read-only view of existing visit facts; order never imposes a completion order. */
 export function visitorJourneyRouteView(route: unknown, facts: unknown): VisitorJourneyRouteView | null {
   try {
@@ -159,6 +174,10 @@ export function applyVisitorJourneyRouteAction(route: unknown, action: unknown, 
   try {
     const current = routeSnapshot(route)
     if (!current) return null
+    if (action === 'restore') {
+      const restored = decodeVisitorJourneyRoute(id)
+      return restored && encodeVisitorJourneyRoute(restored) !== encodeVisitorJourneyRoute(current) ? restored : null
+    }
     if (action === 'prune') {
       const visit = factsSnapshot(facts)
       if (!visit) return null

@@ -4,7 +4,7 @@ import { VISITOR_JOURNEY_CATEGORIES, VISITOR_JOURNEY_LABELS, visitorJourneyMood,
 import type { VisitorMood } from '@/nest/visitor-reaction'
 import {
   VISITOR_JOURNEY_ROUTE_PRESETS, VISITOR_JOURNEY_ROUTE_STOPS, createVisitorJourneyRouteEditor,
-  visitorJourneyRouteView,
+  encodeVisitorJourneyRoute, decodeVisitorJourneyRoute, visitorJourneyRouteView,
 } from '@/nest/visitor-journey-route'
 
 const props = withDefaults(defineProps<{
@@ -29,11 +29,23 @@ const rewards = computed(() => visitorJourneyRewards(props.state))
 const selected = computed(() => rewards.value.find(reward => reward.id === opened.value && reward.earned))
 const available = computed(() => props.visible && !props.disabled && !hidden.value && validScene.value)
 
-const routeOpen = ref(false)
-const routeSurface = ref<HTMLDetailsElement | null>(null)
+const routeOpen = ref(false), transferOpen = ref(false), routeCodeDraft = ref('')
+const routeSurface = ref<HTMLDetailsElement | null>(null), transferSurface = ref<HTMLDetailsElement | null>(null)
 let routeEditor: ReturnType<typeof createVisitorJourneyRouteEditor> | null = null
 const route = ref<ReturnType<ReturnType<typeof createVisitorJourneyRouteEditor>['getState']> | null>(null)
 const routeView = computed(() => visitorJourneyRouteView(route.value?.route, props.state))
+const routeCode = computed(() => route.value && encodeVisitorJourneyRoute(route.value.route))
+const routeDraft = computed(() => decodeVisitorJourneyRoute(routeCodeDraft.value))
+const routeCodeInput = () => {
+  const version = epoch.value, session = props.sessionToken, generation = props.sceneGeneration
+  return (event: Event) => {
+    const target = event.target as HTMLInputElement | null
+    if (!accepts(event, version, session, generation, 'input') || !routeOpen.value || !transferOpen.value
+      || target !== transferSurface.value?.querySelector('[data-route-import]')) return
+    routeCodeDraft.value = target?.value.slice(0, 65) ?? ''
+    epoch.value++
+  }
+}
 // Shared native construction only; one versioned disclosure listener owns all route edits.
 function routeButton(action: string, id: string, label: string, attrs: Record<string, unknown> = {}) {
   return h('button', { type: 'button', disabled: !available.value, 'data-route-action': action, 'data-route-id': id, ...attrs }, label)
@@ -66,6 +78,7 @@ function clearRoute(restoreFocus = false) {
   const surface = routeSurface.value, focused = surface?.contains(document.activeElement)
   if (surface) surface.open = false
   routeOpen.value = false; route.value = null; routeEditor = null
+  clearTransfer()
   if (restoreFocus && focused && !document.hidden) surface?.querySelector('summary')?.focus()
 }
 function clear() {
@@ -74,6 +87,13 @@ function clear() {
   requested.value = false
   composing.value = false
   clearRoute(false)
+}
+function clearTransfer() { if (transferSurface.value) transferSurface.value.open = false; transferOpen.value = false; routeCodeDraft.value = ''; epoch.value++ }
+function transferDisclosure(event: Event & { currentTarget: HTMLDetailsElement }) {
+  const surface = event.currentTarget
+  if (surface !== transferSurface.value) return
+  if (!surface.open || !active || !available.value || document.hidden || !routeOpen.value || composing.value) clearTransfer()
+  else transferOpen.value = true
 }
 
 function routeDisclosure(event: Event & { currentTarget: HTMLDetailsElement }) {
@@ -99,16 +119,16 @@ const routeAction = computed(() => {
     const button = (event.target as Element | null)?.closest?.('button') as HTMLButtonElement | null
     if (surface?.open && event.currentTarget === surface && routeOpen.value && snapshot === route.value && facts === props.state
       && routeView.value && button && surface.contains(button) && !button.disabled && accepts(event, presentation, session, generation)) {
-      const next = routeEditor?.apply(button.getAttribute('data-route-action'), button.getAttribute('data-route-id'), Number(button.getAttribute('data-route-direction')), facts)
-      if (next) route.value = next
+      const next = routeEditor?.apply(button.getAttribute('data-route-action'), button.getAttribute('data-route-action') === 'restore' ? routeCodeDraft.value : button.getAttribute('data-route-id'), Number(button.getAttribute('data-route-direction')), facts)
+      if (next) { route.value = next; clearTransfer() }
     }
   }
 })
 
-function accepts(event: MouseEvent & Partial<Pick<KeyboardEvent, 'isComposing' | 'keyCode'>>, version: number, session: number, generation: number) {
+function accepts(event: Event & Partial<Pick<KeyboardEvent, 'isComposing' | 'keyCode'>>, version: number, session: number, generation: number, type = 'click') {
   return active && available.value && !document.hidden && !composing.value && version === epoch.value
     && session === props.sessionToken && generation === props.sceneGeneration
-    && event.type === 'click' && event.isTrusted && !event.defaultPrevented && !event.isComposing && event.keyCode !== 229
+    && event.type === type && event.isTrusted && !event.defaultPrevented && !event.isComposing && event.keyCode !== 229
 }
 
 // Each rendered closure expires on hide/close/session/scene change, including detached DOM nodes.
@@ -168,6 +188,17 @@ const JourneyContent = withCtx(() => {
       routeOpen.value && routeView.value ? h('div', [
         h('p', { id: id + '-route-boundary', class: 'boundary' }, 'Tab/Shift+Tab 浏览，Enter/空格操作，Escape 收起并回标题。顺序自选，不自动移动/互动。'),
         h('p', routeView.value.summary),
+        h('details', { ref: transferSurface, class: 'route-transfer', open: transferOpen.value, onToggle: transferDisclosure }, [
+          h('summary', '路线分享／恢复'),
+          transferOpen.value ? h('div', { class: 'route-transfer-fields' }, [
+            h('label', ['路线分享码', h('input', { class: 'field', readOnly: true, value: routeCode.value ?? '' })]),
+            h('input', { type: 'text', class: 'field', 'aria-label': '粘贴路线代码', 'data-route-import': '', value: routeCodeDraft.value,
+              maxLength: 65, autoComplete: 'off', spellcheck: false, onInput: routeCodeInput() }),
+            routeDraft.value && h('p', { class: 'route-preview', role: 'status', 'aria-live': 'polite', 'aria-atomic': 'true' },
+              `仅预览，不恢复体验：${routeDraft.value.stops.map(stop => VISITOR_JOURNEY_ROUTE_STOPS.find(item => item.id === stop)?.label).join('、')}`),
+            routeButton('restore', '', '采用待恢复路线', { disabled: !available.value || !routeDraft.value || encodeVisitorJourneyRoute(routeDraft.value) === routeCode.value }),
+          ]) : null,
+        ]),
         RouteContent(),
       ]) : null,
     ]),
@@ -201,6 +232,10 @@ const JourneyContent = withCtx(() => {
 .route-presets button { flex: 1 1 140px; text-align: left; }
 .route-choices { min-width: 0; margin: 8px 0; padding: 8px; border: 1px dashed #ffffff60; border-radius: 8px; }
 .route-choices legend { padding-inline: 6px; }
+.route-transfer { margin-block: 8px; }
+.route-transfer-fields { display: grid; gap: 6px; padding-block: 8px; }
+.route-transfer input { width: 100%; min-width: 0; }
+.route-preview { border-inline-start: 2px solid #fff; padding-inline-start: 8px; }
 .route-choice-buttons button[aria-pressed="true"] { border-style: solid; box-shadow: inset 0 -2px #fff; }
 .route-stops { display: grid; gap: 8px; margin: 8px 0; padding: 0; list-style: none; }
 .route-stops li { min-width: 0; padding: 8px; border: 1px dashed #ffffff55; border-radius: 8px; }

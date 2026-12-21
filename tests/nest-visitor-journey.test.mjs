@@ -22,6 +22,9 @@ assert.deepEqual(compiled.diagnostics, [])
 class TestMouseEvent extends Event {
   constructor(type = 'click', trusted = true) { super(type, { cancelable: true }); Object.defineProperty(this, 'isTrusted', { value: trusted }) }
 }
+class TestInputEvent extends Event {
+  constructor(trusted = true) { super('input', { cancelable: true, bubbles: true }); Object.defineProperty(this, 'isTrusted', { value: trusted }) }
+}
 const click = (trusted = true) => new TestMouseEvent('click', trusted)
 const keyboardClick = () => Object.defineProperty(click(), 'detail', { value: 0 })
 const keyEvent = (type, key, options = {}) => {
@@ -38,11 +41,12 @@ const isRouteControl = (node, action, id) => node.props['data-route-action'] ===
 function mount(initialState = journey.createVisitorJourneyState(), initialProps = {}) {
   const node = type => vue.markRaw({ type, text: '', children: [], props: {}, parent: null, open: false,
     getAttribute(name) { const value = this.props?.[name]; return value === undefined ? null : String(value) },
+    querySelectorAll(selector) { return selector === 'input' ? this.children.flatMap(child => child.type === 'input' ? [child] : child.querySelectorAll?.(selector) ?? []) : [] },
     closest(selector) { return selector === this.type ? this : this.parent?.closest(selector) ?? null },
-    get disabled() { return this.props.disabled === true },
+    get disabled() { return this.props.disabled === true }, get tagName() { return this.type.toUpperCase() },
     focus() { document.activeElement = this },
     contains(target) { return this === target || this.children.some(child => child.contains?.(target)) },
-    querySelector(selector) { return selector === 'summary' ? this.children.find(child => child.type === 'summary') ?? this.children.map(child => child.querySelector?.(selector)).find(Boolean) : null } })
+    querySelector(selector) { return selector === 'summary' ? this.children.find(child => child.type === 'summary') ?? this.children.map(child => child.querySelector?.(selector)).find(Boolean) : selector === 'input' || selector === '[data-route-import]' ? this.querySelectorAll('input').find(child => selector === 'input' || child.props['data-route-import'] !== undefined) ?? null : null } })
   const root = node('root')
   const renderer = vue.createRenderer({
     createElement: node, createText: text => Object.assign(node('#text'), { text }), createComment: text => Object.assign(node('#comment'), { text }),
@@ -957,6 +961,166 @@ test('composition lifecycle alone protects Enter and Escape when browser key fla
   assert.equal(escape.defaultPrevented, false)
   await guide.open()
   assert.deepEqual(guide.counts(), [0, 0])
+})
+
+function transferHarness(panel, guide) {
+  const input = label => panel.all().find(node => node.type === 'input' && node.props['aria-label'] === label)
+  const draft = () => input('粘贴路线代码')
+  const exported = () => panel.all().find(node => node.type === 'input' && node.props.readOnly)
+  const preview = () => panel.all().find(node => node.props.class === 'route-preview')
+  const open = async () => { const surface = panel.all().find(node => node.type === 'details' && node.props.class === 'route-transfer'); surface.open = true; surface.props.onToggle({ currentTarget: surface }); await vue.nextTick(); if (!draft()) { surface.open = false; surface.props.onToggle({ currentTarget: surface }); await vue.nextTick(); surface.open = true; surface.props.onToggle({ currentTarget: surface }); await vue.nextTick() } }
+  const enter = async (value, event = new TestInputEvent()) => {
+    const field = draft()
+    assert.ok(field, 'route code field is inside the open itinerary')
+    field.value = value
+    field.props.onInput(currentTarget(event, field))
+    await vue.nextTick()
+    return draft()
+  }
+  return { draft, exported, preview, open, enter }
+}
+
+test('route sharing exports fixed route codes only; typing previews without applying and explicit restore is undoable', async t => {
+  const initial = complete(journey.createVisitorJourneyState(6, 0, 4), 1, 'cat')
+  const panel = mount(initial), guide = routeHarness(panel), transfer = transferHarness(panel, guide)
+  t.after(() => panel.app.unmount())
+  assert.equal(transfer.exported(), undefined, 'no code or form at the collapsed visitor entry')
+  await guide.open()
+  const sharing = panel.all().find(node => node.type === 'details' && node.props.class === 'route-transfer')
+  assert.ok(sharing)
+  assert.equal(textOf(sharing.children.find(node => node.type === 'summary')), '路线分享／恢复')
+  assert.equal(sharing.open, false, 'sharing remains in a second native disclosure')
+  assert.equal(transfer.exported(), undefined, 'sharing details stay unopened')
+  await transfer.open()
+  assert.equal(transfer.exported().props.readOnly, true)
+  assert.equal(transfer.exported().props.value, 'nest1:company:pet,feed,play')
+  assert.equal(transfer.draft().props.maxLength, 65)
+  assert.equal(guide.control('restore').disabled, true)
+  assert.ok(await transfer.enter('nest1:custom:fire,pet,tea'))
+  assert.deepEqual(guide.rows(), ['pet', 'feed', 'play'], 'input never adopts a route')
+  assert.deepEqual(guide.counts(), [0, 0])
+  assert.ok(transfer.preview())
+  assert.match(textOf(transfer.preview()), /添一把火.*摸摸麦麦.*喝杯热茶/)
+  assert.equal(guide.control('restore').disabled, false)
+  const facts = panel.props.state
+  await guide.send('restore', undefined, keyboardClick())
+  assert.deepEqual(guide.rows(), ['fire', 'pet', 'tea'])
+  assert.deepEqual(guide.counts(), [1, 0])
+  assert.equal(transfer.draft(), undefined, 'adoption closes sharing and clears the temporary input and preview')
+  assert.equal(transfer.preview(), undefined)
+  await transfer.open()
+  assert.equal(transfer.exported().props.value, 'nest1:custom:fire,pet,tea')
+  assert.match(panel.text(), /已体验 1\/3 项/, 'completion comes from the existing visit, not the code')
+  await guide.send('undo')
+  assert.deepEqual(guide.rows(), ['pet', 'feed', 'play'])
+  await guide.send('redo')
+  assert.deepEqual(guide.rows(), ['fire', 'pet', 'tea'])
+  assert.equal(panel.props.state, facts)
+  assert.deepEqual(panel.emitted, [])
+})
+
+test('invalid, oversized, untrusted, prevented and stale restore operations do not edit or consume history', async t => {
+  const panel = mount(journey.createVisitorJourneyState(2, 0, 1)), guide = routeHarness(panel), transfer = transferHarness(panel, guide)
+  t.after(() => panel.app.unmount())
+  await guide.open()
+  await transfer.open()
+  await guide.send('preset', 'quiet')
+  assert.equal(transfer.draft(), undefined, 'editing clears the open sharing details and draft')
+  await transfer.open()
+  await guide.send('undo')
+  assert.equal(transfer.draft(), undefined, 'editing history clears sharing details and draft')
+  await transfer.open()
+  for (const code of ['nest2:custom:tea', 'nest1:custom:tea,tea', 'nest1:custom:tea' + 'x'.repeat(1000), '']) {
+    await transfer.enter(code)
+    assert.equal(transfer.preview(), undefined)
+    assert.equal(guide.control('restore').disabled, true)
+    assert.ok(transfer.draft().props.value.length <= 65)
+    await guide.send('restore')
+    assert.deepEqual(guide.counts(), [0, 1])
+  }
+  assert.ok(await transfer.enter('nest1:company:pet,feed,play'))
+  assert.ok(transfer.preview(), 'a matching code can be inspected without making a history edit')
+  await guide.send('restore')
+  assert.deepEqual(guide.counts(), [0, 1], 'restoring an identical code preserves redo')
+  assert.ok(await transfer.enter('nest1:custom:tea,fire'))
+  for (const event of [click(false), new TestMouseEvent('keydown'), Object.assign(click(), { isComposing: true }), Object.assign(click(), { keyCode: 229 }), (() => { const event = click(); event.preventDefault(); return event })()]) {
+    await guide.send('restore', undefined, event)
+    assert.deepEqual(guide.counts(), [0, 1])
+  }
+  const stale = guide.surface().props.onClick, button = guide.control('restore')
+  const staleInput = transfer.draft().props.onInput, input = transfer.draft()
+  assert.ok(await transfer.enter('nest1:custom:art'))
+  assert.ok(await transfer.enter('nest1:custom:tea,fire'))
+  input.value = 'nest1:custom:art'
+  staleInput(currentTarget(new TestInputEvent(), input))
+  await vue.nextTick()
+  assert.equal(transfer.draft().props.value, 'nest1:custom:tea,fire', 'a stale input callback cannot revive its draft after A→B→A')
+  stale(delegated(click(), button, guide.surface()))
+  await vue.nextTick()
+  assert.deepEqual(guide.counts(), [0, 1], 'draft A→B→A does not revive the earlier restore handler')
+  const staleFacts = guide.surface().props.onClick
+  panel.props.state = complete(panel.props.state, 1, 'tea')
+  await vue.nextTick()
+  staleFacts(delegated(click(), guide.control('restore'), guide.surface()))
+  await vue.nextTick()
+  assert.deepEqual(guide.counts(), [0, 1], 'new facts expire a pending action even though the input remains')
+  await guide.send('restore')
+  assert.deepEqual(guide.rows(), ['tea', 'fire'])
+  assert.deepEqual(guide.counts(), [1, 0])
+  assert.match(panel.text(), /已体验 1\/2 项/)
+  assert.equal(transfer.draft(), undefined, 'adoption clears sharing')
+  await transfer.open()
+  const before = transfer.draft().props.value
+  await transfer.enter('nest1:custom:art', new TestInputEvent(false))
+  assert.equal(transfer.draft().props.value, before, 'script-dispatched input does not replace a route draft')
+  assert.deepEqual(panel.emitted, [])
+})
+
+test('closing sharing, editing, all lifecycle boundaries and unmount clear drafts and expire old handlers', async () => {
+  for (const invalidate of [
+    async (panel, guide) => { const sharing = panel.all().find(node => node.props.class === 'route-transfer'); sharing.open = false; sharing.props.onToggle({ currentTarget: sharing }); await vue.nextTick() },
+    async (_panel, guide) => { await guide.send('preset', 'quiet') },
+    async (panel, guide) => { const d = guide.surface(); d.open = false; d.props.onToggle({ currentTarget: d }) },
+    async panel => { panel.document.hidden = true; panel.listeners.get('visibilitychange')() },
+    async panel => { panel.props.visible = false },
+    async panel => { panel.props.disabled = true },
+    async panel => { panel.props.sessionToken++; panel.props.state = journey.reduceVisitorJourney(panel.props.state, { type: 'session', sessionToken: panel.props.sessionToken }) },
+    async panel => { panel.props.sceneGeneration++; panel.props.state = journey.reduceVisitorJourney(panel.props.state, { type: 'scene', sceneGeneration: panel.props.sceneGeneration }) },
+    async panel => { panel.all().find(node => node.type === 'section').props.onCompositionstart({ stopPropagation() {} }) },
+  ]) {
+    const panel = mount(journey.createVisitorJourneyState(2, 0, 1)), guide = routeHarness(panel), transfer = transferHarness(panel, guide)
+    try {
+      await guide.open()
+      await transfer.open()
+      assert.ok(await transfer.enter('nest1:custom:fire,tea'))
+      const oldInput = transfer.draft(), oldInputHandler = oldInput.props.onInput
+      const oldClick = guide.surface().props.onClick
+      await invalidate(panel, guide)
+      await vue.nextTick()
+      if (transfer.draft()) assert.equal(transfer.draft().props.value, '')
+      panel.document.hidden = false; panel.listeners.get('visibilitychange')()
+      panel.props.visible = true; panel.props.disabled = false
+      await vue.nextTick()
+      panel.all().find(node => node.type === 'section').props.onCompositionend({ stopPropagation() {} })
+      await guide.open()
+      await transfer.open()
+      assert.equal(transfer.draft().props.value, '')
+      const before = guide.rows()
+      oldInput.value = 'nest1:custom:art'
+      oldInputHandler(currentTarget(new TestMouseEvent('input'), oldInput))
+      oldClick(delegated(click(), guide.control('restore'), guide.surface()))
+      await vue.nextTick()
+      assert.equal(transfer.draft().props.value, '')
+      assert.deepEqual(guide.rows(), before)
+      await transfer.enter('nest1:custom:tea')
+      const detached = transfer.draft(), handler = detached.props.onInput
+      panel.app.unmount()
+      detached.value = 'nest1:custom:art'
+      handler(currentTarget(new TestMouseEvent('input'), detached))
+      assert.equal(panel.listeners.size, 0)
+      assert.deepEqual(panel.emitted, [])
+    } finally { if (panel.listeners.size) panel.app.unmount() }
+  }
 })
 
 function textOf(value) { return value.text + value.children.map(textOf).join('') }

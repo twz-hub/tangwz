@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId, watch, type Component } from 'vue'
+import { computed, defineAsyncComponent, getCurrentInstance, h, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId, watch, withCtx, type Component } from 'vue'
 
 import NestStation from '@/components/NestStation.vue'
 import NestVisitorNote from '@/components/NestVisitorNote.vue'
@@ -219,11 +219,8 @@ const rotationPlans = computed(() => [
 type RotationPlan = typeof rotationPlans.value[number]
 const rotationPlanId = ref(rotationPlans.value[0]?.id ?? 'favorites')
 const rotationPlan = computed(() => rotationPlans.value.find(plan => plan.id === rotationPlanId.value))
-const currentRoomAmbienceLabel = computed(() => ROOM_AMBIENCES.find(option => option.id === roomAmbience.value)?.label ?? '未知氛围')
-const nextRotationAmbienceLabel = computed(() => {
-  const next = nextRoomAmbience(rotationPlan.value?.order ?? [], roomAmbience.value, ambienceRotation.value.direction)
-  return ROOM_AMBIENCES.find(option => option.id === next)?.label ?? '暂无可预览项目'
-})
+const ambienceLabel = (id: unknown) => ROOM_AMBIENCES.find(option => option.id === id)?.label
+const nextRotationAmbienceLabel = computed(() => ambienceLabel(nextRoomAmbience(rotationPlan.value?.order ?? [], roomAmbience.value, ambienceRotation.value.direction)) ?? '暂无可预览项目')
 function resetRotationAfterEdit(): void {
   ambienceRotation.value = pauseRoomAmbienceRotation(ambienceRotation.value)
   if (!rotationPlan.value) rotationPlanId.value = rotationPlans.value[0]?.id ?? 'favorites'
@@ -262,10 +259,9 @@ const walking = computed(() => state.value.mode === 'walk')
 const roomActionsEnabled = computed(() => inside.value && walking.value && state.value.phase !== 'leaving')
 // A visit-local preference: touch visitors get discoverable targets without hover.
 const hotspotsEnabled = ref(false)
-const hotspotsAvailable = computed(() => ready.value && inside.value && !busy.value && !error.value
-  && !state.value.bookOpen && !shelfSwitching.value && !atlasOpen.value && !atlasLoading.value && !stationOpen.value && !inputOverlayBlocked.value)
 const visitorReactionAvailable = computed(() => ready.value && inside.value && !busy.value && !error.value && !state.value.bookOpen && !shelfSwitching.value && !atlasOpen.value && !atlasLoading.value && !stationOpen.value && !visitorPhotosOpen.value)
-const catPresentationVisible = computed(() => visitorReactionAvailable.value && !inputOverlayBlocked.value && !visitorOpen.value)
+const hotspotsAvailable = computed(() => visitorReactionAvailable.value && !inputOverlayBlocked.value && !visitorOpen.value)
+const catPresentationVisible = hotspotsAvailable
 watch(catPresentationVisible, visible => {
   if (!visible) {
     clearRoomFrame()
@@ -406,7 +402,7 @@ const localPanelTools = computed(() => {
     panelTool('shop', 'nest-decoration-shop', '小窝装饰目录', NestDecorationShop, { state: roomGrowth.value, storageAvailable: growthStored.value, disabled: !visitorReactionAvailable.value, onToggle: shopToggleHandler }),
     panelTool('achievement-wall', 'nest-achievement-wall', '本机探访徽章', NestAchievementWall, { state: achievements.value, storageAvailable: achievementsStored.value }),
     panelTool('status', 'nest-cat-status', '麦麦现在的状态', NestCatStatus, { snapshot: catStatus.value, reminder: routineReminder.value, history: routineReminderHistory.value, onReminder: reminderHandler }),
-    panelTool('visitor-journey', 'nest-visitor-journey', '本次相伴小径', NestVisitorJourneyComponent.value, { state: visitorJourney.value, sessionToken: journeySessionToken, sceneGeneration, visible: actionsOpen.value && visitorReactionAvailable.value, disabled: !visitorReactionAvailable.value, onReact: requestJourneyReaction }, toggleVisitorJourney, localPanel.value === 'visitor-journey'),
+    panelTool('visitor-journey', 'nest-visitor-journey', '本次相伴小径', NestVisitorJourneyComponent.value, { state: visitorJourney.value, sessionToken: journeySessionToken, sceneGeneration, visible: actionsOpen.value && featureAvailable(), disabled: !featureAvailable(), onReact: requestJourneyReaction }, () => toggleLocalPanel('visitor-journey'), localPanel.value === 'visitor-journey'),
     panelTool('collection', 'nest-cat-collection', '本次猫图鉴', NestCatCollection, { state: catCollection.value, onReset: resetCatCollection }),
     panelTool('board', 'nest-visitor-board', '本页访客留言板', NestVisitorBoard, { board: visitorBoard }),
   ]
@@ -598,7 +594,6 @@ function clearRoomFrame(): void {
 }
 
 function pageHidden(): void {
-  clearRoomAmbienceShare()
   touchFrames.value = null
   clearRoomFrame()
   scene?.clearCatPresentation?.()
@@ -672,13 +667,12 @@ function actionsKey(event: KeyboardEvent): void {
   buttons[next]?.focus()
 }
 
-function performAction(kind: NestObjectId | 'book'): void {
+function performAction(kind: 'tea' | 'book' | 'curtain' | 'art'): void {
   if (inputOverlayBlocked.value) return
-  if (kind === 'yarn') { playToy('yarn'); return }
   stopMoving()
   actionsOpen.value = false
   if (walking.value) {
-    const destination = { tea: 'table', book: 'table', curtain: 'window', art: 'art', cat: 'cat', fire: 'fire' } as const
+    const destination = { tea: 'table', book: 'table', curtain: 'window', art: 'art' } as const
     scene?.visit(destination[kind])
   }
   scene?.activate(kind)
@@ -707,40 +701,39 @@ function updateRoomGrowth(next: RoomGrowthState): void {
 }
 
 function toggleGrowth(id: unknown): void {
-  if (disposed || document.hidden || !actionsOpen.value || !visitorReactionAvailable.value || inputOverlayBlocked.value) return
+  if (!menuAvailable()) return
   updateRoomGrowth(toggleRoomGrowthDecoration(roomGrowth.value, id))
 }
 
 function selectCatOutfit(value: 'none' | 'bow' | 'scarf'): void {
-  if (!actionsOpen.value || !visitorReactionAvailable.value || inputOverlayBlocked.value) return
+  if (!menuAvailable()) return
   catOutfit.value = value
   scene?.setCatOutfit(value)
 }
 
 function selectRoomFestival(value: 'none' | 'spring' | 'winter'): void {
-  if (disposed || document.hidden || !actionsOpen.value || !featureAvailable() || !visitorReactionAvailable.value || inputOverlayBlocked.value) return
+  if (!menuAvailable()) return
   roomFestivalSeasonal.value = false
   roomFestival.value = value
   scene?.setRoomFestival(value)
 }
 
 function greetFromGrowth(): void {
-  if (disposed || document.hidden || !actionsOpen.value || localPanel.value !== 'growth'
-    || !featureAvailable() || !visitorReactionAvailable.value || inputOverlayBlocked.value) return
+  if (localPanel.value !== 'growth' || !menuAvailable()) return
   const care = catGrowth.value.care
   if (!care.includes('cat') || !(care.includes('wand') || care.includes('yarn') || catGrowth.value.memoryWon)) return
   scene?.reactToVisitor('affectionate')
 }
 
 function setSeasonalRoomFestivals(enabled: boolean): void {
-  if (disposed || document.hidden || !actionsOpen.value || !featureAvailable() || !visitorReactionAvailable.value || inputOverlayBlocked.value) return
+  if (!menuAvailable()) return
   roomFestivalSeasonal.value = enabled
   if (scene) scene.setSeasonalRoomFestivals(enabled)
   else if (enabled) roomFestival.value = 'none'
 }
 
 function selectFurniture(value: FurnitureLayoutId): void {
-  if (!actionsOpen.value || !visitorReactionAvailable.value || inputOverlayBlocked.value || document.hidden) return
+  if (!menuAvailable()) return
   furnitureLayout.value = value
   scene?.setFurnitureLayout(value)
 }
@@ -763,22 +756,16 @@ async function loadJourneyPanel(panel: number): Promise<void> {
   visitorJourneyOpen.value = true
 }
 
-function toggleVisitorJourney(): void {
-  if (!actionsOpen.value || !featureAvailable()) return
-  if (localPanel.value === 'visitor-journey') clearLocalPanel()
-  else toggleLocalPanel('visitor-journey')
-}
-
 function requestJourneyReaction(event: MouseEvent, mood: VisitorMood, token: number, targetGeneration: number): void {
   if (!visitorJourneyOpen.value || token !== journeySessionToken || targetGeneration !== sceneGeneration
-    || !actionsOpen.value || !visitorReactionAvailable.value || inputOverlayBlocked.value || document.hidden
+    || !actionsOpen.value || !featureAvailable()
     || !NestVisitorJourneyComponent.value || !visitorJourneyRewards(visitorJourney.value).some(reward => reward.earned && reward.mood === mood)
     || !(event instanceof MouseEvent) || event.type !== 'click' || !event.isTrusted) return
   acceptVisitorReaction(performance.now(), () => scene?.reactToVisitor?.(mood) === true)
 }
 
 function playToy(kind: 'wand' | 'yarn'): void {
-  if (!visitorReactionAvailable.value || inputOverlayBlocked.value || document.hidden) return
+  if (!featureAvailable()) return
   stopMoving()
   if (scene?.playCatToy(kind)) {
     toyUnavailable.value = false
@@ -881,7 +868,7 @@ function toggleDiary(): void {
 }
 
 function toggleDiaryLane13(): void {
-  if (!actionsOpen.value || !featureAvailable()) return
+  if (!menuAvailable()) return
   if (diaryLane13Open.value) {
     clearLocalPanel()
     return
@@ -892,7 +879,7 @@ function toggleDiaryLane13(): void {
 }
 
 function toggleVisitorActivity(): void {
-  if (!actionsOpen.value || !featureAvailable()) return
+  if (!menuAvailable()) return
   if (visitorActivityOpen.value) {
     clearLocalPanel()
     return
@@ -902,7 +889,7 @@ function toggleVisitorActivity(): void {
 }
 
 function toggleDecorationPlanner(): void {
-  if (!actionsOpen.value || !featureAvailable()) return
+  if (!menuAvailable()) return
   if (decorationPlannerOpen.value) {
     clearLocalPanel()
     return
@@ -912,12 +899,12 @@ function toggleDecorationPlanner(): void {
 }
 
 function toggleDecoration(id: unknown): void {
-  if (!actionsOpen.value || !visitorReactionAvailable.value || inputOverlayBlocked.value || document.hidden) return
+  if (!menuAvailable()) return
   updateRoomGrowth(toggleRoomGrowthDecoration(roomGrowth.value, id))
 }
 
 function setWeatherPreview(mode: OfflineWeatherPreviewMode): void {
-  if (!actionsOpen.value || !featureAvailable() || !scene) return
+  if (!menuAvailable() || !scene) return
   if (mode === weatherPreview.getMode()) return
   scene.setRoomWeatherPreview(mode)
   weatherPreview.setMode(mode)
@@ -925,9 +912,11 @@ function setWeatherPreview(mode: OfflineWeatherPreviewMode): void {
 }
 
 function featureAvailable(): boolean {
-  return !disposed && ready.value && inside.value && !busy.value && !error.value && !document.hidden
-    && !state.value.bookOpen && !shelfSwitching.value && !stationOpen.value && !atlasOpen.value && !atlasLoading.value
-    && !inputOverlayBlocked.value
+  return !disposed && !document.hidden && hotspotsAvailable.value
+}
+
+function menuAvailable(): boolean {
+  return actionsOpen.value && featureAvailable()
 }
 
 async function openFeature(kind: 'photo' | 'photos' | 'wall' | 'game'): Promise<void> {
@@ -1037,8 +1026,7 @@ function capturePhoto(): Promise<Blob> { return captureScenePhoto('photo') }
 function captureVisitorPhoto(): Promise<Blob> { return captureScenePhoto('photos') }
 
 function greetVisitor(mood: VisitorMood): VisitorReactionResult {
-  if (!isVisitorGreetingMood(mood) || !actionsOpen.value || localPanel.value !== 'greetings'
-    || !featureAvailable() || !visitorReactionAvailable.value || document.hidden || !scene) {
+  if (!isVisitorGreetingMood(mood) || localPanel.value !== 'greetings' || !menuAvailable() || !scene) {
     greetingStatus.value = '现在暂时无法回应这张问候卡。'
     return 'unavailable'
   }
@@ -1055,7 +1043,7 @@ function reactFromWall(mood: VisitorMood): VisitorReactionResult {
 }
 
 function openVisitorNote(): void {
-  if (disposed || !ready.value || !inside.value || busy.value || state.value.bookOpen || shelfSwitching.value || stationOpen.value || inputOverlayBlocked.value || atlasOpen.value || atlasLoading.value) return
+  if (!featureAvailable()) return
   actionsOpen.value = false
   latestObject.value = undefined
   stopMoving()
@@ -1079,13 +1067,13 @@ function reactToVisitor(mood: VisitorMood): VisitorReactionResult {
 }
 
 function toggleWeatherLink(): void {
-  if (!actionsOpen.value || !ready.value || !inside.value || busy.value || error.value || document.hidden || state.value.bookOpen || inputOverlayBlocked.value || !scene || roomTimeMode.value !== 'auto') return
+  if (!menuAvailable() || !scene || roomTimeMode.value !== 'auto') return
   weatherLinked.value = !weatherLinked.value
   scene.setRoomWeatherLink(weatherLinked.value)
 }
 
 function toggleRoomLightDetail(): void {
-  if (!actionsOpen.value || !visitorReactionAvailable.value || inputOverlayBlocked.value || document.hidden || !scene) return
+  if (!menuAvailable() || !scene) return
   roomLightDetailEnabled.value = !roomLightDetailEnabled.value
   scene.setRoomLightDetail(roomLightDetailEnabled.value)
 }
@@ -1134,7 +1122,7 @@ function sampleCatStatusSnapshot(next: NestState = state.value): void {
 }
 
 function toggleLocalPanel(panel: NonNullable<typeof localPanel.value>): void {
-  if (!actionsOpen.value || !featureAvailable()) return
+  if (!menuAvailable()) return
   if (localPanel.value === panel) clearLocalPanel()
   else {
     clearLocalPanel()
@@ -1163,8 +1151,7 @@ function performCatInteraction(event: MouseEvent, action: unknown, sessionToken:
     || (action !== 'pet' && action !== 'wand' && action !== 'yarn')
     || sessionToken !== catInteractionSessionToken || sessionToken !== panelToken
     || eventGeneration !== catInteractionSceneGeneration || expectedGeneration !== sceneGeneration || !expectedScene || expectedScene !== catInteractionScene || expectedScene !== scene
-    || !actionsOpen.value || localPanel.value !== 'cat-interactions' || !featureAvailable()
-    || !visitorReactionAvailable.value || document.hidden) return
+    || !actionsOpen.value || localPanel.value !== 'cat-interactions' || !featureAvailable()) return
 
   // A card only requests an existing scene action. It never records completion;
   // recordInteraction remains bound to a genuine current scene revision.
@@ -1179,7 +1166,7 @@ function resetCatCollection(): void {
 }
 
 function acceptsActionClick(event: MouseEvent): boolean {
-  return actionsOpen.value && featureAvailable() && event instanceof MouseEvent && event.isTrusted
+  return menuAvailable() && event instanceof MouseEvent && event.isTrusted
 }
 
 function rotationFrame(date?: Date) {
@@ -1188,15 +1175,20 @@ function rotationFrame(date?: Date) {
     current: roomAmbience.value, available: featureAvailable() }
 }
 
+// Capture the same scene/menu envelope for all fixed-ambience controls.
+function ambienceActionGuard(presentation = false) {
+  const session = actionsSession, generation = sceneGeneration, owner = scene
+  return (event: MouseEvent & { isComposing?: boolean; keyCode?: number }) => owner && owner === scene
+    && session === actionsSession && generation === sceneGeneration && acceptsActionClick(event)
+    && event.type === 'click' && !event.isComposing && event.keyCode !== 229
+    && (!presentation || owner.getCatPresentation?.()?.available === true) ? owner : null
+}
+
 function rotationHandler(choice?: RotationChoice | RotationPlan) {
-  const session = actionsSession, owner = scene, generation = sceneGeneration
-  // Rebuilding the catalog on a favorite or combo edit retires all old controls.
-  const rotation = ambienceRotation.value, plan = rotationPlan.value
+  const accepts = ambienceActionGuard(true), rotation = ambienceRotation.value, plan = rotationPlan.value
   return (event: MouseEvent & { isComposing?: boolean; keyCode?: number }) => {
-    if (!owner || owner !== scene || generation !== sceneGeneration || session !== actionsSession
-      || rotation !== ambienceRotation.value || !plan || plan !== rotationPlan.value
-      || !acceptsActionClick(event) || event.type !== 'click' || event.isComposing || event.keyCode === 229
-      || owner.getCatPresentation?.()?.available !== true) return
+    const owner = accepts(event)
+    if (!owner || rotation !== ambienceRotation.value || !plan || plan !== rotationPlan.value) return
     if (typeof choice === 'object') {
       if (choice === plan || !rotationPlans.value.includes(choice)) return
       actionsSession++
@@ -1292,13 +1284,11 @@ function composeRoomAmbienceShare(active: boolean): void {
 }
 
 function roomAmbienceShareHandler(apply = false) {
-  const session = actionsSession, shareSession = roomAmbienceShareSession, owner = scene, generation = sceneGeneration
+  const accepts = ambienceActionGuard(true), shareSession = roomAmbienceShareSession
   const input = roomAmbienceShareInput.value, preview = roomAmbienceSharePreview.value
   return (event: MouseEvent & { isComposing?: boolean; keyCode?: number }): void => {
-    if (!owner || owner !== scene || generation !== sceneGeneration || session !== actionsSession || shareSession !== roomAmbienceShareSession
-      || input !== roomAmbienceShareInput.value || preview !== roomAmbienceSharePreview.value || roomAmbienceShareComposing.value
-      || !acceptsActionClick(event) || event.type !== 'click' || event.isComposing || event.keyCode === 229
-      || owner.getCatPresentation?.()?.available !== true) return
+    if (!accepts(event) || shareSession !== roomAmbienceShareSession || input !== roomAmbienceShareInput.value
+      || preview !== roomAmbienceSharePreview.value || roomAmbienceShareComposing.value) return
     if (!apply) {
       if (!input) return
       roomAmbienceSharePreview.value = previewRoomAmbienceShare(input, roomAmbience.value)
@@ -1309,7 +1299,7 @@ function roomAmbienceShareHandler(apply = false) {
     if (!candidate) return
     clearRoomAmbienceShare()
     changeRoomAmbience(candidate, event)
-    if (scene === owner && generation === sceneGeneration && session === actionsSession && featureAvailable()) {
+    if (accepts(event)) {
       roomAmbienceShareNotice.value = roomAmbience.value === candidate ? '已应用分享的固定光影预设。' : '场景暂未接受该预设，当前灯光未变。'
     }
   }
@@ -1318,21 +1308,19 @@ function roomAmbienceShareHandler(apply = false) {
 const roomAmbienceShareMessage = computed(() => {
   const preview = roomAmbienceSharePreview.value
   if (!preview) return ''
-  const label = (id: RoomAmbienceId) => ROOM_AMBIENCES.find(option => option.id === id)!.label
   switch (preview.status) {
     case 'malformed': return '分享码格式无效；只接受固定预设 ID，不接受额外字段或场景数据。'
     case 'version-mismatch': return '分享码版本不兼容，未更改当前灯光。'
     case 'unknown-ambience': return '分享码中的预设不在固定目录内，未更改当前灯光。'
-    case 'current': return `分享的「${label(preview.ambienceId)}」与当前相同，无需应用。`
-    case 'conflict': return `预演：当前「${label(preview.currentId)}」→「${label(preview.ambienceId)}」。尚未应用；确认后仅尝试改变现有室内灯光。`
+    case 'current': return `分享的「${ambienceLabel(preview.ambienceId)}」与当前相同，无需应用。`
+    case 'conflict': return `预演：当前「${ambienceLabel(preview.currentId)}」→「${ambienceLabel(preview.ambienceId)}」。尚未应用；确认后仅尝试改变现有室内灯光。`
   }
 })
 
 function favoriteOrderHandler(id: RoomAmbienceId, offset: -1 | 1) {
-  const favorites = roomAmbienceFavorites.value, session = actionsSession, owner = scene, generation = sceneGeneration
+  const favorites = roomAmbienceFavorites.value, accepts = ambienceActionGuard()
   return (event: MouseEvent & { isComposing?: boolean; keyCode?: number }) => {
-    if (!owner || favorites !== roomAmbienceFavorites.value || session !== actionsSession || owner !== scene || generation !== sceneGeneration
-      || !visitorReactionAvailable.value || !acceptsActionClick(event) || event.type !== 'click' || event.isComposing || event.keyCode === 229) return
+    if (favorites !== roomAmbienceFavorites.value || !accepts(event)) return
     const index = favorites.indexOf(id), target = index + offset
     if (index < 0 || target < 0 || target >= favorites.length) return
     const next = [...favorites]
@@ -1345,13 +1333,10 @@ function favoriteOrderHandler(id: RoomAmbienceId, offset: -1 | 1) {
 }
 
 function ambienceComboHandler(slot?: number) {
-  const session = actionsSession, owner = scene, generation = sceneGeneration
-  const combos = roomAmbienceCombos.value, favorites = roomAmbienceFavorites.value
+  const accepts = ambienceActionGuard(), combos = roomAmbienceCombos.value, favorites = roomAmbienceFavorites.value
   const selectedPlan = rotationPlanId.value
   return (event: MouseEvent & { isComposing?: boolean; keyCode?: number }) => {
-    if (!owner || owner !== scene || generation !== sceneGeneration || session !== actionsSession
-      || combos !== roomAmbienceCombos.value || favorites !== roomAmbienceFavorites.value || selectedPlan !== rotationPlanId.value
-      || !acceptsActionClick(event) || event.type !== 'click' || event.isComposing || event.keyCode === 229) return
+    if (!accepts(event) || combos !== roomAmbienceCombos.value || favorites !== roomAmbienceFavorites.value || selectedPlan !== rotationPlanId.value) return
     if (slot === undefined && favorites.length < 2) return
     const next = slot === undefined ? saveRoomAmbienceCombo(combos, favorites) : removeRoomAmbienceCombo(combos, slot)
     if (!next || next === combos) {
@@ -1365,6 +1350,82 @@ function ambienceComboHandler(slot?: number) {
       : '浏览器未能保存；组合仍暂存在本次页面。'
   }
 }
+
+// Native construction shares only repeated markup; original guarded handlers own every action.
+const RoomAmbienceControls = withCtx(() => {
+  const available = featureAvailable()
+  const button = (label: string, attrs: Record<string, unknown> = {}) => h('button', { type: 'button', disabled: !available, ...attrs }, label)
+  const group = (className: string, label: string, children: unknown[]) => h('div', { class: className, role: 'group', 'aria-label': label }, children as never[])
+  const preview = roomAmbienceSharePreview.value, suggestion = roomAmbienceSuggestion.value, option = roomAmbienceSuggestionOption.value
+  return [
+    group('room-time-options', '房间光线（仅本次访问，不改变庭院时段）', [
+      h('span', '房间光线 · 仅本次'),
+      ...([['auto', '自动'], ['day', '日光'], ['night', '夜灯']] as const).map(([mode, label]) =>
+        button(label, { key: mode, disabled: false, 'aria-pressed': roomTimeMode.value === mode, onClick: () => changeRoomTime(mode) })),
+    ]),
+    group('room-ambience-favorites', '室内氛围（只改变现有灯光）', [
+    h('span', '灯光氛围 · 本次访问'),
+    ...roomAmbienceOptions.value.map(option => h('div', { key: option.id, class: 'ambience-option' }, [
+      button(option.label, { 'aria-pressed': roomAmbience.value === option.id, onClick: (event: MouseEvent) => changeRoomAmbience(option.id, event) }),
+      h('button', { type: 'button', class: 'favorite-toggle', disabled: !available, 'aria-pressed': option.favorite, 'aria-label': `收藏${option.label}`,
+        onClick: (event: MouseEvent) => toggleRoomAmbienceFavorite(option.id, event) }, [
+        h('svg', { viewBox: '0 0 24 24', width: '15', height: '15', fill: option.favorite ? 'currentColor' : 'none', stroke: 'currentColor', 'stroke-width': '1.6', 'stroke-linejoin': 'round', 'aria-hidden': 'true' },
+          [h('path', { d: 'm12 2 3.1 6.3 6.9 1-5 4.9 1.2 6.9L12 17.8l-6.2 3.3L7 14.2 2 9.3l6.9-1L12 2z' })]), ' 收藏',
+      ]),
+    ])),
+    roomAmbienceFavoriteOptions.value.length ? group('favorite-apply-list', '切换已收藏光影', [
+      h('span', `${roomAmbienceFavoriteNotice.value ? '本页收藏' : '本机收藏'} · 点击预设切换灯光，方向键按钮调整轮换顺序`),
+      ...roomAmbienceFavoriteOptions.value.map(option => h('div', { key: option.id, class: 'favorite-apply-option' }, [
+        button(option.label, { 'data-room-ambience-favorite-apply': '', 'aria-pressed': roomAmbience.value === option.id, onClick: (event: MouseEvent) => applyFavoriteAmbience(option.id, event) }),
+        ...([-1, 1] as const).map(offset => button(offset < 0 ? '上移' : '下移', { key: offset, 'aria-label': `将${option.label}轮换顺序${offset < 0 ? '上移' : '下移'}`,
+          disabled: !available || !(offset < 0 ? option.canMoveEarlier : option.canMoveLater), onClick: favoriteOrderHandler(option.id, offset) })),
+      ])),
+    ]) : null,
+    h('details', { class: 'room-ambience-share', 'data-room-ambience-share': '', onToggle: (event: Event) => { if (!(event.target as HTMLDetailsElement).open) clearRoomAmbienceShare() } }, [
+      h('summary', '分享室内固定光影预设'),
+      h('p', '分享码仅含版本和固定预设名，不含光线数值、场景或访问数据。请手动复制分享；导入先预演，单独确认才应用。'),
+      h('label', { for: roomAmbienceShareExportId }, '当前预设分享码'),
+      h('input', { id: roomAmbienceShareExportId, class: 'field', 'data-room-ambience-share-export': '', value: currentRoomAmbienceShareCode.value, readonly: true, 'aria-label': '当前光影分享码（手动复制）' }),
+      h('label', { for: roomAmbienceShareInputId }, '粘贴收到的分享码'),
+      h('input', { id: roomAmbienceShareInputId, class: 'field', 'data-room-ambience-share-input': '', value: roomAmbienceShareInput.value,
+        maxlength: ROOM_AMBIENCE_SHARE_MAX_LENGTH + 1, disabled: !available, 'aria-describedby': `${roomAmbienceShareHintId} ${roomAmbienceShareStatusId}`,
+        onInput: editRoomAmbienceShare, onCompositionstart: () => composeRoomAmbienceShare(true), onCompositionend: () => composeRoomAmbienceShare(false) }),
+      h('small', { id: roomAmbienceShareHintId }, '粘贴不会访问链接或场景；只识别固定目录中的一个预设 ID。'),
+      button('预演导入', { 'data-room-ambience-share-preview': '', disabled: !available || roomAmbienceShareComposing.value || !roomAmbienceShareInput.value, onClick: roomAmbienceShareHandler() }),
+      h('p', { id: roomAmbienceShareStatusId, role: 'status', 'aria-live': 'polite', 'aria-atomic': 'true' }, roomAmbienceShareMessage.value || roomAmbienceShareNotice.value),
+      preview?.status === 'conflict' ? button(`确认应用「${ambienceLabel(preview.ambienceId)}」`, {
+        'data-room-ambience-share-apply': '', disabled: !available || roomAmbienceShareComposing.value, 'aria-describedby': roomAmbienceShareStatusId, onClick: roomAmbienceShareHandler(true) }) : null,
+      roomAmbienceShareInput.value || preview ? button('取消导入', { 'data-room-ambience-share-cancel': '', disabled: false, onClick: clearRoomAmbienceShare }) : null,
+    ]),
+    roomAmbienceFavoriteOptions.value.length > 1 || roomAmbienceCombos.value.length ? group('ambience-combos', '保存的光影组合', [
+      h('span', '组合收藏 · 只保存顺序，不应用或启动轮换'),
+      button('保存当前组合', { disabled: !available || roomAmbienceFavorites.value.length < 2, onClick: ambienceComboHandler() }),
+      ...roomAmbienceCombos.value.map(combo => h('div', { key: combo.slot, class: 'favorite-combo-actions' }, [
+        h('span', { id: `nest-ambience-combo-${combo.slot}` }, `组合 ${combo.slot + 1} · ${combo.ids.map(ambienceLabel).join(' → ')}`),
+        button(`移除组合 ${combo.slot + 1}`, { 'aria-describedby': `nest-ambience-combo-${combo.slot}`, onClick: ambienceComboHandler(combo.slot) }),
+      ])),
+      h('small', `已保存 ${roomAmbienceCombos.value.length} / ${ROOM_AMBIENCE_COMBOS_LIMIT} 组`),
+      roomAmbienceComboNotice.value ? h('p', { class: 'favorite-notice', role: 'status' }, roomAmbienceComboNotice.value) : null,
+    ]) : null,
+    roomAmbienceFavoriteNotice.value ? h('p', { class: 'favorite-notice', role: 'status' }, roomAmbienceFavoriteNotice.value) : null,
+    suggestion && option ? h('div', { class: 'room-ambience-suggestion' }, [
+      h('span', `本地时段建议 · ${suggestion.periodLabel}（不自动切换）`),
+      button(`${roomAmbience.value === option.id ? '正在使用' : '试试'}${option.label}`, { 'aria-disabled': roomAmbience.value === option.id, onClick: changeSuggestedRoomAmbience }),
+    ]) : null,
+    rotationPlans.value.length ? group('room-ambience-rotation', '室内光影组合自动轮换', [
+      h('span', `${rotationPlan.value?.label ?? '尚无可用顺序'} · 每 ${ambienceRotation.value.intervalMinutes} 分钟尝试切换 · ${ambienceRotation.value.direction === 'forward' ? '正序' : '逆序'} · 不追赶错过的时段`),
+      h('small', { role: 'status', 'aria-atomic': 'true' }, `当前已应用：${ambienceLabel(roomAmbience.value) ?? '未知氛围'} · 下一档预览：${nextRotationAmbienceLabel.value}`),
+      h('small', '换方案、调节奏或改方向后会暂停，点开始才轮换。'),
+      group('rotation-plan-options', '选择轮换顺序', rotationPlans.value.map(plan => button(plan.id === 'favorites' ? '按全部收藏轮换' : `按${plan.label} 轮换`, {
+        key: plan.id, 'aria-pressed': rotationPlanId.value === plan.id, onClick: rotationHandler(plan) }))),
+      group('rotation-options', '轮换节奏和方向', [
+        ...ROTATION_INTERVALS.map(minutes => button(`${minutes} 分钟`, { key: minutes, 'aria-pressed': ambienceRotation.value.intervalMinutes === minutes, onClick: rotationHandler(minutes) })),
+        ...ROTATION_DIRECTIONS.map(direction => button(direction === 'forward' ? '正序' : '逆序', { key: direction, 'aria-pressed': ambienceRotation.value.direction === direction, onClick: rotationHandler(direction) })),
+      ]),
+      button(ambienceRotation.value.paused ? '开始自动轮换' : '暂停自动轮换', { disabled: !available || !rotationPlan.value, 'aria-pressed': !ambienceRotation.value.paused, onClick: rotationHandler() }),
+    ]) : null,
+  ])]
+}, getCurrentInstance())
 
 function changeSuggestedRoomAmbience(event: MouseEvent): void {
   const suggestion = roomAmbienceSuggestion.value
@@ -1823,84 +1884,7 @@ onBeforeUnmount(() => {
               <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M20 2H4a2 2 0 0 0-2 2v18l4-4h14a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2zM4 4h16v12H5.2L4 17.2V4zm3 3h10v2H7V7zm0 4h7v2H7v-2z" /></svg>
               <span>本机小纸条 · 麦麦</span>
             </button>
-            <div class="room-time-options" role="group" aria-label="房间光线（仅本次访问，不改变庭院时段）">
-              <span>房间光线 · 仅本次</span>
-              <button v-for="option in ([{ value: 'auto', label: '自动' }, { value: 'day', label: '日光' }, { value: 'night', label: '夜灯' }] as const)" :key="option.value" type="button" :aria-pressed="roomTimeMode === option.value" @click="changeRoomTime(option.value)">{{ option.label }}</button>
-            </div>
-            <div class="room-ambience-favorites" role="group" aria-label="室内氛围（只改变现有灯光）">
-              <span>灯光氛围 · 本次访问</span>
-              <div v-for="option in roomAmbienceOptions" :key="option.id" class="ambience-option">
-                <button type="button" :aria-pressed="roomAmbience === option.id" :disabled="!visitorReactionAvailable"
-                  @click="event => changeRoomAmbience(option.id, event)">{{ option.label }}</button>
-                <button type="button" class="favorite-toggle" :aria-pressed="option.favorite" :aria-label="`收藏${option.label}`"
-                  :disabled="!visitorReactionAvailable" @click="event => toggleRoomAmbienceFavorite(option.id, event)">
-                  <svg viewBox="0 0 24 24" width="15" height="15" :fill="option.favorite ? 'currentColor' : 'none'" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="m12 2 3.1 6.3 6.9 1-5 4.9 1.2 6.9L12 17.8l-6.2 3.3L7 14.2 2 9.3l6.9-1L12 2z" /></svg>
-                  收藏
-                </button>
-              </div>
-              <div v-if="roomAmbienceFavoriteOptions.length" class="favorite-apply-list" role="group" aria-label="切换已收藏光影">
-                <span>{{ roomAmbienceFavoriteNotice ? '本页收藏' : '本机收藏' }} · 点击预设切换灯光，方向键按钮调整轮换顺序</span>
-                <div v-for="option in roomAmbienceFavoriteOptions" :key="option.id" class="favorite-apply-option">
-                  <button type="button" data-room-ambience-favorite-apply :aria-pressed="roomAmbience === option.id" :disabled="!visitorReactionAvailable"
-                    @click="event => applyFavoriteAmbience(option.id, event)">{{ option.label }}</button>
-                  <button type="button" :aria-label="`将${option.label}轮换顺序上移`" :disabled="!visitorReactionAvailable || !option.canMoveEarlier" :onClick="favoriteOrderHandler(option.id, -1)">上移</button>
-                  <button type="button" :aria-label="`将${option.label}轮换顺序下移`" :disabled="!visitorReactionAvailable || !option.canMoveLater" :onClick="favoriteOrderHandler(option.id, 1)">下移</button>
-                </div>
-              </div>
-              <details class="room-ambience-share" data-room-ambience-share @toggle="event => { if (!(event.target as HTMLDetailsElement).open) clearRoomAmbienceShare() }">
-                <summary>分享室内固定光影预设</summary>
-                <p>分享码仅含版本和固定预设名，不含光线数值、场景状态或访问数据。复制后请自行交给对方；导入先预演，再单独确认，不会自动应用。</p>
-                <label :for="roomAmbienceShareExportId">当前预设分享码</label>
-                <input :id="roomAmbienceShareExportId" class="field" data-room-ambience-share-export :value="currentRoomAmbienceShareCode" readonly aria-label="当前室内光影预设分享码（手动复制）" />
-                <label :for="roomAmbienceShareInputId">粘贴收到的分享码</label>
-                <input :id="roomAmbienceShareInputId" class="field" data-room-ambience-share-input :value="roomAmbienceShareInput"
-                  :maxlength="ROOM_AMBIENCE_SHARE_MAX_LENGTH + 1" :disabled="!visitorReactionAvailable" :aria-describedby="`${roomAmbienceShareHintId} ${roomAmbienceShareStatusId}`"
-                  @input="editRoomAmbienceShare" @compositionstart="composeRoomAmbienceShare(true)" @compositionend="composeRoomAmbienceShare(false)" />
-                <small :id="roomAmbienceShareHintId">粘贴不会访问链接或场景；只识别固定目录中的一个预设 ID。</small>
-                <button type="button" data-room-ambience-share-preview :disabled="!visitorReactionAvailable || roomAmbienceShareComposing || !roomAmbienceShareInput"
-                  :onClick="roomAmbienceShareHandler()">预演导入</button>
-                <p :id="roomAmbienceShareStatusId" role="status" aria-live="polite" aria-atomic="true">{{ roomAmbienceShareMessage || roomAmbienceShareNotice }}</p>
-                <button v-if="roomAmbienceSharePreview?.status === 'conflict'" type="button" data-room-ambience-share-apply
-                  :disabled="!visitorReactionAvailable || roomAmbienceShareComposing" :aria-describedby="roomAmbienceShareStatusId" :onClick="roomAmbienceShareHandler(true)">
-                  确认应用「{{ ROOM_AMBIENCES.find(option => option.id === (roomAmbienceSharePreview as Extract<RoomAmbienceSharePreview, { status: 'conflict' }>).ambienceId)?.label }}」
-                </button>
-                <button v-if="roomAmbienceShareInput || roomAmbienceSharePreview" type="button" data-room-ambience-share-cancel @click="clearRoomAmbienceShare">取消导入</button>
-              </details>
-              <div v-if="roomAmbienceFavoriteOptions.length > 1 || roomAmbienceCombos.length" class="ambience-combos" role="group" aria-label="保存的光影组合">
-                <span>组合收藏 · 只保存顺序，不应用或启动轮换</span>
-                <button type="button" :disabled="!visitorReactionAvailable || roomAmbienceFavorites.length < 2" :onClick="ambienceComboHandler()">保存当前组合</button>
-                <div v-for="combo in roomAmbienceCombos" :key="combo.slot" class="favorite-combo-actions">
-                  <span :id="`nest-ambience-combo-${combo.slot}`">组合 {{ combo.slot + 1 }} · {{ combo.ids.map(id => roomAmbienceOptions.find(option => option.id === id)!.label).join(' → ') }}</span>
-                  <button type="button" :disabled="!visitorReactionAvailable" :aria-describedby="`nest-ambience-combo-${combo.slot}`" :onClick="ambienceComboHandler(combo.slot)">移除组合 {{ combo.slot + 1 }}</button>
-                </div>
-                <small>已保存 {{ roomAmbienceCombos.length }} / {{ ROOM_AMBIENCE_COMBOS_LIMIT }} 组</small>
-                <p v-if="roomAmbienceComboNotice" class="favorite-notice" role="status">{{ roomAmbienceComboNotice }}</p>
-              </div>
-              <p v-if="roomAmbienceFavoriteNotice" class="favorite-notice" role="status">{{ roomAmbienceFavoriteNotice }}</p>
-              <div v-if="roomAmbienceSuggestion && roomAmbienceSuggestionOption" class="room-ambience-suggestion">
-                <span>本地时段建议 · {{ roomAmbienceSuggestion.periodLabel }}（不自动切换）</span>
-                <button type="button" :disabled="!visitorReactionAvailable" :aria-disabled="roomAmbience === roomAmbienceSuggestionOption.id" @click="changeSuggestedRoomAmbience">
-                  {{ roomAmbience === roomAmbienceSuggestionOption.id ? '正在使用' : '试试' }}{{ roomAmbienceSuggestionOption.label }}
-                </button>
-              </div>
-              <div v-if="rotationPlans.length" class="room-ambience-rotation" role="group" aria-label="室内光影组合自动轮换">
-                <span>{{ rotationPlan?.label ?? '尚无可用顺序' }} · 每 {{ ambienceRotation.intervalMinutes }} 分钟尝试切换 · {{ ambienceRotation.direction === 'forward' ? '正序' : '逆序' }} · 不追赶错过的时段</span>
-                <small role="status" aria-atomic="true">当前已应用：{{ currentRoomAmbienceLabel }} · 下一档预览：{{ nextRotationAmbienceLabel }}</small>
-                <small>换方案、调节奏或改方向后会暂停，点开始才轮换。</small>
-                <div class="rotation-plan-options" role="group" aria-label="选择轮换顺序">
-                  <button v-for="plan in rotationPlans" :key="plan.id" type="button" :aria-pressed="rotationPlanId === plan.id" :disabled="!visitorReactionAvailable" :onClick="rotationHandler(plan)">
-                    {{ plan.id === 'favorites' ? '按全部收藏轮换' : `按${plan.label} 轮换` }}
-                  </button>
-                </div>
-                <div class="rotation-options" role="group" aria-label="轮换节奏和方向">
-                  <button v-for="minutes in ROTATION_INTERVALS" :key="minutes" type="button" :aria-pressed="ambienceRotation.intervalMinutes === minutes" :disabled="!visitorReactionAvailable" :onClick="rotationHandler(minutes)">{{ minutes }} 分钟</button>
-                  <button v-for="direction in ROTATION_DIRECTIONS" :key="direction" type="button" :aria-pressed="ambienceRotation.direction === direction" :disabled="!visitorReactionAvailable" :onClick="rotationHandler(direction)">{{ direction === 'forward' ? '正序' : '逆序' }}</button>
-                </div>
-                <button type="button" :disabled="!visitorReactionAvailable || !rotationPlan" :aria-pressed="!ambienceRotation.paused" :onClick="rotationHandler()">
-                  {{ ambienceRotation.paused ? '开始自动轮换' : '暂停自动轮换' }}
-                </button>
-              </div>
-            </div>
+            <RoomAmbienceControls />
             <button type="button" :aria-pressed="weatherLinked && roomTimeMode === 'auto'" :disabled="roomTimeMode !== 'auto'" @click="toggleWeatherLink">季节窗光联动 · 非实时天气</button>
             <NestWeatherPreview class="room-local-feature" :selected="weatherPreviewMode"
               :visible="actionsOpen && featureAvailable()" :disabled="!featureAvailable()" @select="setWeatherPreview" />

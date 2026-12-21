@@ -156,7 +156,10 @@ function fixture(t, { storageFails = false, enhancedModule = {}, stored = {} } =
     const result = []
     function visit(node) {
       if (!node || typeof node !== 'object') return
+      if (Array.isArray(node)) { node.forEach(visit); return }
       result.push(node)
+      // Setup-local functional renderers keep their actual native controls behind a VNode boundary.
+      if (typeof node.type === 'function') visit(node.type(node.props ?? {}, {}))
       if (Array.isArray(node.children)) node.children.forEach(visit)
     }
     visit(renderView({}, [], {}, vue.proxyRefs(state), {}, {}))
@@ -1051,7 +1054,7 @@ test('saved combo plans preview without applying, start only on a trusted click,
   assert.equal(f.state.rotationPlanId.value, 'combo:cinema,reading')
   assert.equal(f.state.ambienceRotation.value.paused, true)
   assert.deepEqual(f.state.ambienceRotation.value.order, [])
-  assert.equal(f.state.currentRoomAmbienceLabel.value, '日常小屋')
+  assert.equal(f.parentNodes().some(node => node.type === 'small' && typeof node.children === 'string' && node.children.includes('当前已应用：日常小屋')), true)
   assert.equal(f.state.nextRotationAmbienceLabel.value, '静夜观影')
   assert.ok(f.parentNodes().some(node => node.type === 'small' && typeof node.children === 'string'
     && node.children.includes('当前已应用：日常小屋') && node.children.includes('下一档预览：静夜观影')))

@@ -221,7 +221,7 @@ test('shared menu disclosures retain their exact order and guarded listener prop
   assert.equal(panels()[2][4].storageAvailable, state.achievementsStored.value)
   assert.equal(panels()[3][4].onReminder, state.reminderHandler)
   assert.equal(panels()[4][4].onReact, state.requestJourneyReaction)
-  assert.equal(panels()[4][5], state.toggleVisitorJourney)
+  assert.equal(typeof panels()[4][5], 'function')
   assert.equal(panels()[5][4].onReset, state.resetCatCollection)
   assert.equal(panels()[6][4].board, state.visitorBoard)
   state.localPanel.value = 'shop'
@@ -1037,6 +1037,42 @@ test('visitor photo wall pauses scene, captures synchronously through the scene 
   assert.deepEqual(calls.slice(-2), ['stop', 'start'])
 })
 
+test('menu-only callbacks keep their parent-open guard after shared availability cleanup', () => {
+  const actions = [
+    ['toggleGrowth', 'cushion'], ['selectCatOutfit', 'bow'], ['selectRoomFestival', 'winter'],
+    ['setSeasonalRoomFestivals', true], ['selectFurniture', 'cozy'],
+    ['toggleDiaryLane13'], ['toggleVisitorActivity'], ['toggleDecorationPlanner'], ['toggleDecoration', 'cushion'],
+    ['setWeatherPreview', 'rain'], ['toggleWeatherLink'], ['toggleRoomLightDetail'],
+    ['toggleLocalPanel', 'visitor-journey'], ['greetVisitor', 'calm'], ['greetFromGrowth'],
+  ]
+  for (const [method, ...args] of actions) {
+    const { state, document, loads, writes } = view()
+    const calls = []
+    state.ready.value = true; state.settledInside.value = true
+    state.scene = Object.fromEntries(['setRoomGrowth', 'setCatOutfit', 'setRoomFestival', 'setSeasonalRoomFestivals',
+      'setFurnitureLayout', 'setRoomWeatherPreview', 'setRoomWeatherLink', 'setRoomLightDetail', 'reactToVisitor']
+      .map(name => [name, (...values) => { calls.push([name, ...values]); return true }]))
+    const snapshot = () => JSON.stringify([state.roomGrowth.value, state.catOutfit.value, state.roomFestival.value,
+      state.roomFestivalSeasonal.value, state.furnitureLayout.value, state.diaryLane13Open.value,
+      state.diaryLane13Date.value, state.visitorActivityOpen.value, state.decorationPlannerOpen.value,
+      state.weatherPreviewMode.value, state.weatherLinked.value, state.roomLightDetailEnabled.value, state.localPanel.value])
+    for (const blocked of ['closed', 'hidden', 'overlay', 'unready', 'disposed']) {
+      state.actionsOpen.value = blocked !== 'closed'
+      document.hidden = blocked === 'hidden'
+      state.photoOpen.value = blocked === 'overlay'
+      state.ready.value = blocked !== 'unready'
+      state.disposed = blocked === 'disposed'
+      const before = snapshot(), dependencies = loads.length
+      state[method](...args)
+      assert.equal(snapshot(), before, `${method}: ${blocked} cannot mutate menu state`)
+      assert.deepEqual(calls, [], `${method}: ${blocked} cannot invoke scene controls`)
+      assert.deepEqual(writes, [], `${method}: ${blocked} cannot write preferences`)
+      assert.equal(loads.length, dependencies, `${method}: ${blocked} cannot load a panel`)
+      state.disposed = false; state.photoOpen.value = false; state.ready.value = true; document.hidden = false
+    }
+  }
+})
+
 test('outfit and festival choices are visit-local scene controls and survive scene recreation', async () => {
   const rebuilt = []
   const { state, writes } = view({ enhancedModule: { EnhancedNestScene: class {
@@ -1076,14 +1112,14 @@ test('journey retains real scene completions across menu closure without replayi
   state.ready.value = true; state.settledInside.value = true
   state.recordInteraction({ kind: 'cat', revision: 1 })
   state.actionsOpen.value = true
-  state.toggleVisitorJourney()
+  state.toggleLocalPanel('visitor-journey')
   await new Promise(resolve => setImmediate(resolve))
   assert.deepEqual([...state.visitorJourney.value.categories], ['pet'])
   assert.ok(state.NestVisitorJourneyComponent.value)
   state.actionsOpen.value = false
   state.recordInteraction({ kind: 'feed', revision: 2 })
   state.actionsOpen.value = true
-  state.toggleVisitorJourney()
+  state.toggleLocalPanel('visitor-journey')
   await new Promise(resolve => setImmediate(resolve))
   assert.deepEqual([...state.visitorJourney.value.categories], ['pet', 'feed'])
   document.hidden = true
@@ -1101,7 +1137,7 @@ test('opening a journey synchronizes its session before lazy imports can race a 
   const { state } = view()
   state.ready.value = true; state.settledInside.value = true
   state.actionsOpen.value = true
-  state.toggleVisitorJourney()
+  state.toggleLocalPanel('visitor-journey')
   state.recordInteraction({ kind: 'cat', revision: 1 })
   assert.deepEqual([...state.visitorJourney.value.categories], ['pet'])
   await new Promise(resolve => setImmediate(resolve))
@@ -1112,7 +1148,7 @@ test('opening a journey synchronizes its session before lazy imports can race a 
 
 test('journey component loading is the only lazy import and stale async sessions cannot publish a panel', async () => {
   for (const invalidate of [
-    ({ state }) => { state.toggleVisitorJourney() },
+    ({ state }) => { state.toggleLocalPanel('visitor-journey') },
     ({ state }) => { state.toggleLocalPanel('status') },
     ({ state }) => { state.actionsOpen.value = false },
     ({ state, document }) => { document.hidden = true; state.pageHidden() },
@@ -1124,7 +1160,7 @@ test('journey component loading is the only lazy import and stale async sessions
     const { state, loads, writes } = fixture
     state.scene.dispose = () => {}
     state.ready.value = true; state.settledInside.value = true; state.actionsOpen.value = true
-    state.toggleVisitorJourney()
+    state.toggleLocalPanel('visitor-journey')
     state.recordInteraction({ kind: 'cat', revision: 1 })
     const factWrites = structuredClone(writes)
     assert.equal(state.visitorJourneyOpen.value, false, 'not ready before its component loads')
@@ -1146,7 +1182,7 @@ test('a loaded journey reuses its component without a second module handle and g
   state.ready.value = true; state.settledInside.value = true; state.actionsOpen.value = true
   const reactions = []
   state.scene = { reactToVisitor: mood => { reactions.push(mood); return true }, stopMoving() {} }
-  state.toggleVisitorJourney()
+  state.toggleLocalPanel('visitor-journey')
   state.recordInteraction({ kind: 'cat', revision: 1 })
   const factWrites = structuredClone(writes)
   const trusted = () => Object.assign(new MouseEvent(), { type: 'click', isTrusted: true })
@@ -1161,10 +1197,10 @@ test('a loaded journey reuses its component without a second module handle and g
   state.requestJourneyReaction(trusted(), 'curious', state.visitorJourney.value.sessionToken, state.sceneGeneration)
   assert.deepEqual(reactions, ['curious'])
   const oldToken = state.visitorJourney.value.sessionToken
-  state.toggleVisitorJourney()
+  state.toggleLocalPanel('visitor-journey')
   state.requestJourneyReaction(trusted(), 'curious', oldToken, state.sceneGeneration)
   assert.deepEqual(reactions, ['curious'], 'closed sessions cannot request reactions')
-  state.toggleVisitorJourney()
+  state.toggleLocalPanel('visitor-journey')
   assert.equal(state.visitorJourneyOpen.value, true)
   assert.equal(loads.filter(id => id === '@/components/NestVisitorJourney.vue').length, 1)
   assert.equal(loads.filter(id => id === '@/nest/visitor-journey').length, 1)

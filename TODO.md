@@ -451,6 +451,15 @@ Shared project backlog. Agents should update this file when an item is completed
 
 ## Nest Cartoon Redesign (2026-12-12, Branch Only)
 
+### 第一百一十一块 Nest：路线分享与恢复（2026-12-21，本地工程验收完成，交付核验见外部 STATUS）
+- [x] 在既有双层折叠的本次相伴小径内提供手动路线分享码与恢复：`nest1:<预设或custom>:<固定停靠ID列表>` 仅保存 canonical preset 或 1–5 个固定、无重复停靠项，文本最大64字符；三种预设及3,619种有序自选路线逐一往返。拒绝未知版、字段、顺序伪装预设、过长／畸形／访问器／代理数据；不编码或恢复真实体验、奖励、完成状态、身份、日期、场景或会话事实。
+- [x] 导出只读且由访客手动复制；输入仅作本页只读预览，不访问链接、不自动应用，必须再经可信独立点击恢复为一个可撤回的纯路线编辑。当前相同／无效／被阻止操作不消耗撤回重做历史；撤回后新恢复清除重做分支。实际完成仍只由既有场景 revision／session／generation reducer 记录，恢复只重新投影现有事实。
+- [x] 分享嵌在既有路线details内的第二层details，默认关闭且不增加显眼入口；路线编辑、撤回重做、收起／关闭、隐藏、停用、IME、会话／场景变化及卸载清除草稿并作废旧回调。输入回调捕获 epoch／session／generation／DOM目标，防止旧节点或 A→B→A 草稿复活。无新增网络、存储、路由、计时器或Three资源。
+- [x] 为保持既有 Nest 三入口gzip上限不变，先将重复室内氛围原生控件合并到同一已计量入口的 setup-scoped renderer；只提取共有菜单可用性并复原各菜单回调的 parent-open 守卫。回归覆盖15条菜单-only路径在菜单关闭、隐藏、遮罩、未就绪、disposed下不得改状态、写偏好、调用场景或懒加载；保留较宽的非菜单工具行为。
+- [x] 新鲜串行验证：路线聚焦 **119/119**，0失败／取消／跳过／todo；`npm run check` 退出 **0**，Node **3,227总／3,220通过／7个既有构建门控skip／0失败／0取消／0todo**，Worker／Functions／Vue类型、生产构建、资源完整性及既有性能预算通过。vue-tsc使用1536MiB heap、Node测试并发1、其他Node heap768MiB。相同fresh build六项 Blog／Home 门禁 **24/24**，0失败／取消／跳过／todo；门前后 **230个产物／私有清单SHA-256一致**。最终 manifest 实际Nest三 dynamic-entry gzip **1,685＋46,992＋5,304＝53,981 B（≤54,000，余19 B）**；BlogList cold JS **74,085 B（≤74,500，余415 B）**。Node zlib本地gzip不代表线上传输／GPU／FPS，三entry直加不冒充完整依赖闭包。
+- [x] 准确保留失败历史：修复菜单守卫前的一轮全检查以 weather preview 错误地绕过父菜单关闭而失败，追加负态回归并复原守卫；后续一次完整检查和六门禁均通过，但Nest三入口为 **54,008 B**、超限8 B，明确不计验收。进一步仅精简既有室内光影分享说明文案后，按聚焦→全量check→六门禁顺序重跑，使用上列最终结果；早先重叠聚焦／检查以及超预算轮不冒充最终通过。环境观察到其它工作树验证活动，不宣称机器独占；未等待释放通知／连续安静门槛，未干预或停止它们。全量保留 **173条Vue fixture warnings**（109条`useId()`无活跃组件实例、61条缺`profileKey`、3条fixture Date类型对照）与 **2条**本机 `%VITE_API_BASE%`未设置提示及一条`PLUGIN_TIMINGS`构建诊断，不声称零warning。
+- [x] 范围以Block开始SHA `ff8d339524fa4051df6ec1bbf660bc4da00ee672`核验；预期仅本文件、两个Nest组件、路线模型及四个相关回归（一个新增测试）。两名直接只读代理之后，意外启动一个只读review workflow及其reviewer，超过最多2执行限制；尝试停止未找到运行task，结果未采用，不再启动代理。真实Ego／浏览器／Axe／视觉／读屏／实体设备验收未做，Ego不可用。未合main、不部署／上线、不操作Worker／D1／生产数据／Cloudflare；两条受保护生产TODO、B lane、subhub-worker及错误 `0005_auth_rate_limit.sql` 不变。推前最终审计、单一署名提交、origin／alt各一次专用key推送、双端认证 `ls-remote` 与最终SHA仅更新外部STATUS；完成后停等评审。
+
 ### 第一百一十块 Nest：场景键盘操作无障碍（2026-12-21，本地工程验收完成，交付核验见外部 STATUS）
 - [x] 三维场景的 WASD、方向键、Home 与 +/- 控制仅在场景画布聚焦时响应；页面其他区域和按钮、链接、表单、summary 等均不被场景拦键。画布不可用、切页／隐藏、场景忙、书本／图鉴／电台／访客工具开启、IME或修饰键时不驱动场景；已持有移动键在 blur／keyup 后释放，重复 keydown 不重启已释放移动。
 - [x] 场景画布名称按庭院／漫游模式说明可用键；触屏虚拟摇杆为具名 group，不宣告 application。更多互动打开后只在菜单仍开启时将焦点送入首个可用按钮，关闭回原触发器，不增加显眼访客面板。没有新存储、网络、路由、计时器、进度或场景资源。
