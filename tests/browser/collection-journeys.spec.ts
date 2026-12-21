@@ -1,5 +1,72 @@
 import { expect, test } from '@playwright/test'
 
+test('public wishes expose completed reading through a quiet keyboard disclosure and recover in place', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  let wishReads = 0
+  let releaseWishes!: () => void
+  const pendingWishes = new Promise<void>(resolve => { releaseWishes = resolve })
+  const writes: string[] = []
+  await page.route('**/api/**', async route => {
+    const request = route.request()
+    const url = new URL(request.url())
+    if (request.method() !== 'GET') {
+      writes.push(`${request.method()} ${url.pathname}`)
+      return route.fulfill({ status: 405, json: { error: 'synthetic read-only fixture' } })
+    }
+    if (url.pathname === '/api/site/settings') return route.fulfill({ json: { settings: null } })
+    if (url.pathname === '/api/couple/profile') return route.fulfill({ json: { profile: null } })
+    if (url.pathname === '/api/couple/moments') return route.fulfill({ json: { moments: [] } })
+    if (url.pathname === '/api/couple/dates') return route.fulfill({ json: { dates: [] } })
+    if (url.pathname === '/api/couple/wishes') {
+      wishReads++
+      if (wishReads === 1) return route.fulfill({ status: 503, json: { error: 'synthetic unavailable' } })
+      if (wishReads === 2) await pendingWishes
+      return route.fulfill({ json: { wishes: [
+        { id: 1, content: '一起看海', done: false, author: 'Tangwz', created_at: 1 },
+        { id: 2, content: '去山里散步', done: true, author: 'Lixq', created_at: 2 },
+      ] } })
+    }
+    if (url.pathname === '/api/couple/moments?limit=20') return route.fulfill({ json: { moments: [] } })
+    return route.fulfill({ status: 404, json: { error: 'unconfigured synthetic fixture' } })
+  })
+  const errors: string[] = []
+  page.on('pageerror', error => errors.push(error.message))
+  await page.goto('/love')
+  const section = page.getByRole('region', { name: '心愿清单' })
+  const retry = section.getByRole('button', { name: '重试读取心愿' })
+  await expect(retry).toBeVisible()
+  await expect(section.getByRole('alert')).toContainText('心愿加载失败')
+  await retry.focus()
+  await retry.press('Enter')
+  await expect(retry).toHaveText('正在重试读取心愿…')
+  await expect(retry).toBeFocused()
+  releaseWishes()
+  await expect(section.getByText('一起看海', { exact: true })).toBeVisible()
+  await expect(section.getByRole('status')).toBeFocused()
+  await expect(section.getByRole('button', { name: /重试读取心愿/ })).toHaveCount(0)
+
+  const completed = section.locator('.wish-completed')
+  const summary = section.getByText('已实现 1 个心愿', { exact: true })
+  await expect(completed).not.toHaveAttribute('open', '')
+  await summary.focus()
+  await expect(summary).toBeFocused()
+  await expect(summary).toHaveCSS('min-height', '44px')
+  const readsBeforeDisclosure = wishReads
+  await page.keyboard.press('Enter')
+  await expect(completed).toHaveAttribute('open', '')
+  await expect(section.getByText('去山里散步', { exact: true })).toBeVisible()
+  await expect(summary).toBeFocused()
+  await page.keyboard.press('Space')
+  await expect(completed).not.toHaveAttribute('open', '')
+  await expect(summary).toBeFocused()
+  expect(wishReads).toBe(readsBeforeDisclosure)
+  expect(writes).toEqual([])
+  await page.setViewportSize({ width: 320, height: 568 })
+  await expect(page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).resolves.toBe(true)
+  await expect(summary).toBeVisible()
+  expect(errors).toEqual([])
+})
+
 test('saved posts persist across reader and list visits, including posts beyond the first page', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' })
   const posts = Array.from({ length: 51 }, (_, i) => ({

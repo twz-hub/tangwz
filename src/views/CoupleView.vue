@@ -344,6 +344,7 @@ const datesLoaded = ref(false)
 const wishesLoading = ref(true)
 const wishesFailed = ref(false)
 const wishesLoaded = ref(false)
+const wishReadStatus = ref<HTMLElement>()
 let datesRequestActive = false
 let wishesRequestActive = false
 
@@ -366,22 +367,34 @@ async function loadDates(): Promise<void> {
   }
 }
 
-async function loadWishes(): Promise<void> {
+async function loadWishes(event?: Event): Promise<void> {
   if (disposed || wishesRequestActive) return
+  const trigger = event?.currentTarget as HTMLElement | null | undefined
+  const focusedTrigger = trigger && document.activeElement === trigger ? trigger : null
+  let restoreFocus = false
   wishesRequestActive = true
   wishesLoading.value = true
-  wishesFailed.value = false
+  // Keep a failed read's retry node mounted while the retry is pending.
   try {
     const result = await fetchCoupleWishes()
     if (!disposed) {
+      restoreFocus = Boolean(focusedTrigger && document.activeElement === focusedTrigger)
       wishes.value = result
       wishesLoaded.value = true
+      wishesFailed.value = false
     }
   } catch {
     if (!disposed) wishesFailed.value = true
   } finally {
     wishesRequestActive = false
     if (!disposed) wishesLoading.value = false
+  }
+  if (restoreFocus && focusedTrigger) {
+    await nextTick()
+    if (!disposed && !wishesRequestActive && !focusedTrigger.isConnected
+      && document.activeElement === document.body && wishReadStatus.value?.isConnected) {
+      wishReadStatus.value.focus()
+    }
   }
 }
 
@@ -399,7 +412,16 @@ onBeforeUnmount(() => {
 const dateDisplays = computed(() => buildDateDisplays(anniversary.value, dates.value, now.value))
 
 const pendingWishes = computed(() => wishes.value.filter((w) => !w.done))
-const doneWishCount = computed(() => wishes.value.filter((w) => w.done).length)
+const completedWishes = computed(() => wishes.value.filter((w) => w.done))
+const doneWishCount = computed(() => completedWishes.value.length)
+const wishReadText = computed(() => {
+  if (wishesLoading.value) return wishesLoaded.value ? '正在重读心愿，保留上次读取的内容。' : '心愿加载中…'
+  if (wishesFailed.value) return wishesLoaded.value ? '显示上次成功读取的心愿。' : '尚未成功读取公开心愿。'
+  if (!wishesLoaded.value) return '尚未读取公开心愿。'
+  if (!wishes.value.length) return '还没有公开的心愿。'
+  if (!pendingWishes.value.length) return '已公开的心愿都已实现，可展开查看。'
+  return `待实现 ${pendingWishes.value.length} 个 · 已实现 ${doneWishCount.value} 个。`
+})
 
 // ---------- Couple 相册（聚合动态中的照片）----------
 const albumAuthorFilter = ref<AlbumAuthorFilter>('all')
@@ -691,24 +713,34 @@ function timeAgo(ts: number): string {
       </section>
 
       <!-- 心愿清单 -->
-      <section v-reveal class="wishes glass liquid-glass">
+      <section v-reveal class="wishes glass liquid-glass" role="region" aria-labelledby="couple-wishes-title">
         <header class="moments-header">
-          <h2 class="moments-title">心愿清单</h2>
-          <span v-if="wishesLoaded" class="wish-done">已实现 {{ doneWishCount }} 个</span>
+          <h2 id="couple-wishes-title" class="moments-title">心愿清单</h2>
         </header>
-        <p v-if="wishesLoading" class="empty" role="status">心愿加载中…</p>
-        <p v-else-if="wishesFailed" class="empty" role="alert">
-          心愿加载失败。
-          <button class="btn ghost" type="button" @click="loadWishes">重试</button>
-        </p>
-        <p v-else-if="wishesLoaded && wishes.length === 0" class="empty" role="status">还没有公开的心愿。</p>
-        <p v-else-if="wishesLoaded && pendingWishes.length === 0" class="empty" role="status">已公开的心愿都已实现。</p>
-        <ul v-else class="wish-list">
-          <li v-for="wish in pendingWishes" :key="wish.id" class="wish-item spotlight">
-            <span class="wish-marker" aria-hidden="true"></span>
-            <span class="wish-content">{{ wish.content }}</span>
-          </li>
-        </ul>
+        <p ref="wishReadStatus" class="empty wish-read-status" role="status" aria-atomic="true" tabindex="-1">{{ wishReadText }}</p>
+        <div v-if="wishesFailed" class="wish-read-error">
+          <p v-if="!wishesLoading" class="empty" role="alert">{{ wishesLoaded ? '心愿重新读取失败，已有内容仍可阅读。' : '心愿加载失败，请重试。' }}</p>
+          <button class="btn ghost" type="button" :aria-disabled="wishesLoading" @click="loadWishes">
+            {{ wishesLoading ? '正在重试读取心愿…' : '重试读取心愿' }}
+          </button>
+        </div>
+        <template v-if="wishesLoaded && wishes.length">
+          <ul v-if="pendingWishes.length" class="wish-list" aria-label="待实现的心愿">
+            <li v-for="wish in pendingWishes" :key="wish.id" class="wish-item spotlight">
+              <span class="wish-marker" aria-hidden="true"></span>
+              <span class="wish-content">{{ wish.content }}</span>
+            </li>
+          </ul>
+          <details v-if="doneWishCount" class="wish-completed">
+            <summary class="wish-completed-summary">已实现 {{ doneWishCount }} 个心愿</summary>
+            <ul class="wish-list" aria-label="已实现的心愿">
+              <li v-for="wish in completedWishes" :key="wish.id" class="wish-item spotlight">
+                <span class="wish-marker" aria-hidden="true"></span>
+                <span class="wish-content">{{ wish.content }}</span>
+              </li>
+            </ul>
+          </details>
+        </template>
       </section>
 
       <nav class="together-links" aria-label="两个人的生活">
@@ -1336,8 +1368,18 @@ function timeAgo(ts: number): string {
 .date-count.is-today, .date-count.is-soon, .date-count.is-tomorrow { color: #f472b6; font-weight: 600; }
 .date-count.is-past { color: var(--text-dim); }
 .date-progress { position: absolute; inset: auto 0 0; height: 2px; background: rgba(255, 255, 255, 0.04); }
-.wish-item { display: flex; align-items: baseline; gap: 10px; font-size: 14.5px; color: var(--text-normal); }
-.wish-marker { width: 6px; height: 6px; border-radius: 50%; background: #f472b6; transform: translateY(-2px); }
+.wish-item { display: flex; align-items: baseline; gap: 10px; min-width: 0; font-size: 14.5px; color: var(--text-normal); }
+.wish-marker { flex: none; width: 6px; height: 6px; border-radius: 50%; background: #f472b6; transform: translateY(-2px); }
+.wish-content { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.wish-completed { min-width: 0; }
+.wish-completed-summary { min-height: 44px; padding-block: 10px; color: var(--text-normal); font-size: 13.5px; overflow-wrap: anywhere; cursor: pointer; }
+.wish-completed .wish-list { margin-top: 8px; }
+.wish-read-error { display: grid; gap: 8px; justify-items: start; }
+.wish-read-error button[aria-disabled='true'] { opacity: 0.65; cursor: wait; }
+.wish-completed-summary:focus-visible, .wish-read-status:focus, .wish-read-error button:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+@media (forced-colors: active) {
+  .wish-completed-summary:focus-visible, .wish-read-status:focus, .wish-read-error button:focus-visible { outline-color: Highlight; }
+}
 .album-grid { grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); gap: 12px; }
 .album-tile { aspect-ratio: 1; }
 .album-meta {

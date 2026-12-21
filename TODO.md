@@ -1,5 +1,16 @@
 # Project TODO
 
+## C lane — Couple 公开心愿完整阅读与原位恢复（2026-12-21，最后一块，本地工程验收通过，交付核验见外部 STATUS）
+
+- [x] 公开 `/love` 心愿卡默认仍只展开待实现内容；原已取得的已实现心愿改放在默认收起的原生 `details/summary` 内，混合状态与全部实现时均可阅读，没有已实现项则不显示空折叠。展开／收起只读已加载内容，不新增请求、持久化、路由、依赖、API 或 schema；保留头像中间隐藏爱心管理入口，不加入编辑／切换完成／删除控件，不删留言。
+- [x] 常驻短状态明确区分首次加载、尚未成功、成功真空态、待实现／已实现计数和全部实现；读取失败独立 alert，重试 pending 只报告简短状态。重试按钮以 `aria-disabled` 和 handler 双重防重入，pending 不移除焦点节点，成功后才清错；重读失败保留之前成功内容，不冒充空态。仅原聚焦 retry 在成功后真实断开、焦点落至 body 且组件仍存在时，把焦点交给同卡持续状态；主动移焦、仍连接的控件及卸载后的迟到回包不抢焦点。summary 保持原生键盘行为、44px 最小高度、focus-visible 与 forced-colors 焦点轮廓，长心愿可换行。
+- [x] 聚焦 `couple-visitor-feedback` 与 `public-views-a11y` **25/25，0 fail／cancelled／skip／todo**，覆盖真实模板编译、首次加载／成功空态、混合／全部完成／无完成项、失败重试、防重复、旧内容保留、卸载与无存储写入。独立只读审查未发现已验证问题，另单文件 **20/20**；本块仅 1 个侦察与 1 个审查代理，无嵌套。一次 Workflow 参数校验失败未启动代理，随后更正调用；未追加代理。新增一条合成 Playwright 场景只作严格 TypeScript exit 0，未运行真实浏览器、Axe、视觉、读屏或实体设备，不绕过既有浏览器 policy。
+- [x] fresh `npm run check` 完整 exit 0：Node **3,470 总／3,463 pass／0 fail／0 cancelled／7 默认 build-gated skip／0 todo**，Worker／Functions／Vue 类型、生产构建、**238 个资源引用／134 个扫描文件／缺失孤儿 0**及原预算通过。按每 5 秒、单次 `MemAvailable >700 MiB` 且无其它已检测 validator 门槛启动，启动样本 **935,796 KiB**；普通 Node heap **768 MiB**、测试并发 1、wrapper 对 vue-tsc 使用 **1,536 MiB**。无提高阈值、连续静默门槛、等待释放通知或干预其它工作树；不把离散样本宣称为执行期绝对无并发。
+- [x] 同一 fresh build 六份 post-build gates **24/24，0 fail／cancelled／skip／todo**，逐项覆盖全部 7 个默认 skip，browser spec TypeScript exit 0。严格 gzip：Nest route **1,684 B**、Nest Experience **48,536 B**（各 ≤54,000 B），BlogList cold JS **74,148 B**（≤74,500 B）；原预算未改。本机 gzip 不代表线上传输或设备性能。验收中冻结的 **809 项源文件**至门控结束指纹一致，**251 项产物**门控前后不变，验后仅补本节；保留 `%VITE_API_BASE%` 未设置、既有 Nest 动态导入与 Vite 插件计时提示。完整结果 `output/c-couple-wishes-20261221/post-20261221-044407/acceptance-summary.json`。
+- 历史失败不计通过：新增模板夹具先因遗漏头像配置、VNode 层级／文字提取及连接中的 retry 焦点期望分别出现 **20/25、21/25、22/25**，修正测试夹具／期望后才达 25/25。此前一轮虽 Node 3,463 pass／7 skip，构建显示 `[killed]`，即使外层 shell 报 0 也不计完整成功；其间 browser fixture 亦曾修改，不能作为冻结验收。仅以上后续完整 exit 0 轮与同构建门控作为正式验收。
+- [x] 范围仅本节 TODO、`CoupleView.vue`、`couple-visitor-feedback.test.mjs` 与 `browser/collection-journeys.spec.ts`；其余 tracked 路径及完整旧 TODO 保留，Hub SHA-256 `2babd1c6b030540640a973bc57ed86c3b173a66564af7b5c6dd40d0fbf1e7107` 不变，错误 `0005_auth_rate_limit.sql` 不存在且未触碰。`git diff --check`、源／产物／受保护范围审计通过。
+- 已重新认证 fetch origin/main，`9e0ce7f7334557248e8fd68e0a6cb0fa3d8eafd4` 仍为 HEAD 祖先，无需 merge；推前认证 origin／alt feature 均为父 `ee1aec8b0a1e5fa1d092140ffb75a7678b68ea83`、main 均为上述 SHA。文档推前完成，全绿后单一署名提交，origin／alt 各用专用 SSH key 与固定 known-hosts 推一次并认证 ls-remote；推后仅外部 STATUS 记录最终 SHA。未合 C 回 main、部署、执行迁移、写生产数据、修改 Cloudflare 或删留言；双推核实与干净工作区后直接结束，不开新块。证据 `output/c-couple-wishes-20261221/`。
+
 ## C lane — Travel 列表／详情可恢复读取与键盘焦点（2026-12-21，本地工程验收通过，交付核验见外部 STATUS）
 
 - [x] 行程／足迹列表区分初次未成功、读取中、失败保留内容、尚有更早页及读到最后一页；首次失败不当作真正空态。首次／刷新失败使用原顶部紧凑具名 retry，分页由原列表位置恢复；仅成功才清错、更新数据及 offset。offset 按服务端条数推进，空 continuation 且 hasMore 时保留原位置与已读内容并可重试。

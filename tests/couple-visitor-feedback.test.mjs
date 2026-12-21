@@ -11,6 +11,22 @@ import * as coupleMomentArchive from '../src/lib/couple-moment-archive.ts'
 import * as coupleAlbum from '../src/lib/coupleAlbum.ts'
 
 const coupleViewSource = readFileSync(new URL('../src/views/CoupleView.vue', import.meta.url), 'utf8')
+const coupleDescriptor = parse(coupleViewSource).descriptor
+const coupleTemplate = compileTemplate({
+  source: coupleDescriptor.template.content,
+  filename: 'CoupleView.vue',
+  id: 'couple-wish-visitor-feedback',
+})
+const coupleTemplateModule = { exports: {} }
+vm.runInNewContext(ts.transpileModule(coupleTemplate.code, {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+}).outputText, {
+  module: coupleTemplateModule, exports: coupleTemplateModule.exports,
+  require(id) {
+    assert.equal(id, 'vue')
+    return { ...vue, resolveComponent: name => name, resolveDirective: () => ({}), withDirectives: node => node }
+  },
+})
 const photoSource = readFileSync(new URL('../src/components/CouplePhoto.vue', import.meta.url), 'utf8')
 const photoDescriptor = parse(photoSource).descriptor
 const photoCompiledScript = ts.transpileModule(
@@ -25,7 +41,7 @@ const photoTemplate = compileTemplate({
 
 const noop = () => {}
 
-function setup(name, imports, globals = {}) {
+function setup(name, imports, globals = {}, cleanups = []) {
   const source = readFileSync(new URL(`../src/views/${name}.vue`, import.meta.url), 'utf8')
   const script = compileScript(parse(source).descriptor, { id: name }).content
   const compiled = ts.transpileModule(script, {
@@ -35,7 +51,7 @@ function setup(name, imports, globals = {}) {
   vm.runInNewContext(compiled, {
     module, exports: module.exports, AbortController, Date, ...globals,
     require(id) {
-      if (id === 'vue') return { ...vue, onMounted: noop, onUnmounted: noop, onBeforeUnmount: noop }
+      if (id === 'vue') return { ...vue, onMounted: noop, onUnmounted: noop, onBeforeUnmount: callback => cleanups.push(callback) }
       if (id.endsWith('.vue')) return {}
       assert.ok(Object.hasOwn(imports, id), `Missing test dependency: ${id}`)
       return imports[id]
@@ -47,8 +63,12 @@ function setup(name, imports, globals = {}) {
 function coupleState(api = {}, { reducedMotion = true } = {}) {
   const calls = { moments: 0, dates: 0, wishes: 0 }
   const intervals = []
-  const pageDocument = { hidden: false, addEventListener: noop, removeEventListener: noop }
+  const cleanups = []
+  const storageWrites = []
+  const pageDocument = { hidden: false, body: {}, activeElement: null, addEventListener: noop, removeEventListener: noop }
   const motion = { matches: reducedMotion, addEventListener: noop, removeEventListener: noop }
+  pageDocument.body = vue.markRaw({})
+  const statusNode = vue.markRaw({ isConnected: true, focus() { pageDocument.activeElement = this } })
   const mockedApi = {
     coupleListMomentsPaged: async (...args) => {
       calls.moments++
@@ -64,12 +84,12 @@ function coupleState(api = {}, { reducedMotion = true } = {}) {
     },
   }
   const state = setup('CoupleView', {
-    '@/config': { coupleConfig: { names: ['Tangwz', 'Lixq'], anniversary: '2024-01-01', quotes: [] } },
+    '@/config': { coupleConfig: { names: ['Tangwz', 'Lixq'], avatars: ['', ''], anniversary: '2024-01-01', quotes: [] } },
     '@/composables/useSiteSettings': { useSiteSettings: () => vue.ref(null) },
     '@/composables/useCoupleProfile': { useCoupleProfile: () => vue.ref(null) },
     '@/composables/usePausableInterval': { usePausableInterval: (callback, delay) => intervals.push({ callback, delay }) },
     '@/lib/api': mockedApi,
-    '@/utils': { safeStorage: { get: () => null, set: () => true, remove: noop } },
+    '@/utils': { safeStorage: { get: () => null, set: (...args) => { storageWrites.push(args); return true }, remove: noop } },
     '@/lib/coupleAlbum': coupleAlbum,
     '@/lib/couple-moment-archive': coupleMomentArchive,
     '@/lib/coupleCountdown': coupleCountdown,
@@ -78,8 +98,9 @@ function coupleState(api = {}, { reducedMotion = true } = {}) {
     document: pageDocument,
     cancelAnimationFrame: noop,
     requestAnimationFrame: () => 1,
-  })
-  return { state, calls, pageDocument, motion, intervals }
+  }, cleanups)
+  state.wishReadStatus.value = statusNode
+  return { state, calls, pageDocument, motion, intervals, cleanups, storageWrites, statusNode }
 }
 
 function setupPhoto(props) {
@@ -113,6 +134,44 @@ function photoNode(attempt, { width = 640, height = 480, complete = false } = {}
       return name === 'data-photo-attempt' ? String(attempt) : null
     },
   })
+}
+
+function coupleViewFixture(state) {
+  const context = vue.proxyRefs(state)
+  const nodes = () => {
+    const found = []
+    const visit = node => {
+      if (Array.isArray(node)) return node.forEach(visit)
+      if (!node || typeof node !== 'object') return
+      found.push(node)
+      if (Array.isArray(node.children)) node.children.forEach(visit)
+    }
+    visit(coupleTemplateModule.exports.render(context, []))
+    return found
+  }
+  const text = node => {
+    if (typeof node === 'string') return node
+    if (Array.isArray(node)) return node.map(text).join('')
+    if (!node || typeof node !== 'object') return ''
+    return typeof node.children === 'string' ? node.children.trim() : text(node.children)
+  }
+  const descendants = root => {
+    const found = []
+    const visit = node => {
+      if (Array.isArray(node)) return node.forEach(visit)
+      if (!node || typeof node !== 'object') return
+      found.push(node)
+      visit(node.children)
+    }
+    visit(root)
+    return found
+  }
+  const wishSection = () => nodes().find(node => node.props?.['aria-labelledby'] === 'couple-wishes-title')
+  const listWith = label => nodes().find(node => node.type === 'ul' && node.props?.['aria-label'] === label)
+  const itemTexts = label => descendants(listWith(label)).filter(node => node.type === 'li').map(text)
+  const wishDisclosure = () => descendants(wishSection()).find(node => node.type === 'details' && node.children?.some(child => child.type === 'summary'))
+  const retry = () => nodes().find(node => node.type === 'button' && node.props?.['aria-disabled'] !== undefined)
+  return { context, nodes, text, descendants, wishSection, listWith, itemTexts, wishDisclosure, retry }
 }
 
 test('photo component compiles and exposes truthful loading, ready, and retry labels', () => {
@@ -227,6 +286,142 @@ test('empty dates are only declared after success and the canonical encounter da
   assert.match(coupleViewSource, /还没有额外添加的纪念日；上方显示的是相遇日期。/)
   const countdownSource = readFileSync(new URL('../src/lib/coupleCountdown.ts', import.meta.url), 'utf8')
   assert.match(countdownSource, /title: '恋爱纪念日'/)
+})
+
+test('public wishes show a truthful first-read loading state and only successful emptiness is empty', async () => {
+  let resolveRead
+  const pendingRead = new Promise(resolve => { resolveRead = resolve })
+  const { state, calls } = coupleState({ fetchCoupleWishes: () => pendingRead })
+  const view = coupleViewFixture(state)
+  assert.equal(view.text(view.nodes().find(node => node.props?.role === 'status' && node.props?.['aria-atomic'] === 'true')), '心愿加载中…')
+  assert.equal(view.listWith('待实现的心愿'), undefined)
+  const read = state.loadWishes()
+  assert.equal(state.wishesLoading.value, true)
+  resolveRead([])
+  await read
+  assert.equal(calls.wishes, 1)
+  assert.equal(state.wishesLoaded.value, true)
+  assert.equal(view.text(view.nodes().find(node => node.props?.role === 'status' && node.props?.['aria-atomic'] === 'true')), '还没有公开的心愿。')
+  assert.equal(view.listWith('待实现的心愿'), undefined)
+  assert.equal(view.listWith('已实现的心愿'), undefined)
+})
+
+test('pending and completed wishes stay separate, completed wishes are readable in a closed disclosure', async () => {
+  const result = [
+    { id: 3, content: '尚未去海边', done: false, author: 'Tangwz', created_at: 1 },
+    { id: 2, content: '一起看日落', done: true, author: 'Lixq', created_at: 2 },
+    { id: 1, content: '养一盆花', done: true, author: 'Tangwz', created_at: 3 },
+  ]
+  const { state, calls, storageWrites } = coupleState({ fetchCoupleWishes: async () => result })
+  const view = coupleViewFixture(state)
+  await state.loadWishes()
+  const section = view.wishSection()
+  assert.ok(section)
+  const disclosure = view.wishDisclosure()
+  assert.ok(disclosure)
+  assert.equal(disclosure.props.open, undefined, 'native disclosure stays closed by default')
+  const summary = disclosure.children.find(child => child.type === 'summary')
+  assert.equal(view.text(summary), '已实现 2 个心愿')
+  const pending = view.listWith('待实现的心愿')
+  const completed = view.listWith('已实现的心愿')
+  assert.deepEqual(view.itemTexts('待实现的心愿'), ['尚未去海边'])
+  assert.deepEqual(view.itemTexts('已实现的心愿'), ['一起看日落', '养一盆花'])
+  assert.ok(view.descendants(section).some(node => node.type === 'ul' && node.props?.['aria-label'] === '待实现的心愿'))
+  assert.ok(view.descendants(disclosure).some(node => node.type === 'ul' && node.props?.['aria-label'] === '已实现的心愿'))
+  assert.equal(calls.wishes, 1)
+  assert.deepEqual(storageWrites, [], 'reading and disclosing public wishes does not persist visitor state')
+})
+
+test('all-completed wishes remain browsable while no completed wish omits an empty disclosure', async () => {
+  const allDone = coupleState({ fetchCoupleWishes: async () => [
+    { id: 1, content: '一起旅行', done: true, author: 'Lixq', created_at: 1 },
+  ] })
+  await allDone.state.loadWishes()
+  let view = coupleViewFixture(allDone.state)
+  assert.equal(view.listWith('待实现的心愿'), undefined)
+  assert.deepEqual(view.itemTexts('已实现的心愿'), ['一起旅行'])
+  assert.match(view.text(view.nodes().find(node => node.props?.['aria-atomic'] === 'true')), /可展开查看/)
+
+  const noneDone = coupleState({ fetchCoupleWishes: async () => [
+    { id: 2, content: '去公园', done: false, author: 'Tangwz', created_at: 1 },
+  ] })
+  await noneDone.state.loadWishes()
+  view = coupleViewFixture(noneDone.state)
+  assert.equal(view.listWith('已实现的心愿'), undefined)
+  assert.equal(view.wishDisclosure(), undefined)
+})
+
+test('failed wish reads retry in place, preserve prior content, suppress overlap, and restore focus only when needed', async () => {
+  let attempt = 0
+  let releaseRetry
+  const { state, calls, pageDocument, statusNode } = coupleState({ fetchCoupleWishes: () => {
+    attempt++
+    if (attempt === 1) throw new Error('offline')
+    if (attempt === 2) return new Promise(resolve => { releaseRetry = resolve })
+    return Promise.resolve([
+      { id: 1, content: '海边散步', done: false, author: 'Tangwz', created_at: 1 },
+      { id: 2, content: '看日落', done: true, author: 'Lixq', created_at: 2 },
+    ])
+  } })
+  const view = coupleViewFixture(state)
+  await state.loadWishes()
+  assert.equal(state.wishesLoaded.value, false)
+  assert.equal(state.wishesFailed.value, true)
+  assert.equal(view.nodes().filter(node => node.props?.role === 'alert').length, 1)
+  const firstRetry = vue.markRaw({ isConnected: true })
+  pageDocument.activeElement = firstRetry
+  const pending = state.loadWishes({ currentTarget: firstRetry })
+  assert.equal(state.wishesLoading.value, true)
+  assert.equal(state.wishesFailed.value, true)
+  assert.equal(view.retry().props['aria-disabled'], true)
+  await state.loadWishes()
+  assert.equal(calls.wishes, 2, 'repeat activation while pending does not start another read')
+  assert.equal(view.nodes().filter(node => node.props?.role === 'alert').length, 0, 'pending retry has one concise status, not simultaneous alert noise')
+  releaseRetry([
+    { id: 1, content: '海边散步', done: false, author: 'Tangwz', created_at: 1 },
+    { id: 2, content: '看日落', done: true, author: 'Lixq', created_at: 2 },
+  ])
+  await pending
+  assert.deepEqual(view.itemTexts('待实现的心愿'), ['海边散步'])
+  assert.deepEqual(view.itemTexts('已实现的心愿'), ['看日落'])
+  assert.notEqual(pageDocument.activeElement, statusNode)
+
+  const activeRetry = vue.markRaw({ isConnected: true })
+  pageDocument.activeElement = activeRetry
+  await state.loadWishes({ currentTarget: activeRetry })
+  assert.notEqual(pageDocument.activeElement, statusNode, 'a visitor may deliberately move focus away while retrying')
+})
+
+test('a refresh failure retains loaded wishes and is not announced as empty; abandoned retry never moves focus', async () => {
+  let fail = false
+  const { state, calls, pageDocument, cleanups, statusNode } = coupleState({ fetchCoupleWishes: async () => {
+    if (fail) throw new Error('offline')
+    return [{ id: 1, content: '去海边', done: true, author: 'Tangwz', created_at: 1 }]
+  } })
+  const view = coupleViewFixture(state)
+  await state.loadWishes()
+  fail = true
+  await state.loadWishes()
+  assert.equal(state.wishesLoaded.value, true)
+  assert.equal(state.wishesFailed.value, true)
+  assert.match(view.text(view.nodes().find(node => node.props?.role === 'alert')), /已有内容仍可阅读/)
+  assert.deepEqual(view.itemTexts('已实现的心愿'), ['去海边'])
+  assert.doesNotMatch(view.text(view.nodes().find(node => node.props?.['aria-atomic'] === 'true')), /没有公开/)
+
+  let finishLate
+  fail = false
+  const abandoned = coupleState({ fetchCoupleWishes: () => new Promise(resolve => { finishLate = resolve }) })
+  const abandonedView = coupleViewFixture(abandoned.state)
+  const retry = vue.markRaw({ isConnected: true })
+  abandoned.pageDocument.activeElement = retry
+  const read = abandoned.state.loadWishes({ currentTarget: retry })
+  abandoned.cleanups.forEach(cleanup => cleanup())
+  finishLate([{ id: 9, content: '不可恢复', done: true, author: 'Lixq', created_at: 9 }])
+  await read
+  assert.equal(abandoned.state.wishesLoaded.value, false)
+  assert.equal(abandonedView.wishDisclosure(), undefined)
+  assert.notEqual(abandoned.pageDocument.activeElement, abandoned.statusNode)
+  assert.ok(calls.wishes >= 2)
 })
 
 test('date read failure is not a successful empty result and retry can recover', async () => {
