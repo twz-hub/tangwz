@@ -69,9 +69,10 @@ async function run() {
   const initialFiles = initial.gzipBytes
   const initialCss = initial.css
   const initialJsBytes = initial.js
-  const nest = Object.values(manifest).find((item) => item.file.includes('/NestView-'))
+  const nestView = Object.values(manifest).find((item) => item.file.includes('/NestView-'))
+  const nest = Object.values(manifest).find((item) => item.file.includes('/NestExperience-'))
   const three = Object.values(manifest).find((item) => item.file.includes('/three-'))
-  assert.ok(nest && three, 'Nest and Three.js must remain separate lazy chunks')
+  assert.ok(nestView && nest && three, 'Nest shell, experience, and Three.js must remain separate chunks')
   const nestBytes = gzipSync(await readFile(resolve('site-dist', nest.file))).byteLength
   const threeBytes = gzipSync(await readFile(resolve('site-dist', three.file))).byteLength
   const routeBudgets = {}
@@ -107,7 +108,7 @@ async function run() {
     }
   }
 
-  const limits = { initialJs: 90_000, initialCss: 16_000, nest: 60_000, three: 200_000 }
+  const limits = { initialJs: 90_000, initialCss: 16_000, nest: 54_000, three: 200_000 }
   const gzipBytes = { initialJs: initialJsBytes, initialCss, nest: nestBytes, three: threeBytes }
   const checks = [
     ...Object.entries(gzipBytes).map(([name, actual]) => {
@@ -158,7 +159,7 @@ async function run() {
   for (const [key, value] of Object.entries(result.gzipBytes)) {
     assert.ok(value <= result.limits[key], `${key}: ${value} exceeds ${result.limits[key]}`)
   }
-  assert.ok(!initial.files.some((file) => /\/(three|NestView)-/.test(file)), 'Nest must remain lazy loaded')
+  assert.ok(!initial.files.some((file) => /\/(three|NestView|NestExperience)-/.test(file)), 'Nest must remain lazy loaded')
   await mkdir('output', { recursive: true })
   await writeFile('output/performance-budget.json', JSON.stringify(result, null, 2))
   console.log(JSON.stringify(result, null, 2))

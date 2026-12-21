@@ -12,7 +12,7 @@ import { getShelfBook, type ReadingBookId, type ShelfBookId } from '@/nest/books
 const props = defineProps<{ bookId: ReadingBookId }>()
 const emit = defineEmits<{ close: []; choose: [id: ShelfBookId] }>()
 const book = computed(() => getReadingBook(props.bookId)!)
-const collectionLabel = computed(() => ({ story: '睡前故事', poetry: '四季诗笺', essay: '四季随笔' })[book.value.kind])
+const collectionLabel = computed(() => ({ poetry: '四季诗笺', essay: '四季随笔' })[book.value.kind])
 const coverMonth = ref(new Date().getMonth())
 const monthChapter = computed(() => book.value.id === 'twelve-windows' ? book.value.chapters[coverMonth.value] : undefined)
 const mode = ref<'cover' | 'contents' | 'reading'>('cover')
@@ -161,7 +161,7 @@ onUnmounted(() => {
         <NestShelfPicker v-if="chooserOpen" :selected="book.id" @choose="chooseShelfBook" />
         <div v-if="mode === 'cover'" class="cover-stage">
           <div class="book-cover reading-cover">
-            <div class="cover-imprint">{{ book.kind === 'story' ? 'GOOD NIGHT' : book.kind === 'essay' ? 'A WINDOW FOR EVERY MONTH' : 'SEASONS & WORDS' }}</div>
+            <div class="cover-imprint">{{ book.kind === 'essay' ? 'A WINDOW FOR EVERY MONTH' : 'SEASONS & WORDS' }}</div>
             <NestBookCoverArt :kind="book.kind" :title="book.title" :subtitle="book.subtitle" />
             <div class="cover-actions">
               <p v-if="bookmarkedChapter" class="cover-bookmark">上次读到 · {{ bookmarkedChapter.title }}</p>
@@ -173,17 +173,17 @@ onUnmounted(() => {
           </div>
         </div>
         <template v-else>
-          <nav class="book-toolbar reading-toolbar" aria-label="阅读工具"><button class="j-text" type="button" :aria-pressed="mode === 'contents'" @click="showContents"><svg viewBox="0 0 24 24"><path :d="paths.contents" /></svg>目录</button><span class="toolbar-author">{{ mode === 'reading' ? `${chapterIndex + 1} / ${book.chapters.length}` : `${book.chapters.length} ${book.kind === 'story' ? '章' : '篇'}` }}</span><button v-if="bookmark && mode === 'contents'" class="j-text" type="button" @click="resume">接着读</button><NestReadingSettings v-model="readingPreferences" v-model:open="settingsOpen" /></nav>
+          <nav class="book-toolbar reading-toolbar" aria-label="阅读工具"><button class="j-text" type="button" :aria-pressed="mode === 'contents'" @click="showContents"><svg viewBox="0 0 24 24"><path :d="paths.contents" /></svg>目录</button><span class="toolbar-author">{{ mode === 'reading' ? `${chapterIndex + 1} / ${book.chapters.length}` : `${book.chapters.length} ${book.kind === 'essay' ? '篇' : '首'}` }}</span><button v-if="bookmark && mode === 'contents'" class="j-text" type="button" @click="resume">接着读</button><NestReadingSettings v-model="readingPreferences" v-model:open="settingsOpen" /></nav>
           <main class="book-stage reading-stage" tabindex="-1">
             <div v-if="mode === 'contents'" class="contents-spread open-leaves">
               <div class="dedication-leaf paper-leaf"><span class="leaf-running">OUR LITTLE HOME</span><div class="dedication"><span class="volume-number">{{ collectionLabel }}</span><h3>{{ book.title }}</h3><p>{{ book.subtitle }}</p><span class="dedication-signature">给愿意慢慢读下去的你</span></div><span class="leaf-number">扉页</span></div>
               <section ref="contentsLeaf" class="contents-leaf paper-leaf reading-contents" aria-label="书页目录">
                 <span class="leaf-running">{{ book.title }}</span><h3 class="contents-heading">目录</h3>
-                <ol class="entry-list" :start="contentsPage * contentsSize + 1"><li v-for="(item, index) in contents" :key="item.id"><button type="button" :data-reading-chapter="item.id" :aria-current="item.id === currentChapterId ? 'page' : undefined" @click="openChapter(contentsPage * contentsSize + index)"><strong>{{ item.title }}</strong><span class="toc-dots" aria-hidden="true"></span><small>第 {{ contentsPage * contentsSize + index + 1 }} {{ book.kind === 'story' ? '章' : '篇' }}<span v-if="item.id === currentChapterId"> · {{ readerRevision > 0 ? '正在读' : '上次读到' }}</span></small></button></li></ol>
+                <ol class="entry-list" :start="contentsPage * contentsSize + 1"><li v-for="(item, index) in contents" :key="item.id"><button type="button" :data-reading-chapter="item.id" :aria-current="item.id === currentChapterId ? 'page' : undefined" @click="openChapter(contentsPage * contentsSize + index)"><strong>{{ item.title }}</strong><span class="toc-dots" aria-hidden="true"></span><small>第 {{ contentsPage * contentsSize + index + 1 }} {{ book.kind === 'essay' ? '篇' : '首' }}<span v-if="item.id === currentChapterId"> · {{ readerRevision > 0 ? '正在读' : '上次读到' }}</span></small></button></li></ol>
                 <footer class="contents-footer"><button class="j-icon" type="button" title="上一页目录" aria-label="上一页目录" :disabled="contentsPage === 0" @click="turnContents(-1)"><svg viewBox="0 0 24 24"><path :d="paths.previous" /></svg></button><span class="leaf-number">目录 · {{ contentsPage + 1 }}</span><button class="j-icon" type="button" title="下一页目录" aria-label="下一页目录" :disabled="(contentsPage + 1) * contentsSize >= book.chapters.length" @click="turnContents(1)"><svg viewBox="0 0 24 24"><path :d="paths.next" /></svg></button></footer>
               </section>
             </div>
-            <NestBookReader v-else :key="`${book.id}:${chapter.id}:${readerRevision}`" :entry="entry" :book-title="book.title" author-label="小窝原创藏书" :mood-label="collectionLabel" :can-edit="false" :busy="false" :suspended="chooserOpen || settingsOpen" :has-previous-entry="chapterIndex > 0" :has-next-entry="chapterIndex < book.chapters.length - 1" :initial-page="initialPage" :initial-offset="initialOffset" :preferences="readingPreferences" :start-at-end="startAtEnd" :poetry="book.kind === 'poetry'" continuous :previous-entry-text="book.kind === 'story' ? '上一章' : '上一篇'" :next-entry-text="book.kind === 'story' ? '下一章' : '下一篇'" @previous-entry="openChapter(chapterIndex - 1, 'end')" @next-entry="openChapter(chapterIndex + 1)" @position="remember" />
+            <NestBookReader v-else :key="`${book.id}:${chapter.id}:${readerRevision}`" :entry="entry" :book-title="book.title" author-label="小窝原创藏书" :mood-label="collectionLabel" :can-edit="false" :busy="false" :suspended="chooserOpen || settingsOpen" :has-previous-entry="chapterIndex > 0" :has-next-entry="chapterIndex < book.chapters.length - 1" :initial-page="initialPage" :initial-offset="initialOffset" :preferences="readingPreferences" :start-at-end="startAtEnd" :poetry="book.kind === 'poetry'" continuous previous-entry-text="上一篇" next-entry-text="下一篇" @previous-entry="openChapter(chapterIndex - 1, 'end')" @next-entry="openChapter(chapterIndex + 1)" @position="remember" />
           </main>
         </template>
       </section>

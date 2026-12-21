@@ -63,7 +63,7 @@ import { shouldHandleActionMenuNavigation } from '@/nest/accessibility-policy'
 import type { RoomTimeMode, VisitorMood, VisitorReactionResult } from '@/nest/visitor-reaction'
 import { createVisitorJourneyState, reduceVisitorJourney, type VisitorJourneyState } from '@/nest/visitor-journey'
 import { sampleCatStatus, type CatStatusSnapshot } from '@/nest/cat-status'
-import { getShelfBook, type ReadingBookId, type ShelfBookId } from '@/nest/bookshelf-catalog'
+import { getShelfBook, type ReadingBookId, type RecordBookId, type ShelfBookId } from '@/nest/bookshelf-catalog'
 import type { JournalBook } from '@/lib/nest-journal'
 import { getNestObject, type NestObjectId } from '@/content/nest-objects'
 import { OBJECT_DISCOVERIES_KEY, parseObjectDiscoveries } from '@/lib/nest-object-discoveries'
@@ -79,6 +79,7 @@ const NestAudioControls = defineAsyncComponent({
 })
 const NestJournal = defineAsyncComponent(() => import('@/components/NestJournal.vue'))
 const NestReadingBook = defineAsyncComponent(() => import('@/components/NestReadingBook.vue'))
+const NestRecordBook = defineAsyncComponent(() => import('@/components/NestRecordBook.vue'))
 const NestObjectAtlas = shallowRef<typeof import('@/components/NestObjectAtlas.vue').default>()
 const NestCatDiary = defineAsyncComponent(() => import('@/components/NestCatDiary.vue'))
 const NestPhotoMode = shallowRef<typeof import('@/components/NestPhotoMode.vue').default>()
@@ -184,7 +185,11 @@ let lastInteractionRevision = 0
 let resumeAfterAtlas = false
 const activeShelfBook = ref<ShelfBookId>('diary')
 const shelfSwitching = ref(false)
-const readingBook = computed(() => getShelfBook(activeShelfBook.value)?.kind === 'journal' ? null : activeShelfBook.value as ReadingBookId)
+const readingBook = computed<ReadingBookId | null>(() => {
+  const book = getShelfBook(activeShelfBook.value)
+  return book && book.kind !== 'journal' && book.kind !== 'record' ? activeShelfBook.value as ReadingBookId : null
+})
+const recordBook = computed<RecordBookId | null>(() => getShelfBook(activeShelfBook.value)?.kind === 'record' ? activeShelfBook.value as RecordBookId : null)
 let shelfChange = 0
 
 const canvasRef = ref<HTMLCanvasElement | null>(null)
@@ -2060,7 +2065,8 @@ onBeforeUnmount(() => {
       <span v-else-if="ready && state.feedback">{{ state.feedback }}</span>
     </div>
     <template v-if="state.bookOpen && !shelfSwitching">
-      <NestReadingBook v-if="readingBook" :key="readingBook" :book-id="readingBook" @choose="switchShelfBook" @close="closeJournal" />
+      <NestRecordBook v-if="recordBook" :key="recordBook" :book-id="recordBook" @choose="switchShelfBook" @close="closeJournal" />
+      <NestReadingBook v-else-if="readingBook" :key="readingBook" :book-id="readingBook" @choose="switchShelfBook" @close="closeJournal" />
       <NestJournal v-else :initial-book="activeShelfBook as JournalBook" @choose="switchShelfBook" @close="closeJournal" />
     </template>
     <NestObjectAtlas v-if="atlasOpen" :initial-id="atlasInitialId" :discovered="discoveredObjects" :storage-available="discoveriesStored" @close="closeAtlas" @visit="visitAtlasObject" />
