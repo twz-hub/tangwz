@@ -2,12 +2,6 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc'
-import ts from 'typescript'
-import vm from 'node:vm'
-import * as vue from 'vue'
-import * as blogArchive from '../src/lib/blog-archive.ts'
-import * as collections from '../src/lib/blog-collections.ts'
-import { suggestLoadedBlogFilters } from '../src/lib/blog-search-suggestions.ts'
 import {
   archiveMonths,
   getBlogArchiveDate,
@@ -75,83 +69,6 @@ test('archive component is a native accessible table with zero baseline and hove
   assert.match(archive, /focus-visible.*archive-tooltip/)
 })
 
-test('real Vue list archive drilldown preserves existing filters and performs no navigation or fetch', async () => {
-  const noop = () => {}
-  const rows = [
-    { slug: 'jan', title: 'needle', summary: '', tags: 'Topic,系列:Test', created_at: new Date(2024, 0, 1).getTime() },
-    { slug: 'feb', title: 'needle', summary: '', tags: 'Topic,系列:Test', created_at: new Date(2024, 1, 1).getTime() },
-  ]
-  const route = vue.reactive({ name: 'blog', fullPath: '/blog?q=needle&tag=Topic&collection=系列:Test&saved=1', hash: '#keep', query: { q: 'needle', tag: 'Topic', collection: '系列:Test', saved: '1', custom: 'keep' } })
-  const calls = []
-  const imports = {
-    vue: { ...vue, onMounted: noop, onUnmounted: noop },
-    'vue-router': { useRoute: () => route, useRouter: () => ({ replace: (...args) => calls.push(args), resolve: () => ({ query: route.query }) }), onBeforeRouteLeave: noop },
-    '@/components/BlogAnnualArchive.vue': { default: {} },
-    '@/lib/blog-archive': blogArchive,
-    '@/lib/blog-collections': collections,
-    '@/lib/blog-collections-minimal': collections,
-    '@/lib/blog-collection-browser': collections,
-    '@/lib/blog-search-suggestions': { suggestLoadedBlogFilters },
-    '@/lib/api': { fetchPosts: (...args) => { calls.push(args); return Promise.resolve({ posts: [], hasMore: false }) } },
-    '@/config': { blogConfig: {}, coupleConfig: { names: [] } },
-    '@/composables/useSiteConfig': { useSiteConfig: () => ({}) },
-    '@/composables/useProfileHome': { useProfileHome: () => ({ homePath: '/' }) },
-    '@/composables/useSiteSettings': { useSiteSettings: () => vue.ref(null) },
-    '@/composables/useCoupleProfile': { useCoupleProfile: () => vue.ref(null) },
-    '@/composables/usePausableInterval': { usePausableInterval: noop },
-    '@/composables/useBlogBookmarks': { useBlogBookmarks: () => ({ savedSlugs: vue.ref(new Set(['jan', 'feb'])), sessionOnly: vue.ref(false), toggleBookmark: noop, removeBookmarks: noop }) },
-    '@/composables/blogBrowseCache': { trackBlogBrowseNavigation: noop, takeBlogBrowseSnapshot: () => ({ posts: rows, listPath: '/blog', hasMore: true, nextOffset: 2 }), clearBlogBrowseSnapshot: noop, saveBlogBrowseSnapshot: noop },
-  }
-  const script = compileScript(parse(source).descriptor, { id: 'archive-behavior' })
-  let testScript = script.content
-    .replaceAll("import('@/components/BlogAnnualArchive.vue')", "Promise.resolve({ default: {} })")
-    .replaceAll("import('@/lib/blog-archive')", "Promise.resolve(blogArchive)")
-  testScript = testScript.replace('export default', 'module.exports.default =')
-  const code = ts.transpileModule(testScript, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
-  const module = { exports: {} }
-  vm.runInNewContext(code, { module, exports: module.exports, blogArchive, AbortController, Date, setTimeout: () => 1, clearTimeout: noop, require(id) {
-    if (id.endsWith('.vue')) return {}
-    assert.ok(Object.hasOwn(imports, id), id)
-    return imports[id]
-  } })
-  const scope = vue.effectScope()
-  try {
-    const state = scope.run(() => module.exports.default.setup({}, { expose: noop }))
-    assert.equal(state.archivePanel.value, undefined, 'archive component remains unloaded until explicitly opened')
-    await state.openArchive()
-    assert.ok(state.archivePanel.value, `archive dynamic load failed: ${state.archiveError.value}`)
-    state.archiveFilter.value = { year: 2024, month: 1 }
-    await vue.nextTick()
-    assert.deepEqual(Array.from(state.filteredPosts.value, post => post.slug), ['jan'])
-    assert.equal(state.search.value, 'needle')
-    assert.equal(state.activeTag.value, 'Topic')
-    assert.equal(state.selectedCollection.value, '系列:Test')
-    assert.equal(state.savedOnly.value, true)
-    assert.equal(calls.length, 0)
-    route.query = { ...route.query, q: 'other' }
-    await vue.nextTick()
-    assert.equal(state.archiveFiltering.value, false, 'external filter navigation clears the local drilldown')
-    state.archiveFilter.value = { year: 2024, month: 2 }
-    state.resetFilters()
-    assert.equal(state.archiveFiltering.value, false)
-  } finally { scope.stop() }
-})
-
-test('list integrates archive as loaded-scope local filtering without a fetch path or URL query key', () => {
-  const descriptor = parse(source).descriptor
-  const script = compileScript(descriptor, { id: 'stage9-list' })
-  const compiled = compileTemplate({
-    source: descriptor.template.content,
-    filename: 'BlogListView.vue',
-    id: 'stage9-list',
-    compilerOptions: { bindingMetadata: script.bindings },
-  })
-  assert.deepEqual(compiled.errors, [])
-  assert.match(source, /<details v-if="!loading && !errorText" class="archive-disclosure" @toggle="openArchive"/)
-  assert.match(source, /<component :is="archivePanel" v-if="archivePanel" v-model="archiveFilter" :posts="posts" :partial="hasMore"/)
-  assert.match(source, /import\('\@\/components\/BlogAnnualArchive\.vue'\)/)
-  assert.match(source, /matchDate\(post, archiveFilter\.value\)/)
-  assert.doesNotMatch(source, /^import\s+BlogAnnualArchive/m)
-  assert.match(source, /clearArchiveFilter\(\)/)
-  assert.doesNotMatch(source, /query: .*archive/)
+test('blog list no longer imports or applies the removed archive drilldown', () => {
+  assert.doesNotMatch(source, /BlogAnnualArchive|archivePanel|archiveFilter|openArchive|archive-disclosure/)
 })

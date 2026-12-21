@@ -509,9 +509,9 @@ html {
   outline-offset: 2px;
 }
 
-.home-page [tabindex='-1']:focus,
-.blog-page [tabindex='-1']:focus,
-.post-page [tabindex='-1']:focus {
+.home-page [tabindex='-1']:focus-visible,
+.blog-page [tabindex='-1']:focus-visible,
+.post-page [tabindex='-1']:focus-visible {
   outline: 2px solid var(--accent-soft);
   outline-offset: 2px;
 }

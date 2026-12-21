@@ -192,18 +192,8 @@ test('Block69 series tool integrates progress and three loaded recommendations w
   assert.match(article, /同系列或专栏优先/)
 })
 
-test('Block69 collection sidebar exposes useful loaded-only browse controls and selected topic directory', () => {
+test('Block69 compact BlogList omits the removed collection sidebar and directory panel', () => {
   const source = read('src/views/BlogListView.vue')
-  assert.match(source, /v-model="collectionSearch"/)
-  assert.match(source, /v-model="collectionKind"/)
-  assert.match(source, /v-model="collectionOrder"/)
-  assert.match(source, /collectionVisibleLimit \+= COLLECTION_DISPLAY_LIMIT/)
-  assert.match(source, /import\('@\/components\/BlogCollectionDirectory\.vue'\)/)
-  assert.match(source, /<BlogCollectionDirectory v-if="selectedCollectionInfo" :key="selectedCollectionInfo.tag"\s+:collection="selectedCollectionInfo" :posts="posts"/)
-  assert.doesNotMatch(source, /loadedBlogCollectionDirectory/)
-  const directory = read('src/components/BlogCollectionDirectory.vue')
-  assert.match(directory, /专题目录/)
-  assert.match(directory, /loadedBlogCollectionDirectory\(props.posts, props.collection.tag\)/)
-  assert.match(directory, /limit \+= 12/)
-  assert.doesNotMatch(directory, /fetchPosts|fetch\s*\(|localStorage/)
+  assert.doesNotMatch(source, /collectionSearch|collectionKind|collectionOrder|collectionVisibleLimit/)
+  assert.doesNotMatch(source, /BlogCollectionDirectory|loadedBlogCollectionDirectory|专栏与系列|查找合集/)
 })

@@ -21,7 +21,6 @@ function fixture() {
     hasMore: true,
     search: 'reading',
     activeTag: 'notes',
-    filtersOpen: true,
     loadMoreError: '',
   }
   return { router, hooks, navigate, browsing }
@@ -40,7 +39,6 @@ test('an article chain preserves loaded pages and filters without sharing mutabl
   assert.equal(restored.hasMore, true)
   assert.equal(restored.search, 'reading')
   assert.equal(restored.activeTag, 'notes')
-  assert.equal(restored.filtersOpen, true)
   assert.equal(takeBlogBrowseSnapshot(), undefined)
 })
 

@@ -27,11 +27,10 @@ function evaluate(text, imports, globals = {}) {
   return module.exports
 }
 const helpers = evaluate(read('src/lib/blog-search-highlight.ts'), {})
-const key = 'tangwz:blog-search-history'
 const noop = () => {}
 const settle = async () => { await vue.nextTick(); await new Promise(resolve => setImmediate(resolve)); await vue.nextTick() }
-export function harness({ history = ['Alpha', 'Beta', 'Gamma'], mobile = false, query = {}, loadHighlight } = {}) {
-  const mounted = [], unmounted = [], calls = [], focus = [], storage = new Map([[key, JSON.stringify(history)]])
+export function harness({ query = {}, loadHighlight } = {}) {
+  const mounted = [], unmounted = [], calls = [], focus = [], document = { activeElement: null }
   const scope = vue.effectScope()
   const route = vue.reactive({ name: 'blog', fullPath: Object.keys(query).length ? `/blog?${new URLSearchParams(query)}` : '/blog', query, hash: '#keep' })
   const initial = [{ slug: 'one', title: 'Alpha <script>', summary: 'ALPHA [a-z]+', tags: 'Notes,Notebook' }]
@@ -56,21 +55,15 @@ export function harness({ history = ['Alpha', 'Beta', 'Gamma'], mobile = false, 
       takeBlogBrowseSnapshot: () => ({ listPath: '/blog', posts: initial, nextOffset: 1, hasMore: true }) },
     '@/lib/blog-search-highlight': helpers,
   }
-  for (const name of ['SocialLinks', 'PageFooter', 'EmptyState', 'BlogPostTags', 'BlogBookmarkButton', 'BlogFeedLinks', 'BlogSearchHighlight', 'BlogAnnualArchive']) imports[`@/components/${name}.vue`] = {}
+  for (const name of ['SocialLinks', 'PageFooter', 'EmptyState', 'BlogPostTags', 'BlogBookmarkButton', 'BlogSearchHighlight']) imports[`@/components/${name}.vue`] = {}
   if (loadHighlight) Object.defineProperty(imports, '@/components/BlogSearchHighlight.vue', { get: loadHighlight })
-  const media = { matches: mobile, addEventListener: noop, removeEventListener: noop }
-  const document = { activeElement: null, addEventListener: noop, removeEventListener: noop }
-  class TestNode {}
   const component = evaluate(script.content, imports, {
-    AbortController, Date, Node: TestNode, setTimeout: () => 1, clearTimeout: noop,
-    document,
-    window: { matchMedia: () => media, localStorage: { getItem: name => storage.get(name), setItem: (name, text) => storage.set(name, text), removeItem: name => storage.delete(name) } },
+    AbortController, Date, setTimeout: () => 1, clearTimeout: noop,
   }).default
   const state = scope.run(() => component.setup({}, { expose: noop }))
-  state.searchInput.value = { focus() { focus.push('input'); document.activeElement = this } }
-  state.historyList.value = { querySelectorAll: () => state.searchHistory.value.map(text => ({ focus() { focus.push(text); document.activeElement = this } })) }
+  state.searchInput.value = { focus() { focus.push('input') } }
   for (const fn of mounted) fn()
-  return { state, focus, calls, storage, savedSlugs, route, media, document, TestNode, stop() { for (const fn of unmounted) fn(); scope.stop() } }
+  return { state, focus, calls, savedSlugs, route, document, stop() { for (const fn of unmounted) fn(); scope.stop() } }
 }
 function keyEvent(key, extra = {}) {
   return { key, prevented: false, stopped: false, preventDefault() { this.prevented = true }, stopPropagation() { this.stopped = true }, ...extra }
@@ -189,50 +182,6 @@ test('highlight work bounds query, inspected prefix and number of marks without 
   assert.equal(boundaryParts.map(part => part.text).join(''), boundary)
 })
 
-test('search history restores six distinct NFKC-equivalent terms without rewriting storage or the query', () => {
-  const history = ['Café', 'Café', 'Ａｌｐｈａ', 'alpha', '①', '1', '中文', '😀', 'last', 'overflow']
-  const h = harness({ history, query: { q: '  Café  ' } })
-  try {
-    assert.deepEqual(Array.from(h.state.searchHistory.value), ['Café', 'Ａｌｐｈａ', '①', '中文', '😀', 'last'])
-    assert.deepEqual(JSON.parse(h.storage.get(key)), history, 'loading history must not overwrite stored content')
-    assert.equal(h.state.search.value, '  Café  ')
-    assert.equal(h.calls.length, 0)
-  } finally { h.stop() }
-})
-
-test('search history treats Greek final sigma variants as equivalent while retaining display spelling', async () => {
-  const stored = ['ΟΣ', 'οσ', 'Other']
-  const restored = harness({ history: stored })
-  try {
-    assert.deepEqual(Array.from(restored.state.searchHistory.value), ['ΟΣ', 'Other'])
-    assert.deepEqual(JSON.parse(restored.storage.get(key)), stored, 'restoring history must not rewrite stored spelling')
-  } finally { restored.stop() }
-
-  const submitted = harness({ history: ['Other', 'ΟΣ', 'Notes'] })
-  try {
-    submitted.state.hasMore.value = false
-    submitted.state.search.value = 'οσ'
-    submitted.state.submitSearch(keyEvent('Enter'))
-    await settle()
-    const expected = ['οσ', 'Other', 'Notes']
-    assert.deepEqual(Array.from(submitted.state.searchHistory.value), expected)
-    assert.deepEqual(JSON.parse(submitted.storage.get(key)), expected)
-    assert.equal(submitted.state.search.value, 'οσ', 'folding must not rewrite the active query')
-    assert.equal(submitted.route.query.q, 'οσ')
-    assert.equal(submitted.calls.length, 0)
-  } finally { submitted.stop() }
-})
-
-test('restoring search history skips malformed UTF-16 terms without dropping complete supplementary characters', () => {
-  const stored = ['before \ud83d after', '\ude00', '😀', '𐐀', 'Alpha']
-  const h = harness({ history: stored })
-  try {
-    assert.deepEqual(Array.from(h.state.searchHistory.value), ['😀', '𐐀', 'Alpha'])
-    assert.deepEqual(JSON.parse(h.storage.get(key)), stored, 'restoring must not rewrite persisted history')
-    assert.equal(h.calls.length, 0)
-  } finally { h.stop() }
-})
-
 test('Enter on malformed UTF-16 search neither records an impossible query nor discovers more pages', async () => {
   for (const query of ['\ud83d', '\ude00', 'before \ud83d after', '😀\ud83d']) {
     const h = harness()
@@ -243,13 +192,12 @@ test('Enter on malformed UTF-16 search neither records an impossible query nor d
       await settle()
       assert.deepEqual(Array.from(h.state.filteredPosts.value), [])
       assert.deepEqual(h.calls, [], `Impossible query ${JSON.stringify(query)} must not fetch summaries`)
-      assert.deepEqual(JSON.parse(h.storage.get(key)), ['Alpha', 'Beta', 'Gamma'])
       assert.equal(h.state.search.value, query, 'validation must not erase the draft query')
     } finally { h.stop() }
   }
 })
 
-test('Enter still records and discovers complete supplementary-character searches', async () => {
+test('Enter discovers complete supplementary-character searches', async () => {
   for (const query of ['😀', '𐐀']) {
     const h = harness()
     try {
@@ -257,22 +205,18 @@ test('Enter still records and discovers complete supplementary-character searche
       h.state.submitSearch(keyEvent('Enter'))
       await settle()
       assert.deepEqual(h.calls, [1, 2, 3])
-      assert.deepEqual(JSON.parse(h.storage.get(key)), [query, 'Alpha', 'Beta', 'Gamma'])
     } finally { h.stop() }
   }
 })
 
-test('submitting an equivalent search moves one history entry to the front and retains the latest spelling', async () => {
-  for (const [previous, query] of [['Café', '  Café  '], ['Ａｌｐｈａ', 'alpha'], ['①', '1']]) {
-    const h = harness({ history: ['Other', previous, '中文', '😀'] })
+test('submitting an equivalent search preserves the typed spelling and URL query', async () => {
+  for (const query of ['  Café  ', 'alpha', '1']) {
+    const h = harness()
     try {
       h.state.hasMore.value = false
       h.state.search.value = query
       h.state.submitSearch(keyEvent('Enter'))
       await settle()
-      const expected = [query.trim(), 'Other', '中文', '😀']
-      assert.deepEqual(Array.from(h.state.searchHistory.value), expected)
-      assert.deepEqual(JSON.parse(h.storage.get(key)), expected)
       assert.equal(h.state.search.value, query, 'normalization must not rewrite the typed query')
       assert.equal(h.route.query.q, query)
       assert.equal(h.calls.length, 0)
@@ -280,302 +224,48 @@ test('submitting an equivalent search moves one history entry to the front and r
   }
 })
 
-test('compiled keyboard controls focus real history buttons, Enter selects locally, only the next explicit Enter discovers', async () => {
-  const h = harness()
-  try {
-    const { state: s } = h
-    s.search.value = 'draft'
-    s.onSearchKeydown(keyEvent('ArrowDown')); await settle()
-    assert.equal(h.focus.at(-1), 'Alpha')
-    assert.equal(s.focusedHistory.value, 'Alpha')
-    s.onHistoryKeydown(keyEvent('ArrowDown'), 0); await settle()
-    assert.equal(h.focus.at(-1), 'Beta')
-    s.onHistoryKeydown(keyEvent('End'), 1); await settle()
-    assert.equal(h.focus.at(-1), 'Gamma')
-    s.onHistoryKeydown(keyEvent('ArrowDown'), 2); await settle()
-    assert.equal(h.focus.at(-1), 'Alpha')
-    s.onHistoryKeydown(keyEvent('ArrowUp'), 0); await settle()
-    assert.equal(h.focus.at(-1), 'Gamma')
-    s.onHistoryKeydown(keyEvent('Home'), 2); await settle()
-    assert.equal(h.focus.at(-1), 'Alpha')
-    s.onHistoryKeydown(keyEvent('Enter'), 1); await settle()
-    assert.equal(s.search.value, 'Beta')
-    assert.equal(h.focus.at(-1), 'input')
-    assert.equal(s.focusedHistory.value, '')
-    assert.deepEqual(JSON.parse(h.storage.get(key)), ['Beta', 'Alpha', 'Gamma'])
-    assert.equal(h.calls.length, 0)
-    s.submitSearch(keyEvent('Enter')); await settle()
-    assert.deepEqual(h.calls, [1, 2, 3])
-    await settle(); assert.equal(h.calls.length, 3)
-  } finally { h.stop() }
-})
-
-test('IME/229 and modified/repeated keys do not select, record, fetch or hijack navigation', async () => {
+test('IME/229 and modified/repeated Enter keys do not fetch or hijack navigation', async () => {
   const h = harness()
   try {
     h.state.search.value = '输入中'
     for (const extra of [{ isComposing: true }, { keyCode: 229 }, { ctrlKey: true }, { metaKey: true }, { altKey: true }, { shiftKey: true }]) {
-      const arrow = keyEvent('ArrowDown', extra)
-      h.state.onSearchKeydown(arrow)
-      assert.equal(arrow.prevented, false)
       const enter = keyEvent('Enter', extra)
-      h.state.onHistoryKeydown(enter, 1)
-      assert.equal(enter.prevented, true, `${JSON.stringify(extra)} must not activate the history button via native click`)
-      h.state.submitSearch(keyEvent('Enter', extra))
+      h.state.submitSearch(enter)
+      assert.equal(enter.prevented, false, `${JSON.stringify(extra)} must not submit`)
     }
-    h.state.onHistoryKeydown(keyEvent('Enter', { repeat: true }), 1)
     h.state.submitSearch(keyEvent('Enter', { repeat: true }))
-    for (const key of ['PageDown', 'PageUp', 'Tab', 'ArrowLeft', 'ArrowRight', 'Home', 'End']) {
-      const event = keyEvent(key)
-      h.state.onSearchKeydown(event)
-      assert.equal(event.prevented, false)
-    }
     await settle()
     assert.equal(h.state.search.value, '输入中')
     assert.equal(h.calls.length, 0)
     assert.equal(h.focus.length, 0)
-    assert.deepEqual(JSON.parse(h.storage.get(key)), ['Alpha', 'Beta', 'Gamma'])
   } finally { h.stop() }
-})
-
-test('Escape preserves query, closes mobile history panel and returns focus; delete and changed/empty histories stay safe', async () => {
-  const h = harness({ mobile: true })
-  try {
-    const s = h.state
-    s.search.value = 'keep this'
-    const esc = keyEvent('Escape')
-    s.onSearchKeydown(esc)
-    assert.equal(esc.prevented, true)
-    assert.equal(s.filtersOpen.value, false)
-    s.onSearchKeydown(keyEvent('ArrowDown'))
-    s.onSearchKeydown(keyEvent('Escape'))
-    s.closeMobileFilters()
-    await settle()
-    assert.equal(s.focusedHistory.value, '')
-    assert.equal(h.focus.includes('Alpha'), false)
-    s.onSearchKeydown(keyEvent('ArrowUp')); await settle()
-    assert.equal(s.filtersOpen.value, true)
-    assert.equal(h.focus.at(-1), 'Gamma')
-    const fromHistory = keyEvent('Escape')
-    s.onHistoryKeydown(fromHistory, 2)
-    assert.equal(fromHistory.stopped, true)
-    assert.equal(s.filtersOpen.value, false)
-    assert.equal(s.focusedHistory.value, '')
-    assert.equal(s.search.value, 'keep this')
-    assert.equal(h.focus.at(-1), 'input')
-    await s.removeHistory('Beta')
-    assert.deepEqual(JSON.parse(h.storage.get(key)), ['Alpha', 'Gamma'])
-    s.onSearchKeydown(keyEvent('ArrowDown'))
-    await s.removeHistory() // a queued focus cannot address a removed option
-    await settle()
-    assert.equal(h.focus.at(-1), 'input')
-    assert.equal(s.focusedHistory.value, '')
-    const down = keyEvent('ArrowDown')
-    s.onSearchKeydown(down)
-    s.onHistoryKeydown(keyEvent('ArrowDown'), 0)
-    s.onHistoryKeydown(keyEvent('Enter'), 0)
-    await settle()
-    assert.equal(down.prevented, false)
-    assert.equal(s.search.value, 'keep this')
-    assert.equal(h.calls.length, 0)
-  } finally { h.stop() }
-})
-
-test('Tab cancels queued history focus without preventing native forward or backward navigation', async () => {
-  for (const fromHistory of [false, true]) {
-    for (const shiftKey of [false, true]) {
-      const h = harness()
-      try {
-        h.state.search.value = 'keep this'
-        if (fromHistory) h.state.onHistoryKeydown(keyEvent('ArrowDown'), 0)
-        else h.state.onSearchKeydown(keyEvent('ArrowDown'))
-        const tab = keyEvent('Tab', { shiftKey })
-        if (fromHistory) h.state.onHistoryKeydown(tab, 0)
-        else h.state.onSearchKeydown(tab)
-        await settle()
-        assert.equal(tab.prevented, false)
-        assert.equal(tab.stopped, false)
-        assert.deepEqual(h.focus, [], 'queued history focus must not steal focus after native Tab')
-        assert.equal(h.state.focusedHistory.value, '')
-        assert.equal(h.state.search.value, 'keep this')
-        assert.equal(h.calls.length, 0)
-        assert.deepEqual(JSON.parse(h.storage.get(key)), ['Alpha', 'Beta', 'Gamma'])
-      } finally { h.stop() }
-    }
-  }
 })
 
 test('clearing result filters returns focus to search without dropping saved scope or fetching', async () => {
   const h = harness({ query: { q: 'Alpha', tag: 'Notes', collection: '系列:Alpha', saved: '1', keep: 'yes' } })
   try {
     const s = h.state
-    s.archiveFilter.value = { year: 2025, month: 2 }
-    s.onSearchKeydown(keyEvent('ArrowDown'))
-    const clearAction = descriptor.template.content.match(/v-if="activeTag \|\| search \|\| selectedCollection \|\| archiveFiltering \|\| refined"[\s\S]*?@click="([^"]+)"/)[1]
+    const clearAction = descriptor.template.content.match(/v-if="activeTag \|\| search \|\| selectedCollection \|\| refined"[\s\S]*?@click="([^"]+)"/)[1]
     const handler = vm.runInNewContext(clearAction, vue.proxyRefs(s))
     if (typeof handler === 'function') handler()
     await settle()
-    assert.deepEqual(h.focus, ['input'], 'focus must survive removal of the clear button and cancel queued history navigation')
-    assert.equal(s.focusedHistory.value, '')
+    assert.deepEqual(h.focus, ['input'], 'focus must survive removal of the clear button')
     assert.equal(s.search.value, '')
     assert.equal(s.activeTag.value, '')
     assert.equal(s.selectedCollection.value, '')
-    assert.equal(s.archiveFiltering.value, false)
     assert.equal(s.savedOnly.value, true)
     await s.syncQuery()
     assert.deepEqual({ ...h.route.query }, { q: undefined, tag: undefined, collection: undefined, saved: '1', keep: 'yes' })
     assert.equal(h.route.hash, '#keep')
     assert.equal(h.calls.length, 0)
-    assert.deepEqual(JSON.parse(h.storage.get(key)), ['Alpha', 'Beta', 'Gamma'])
     assert.match(descriptor.template.content, /@click="clearResultFilters"/)
   } finally { h.stop() }
 })
 
-test('desktop-to-mobile layout change rescues focus from search history hidden by the closed sidebar', async () => {
-  const h = harness()
+test('compiled filters keep exact tags and bookmarks with oversized URL queries bounded', async () => {
+  const h = harness({ query: { q: 'x'.repeat(100_000) } })
   try {
     const s = h.state
-    const historyButton = {}
-    s.sidebar.value = { contains: node => node === historyButton }
-    s.search.value = 'keep this'
-    s.onSearchKeydown(keyEvent('ArrowDown'))
-    await settle()
-    assert.equal(h.focus.at(-1), 'Alpha')
-    h.document.activeElement = historyButton
-    // Another history move may already be waiting for the next Vue render.
-    s.onHistoryKeydown(keyEvent('ArrowDown'), 0)
-    h.media.matches = true
-    s.syncLayout()
-    await settle()
-    assert.deepEqual(h.focus, ['Alpha', 'input'])
-    assert.equal(s.mobileLayout.value, true)
-    assert.equal(s.filtersOpen.value, false)
-    assert.equal(s.focusedHistory.value, '')
-    assert.equal(s.search.value, 'keep this')
-    assert.equal(h.calls.length, 0)
-    assert.deepEqual(JSON.parse(h.storage.get(key)), ['Alpha', 'Beta', 'Gamma'])
-  } finally { h.stop() }
-})
-
-test('desktop-to-mobile layout change cancels history focus queued from the search input', async () => {
-  for (const key of ['ArrowDown', 'ArrowUp']) {
-    const h = harness()
-    try {
-      const s = h.state
-      s.search.value = 'keep this'
-      h.document.activeElement = s.searchInput.value
-      s.sidebar.value = { contains: node => node !== s.searchInput.value }
-      s.onSearchKeydown(keyEvent(key))
-      // Cross the breakpoint before focusHistory resumes after the Vue render.
-      h.media.matches = true
-      s.syncLayout()
-      await settle()
-      assert.deepEqual(h.focus, [], 'history in a closed mobile sidebar must not receive queued focus')
-      assert.equal(h.document.activeElement, s.searchInput.value)
-      assert.equal(s.filtersOpen.value, false)
-      assert.equal(s.focusedHistory.value, '')
-      assert.equal(s.search.value, 'keep this')
-      assert.equal(h.calls.length, 0)
-      assert.equal(h.storage.has(key), false, 'breakpoint changes must not persist or rewrite search history')
-    } finally { h.stop() }
-  }
-})
-
-test('desktop-to-mobile layout change retains queued history focus when the mobile panel is open', async () => {
-  const h = harness()
-  try {
-    const s = h.state
-    s.filtersOpen.value = true
-    s.onSearchKeydown(keyEvent('ArrowDown'))
-    h.media.matches = true
-    s.syncLayout()
-    await settle()
-    assert.deepEqual(h.focus, ['Alpha'])
-    assert.equal(s.filtersOpen.value, true)
-    assert.equal(s.focusedHistory.value, 'Alpha')
-    assert.equal(h.calls.length, 0)
-  } finally { h.stop() }
-})
-
-test('mobile layout changes leave focus outside the sidebar or inside its visible panel alone', async () => {
-  for (const [inside, open] of [[false, false], [true, true]]) {
-    const h = harness()
-    try {
-      const target = {}
-      h.state.sidebar.value = { contains: node => inside && node === target }
-      h.document.activeElement = target
-      h.state.filtersOpen.value = open
-      h.media.matches = true
-      h.state.syncLayout()
-      await settle()
-      assert.deepEqual(h.focus, [])
-      assert.equal(h.state.filtersOpen.value, open)
-      assert.equal(h.calls.length, 0)
-    } finally { h.stop() }
-  }
-})
-
-test('outside dismissal of mobile search filters rescues hidden history focus without stealing external focus', async () => {
-  for (const focusInside of [true, false]) {
-    const h = harness({ mobile: true })
-    try {
-      const s = h.state
-      const historyButton = new h.TestNode()
-      const outside = new h.TestNode()
-      const toggle = new h.TestNode()
-      toggle.contains = node => node === toggle
-      toggle.focus = () => { h.focus.push('toggle'); h.document.activeElement = toggle }
-      s.filterToggle.value = toggle
-      s.sidebar.value = { contains: node => node === historyButton }
-      s.filtersOpen.value = true
-      s.search.value = 'keep this'
-      h.document.activeElement = focusInside ? historyButton : outside
-      // A history navigation can still be queued when a pointer/focus event dismisses the panel.
-      s.onHistoryKeydown(keyEvent('ArrowDown'), 0)
-      s.closeOutside({ target: outside })
-      await settle()
-      assert.equal(s.filtersOpen.value, false)
-      assert.equal(s.focusedHistory.value, '')
-      assert.equal(h.document.activeElement, focusInside ? toggle : outside,
-        'dismissal must not leave focus on a display:none history button or steal it from an outside control')
-      assert.deepEqual(h.focus, focusInside ? ['toggle'] : [])
-      assert.equal(s.search.value, 'keep this')
-      assert.equal(h.calls.length, 0)
-      assert.deepEqual(JSON.parse(h.storage.get(key)), ['Alpha', 'Beta', 'Gamma'])
-    } finally { h.stop() }
-  }
-})
-
-test('pending history focus is cancelled on unmount without stealing focus', async () => {
-  const h = harness()
-  h.state.onSearchKeydown(keyEvent('ArrowDown'))
-  h.stop()
-  await settle()
-  assert.deepEqual(h.focus, [])
-  assert.equal(h.calls.length, 0)
-})
-
-test('removing search history cannot restore focus after the search view unmounts', async () => {
-  for (const text of ['Beta', undefined]) {
-    const h = harness()
-    h.state.search.value = 'keep this'
-    const removal = h.state.removeHistory(text)
-    h.stop()
-    await removal
-    await settle()
-    assert.deepEqual(h.focus, [])
-    assert.equal(h.state.search.value, 'keep this')
-    assert.equal(h.calls.length, 0)
-    if (text) assert.deepEqual(JSON.parse(h.storage.get(key)), ['Alpha', 'Gamma'])
-    else assert.equal(h.storage.has(key), false)
-  }
-})
-
-test('compiled filters keep exact tags and bookmarks with oversized URL queries bounded and history still six by eighty', async () => {
-  const h = harness({ history: Array.from({ length: 9 }, (_, index) => `history ${index}`), query: { q: 'x'.repeat(100_000) } })
-  try {
-    const s = h.state
-    assert.equal(s.searchHistory.value.length, 6)
     assert.equal(s.searchTooLong.value, true)
     assert.equal(s.filteredPosts.value.length, 0)
     s.submitSearch(keyEvent('Enter')); await settle()
@@ -588,21 +278,15 @@ test('compiled filters keep exact tags and bookmarks with oversized URL queries 
     h.savedSlugs.value = new Set(['one'])
     s.savedOnly.value = true
     assert.equal(s.filteredPosts.value.length, 1)
-    s.selectHistory('Alpha'); await settle()
-    assert.equal(s.activeTag.value, 'Notes')
-    assert.equal(s.savedOnly.value, true)
-    assert.equal(s.filteredPosts.value.length, 1)
   } finally { h.stop() }
 })
 
-test('actual compiled template wires focus controls and literal highlights to title/summary without a second history UI', () => {
+test('actual compiled template wires search and literal highlights without a history UI', () => {
   const result = compileTemplate({ source: descriptor.template.content, filename: 'BlogListView.vue', id: 'stage6-search', compilerOptions: { bindingMetadata: script.bindings } })
   assert.deepEqual(result.errors, [])
-  for (const handler of ['onSearchKeydown', 'onHistoryKeydown', 'selectHistory', 'submitSearch', 'removeHistory']) assert.match(result.code, new RegExp(handler))
-  assert.equal((descriptor.template.content.match(/class="history-list"/g) ?? []).length, 1)
-  assert.match(descriptor.template.content, /@blur="focusedHistory = ''"/)
-  assert.match(descriptor.template.content, /:maxlength="HISTORY_TEXT_LIMIT"/)
+  assert.match(result.code, /submitSearch/)
+  assert.match(descriptor.template.content, /:maxlength="SEARCH_TEXT_LIMIT"/)
   assert.match(descriptor.template.content, /BlogSearchHighlight :text="post.title" :query="search"/)
   assert.match(descriptor.template.content, /BlogSearchHighlight :text="post.summary" :query="search"/)
-  assert.doesNotMatch(descriptor.template.content, /v-html|role="(?:listbox|combobox|option)"/)
+  assert.doesNotMatch(descriptor.template.content, /history|v-html|role="(?:listbox|combobox|option)"/i)
 })

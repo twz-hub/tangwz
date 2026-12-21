@@ -8,7 +8,6 @@ import { harness } from './blog-stage6-search.test.mjs'
 
 const settle = async () => { await vue.nextTick(); await new Promise(resolve => setImmediate(resolve)); await vue.nextTick() }
 const key = (key, extra = {}) => ({ key, preventDefault() { this.prevented = true }, ...extra })
-const historyKey = 'tangwz:blog-search-history'
 function hits(h, onOpen = () => {}) {
   const opened = [], scrolled = []
   const nodes = ['标题', '摘要', '标签'].map((location, index) => {
@@ -98,41 +97,6 @@ test('Block68 query edits and disposal cancel queued navigation and clear active
   assert.notEqual(h.document.activeElement, nodes[1])
 })
 
-test('Block68 delete and clear history can be undone, while new searches merge ahead of restored entries within six', async () => {
-  const h = harness()
-  try {
-    h.state.search.value = 'draft'
-    await h.state.removeHistory('Beta')
-    assert.deepEqual(JSON.parse(h.storage.get(historyKey)), ['Alpha', 'Gamma'])
-    h.state.undoHistoryRemoval()
-    assert.deepEqual(JSON.parse(h.storage.get(historyKey)), ['Alpha', 'Beta', 'Gamma'])
-    await h.state.removeHistory()
-    assert.equal(h.storage.has(historyKey), false)
-    h.state.selectHistory('New')
-    h.state.undoHistoryRemoval()
-    assert.deepEqual(JSON.parse(h.storage.get(historyKey)), ['New', 'Alpha', 'Beta', 'Gamma'])
-    assert.equal(h.state.search.value, 'New')
-    assert.deepEqual(h.calls, [])
-  } finally { h.stop() }
-})
-
-test('Block73 batch history removal restores original order or merges behind newer searches up to the limit', async () => {
-  const h = harness()
-  try {
-    const history = () => JSON.parse(h.storage.get(historyKey))
-    await h.state.removeHistory(['Alpha', 'Gamma'])
-    assert.deepEqual(history(), ['Beta'])
-    h.state.undoHistoryRemoval()
-    assert.deepEqual(history(), ['Alpha', 'Beta', 'Gamma'])
-    await h.state.removeHistory(['Alpha', 'Beta'])
-    for (const term of ['One', 'Two', 'Three', 'Four']) h.state.selectHistory(term)
-    h.state.undoHistoryRemoval()
-    assert.deepEqual(history(), ['Four', 'Three', 'Two', 'One', 'Gamma', 'Alpha'])
-    assert.equal(h.state.search.value, 'Four')
-    assert.deepEqual(h.calls, [])
-  } finally { h.stop() }
-})
-
 test('Block68 selective empty recovery clears only conflicting facets, keeps query and saved scope, and never fetches', async () => {
   const h = harness({ query: { q: 'Alpha' } })
   try {
@@ -142,13 +106,11 @@ test('Block68 selective empty recovery clears only conflicting facets, keeps que
     const before = h.calls.length
     h.state.savedOnly.value = true
     h.savedSlugs.value = new Set(['one'])
-    h.state.archiveFilter.value = { year: 2024, month: 2 }
     h.state.relaxSearchFacets()
     await settle()
     assert.equal(h.state.search.value, 'Alpha')
     assert.equal(h.state.activeTag.value, '')
     assert.equal(h.state.selectedCollection.value, '')
-    assert.equal(h.state.archiveFiltering.value, false)
     assert.equal(h.state.savedOnly.value, true)
     assert.equal(h.state.filteredPosts.value.length, 1)
     assert.equal(h.calls.length, before)
@@ -248,12 +210,11 @@ test('Block103 F3 then Enter follows the same exact encoded title target as a di
   assert.deepEqual(h.calls, [], 'opening a hit adds no list discovery request')
 })
 
-test('Block68 actual templates expose location controls, tag highlights, undo and contextual empty guidance without eager dependencies', () => {
+test('Block68 actual templates expose location controls, tag highlights and contextual empty guidance without eager dependencies', () => {
   const source = readFileSync(new URL('../src/views/BlogListView.vue', import.meta.url), 'utf8')
   const highlight = readFileSync(new URL('../src/components/BlogSearchHighlight.vue', import.meta.url), 'utf8')
   assert.match(source, /上一处/)
   assert.match(source, /下一处/)
-  assert.match(source, /@click="undoHistoryRemoval"/)
   assert.match(source, /@relax="relaxSearchFacets"/)
   const empty = readFileSync(new URL('../src/components/BlogListEmpty.vue', import.meta.url), 'utf8')
   assert.match(empty, /@click="emit\('relax'\)"/)

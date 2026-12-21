@@ -284,7 +284,7 @@ test('delayed subscription load failure preserves newer manual-field focus and s
   }
 })
 
-test('SFC template/styles compile and list discovery remains one reusable component with mobile entry hints', () => {
+test('SFC template/styles compile and the standalone feed component remains independently valid', () => {
   assert.deepEqual(compileTemplate({ source: descriptor.template.content, filename: 'BlogFeedLinks.vue', id: 'stage7-feeds' }).errors, [])
   assert.deepEqual(compileStyle({ source: descriptor.styles[0].content, filename: 'BlogFeedLinks.vue', id: 'stage7-feeds', scoped: true }).errors, [])
   assert.match(descriptor.styles[0].content, /:is\(summary, input\):focus-visible/)
@@ -296,8 +296,6 @@ test('SFC template/styles compile and list discovery remains one reusable compon
   assert.match(source, /不会请求订阅源，也不会判断最后更新时间/)
   assert.doesNotMatch(source, /execCommand|createElement|setTimeout|fetch\(|userAgent|localStorage|https:\/\/www\.tangwz\.cn/)
   const list = readFileSync(new URL('../src/views/BlogListView.vue', import.meta.url), 'utf8')
-  assert.match(list, /import\('\@\/components\/BlogFeedLinks\.vue'\)/)
-  assert.equal((list.match(/<component :is="feedLinksComponent"/g) ?? []).length, 1)
-  assert.match(list, /aria-description="展开标签、导航与 RSS\/Atom 订阅入口"/)
-  assert.match(list, /aria-description="展开标签、导航与 RSS\/Atom 订阅入口"/)
+  assert.doesNotMatch(list, /BlogFeedLinks|feedLinksComponent|RSS\/Atom 订阅入口/)
+  assert.match(list, /placeholder="搜索标题、摘要、标签或作者…"/)
 })

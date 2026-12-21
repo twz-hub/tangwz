@@ -43,24 +43,12 @@ function templateOf(source, filename) {
   return { template: descriptor.template.content, script, style: descriptor.styles.map(item => item.content).join('\n') }
 }
 
-test('visitor blog list puts optional local tools behind one secondary disclosure', () => {
+test('visitor blog list omits the secondary tools disclosure and its list-only state', () => {
   const { template } = templateOf(listSource, 'BlogListView.vue')
-  assert.match(listSource, /const listToolsOpen = ref\(false\)/)
-  assert.match(listSource, /function closeListTools\(\): void/)
-  assert.match(listSource, /listToolRevision\+\+/)
-  assert.match(template, /<details ref="listTools"[^>]+visitor-tools-disclosure/)
-  assert.match(template, /<summary>更多本机工具与站点信息<\/summary>/)
-  assert.match(template, /搜索、筛选、收藏和阅读文章无需打开此处/)
-  assert.match(template, /<BlogSearchOptions v-if="optionsOpen"/)
-  assert.match(template, /<BlogReadingQueue v-if="queueOpen"/)
-  assert.match(template, /<component :is="archivePanel" v-if="archivePanel"/)
-  assert.match(template, /<BlogListInfo v-if="infoOpen"/)
-  assert.equal((template.match(/<summary>更多本机工具与站点信息<\/summary>/g) ?? []).length, 1)
-  assert.equal((template.match(/<BlogListInfo v-if="infoOpen"/g) ?? []).length, 1)
-  assert.match(listSource, /if \(!summary \|\| summary\.parentElement !== event\.currentTarget\) return/)
-  assert.match(listSource, /if \(target\?\.closest\('details'\) !== event\.currentTarget\) return/)
-  assert.match(listSource, /reportPanel\.value = undefined/)
-  assert.match(listSource, /archivePanel\.value = undefined/)
+  assert.doesNotMatch(listSource, /listToolsOpen|listToolRevision|toggleListTools|closeListTools|reportPanel|archivePanel/)
+  assert.doesNotMatch(template, /更多本机工具与站点信息|BlogSearchOptions|BlogReadingQueue|BlogListInfo|BlogAnnualArchive/)
+  assert.match(template, /placeholder="搜索标题、摘要、标签或作者…"/)
+  assert.match(template, /class="post-list"/)
 })
 
 test('blog list preserves visitor discovery and the owner entry without adding CRUD controls', () => {
@@ -68,7 +56,7 @@ test('blog list preserves visitor discovery and the owner entry without adding C
   assert.match(template, /placeholder="搜索标题、摘要、标签或作者…"/)
   assert.match(template, /class="post-list"/)
   assert.match(template, /class="read-post"/)
-  assert.match(template, /class="icon-btn filter-toggle"/)
+  assert.doesNotMatch(template, /filter-toggle|recent-search|side-section|side-nav|BlogFeedLinks/)
   assert.match(template, /to="\/admin" aria-label="管理"/)
   assert.doesNotMatch(template, /编辑文章|发布文章|删除文章/)
   assert.match(listSource, /<p id="blog-discovery-scope" class="discovery-note" role="status">\{\{ discoveryScope \}\}<\/p>/)
@@ -143,12 +131,10 @@ test('disclosure component owns focus, Escape and lifecycle boundaries without l
   assert.match(style, /@media print/)
 })
 
-test('advanced article and list panels remain separately deferred from their route files', () => {
+test('advanced article panels remain deferred; removed list panels are absent', () => {
   assert.doesNotMatch(postSource, /^import\s+.*Blog(?:ToolDisclosure|ReadAloud|ShareCard|PostInteractions)/m)
-  assert.doesNotMatch(listSource, /^import\s+.*Blog(?:SearchOptions|ReadingQueue|AnnualArchive|ReadingYearReport|ListInfo)/m)
+  assert.doesNotMatch(listSource, /Blog(?:SearchOptions|ReadingQueue|AnnualArchive|ReadingYearReport|ListInfo)/)
   assert.match(postSource, /import\('@\/components\/BlogToolDisclosure\.vue'\)/)
-  assert.match(listSource, /import\('@\/components\/BlogSearchOptions\.vue'\)/)
-  assert.match(listSource, /import\('@\/components\/BlogReadingQueue\.vue'\)/)
 })
 
 function articleHarness(loader) {
@@ -212,25 +198,9 @@ test('folding article tools rejects late success, late failure and old finally w
   }
 })
 
-test('closing list tools preserves the active archive predicate and does not expose stale loading state', () => {
-  const script = compileScript(parse(listSource).descriptor, { id: 'block94-archive' }).content
-  const start = script.indexOf('function closeListTools()')
-  const end = script.indexOf('function toggleListTools(', start)
-  assert.ok(start >= 0 && end > start)
-  const predicate = post => post.created_at === 1
-  const state = Object.fromEntries(['listToolsOpen', 'optionsOpen', 'queueOpen', 'infoOpen', 'reportOpen',
-    'reportPanel', 'archivePanel', 'reportLoading', 'reportError', 'archiveLoading', 'archiveError'].map(key => [key, { value: true }]))
-  state.matchArchive = { value: predicate }
-  state.listTools = { value: { open: true } }
-  evaluateScript(`let listToolRevision = 0; ${script.slice(start, end)}; closeListTools()`, {}, state)
-  assert.equal(state.matchArchive.value, predicate, 'active year/month filtering survives closing its controls')
-  assert.equal(state.matchArchive.value({ created_at: 1 }), true)
-  assert.equal(state.matchArchive.value({ created_at: 2 }), false)
-  assert.equal(state.archivePanel.value, undefined)
-  assert.equal(state.reportPanel.value, undefined)
-  assert.equal(state.listTools.value.open, false)
-  for (const key of ['listToolsOpen', 'optionsOpen', 'queueOpen', 'infoOpen', 'reportOpen',
-    'reportLoading', 'reportError', 'archiveLoading', 'archiveError']) assert.equal(state[key].value, false, key)
+test('removed list-only archive predicate and report request flow have no source bindings', () => {
+  assert.doesNotMatch(listSource, /archiveFilter|matchArchive|toggleReadingReport|openArchive|reportLoading|archiveLoading/)
+  assert.doesNotMatch(parse(listSource).descriptor.template.content, /BlogAnnualArchive|BlogReadingYearReport|blog-annual-archive/)
 })
 
 function disclosureHarness() {
