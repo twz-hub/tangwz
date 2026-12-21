@@ -7,16 +7,16 @@ const aboutSource = readFileSync(resolve(process.cwd(), 'src/views/AboutView.vue
 const notFoundSource = readFileSync(resolve(process.cwd(), 'src/views/NotFoundView.vue'), 'utf8')
 
 describe('AboutView and NotFoundView polish', () => {
-  it('AboutView includes liquid-glass styling, quick-entry links, and recent-updates linkage', () => {
+  it('AboutView retains liquid glass and only the visitor-facing profile, architecture, visits, and timeline content', () => {
     assert.match(aboutSource, /\.liquid-glass\s*\{/)
-    assert.match(aboutSource, /backdrop-filter:\s*blur\(18px\)/)
-    assert.match(aboutSource, /quickEntries/)
-    assert.match(aboutSource, /to:\s*'\/'/)
-    assert.match(aboutSource, /to:\s*'\/love'/)
-    assert.match(aboutSource, /to:\s*'\/guestbook'/)
-    assert.match(aboutSource, /to:\s*'\/blog'/)
-    assert.match(aboutSource, /recentUpdates/)
-    assert.match(aboutSource, /近期更新联动/)
+    assert.match(aboutSource, /backdrop-filter:\s*blur\(/)
+    assert.match(aboutSource, /class="about-columns"/)
+    assert.match(aboutSource, /class="about-main-column"/)
+    assert.match(aboutSource, /class="card-title">我们<\/h2>/)
+    assert.match(aboutSource, /class="card-title">技术架构与约定<\/h2>/)
+    assert.match(aboutSource, /class="card-title">访客足迹<\/h2>/)
+    assert.match(aboutSource, /<AboutTimelineSection\s+class="about-timeline-column"\s*\/>/)
+    assert.doesNotMatch(aboutSource, /quickEntries|recentUpdates|快捷入口|近期更新联动/)
   })
 
   it('NotFoundView includes liquid-glass styling, quick-entry links, and recovery actions', () => {

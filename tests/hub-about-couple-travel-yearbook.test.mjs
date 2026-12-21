@@ -10,10 +10,13 @@ test('HubView displays live relationship milestone pill', () => {
   assert.match(src, /class="hub-milestone"/)
 })
 
-test('AboutView includes design principles section', () => {
+test('AboutView retains technical architecture without a separate design-principles section', () => {
   const src = read('src/views/AboutView.vue')
-  assert.match(src, /设计原则/)
-  assert.match(src, /class="principles-grid"/)
+  assert.match(src, /class="card-title">技术架构与约定<\/h2>/)
+  assert.match(src, /v-for="item in stack"/)
+  assert.match(src, /Cloudflare Pages/)
+  assert.match(src, /Cloudflare Worker 配 D1 数据库/)
+  assert.doesNotMatch(src, /设计原则|principles-grid|const principles\b/)
 })
 
 test('CoupleView supports author filtering alongside photo filter', () => {
