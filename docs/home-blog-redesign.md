@@ -43,6 +43,13 @@
 - attempt1完整check退出0（Node **3,234总／3,226通过／8既有skip**），但非必要helper变更触发源码指纹保护，未执行门禁，不计整批；改动已撤回，attempt2全量源码冻结。唯一计入的attempt2 `npm run check`退出0：上述Node结果，Worker／Functions类型、vue-tsc heap1536 MiB、构建、资源完整性**218引用／123文件／缺失孤儿0**和既有预算均通过。同一fresh build Stage4／5／6／BlogList／Post／Home六门禁 **113/113**（**7／24／71／4／4／3**），所有门禁0失败／取消／跳过／todo；**731源／231产物**指纹贯穿并匹配磁盘。Nest壳＋deferred experience gzip **1,685＋48,538＝50,223／54,000 B**，不含共享依赖／可选后代。全量保留**318条Vue fixture warnings**、Stage6门禁35条与本机API变量／Nest构建提示，不称零warning。CPU0、Node并发1／heap768 MiB、显式vue-tsc heap1536 MiB；未等其他lane释放或连续静默，不干预其他进程，不称机器独占。
 - 严格两次只读workflow代理执行（依赖勘察、源码复审）、无嵌套委派；一次脚本解析失败发生于代理启动前，未产生执行。复审发现的父侧栏CSS误删与手工helper覆盖缺口由协调者直接修复，不追加或恢复代理。10路径范围审计通过，772个baseline tracked文件中764个范围外未变，两条受保护生产TODO原文不变；错误 `worker/migrations/0005_auth_rate_limit.sql` 不存在／未执行，有限凭证模式扫描新增命中0（非完整secret audit），历史Block111及更早文档保持原样。`git diff --check`通过。访客简约／隐藏写博客入口；不改Worker／Functions／Nest／API／路由／存储schema／依赖／其他lane／subhub-worker，不部署、迁移、写生产数据或改Cloudflare，不合并B→main。完整日志与指纹在 `output/block112-final/`。
 
+## Block113：组合筛选的逐条件恢复（2026-12-21，本地工程验收完成，交付核验见外部 STATUS）
+
+- 在原懒加载 `BlogListEmpty` 中，利用BlogList已经计算的同一个筛选谓词，逐一暂时省略最多8条附加包含／排除条件，再统计仍有效的当前已加载结果。只展示能实际恢复非空结果的前3条，保持原始条件顺序；显示恢复后的真实已加载数量。没有关键词的纯附加条件也被视为有效筛选。未另造匹配器，不改变原词句／全部词／任一词／高级搜索、字段范围、NFKC／小写／sigma归一化、作者归属或标签规则。
+- 每次显式激活仅删除对应的一条附加条件；保留关键词、search mode／scope、精确标签、专栏／系列、收藏状态、本机年月归档、排序、其它条件与route hash和查询参数。点击后焦点回到持续存在的搜索框且 `preventScroll`。恢复建议只检查当前已加载摘要、不额外请求正文或摘要、不写历史／本机方案；按钮因筛选变化或收藏状态不可核实而失效／消失，卸载后不能操作。最多读取8条条件、最多显示3条，不把额外循环抬进路由。
+- 新增真实编译父视图／懒加载子组件／ErrorBoundary内存renderer用例，覆盖无关键词、每一种词模式与字段、词序/Unicode、排除条件、saved-only与不可读收藏抑制、精确系列＋tag、当前年月归档及完整query/hash保留、桌面／移动 focus、stale／unmount控制与无额外请求／写入。原有空态helper也引用父级canonical `filterPosts`。测试为DOM／内存renderer，不等于真实浏览器、读屏或实体设备验收。
+- 独立源码复审后补充收藏跨标签页／失去读取确定性时的键盘焦点返回，并让被捕获的旧事件回调按当前条件身份重验；修复后定向集成 **16/16**。唯一计入的全量attempt2串行 `npm run check` 退出0：Node **3,242／3,234 pass／8 existing build-gated skip／0 fail／0 cancelled／0 todo**；Worker／Functions类型、vue-tsc heap **1,536 MiB**、构建与218资源引用／123文件／缺失孤儿0通过；CPU0、Node concurrency1／heap768 MiB。同一fresh build Stage4／5／6／BlogList／Post／Home门禁 **113/113**（7／24／71／4／4／3），全门禁0失败／取消／跳过／todo。唯一合格 attempt1 在Node期间运行时退出137，不计通过；全量保留 **318条Vue fixture warnings**与本机API变量未设提示，不称零warning。BlogList冷gzip JS／CSS **74,182／7,101 B**（未变74,500 B cap余318 B）；Nest shell＋deferred experience **1,685＋48,556＝50,241／54,000 B**。**7源／231产物**指纹通过验收且匹配磁盘。
+
 ## Block111：本机收藏空态与读取恢复（2026-12-21，本地工程验收完成，交付核验见外部 STATUS）
 
 - 在原BlogList的“只看收藏”路径区分当前确认无收藏、当前无法核实和已知收藏暂无公开内容。沿用 `tangwz:blog-bookmarks` 的字符串数组及共享ref／pending模型；拒绝读取、损坏JSON、错误结构和部分无效条目视为不可读，不丢弃本页已知状态、不覆盖损坏原文。恢复后以当前可读快照为底合并本标签页pending增删；缺key和有效 `[]` 仍确认空，quota／写入失败继续是会话内状态，不误当读取失败。localStorage没有CAS，仍不作真正并发read/set原子保证。

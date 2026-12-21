@@ -30,7 +30,7 @@ const render = evaluate(template.code).render
 export function createEmptyState(options = {}, onEvent = () => {}) {
   const scope = vue.effectScope(), emitted = []
   const props = vue.reactive(Object.defineProperties({ savedOnly: true, hasSaved: false, bookmarksUnavailable: false, filtering: false,
-    hasPosts: true, hasMore: false, searching: false, hasFacets: false, query: '', hasResults: false, tags: [], collections: [],
+    hasPosts: true, hasMore: false, searching: false, hasFacets: false, query: '', hasResults: false, tags: [], collections: [], clauses: [],
   }, Object.getOwnPropertyDescriptors(options)))
   const setup = scope.run(() => component.setup(props, { expose() {}, emit(name, ...args) {
     emitted.push([name, ...args]); onEvent(name, ...args)
@@ -54,10 +54,20 @@ export function emptyForList(state, onEvent) {
     get hasResults() { return state.filteredPosts.value.length > 0 },
     get tags() { return (state.savedOnly.value ? state.savedTags : state.allTags).value },
     get collections() { return (state.savedOnly.value ? state.savedCollections : state.collectionGroups).value },
+    get clauses() { return state.searchClauses.value },
+    recover(clause) { return state.filterPosts(clause) },
+    removeClause: clause => state.removeSearchClause(clause),
   }, onEvent)
 }
 
 export function listSuggestions(state) {
   const empty = emptyForList(state)
   try { return Array.from(empty.setup.suggestions.value, item => ({ ...item })) } finally { empty.stop() }
+}
+
+export function listClauseRecoveries(state, onRemove = () => {}) {
+  const empty = emptyForList(state, (name, value) => { if (name === 'removeClause') onRemove(value) })
+  try {
+    return Array.from(empty.setup.recoveries.value, row => ({ ...row }))
+  } finally { empty.stop() }
 }

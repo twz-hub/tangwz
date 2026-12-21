@@ -52,7 +52,7 @@ test('archive chart stays outside the cold BlogList route closure and can load o
   assert.ok(cold.js <= block69Target, `Block69 BlogList cold JavaScript ${cold.js} gzip bytes must be <= ${block69Target} with at least 2 KB headroom`)
 })
 
-test('Block112 loaded-filter suggestions stay inside the existing lazy empty-state chunk', builtOnly, async () => {
+test('Block112/113 loaded-filter suggestions and single-clause recovery stay inside the existing lazy empty-state chunk', builtOnly, async () => {
   const manifest = await readManifest()
   const key = 'src/components/BlogListEmpty.vue'
   const empty = manifest[key]
@@ -61,9 +61,11 @@ test('Block112 loaded-filter suggestions stay inside the existing lazy empty-sta
   for (const file of [empty.file, ...(empty.css ?? [])]) assert.equal(cold.has(file), false, `${file} stays outside the cold list`)
   const routeCode = await readFile(resolve('site-dist', manifest[list].file), 'utf8')
   const emptyCode = await readFile(resolve('site-dist', empty.file), 'utf8')
-  assert.doesNotMatch(routeCode, /suggestion-chip|search-suggestions|按已加载/)
+  assert.doesNotMatch(routeCode, /suggestion-chip|search-suggestions|clause-recovery|recoveries|按已加载|仅移除/)
   assert.match(emptyCode, /suggestion-chip/)
+  assert.match(emptyCode, /clause-recovery/)
   assert.match(emptyCode, /按已加载/)
+  assert.match(emptyCode, /仅移除/)
 })
 
 test('archive-open dependency closure is reported separately from the cold list closure', builtOnly, async () => {

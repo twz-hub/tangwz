@@ -13,7 +13,17 @@ Shared project backlog. Agents should update this file when an item is completed
 - [x] 唯一计入的源码冻结attempt2完整 `npm run check` 退出0：Node **3,234总／3,226通过／8既有build-gated skip／0失败／0取消／0todo**，Worker／Functions类型、vue-tsc heap **1,536 MiB**、生产构建、资源检查与既有性能预算通过；Node并发1／heap **768 MiB**。同一fresh build的Stage4／5／6／BlogList／Post／Home六门禁 **113/113**（**7／24／71／4／4／3**），均0失败／取消／跳过／todo；**731源／231产物**指纹贯穿验收且匹配磁盘。最终BlogList冷gzip JS／CSS **74,106／7,100 B**，比重建Block111基线 **74,499 B**少 **393 B**，低于目标 **74,199 B**且不变 **74,500 B**上限；初次post-feature测量74,102 B差异来自复用既有构建缓存／同构建以check门禁的74106为准。Nest shell＋deferred experience gzip **1,685＋48,538＝50,223 B／54,000 B**，不含共享依赖／可选后代，预算未放宽。
 - 两次只读workflow代理执行（依赖勘察、独立源码复审），无嵌套委派，已达≤2上限；一次workflow脚本在启动前解析失败、未产生代理。复审提出的侧栏CSS与手工parent-props测试覆盖缺口已由协调者直接修复；不追加／恢复代理。访客主页简约、写博客入口隐藏、无新增主页面板／API／路由／存储schema／依赖；不改Worker／Functions／Nest／其他lane／subhub-worker，不合并B→main、不部署或操作生产／Cloudflare。
 - [x] 10路径范围审计通过，772个baseline tracked文件中764个范围外未改，Block111及更早历史和两条受保护生产TODO原文不变；错误迁移不存在／未执行，新增有限凭证模式命中0（非完整secret audit）；`git diff --check`通过。证据 `output/block112-final/scope-audit-final.json`。
-- [ ] 开块与推前fetch／`merge --ff-only origin/main`均Already up to date，main仍为B祖先。全绿后单一署名提交、origin／alt每端仅用专用key与固定known-hosts推一次并认证ls-remote；最终SHA／推送／干净树只更新外部STATUS，随后停止等评审。
+- [x] 开块与推前fetch／`merge --ff-only origin/main`均Already up to date，main仍为B祖先。Block112最终单一署名提交、origin／alt各一次专用key／固定known-hosts推送和认证ls-remote均已在外部STATUS核实；工作区干净并停等评审。
+
+## B lane Block113 — BlogList组合筛选的逐条件恢复（2026-12-21，本地工程验收完成，交付核验见外部 STATUS）
+
+- [x] 在原懒加载 `BlogListEmpty` 中复用BlogList canonical筛选谓词，逐一试算最多8条附加包含／排除条件，最多按原序呈现3条能在当前已加载范围恢复结果的候选，并显示真实恢复数。支持无关键词纯附加条件；不另造匹配器，词句／all／any／advanced、title／summary／tags／author范围、Unicode、排除、作者、tag／系列规则均沿用现有逻辑。
+- [x] 每次显式点击仅移除一条附加条件；保留关键词、模式／范围、精确标签／合集、收藏、年月归档、排序、其余条件、查询参数和hash。只检查当前摘要，不请求正文／额外摘要，不自动继续查找、不写搜索历史／方案。失效与收藏读取不可核实时撤销操作并正确移焦；卸载后迟到回调无效。入口仍仅在原懒块，不抬高 BlogList冷闭包。
+- [x] 真实编译父BlogList、懒加载子组件和ErrorBoundary内存renderer定向 **16/16**；覆盖桌面／移动、键盘焦点、无关键词、各模式／范围、Unicode／排除、精确系列＋tag＋收藏＋年月、跨标签收藏变化、旧回调与卸载；无额外请求／业务存储写入。该DOM／内存renderer不等于真实浏览器、读屏或实体设备验收。
+- [x] 唯一计入的全量attempt2串行 `npm run check` 退出0：Node **3,242总／3,234通过／8既有build-gated skip／0失败／0取消／0todo**；Worker／Functions类型、vue-tsc heap **1,536 MiB**、生产构建、**218项资源引用／123扫描文件／缺失与孤儿0**及现有预算通过。Node测试并发1／heap **768 MiB**。全量保留 **318条Vue fixture warnings**，另有本机 `%VITE_API_BASE%` 未设置构建提示，不声称零warning。第一次全量 attempt1在Node套件中被运行时以137中断并保留日志，不计通过；之后串行attempt2完整通过。
+- [x] 同一fresh build的Stage4／5／6／BlogList／Post／Home门禁 **113/113**（7／24／71／4／4／3），各0失败／取消／跳过／todo；**7源／231产物**SHA-256冻结及全部门后核对相符。BlogList冷gzip JS／CSS **74,182／7,101 B**，低于未放宽的 **74,500 B** cap（余318 B）；Nest壳＋deferred experience **1,685＋48,556＝50,241／54,000 B**。静态gzip不代表线上传输、GPU或设备性能。
+- [x] 严格范围7路径，774个baseline tracked中 **767个范围外未改**，Block111及更早文档历史与两条受保护生产TODO原文不变；错误 `worker/migrations/0005_auth_rate_limit.sql` 不存在／未执行；有限新增凭证模式命中0（不是完整secret audit）；`git diff --check`通过。严格 **2/2只读workflow代理**，无嵌套委派，已达限额，不再追加代理；访客主页简约、写博客入口隐藏、不改Worker／Functions／Nest／其他lane／subhub-worker。
+- [ ] 单一署名提交并向origin／alt各推一次，按每端专用SSH key和固定known-hosts认证 `ls-remote`；更新外部STATUS后停等审查。全绿证据在 `output/block113-final/`。
 
 ## B lane Block111 — 本机收藏空态、读取错误与重试恢复（2026-12-21，本地工程验收完成，交付核验见外部 STATUS）
 

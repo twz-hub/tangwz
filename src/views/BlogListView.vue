@@ -748,7 +748,7 @@ function foldSearchText(value: string): string {
   // Unicode lowercase is context-sensitive: Greek final sigma should match sigma anywhere.
   return value.normalize('NFKC').toLowerCase().replaceAll('ς', 'σ')
 }
-const filteredPosts = computed(() => {
+function filterPosts(without?: SearchClause): PostSummary[] {
   // Use only the loaded summaries. Never fetch bodies to build the search index.
   // Do not trim/fold or compare unbounded URL/pasted queries on every card.
   if (searchTooLong.value) return []
@@ -764,7 +764,7 @@ const filteredPosts = computed(() => {
   const order = searchOrder.value
   const mode = searchMode.value
   const scope = searchScope.value
-  const clauses = searchClauses.value.map(c => ({ ...c, value: foldSearchText(c.value) }))
+  const clauses = searchClauses.value.filter(c => c !== without).map(c => ({ ...c, value: foldSearchText(c.value) }))
   if (!keyword && !tag && !collection && !clauses.length && order === 'loaded') return source
   // NFKC can introduce leading spaces (e.g. spacing accents); an empty token
   // must not make every summary match in any-word mode. Keep phrases literal.
@@ -803,7 +803,13 @@ const filteredPosts = computed(() => {
   return matches.sort((a, b) => order === 'title' ? a.title.localeCompare(b.title)
     : order === 'relevance' ? (scores.get(b) ?? 0) - (scores.get(a) ?? 0)
       : (order === 'oldest' ? 1 : -1) * (a.created_at - b.created_at))
-})
+}
+const filteredPosts = computed(() => filterPosts())
+function removeSearchClause(clause: SearchClause): void {
+  if (disposed || readUnavailable.value || !searchClauses.value.includes(clause)) return
+  searchClauses.value = searchClauses.value.filter(item => item !== clause)
+  searchInput.value?.focus({ preventScroll: true })
+}
 
 // Walk the marks actually rendered by the lazy literal highlighter. No second
 // text index, full-post fetch, or work outside the already-loaded result list.
@@ -1248,6 +1254,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
                 :has-posts="!!posts.length" :has-more="hasMore" :searching="!!search.trim() && !searchTooLong"
                 :has-facets="!!(activeTag || selectedCollection || archiveFiltering)" :query="search" :has-results="filteredPosts.length > 0"
                 :tags="savedOnly ? savedTags : allTags" :collections="savedOnly ? savedCollections : collectionGroups"
+                :clauses="searchClauses" :recover="filterPosts" @remove-clause="removeSearchClause"
                 @suggest="selectSearchSuggestion" @relax="relaxSearchFacets" @show-all="savedOnly = false; searchInput?.focus()" @edit="searchInput?.focus()" />
               <p v-if="moreResults" role="status">{{ loadingMore ? '正在查找更多文章…' : '还有文章未加载，可用下方按钮继续；每次查找最多读取 3 批摘要。' }}</p>
               <button v-if="filtering || savedOnly" class="btn ghost" type="button" @click="resetFilters">清除全部筛选，浏览文章</button>
