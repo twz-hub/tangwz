@@ -68,7 +68,7 @@ function speechHarness({ supported = true, brokenBody = false } = {}) {
   }
   const listeners = new Map()
   const synth = {
-    getVoices: () => [{ name: 'Local Chinese', lang: 'zh-CN', localService: true }],
+    getVoices: () => [{ voiceURI: 'urn:local-chinese', name: 'Local Chinese', lang: 'zh-CN', localService: true }],
     addEventListener(name, handler) { calls.add++; listeners.set(name, handler) },
     removeEventListener(name, handler) { calls.remove++; if (listeners.get(name) === handler) listeners.delete(name) },
     cancel() { calls.cancel++ }, pause() { calls.pause++ }, resume() { calls.resume++ },
@@ -236,7 +236,7 @@ test('compiled speech handles engine failure, slug/body replacement, voices upda
   const h = speechHarness()
   try {
     h.mount()
-    h.state.voiceIndex.value = '0'
+    h.state.selectVoice(h.state.voices.value[0].identity)
     h.state.rate.value = 1.25
     h.state.play()
     assert.equal(h.utterances[0].voice.name, 'Local Chinese')

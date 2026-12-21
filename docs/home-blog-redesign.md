@@ -33,6 +33,15 @@
 
 保留原有入场设施、鼠标倾斜与明确的键盘焦点；动效用于一次性引导或交互反馈，不使用签名常驻流光。头像继续使用统一 Lightbox。保留减弱动态效果、触屏、长文本换行和外链提示。
 
+## Block114：朗读声音身份与显式失效恢复（2026-12-21，本地工程验收完成，交付核验见外部 STATUS）
+
+- 既有 `BlogReadAloud` 只在明确打开文章朗读时加载。本块不改访客BlogList／Home布局或隐藏站主入口；只修声音列表重排后数字下标指向另一声音的问题。选择保存 `voiceURI／name／lang／localService` 元组，`default` 标记变化不改变身份；同一身份的新平台对象可供后续段落使用，一次run固定语速，选择控件在run期间保持禁用并有handler保护。
+- 每次开始、下一段、暂停／继续与有效跳段前重验当前最多100项平台列表。明确选择的声音缺失、元数据或服务标记变化、重复身份无法区分或枚举异常时停止自有speech并使旧回调失效；原控件给不可用占位、禁用开始与一个polite状态提示。声音再次出现不自动清除失效，必须明确选择；系统默认仍可显式选用并保留可能使用在线服务的说明。本机标记来自浏览器，不声称验证语音引擎完全离线。无新增存储、请求、轮询、依赖、路由、主页面板或场景资源。
+- 新21项回归编译实际SFC与inline template，用原生selector的真实change handler及按钮／range事件，覆盖目录重排／voice object替换、run绑定与暂停／跳段、idle／playing／paused丢失、身份四字段变化、重复与枚举失败、没有voiceschanged时的交互重验、引擎voice-unavailable要求重选与普通错误重试、默认显式恢复、100项窗口与卸载迟到回调。与既有Stage8朗读和Stage10文章门禁源测试合计 **33总／32通过／1既有fresh-build gate skip／0失败／0取消／0todo**；隔离Block113基线的两个重排回归均预期失败，未替换跟踪源码。产物门禁补充朗读JS／CSS是明确动态入口且不进入任何冷路由。SpeechSynthesis／DOM指令为确定性桩，不是实际浏览器语音、读屏或实体设备验收；Ego不可用且未运行这些验收。
+- 独立只读源码复审指出引擎报告 `voice-unavailable` 后仍允许普通重试、未要求重选的遗漏；协调者已直接修正并加回归，默认模式及其他引擎错误继续原普通重试。修正后完整 `npm run check` 唯一合格attempt3正常退出0：Node **3,263／3,255通过／8既有build-gated skip／0失败／0取消／0todo**，Worker／Functions类型、显式heap **1,536 MiB**的vue-tsc、构建、资源及原预算通过；Node并发1／heap768 MiB，保留 **318条Vue fixture warnings**和本机API变量提示，不称零warning。同一构建六门禁 **113/113**（7／24／71／4／4／3）、均零失败／取消／跳过／todo；**732源／231产物**指纹完整匹配。BlogList冷JS／CSS **74,194／7,101 B**（JS在74,500 B上限下余306 B）；Nest主壳＋deferred experience **1,688＋48,546＝50,234／54,000 B**。文章冷JS **76,048 B**，朗读模块经明确动态导入、不进入任何冷路由；预算未放宽。Attempt1为纳入review修复主动停止且不计通过；attempt2超过旧600秒包装器限时，期间观察到另一工作树检查并行、未干预对方；attempt3增加子进程超时后完成且各门禁正常。同fresh build六门禁中相关Gate Post **4/4**通过；全量里既有的build-only Node skip保留，不视为全量未通过。全量保留 **318条Vue fixture lifecycle warnings**及本机API变量未设提示，不称零warning。
+- 最终聚焦 **33／32 pass／1既有fresh-build gate skip／0 fail／0 cancelled／0 todo**，21项新增回归；复审缺口有直接修复和回归，但没有第三次独立审查。严格两次只读workflow执行、无嵌套；权限限额已用尽。6路径范围审计通过：774个baseline tracked中769范围外不变，既有文档历史与两条受保护生产TODO原文不变，错误迁移不存在／未执行；新增有限凭证模式扫描命中0（非完整secret audit），`git diff --check`通过。SpeechSynthesis／Vue内存renderer非真实浏览器或实际语音服务／读屏／实体设备验收，Ego不可用。
+- 串行fresh验收Node并发1／heap768 MiB、vue-tsc heap1536 MiB；不等其他lane通知或连续静默、不干预进程。访客主页简约／隐藏写博客入口，不改BlogList功能／Home结构／Worker／Functions／Nest／其他lane／subhub-worker；不合并B→main、不部署或操作生产／Cloudflare。最终署名提交、双端各仅push一次、per-remote key＋固定known-hosts认证 `ls-remote` 与干净树核验后，只更新外部STATUS并停等评审。证据 `output/block114-final/`。
+
 ## Block112：冷 JS 减重与空态建议键盘恢复（2026-12-21，本地工程验收完成，交付核验见外部 STATUS）
 
 - 先重建精确Block111 HEAD的冷闭包基线 **74,499／7,119 B JS／CSS**，将未命中时的已加载标签／专栏／系列建议计算和列表迁入原已懒加载的 `BlogListEmpty`。纯提取后实测 **74,084／7,058 B**（JS减415 B）才深化交互；源码冻结的最终fresh build为 **74,106／7,100 B**（JS减393 B）。**74,500 B**硬预算未改，本块至少减300 B的目标≤**74,199 B**；口径为入口与BlogList静态依赖并集逐文件gzip，不含动态后代，非线上网络或设备性能。

@@ -137,6 +137,8 @@ test('article keeps direct Markdown, lazy image Lightbox, accessible feedback sc
   assert.doesNotMatch(source, /^import \{[^\n]*(?:fetchPost|fetchPosts|applyMarkdownImageDimensions)/m)
   assert.match(descriptor.template.content, /<ArticleLightbox\s+v-if="lightbox && ArticleLightbox"/)
   assert.doesNotMatch(source, /^import .*BlogPostInteractions/m)
+  assert.doesNotMatch(source, /^import .*BlogReadAloud/m)
+  assert.match(source, /import\('@\/components\/BlogReadAloud\.vue'\)/)
   assert.match(source, /v-html="renderedArticle.html"/)
   assert.match(source, /:disabled="interactionsLoading" :aria-expanded="interactionsOpen" @click="toggleInteractions"/)
   assert.match(source, /反馈与笔记仅保存在当前浏览器，不会上传；当前未开放公开评论/)
@@ -149,13 +151,16 @@ test('article keeps direct Markdown, lazy image Lightbox, accessible feedback sc
 // Source tests run before build. Main integration runs this gate after its fresh build:
 // BLOG_STAGE10_BUILD=1 node --test tests/blog-stage10-post-budget.test.mjs
 // Never use a previous artifact to claim this split's byte savings.
-test('fresh build article cold JS stays within 114750 bytes and feedback remains outside every cold route', {
+test('fresh build article cold JS stays within 114750 bytes and optional feedback/speech remain outside every cold route', {
   skip: process.env.BLOG_STAGE10_BUILD !== '1' && 'Run explicitly after fresh integration build with BLOG_STAGE10_BUILD=1',
 }, async () => {
   const manifest = JSON.parse(await readFile(privateManifestPath, 'utf8'))
   const articleKey = 'src/views/BlogPostView.vue'
-  const feedbackKey = 'src/components/BlogPostInteractions.vue'
-  assert.equal(manifest[feedbackKey]?.isDynamicEntry, true)
+  const deferredKeys = ['src/components/BlogPostInteractions.vue', 'src/components/BlogReadAloud.vue']
+  for (const key of deferredKeys) {
+    assert.equal(manifest[key]?.isDynamicEntry, true)
+    assert.ok(manifest[articleKey].dynamicImports?.includes(key), `${key} remains an explicit article import`)
+  }
   const cold = new Set([...collectClosure(manifest, 'index.html'), ...collectClosure(manifest, articleKey)])
   for (const name of ['Lightbox', 'BackTop', 'blog-code-blocks']) {
     const chunk = Object.values(manifest).find(entry => entry.name === name)
@@ -171,8 +176,10 @@ test('fresh build article cold JS stays within 114750 bytes and feedback remains
   assert.ok(totals.css <= 12_750, `Article cold CSS ${totals.css} exceeds unchanged 12750-byte limit`)
   for (const name of ROUTE_ENTRIES) {
     const files = new Set([...collectClosure(manifest, 'index.html'), ...collectClosure(manifest, `src/views/${name}.vue`)])
-    assert.equal(files.has(manifest[feedbackKey].file), false, `${name} must not statically load feedback`)
-    for (const css of manifest[feedbackKey].css ?? []) assert.equal(files.has(css), false, `${name} must not statically load feedback CSS`)
+    for (const key of deferredKeys) {
+      assert.equal(files.has(manifest[key].file), false, `${name} must not statically load ${key}`)
+      for (const css of manifest[key].css ?? []) assert.equal(files.has(css), false, `${name} must not statically load ${key} CSS`)
+    }
   }
   console.log(JSON.stringify({ articleCold: totals, jsSafetyRoom: 114_750 - totals.js }))
 })

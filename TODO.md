@@ -4,6 +4,18 @@ Status checked: 2026-12-21 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
+## B lane Block114 — 懒加载文章朗读的声音身份与失效恢复（2026-12-21，本地工程验收完成，交付核验见外部 STATUS）
+
+- [x] 修复浏览器 `voiceschanged` 重排后，原数组下标指向另一声音、导致下一段静默换声的问题。已有懒加载 `BlogReadAloud` 以 `voiceURI／name／lang／localService` 元组保存明确选择；一次播放固定身份与语速，同身份新对象可替代旧对象，不依赖下标或平台 `default` 标记。播放／下一段／暂停／继续／跳段重读当前有界目录，丢失、身份元数据变化、重复身份或枚举异常时停止自有朗读、要求显式重选，不回退其他声音；声音重新出现也不自动恢复。系统默认仍是可明确选择的原选项，保留其可能使用在线服务的说明，“本机”仅为浏览器标记，不是离线保证。
+- [x] 沿用原声音／语速控件和单一polite状态区，失效时禁用开始并显示不可用选项；无新面板、请求、存储、轮询或依赖。保留明确播放才接管页面speech API、逐段队列、旧utterance代际隔离、暂停跳段和卸载清理。声音目录继续最多100项，歧义项不显示，不可用占位与系统默认另计；保持访客主页简约、写博客入口隐藏，不改BlogList／Home／Worker／Functions／Nest／其他lane／subhub-worker。
+- [x] 编译真实SFC／template并通过实际selector change与按钮／range handler回归：最终聚焦 **33总／32通过／1既有fresh-build gate skip／0失败／0取消／0todo**；新增21项覆盖重排、对象替换、run语速、声音失效、元数据与服务变化、歧义／枚举失败、未发voiceschanged时的交互重验、引擎voice-unavailable要求重选与普通错误重试、默认显式恢复、100项边界及旧回调／卸载。隔离读取Block113 `d63c37b` 基线，两个重排用例 **0通过／2预期失败**，当前修复版通过；未替换跟踪源码。Vue内存renderer与SpeechSynthesis mock不代表真实浏览器／实际语音、读屏或实体设备验收，Ego不可用且未运行这些验收。
+- [x] 独立只读源码复审发现引擎报告 `voice-unavailable` 未进入粘性失效路径，协调者已直接修正并新增回归；明确声音须重新选择、默认声音和其他引擎错误仍保留原普通重试。没有追加或恢复代理，复审未运行测试。首轮fresh全量在Node阶段为纳入该修复主动停止，保留日志且不计通过。
+- [x] 修复后唯一计入的fresh串行 `npm run check` 退出0：Node **3,263总／3,255通过／8个既有build-gated skip／0失败／0取消／0todo**，Worker／Functions类型、vue-tsc heap **1,536 MiB**、生产构建、资源检查和既有性能预算通过。Node并发1／heap **768 MiB**。全量保留 **318条Vue fixture warnings**和本机 `%VITE_API_BASE%` 未设置提示，不称零warning。attempt1为纳入review修复主动停止且不计通过；attempt2在旧600秒包装器时限后超时，期间观察到另一工作树校验并行且未干预对方；attempt3增大包装器时限后正常退出并通过。
+- [x] 同一fresh产物Stage4／5／6／BlogList／Post／Home六门禁 **113/113**（**7／24／71／4／4／3**），各0失败／取消／跳过／todo；全量及门后源码、**231个产物**SHA-256指纹保持一致。BlogList冷gzip JS／CSS **74,194／7,101 B**（74,500 B上限余 **306 B**）；Nest shell＋deferred experience gzip **1,688＋48,546＝50,234／54,000 B**，不含共享依赖／可选后代。文章冷 JS **76,048 B**，read-aloud与feedback显式动态导入且不进入任一冷路由。预算未放宽；本机gzip不代表线上传输或设备性能。
+- [x] 最终聚焦 **33总／32通过／1既有fresh-build gate skip／0失败／0取消／0todo**；新增21项覆盖真实编译SFC与template、声音重排／对象替换、run固定语速、声音丢失与元数据变化、voice-unavailable、暂停／继续／跳段、默认显式选择与错误重试、100项边界和旧回调／卸载。Stage10文章门禁源测试的skip只在全量中作为本次构建专属项，fresh build门禁实际4/4通过。独立复审发现的缺口已修复；严格2次只读workflow代理（勘察／审查）、无嵌套，未追加复审。
+- [x] 6路径范围审计：774个baseline tracked文件中 **769个范围外未改**；此前历史、两条受保护生产TODO原文不变，错误迁移不存在／未执行，新增有限凭证模式命中0（不是完整secret audit），`git diff --check`通过。开块与推前fresh fetch／`merge --ff-only origin/main`均Already up to date，main仍为B祖先。访客主页简约／隐藏写博客入口，不改Worker／Functions／Nest／其他lane／subhub-worker，不合并B→main、不部署或操作生产／Cloudflare。
+- [ ] 单一署名提交并向origin／alt各推一次，按每端专用SSH key和固定known-hosts认证 `ls-remote`；更新外部STATUS后停等审查，不开新块。完整证据在 `output/block114-final/`。
+
 ## B lane Block112 — 冷 JS 减重与空态建议键盘恢复（2026-12-21，本地工程验收完成，交付核验见外部 STATUS）
 
 - [x] 先重建已评审Block111基线：BlogList冷gzip JS／CSS为 **74,499／7,119 B**。将已加载标签／专栏／系列的未命中建议计算与列表移入原有懒加载 `BlogListEmpty`，保留父级选择handler、五项排名／去重规则、已加载数据边界、收藏筛选范围和读取不可用时隐藏建议；不提高 **74,500 B**硬预算，减重目标≤**74,199 B**。初次纯提取实测74,084 B（减415 B）后才深化键盘交互；最终源码冻结fresh构建冷gzip JS／CSS **74,106／7,100 B**（比Block111同口径基线低393 B）。
