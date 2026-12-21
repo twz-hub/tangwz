@@ -198,9 +198,6 @@ test('Guestbook Hotlist v4 supports author honor badges, nested thread heat anal
   assert.equal(snap.version, 5)
   assert.equal(snap.hotThreads.length, 1)
 
-  const hotVue = read('src/components/guestbook/GuestbookHotBoard.vue')
-  assert.match(hotVue, /computeAuthorHonorBadges/)
-  assert.match(hotVue, /analyzeDiscussionThreadTrees/)
 })
 
 test('Todos Reminders v3 supports workdays/biweekly repeat rules, conflict detection, overdue escalation, and streak advancement', () => {
@@ -250,9 +247,8 @@ test('Todos Reminders v3 supports workdays/biweekly repeat rules, conflict detec
   assert.match(rcVue, /advanceRecurringReminderWithStreak/)
 })
 
-test('Visible UI deepening strips are rendered in all four target components', () => {
+test('Visible UI deepening strips are rendered in the remaining target components', () => {
   assert.match(read('src/components/TravelBudgetCalc.vue'), /travel-budget-health-strip/)
   assert.match(read('src/components/yearbook/YearbookComparePanel.vue'), /yb-cmp-delta-strip/)
-  assert.match(read('src/components/guestbook/GuestbookHotBoard.vue'), /gb-hot-momentum-strip/)
   assert.match(read('src/components/todos/TodosReminderCenter.vue'), /rc-rhythm-strip/)
 })

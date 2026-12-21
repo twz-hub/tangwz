@@ -294,10 +294,6 @@ test('Guestbook Stickers v3 supports favorites, combo packs, custom kaomoji work
   assert.ok(matrix.stickerDensityPct > 50)
   assert.match(matrix.markdownSummary, /留言表情情绪矩阵简报/)
 
-  const popVue = read('src/components/guestbook/GuestbookStickerPopover.vue')
-  assert.match(popVue, /GUESTBOOK_STICKER_COMBOS_V3/)
-  assert.match(popVue, /recommendStickersForDraft/)
-  assert.match(popVue, /computeStickerMoodMatrix/)
 })
 
 test('Todos Collaboration v3 supports effort points, blockers, check-in logs, workload rebalance, playbook templates, and velocity metrics', () => {

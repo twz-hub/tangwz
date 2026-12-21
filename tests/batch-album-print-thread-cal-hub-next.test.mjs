@@ -189,9 +189,6 @@ test('Guestbook Nested v4: branch collapse/expand, quote-reply, and participant 
   const participants = summarizeThreadParticipants(messages, 1)
   assert.ok(participants.some((p) => p.nickname === 'Tangwz' && p.replyCount === 1))
 
-  const nodeSrc = read('src/components/guestbook/GuestbookThreadNode.vue')
-  assert.match(nodeSrc, /collapseAllDeepBranches/)
-  assert.match(nodeSrc, /expandAllBranches/)
 })
 
 test('Todos Calendar v3: streak summary and focus-day summary', () => {

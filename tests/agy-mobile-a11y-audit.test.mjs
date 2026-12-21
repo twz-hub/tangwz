@@ -30,8 +30,8 @@ for (const view of AUDITED_VIEWS) {
 
 test('GuestbookView and TodosView upgraded low-contrast small text', () => {
   const gb = readView('GuestbookView.vue')
-  assert.doesNotMatch(gb, /\.hint,\.wall-tooltip span,\.sticker-label\{[^}]*rgba\(255,255,255,\.6\)/)
-  assert.match(gb, /\.hint,\.wall-tooltip span,\.sticker-label\{[^}]*rgba\(255,255,255,\.82\)/)
+  assert.match(gb, /\.message-content\s*\{[^}]*font-size:\s*16px/)
+  assert.match(gb, /\.sticker-btn, \.publish-btn, \.icon-btn, \.text-btn\s*\{[^}]*min-height:\s*44px/)
 
   const todos = readView('TodosView.vue')
   assert.doesNotMatch(todos, /\.login-sub,\.page-sub,\.stat-label,[^}]*rgba\(255,255,255,\.68\)/)

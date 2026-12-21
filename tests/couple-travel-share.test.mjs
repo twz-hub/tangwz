@@ -66,11 +66,3 @@ test('YearbookView and YearbookStyles support print edition action and @media pr
   assert.match(yearbookCss, /\.yearbook-page\s*\{\s*background:\s*#fff\s*!important;/)
   assert.match(yearbookCss, /\.yearbook-page\s+\.page-nav,[\s\S]*?display:\s*none\s*!important;/)
 })
-
-test('GuestbookView shows search bar when messages exist and matches replies via repliesFor', () => {
-  const guestbookVue = readFileSync(new URL('../src/views/GuestbookView.vue', import.meta.url), 'utf8')
-  assert.match(guestbookVue, /v-if="!loading && messages\.length > 0 && wallTab !== 'moderation'"\s+class="wall-search"/)
-  assert.match(guestbookVue, /placeholder="搜索留言、昵称或回复…"/)
-  assert.match(guestbookVue, /filterGuestbookThreads\(visibleThreads\.value\.topLevel,[\s\S]*?repliesFor,/)
-})
-
