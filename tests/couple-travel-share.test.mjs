@@ -52,7 +52,7 @@ test('TravelView exposes travel share card modal and copy flow', () => {
   assert.match(travelVue, /\.travel-linkage-banner\s*\{[^}]*background:\s*#fffbeb;/s)
 })
 
-test('YearbookView and YearbookStyles support print edition action and @media print rules', () => {
+test('YearbookView print edition retains its actions and @media print rules', () => {
   const yearbookVue = readFileSync(new URL('../src/views/YearbookView.vue', import.meta.url), 'utf8')
   const yearbookCss = readFileSync(new URL('../src/views/YearbookStyles.css', import.meta.url), 'utf8')
   assert.match(yearbookVue, /<style scoped src="\.\/YearbookStyles\.css"><\/style>/)

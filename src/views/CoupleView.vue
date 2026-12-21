@@ -145,11 +145,24 @@ const photosOnly = ref(false)
 const authorFilter = ref<'all' | 'tangwz' | 'lixq'>('all')
 const momentList = ref<HTMLUListElement>()
 const momentFilter = ref<HTMLElement>()
-const visibleMoments = computed(() => moments.value.filter((moment) => {
+const matchesMomentFilter = (moment: CoupleMoment): boolean => {
   if (photosOnly.value && !moment.images?.length) return false
   if (authorFilter.value !== 'all' && moment.author.toLowerCase() !== authorFilter.value) return false
   return true
-}))
+}
+const visibleMoments = computed(() => moments.value.filter(matchesMomentFilter))
+const momentEmptyText = computed(() => {
+  const authorName = authorFilter.value === 'tangwz'
+    ? names.value[0] || 'Tangwz'
+    : authorFilter.value === 'lixq' ? names.value[1] || 'Lixq' : ''
+  if (!photosOnly.value && !authorName) return '没有符合当前筛选的动态。'
+  if (photosOnly.value && !authorName) {
+    return hasMore.value ? '已加载的动态里还没有照片。' : '还没有带照片的动态。'
+  }
+  const prefix = hasMore.value ? '已加载的动态里还没有' : '还没有'
+  const subject = photosOnly.value ? `${authorName}发布的照片动态` : `${authorName}的动态`
+  return `${prefix}${subject}。`
+})
 const loadFailed = ref(false)
 const momentsLoading = ref(true)
 const momentPageError = ref(false)
@@ -193,7 +206,7 @@ async function loadMoreMoments(event: MouseEvent): Promise<void> {
     moments.value.push(...uniqueOlder)
     hasMore.value = older.length === PAGE_SIZE && uniqueOlder.length > 0
     if (restoreFocus) {
-      const first = uniqueOlder.find(moment => !photosOnly.value || moment.images?.length)
+      const first = uniqueOlder.find(matchesMomentFilter)
       await nextTick()
       if (disposed || (document.activeElement !== trigger && document.activeElement !== document.body)) return
       const row = first && momentList.value?.querySelector<HTMLElement>(`[data-moment-id="${first.id}"]`)
@@ -384,7 +397,7 @@ function timeAgo(ts: number): string {
         <p v-else-if="momentsLoading" class="empty" role="status">动态加载中…</p>
         <EmptyState v-else-if="moments.length === 0" text="还没有动态，去管理台记一笔吧" />
         <p v-else-if="!visibleMoments.length" class="empty" role="status">
-          {{ hasMore ? '已加载的动态里还没有照片。' : '还没有带照片的动态。' }}
+          {{ momentEmptyText }}
         </p>
         <ul v-else ref="momentList" class="moment-list">
           <li v-for="moment in visibleMoments" :key="moment.id" :data-moment-id="moment.id" tabindex="-1" class="moment spotlight">

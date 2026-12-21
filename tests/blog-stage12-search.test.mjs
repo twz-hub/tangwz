@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
-import * as collections from '../src/lib/blog-collections.ts'
+import * as collections from '../src/lib/blog-collections-minimal.ts'
 import { suggestLoadedBlogFilters } from '../src/lib/blog-search-suggestions.ts'
 import vm from 'node:vm'
 import * as vue from 'vue'
@@ -21,9 +21,7 @@ function harness(initial) {
     vue: { ...vue, onMounted() {}, onUnmounted: fn => unmounted.push(fn) },
     'vue-router': { useRoute: () => route, useRouter: () => ({ replace() {}, resolve: () => ({ query: {} }) }), onBeforeRouteLeave() {} },
     '@/config': { blogConfig: {}, coupleConfig: { names: [] } },
-    '@/lib/blog-collections': collections,
     '@/lib/blog-collections-minimal': collections,
-    '@/lib/blog-collection-browser': collections,
     '@/lib/blog-search-suggestions': { suggestLoadedBlogFilters },
     '@/lib/api': { fetchPosts: async () => ({ posts: [], hasMore: false }) },
     '@/composables/useSiteConfig': { useSiteConfig: () => ({}) },

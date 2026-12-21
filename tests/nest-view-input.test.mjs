@@ -33,7 +33,7 @@ const { descriptor } = parse(readFileSync(new URL('../src/components/NestExperie
 const script = compileScript(descriptor, { id: 'nest-view-input' }).content.replaceAll('import.meta.env.DEV', 'false')
 const compiled = ts.transpileModule(script, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
 
-function view({ storageFails = false, atlasFails = false, catModule = {}, enhancedModule = {}, stored = {}, documentHidden = false } = {}) {
+function view({ storageFails = false, atlasFails = false, failFirstJourney = false, catModule = {}, enhancedModule = {}, stored = {}, documentHidden = false } = {}) {
   const module = { exports: {} }
   const writes = []
   const loads = []
@@ -101,7 +101,16 @@ function view({ storageFails = false, atlasFails = false, catModule = {}, enhanc
     document: Object.assign(document, { removeEventListener() {} }), MouseEvent: TestMouseEvent, performance: { now: () => now },
     requestAnimationFrame(callback) { frames.push(callback); return frames.length },
     cancelAnimationFrame() {},
-    require(id) { loads.push(id); if (atlasFails && id === '@/components/NestObjectAtlas.vue') throw new Error('Unavailable atlas'); assert.ok(id in imports, `Unexpected dependency: ${id}`); return imports[id] },
+    require(id) {
+      loads.push(id)
+      if (atlasFails && id === '@/components/NestObjectAtlas.vue') throw new Error('Unavailable atlas')
+      if (failFirstJourney && id === '@/components/NestVisitorJourney.vue') {
+        failFirstJourney = false
+        throw new Error('Unavailable journey')
+      }
+      assert.ok(id in imports, `Unexpected dependency: ${id}`)
+      return imports[id]
+    },
   })
   const state = module.exports.default.setup({}, { expose() {} })
   const moves = []
@@ -821,6 +830,73 @@ test('opening a journey synchronizes its session before lazy imports can race a 
   assert.deepEqual([...state.visitorJourney.value.categories], ['pet'])
   state.recordInteraction({ kind: 'cat', revision: 1 })
   assert.equal(state.visitorJourney.value.categories.length, 1)
+})
+
+test('a late journey import cannot attach a closed panel or reload the state module', async () => {
+  const { state, loads } = view()
+  state.ready.value = true; state.settledInside.value = true; state.actionsOpen.value = true
+  assert.ok(!loads.includes('@/components/NestVisitorJourney.vue'))
+  state.toggleVisitorJourney()
+  await Promise.resolve()
+  state.toggleVisitorJourney()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.ok(loads.includes('@/components/NestVisitorJourney.vue'))
+  assert.equal(loads.filter(id => id === '@/nest/visitor-journey').length, 1)
+  assert.equal(state.NestVisitorJourneyComponent.value, null)
+  assert.equal(state.visitorJourneyOpen.value, false)
+})
+
+test('a failed journey import can be retried without losing real completions', async () => {
+  const { state } = view({ failFirstJourney: true })
+  state.ready.value = true; state.settledInside.value = true; state.actionsOpen.value = true
+  state.toggleVisitorJourney()
+  state.recordInteraction({ kind: 'cat', revision: 1 })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(state.localPanel.value, undefined)
+  assert.equal(state.visitorJourneyOpen.value, false)
+  state.toggleVisitorJourney()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.ok(state.NestVisitorJourneyComponent.value)
+  assert.equal(state.visitorJourneyOpen.value, true)
+  assert.deepEqual([...state.visitorJourney.value.categories], ['pet'])
+})
+
+for (const failFirstJourney of [false, true]) {
+  test(`a journey import that ${failFirstJourney ? 'failed' : 'completed'} while the menu was closed waits for a new explicit selection`, async () => {
+    const { state, loads } = view({ failFirstJourney })
+    state.ready.value = true; state.settledInside.value = true; state.actionsOpen.value = true
+    state.toggleVisitorJourney()
+    state.recordInteraction({ kind: 'cat', revision: 1 })
+    await state.toggleActions()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(state.NestVisitorJourneyComponent.value, null)
+    assert.equal(state.actionsOpen.value, false)
+    await state.toggleActions()
+    assert.equal(state.localPanel.value, undefined)
+    assert.equal(state.visitorJourneyOpen.value, false)
+    assert.equal(state.NestVisitorJourneyComponent.value, null)
+    state.toggleVisitorJourney()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.ok(state.NestVisitorJourneyComponent.value)
+    assert.equal(state.localPanel.value, 'visitor-journey')
+    assert.equal(state.visitorJourneyOpen.value, true)
+    assert.equal(loads.filter(id => id === '@/components/NestVisitorJourney.vue').length, 2)
+    assert.deepEqual([...state.visitorJourney.value.categories], ['pet'])
+  })
+}
+
+test('an old journey import failure cannot close a newer menu session', async () => {
+  const { state } = view({ failFirstJourney: true })
+  state.ready.value = true; state.settledInside.value = true; state.actionsOpen.value = true
+  state.toggleVisitorJourney()
+  void state.toggleActions()
+  void state.toggleActions()
+  state.toggleVisitorJourney()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(state.actionsOpen.value, true)
+  assert.equal(state.localPanel.value, 'visitor-journey')
+  assert.equal(state.visitorJourneyOpen.value, true)
+  assert.ok(state.NestVisitorJourneyComponent.value)
 })
 
 test('challenge wins update only visit-local challenge best, not the original memory record or badge', async () => {

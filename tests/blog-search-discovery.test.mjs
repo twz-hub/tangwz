@@ -1,4 +1,4 @@
-import * as blogCollections from '../src/lib/blog-collections.ts'
+import * as blogCollections from '../src/lib/blog-collections-minimal.ts'
 import { suggestLoadedBlogFilters } from '../src/lib/blog-search-suggestions.ts'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'

@@ -36,6 +36,7 @@ test('saved posts persist across reader and list visits, including posts beyond 
   await page.reload()
   await expect(savedMode).toHaveAttribute('aria-pressed', 'true')
   await expect(page.getByRole('link', { name: first.title, exact: true })).toBeVisible()
+  await page.getByRole('button', { name: '继续查找收藏', exact: true }).click()
   await expect(page.getByRole('link', { name: older.title, exact: true })).toBeVisible()
   await expect(page.getByRole('link', { name: posts[1]!.title, exact: true })).toHaveCount(0)
   expect(offsets.slice(callsBeforeReload)).toEqual([0, 50])
@@ -109,7 +110,8 @@ for (const moveFocus of [false, true]) {
       await route.fulfill({ json: { moments: older ? [] : recent } })
     })
     await page.goto('/love')
-    const photos = page.getByRole('button', { name: '只看照片' })
+    const modes = page.getByRole('group', { name: '动态筛选' })
+    const photos = modes.getByRole('button', { name: '只看照片' })
     const all = page.getByRole('button', { name: '全部动态' })
     const load = page.getByRole('button', { name: '加载更早的动态' })
     await photos.press('Space')
@@ -119,8 +121,10 @@ for (const moveFocus of [false, true]) {
     try {
       await expect(page.getByRole('button', { name: '加载中…' })).toBeFocused()
       if (moveFocus) {
-        await page.keyboard.press('Shift+Tab')
-        await page.keyboard.press('Shift+Tab')
+        for (const button of [photos, modes.getByRole('button').nth(2), modes.getByRole('button').nth(1), all]) {
+          await page.keyboard.press('Shift+Tab')
+          await expect(button).toBeFocused()
+        }
         await expect(all).toBeFocused()
       }
     } finally { finish() }

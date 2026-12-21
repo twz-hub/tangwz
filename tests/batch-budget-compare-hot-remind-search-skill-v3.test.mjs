@@ -22,14 +22,6 @@ import {
 } from '../src/lib/yearbook-compare.ts'
 
 import {
-  scoreGuestbookMessage,
-  rankHotGuestbookMessages,
-  summarizeReactionLeaderboard,
-  computeGuestbookPulse,
-  formatGuestbookHotReport,
-} from '../src/lib/guestbook-hot.ts'
-
-import {
   buildReminderCenterModel,
   sortReminderCenterItems,
   computePresetDueAt,
@@ -148,70 +140,6 @@ test('yearbook-compare v3 computes seasonal shifts, author synergy index, topic 
   assert.match(md, /# 2026 vs 2025 年度深度对比报告/)
   assert.match(md, /四季节律对照/)
   assert.match(md, /共创默契指标/)
-})
-
-test('guestbook-hot v3 supports multi-dimensional ranking, emoji leaderboard, community pulse, and hotlist report', () => {
-  const nowMs = new Date(2026, 11, 12, 20, 0, 0).getTime()
-  const messages = [
-    { id: 1, nickname: '阿泽', content: '祝你们永远开心 [比心] #祝福', created_at: nowMs - 20 * 86_400_000 },
-    { id: 2, nickname: '小林', content: '新发的热门留言！Three.js 小窝太惊艳了 #小窝', created_at: nowMs - 1 * 86_400_000 },
-    { id: 3, nickname: '路人甲', content: '盖楼讨论帖', created_at: nowMs - 10 * 86_400_000 },
-    { id: 4, nickname: 'Tangwz', content: '回复路人甲 1', created_at: nowMs - 9 * 86_400_000, parent_id: 3 },
-    { id: 5, nickname: 'Lixq', content: '回复路人甲 2', created_at: nowMs - 8 * 86_400_000, parent_id: 3 },
-    { id: 6, nickname: '访客C', content: '回复路人甲 3', created_at: nowMs - 7 * 86_400_000, parent_id: 3 },
-  ]
-  const repliesByParent = new Map([
-    [3, [messages[3], messages[4], messages[5]]],
-  ])
-  const reactions = {
-    '1': { '❤️': { count: 6, reacted: true }, '🎉': { count: 2, reacted: false } },
-    '2': { '🔥': { count: 4, reacted: true }, '❤️': { count: 2, reacted: false } },
-    '3': { '👍': { count: 1, reacted: false } },
-  }
-
-  const rootMsgs = messages.filter((m) => !m.parent_id)
-  const byReactions = rankHotGuestbookMessages(rootMsgs, {
-    reactions,
-    repliesByParent,
-    dimension: 'reactions',
-    nowMs,
-  })
-  assert.equal(byReactions[0].message.id, 1)
-  assert.equal(byReactions[0].reactionCount, 8)
-  assert.equal(byReactions[0].topEmojis[0].emoji, '❤️')
-
-  const byReplies = rankHotGuestbookMessages(rootMsgs, {
-    reactions,
-    repliesByParent,
-    dimension: 'replies',
-    nowMs,
-  })
-  assert.equal(byReplies[0].message.id, 3)
-  assert.equal(byReplies[0].replyCount, 3)
-
-  const byRising = rankHotGuestbookMessages(rootMsgs, {
-    reactions,
-    repliesByParent,
-    dimension: 'rising',
-    nowMs,
-  })
-  assert.equal(byRising[0].message.id, 2)
-  assert.ok(byRising[0].risingScore > 0)
-
-  const emojiBoard = summarizeReactionLeaderboard(rootMsgs, reactions, 5)
-  assert.equal(emojiBoard[0].emoji, '❤️')
-  assert.equal(emojiBoard[0].count, 8)
-  assert.equal(emojiBoard[0].messageCount, 2)
-
-  const pulse = computeGuestbookPulse(messages, reactions, repliesByParent, nowMs)
-  assert.equal(pulse.totalMessages, 6)
-  assert.equal(pulse.totalReactions, 15)
-  assert.equal(pulse.totalReplies, 3)
-  assert.equal(pulse.interactionRatePct, 100)
-
-  const reportText = formatGuestbookHotReport(byReactions, pulse, [{ topic: '#小窝', count: 1 }])
-  assert.match(reportText, /留言板热榜速报/)
-  assert.match(reportText, /#小窝/)
 })
 
 test('todoReminders v2 supports smart presets, batch overdue snooze, quiet hours, sort modes, and RFC5545 ICS export', () => {

@@ -1,6 +1,6 @@
-import * as blogCollections from '../src/lib/blog-collections.ts'
+import * as blogCollections from '../src/lib/blog-collections-minimal.ts'
+import * as blogRecommendations from '../src/lib/blog-recommendations.ts'
 import { suggestLoadedBlogFilters } from '../src/lib/blog-search-suggestions.ts'
-import * as blogArchive from '../src/lib/blog-archive.ts'
 import { paragraphAnchorId } from '../src/lib/blog-paragraph-anchor.ts'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -30,7 +30,6 @@ function setup(name, imports, globals = {}) {
     module, exports: module.exports, AbortController, Date, ...globals,
     require(id) {
       if (id === 'vue') return { ...vue, onMounted: noop, onUnmounted: noop, onBeforeUnmount: noop }
-      if (id === '@/lib/blog-recommendations') return blogCollections
       if (id.endsWith('.vue')) return {}
       assert.ok(Object.hasOwn(imports, id), `Missing test dependency: ${id}`)
       return imports[id]
@@ -54,6 +53,7 @@ async function article(fetchPost) {
     'markdown-it/browser': MarkdownIt,
     'markdown-it': MarkdownIt,
     '@/lib/api': { ApiError, fetchPost },
+    '@/lib/blog-recommendations': blogRecommendations,
     '@/lib/markdown-image-size': { applyMarkdownImageDimensions },
     '@/lib/blog-paragraph-anchor': { paragraphAnchorId },
     '@/lib/blog-reading-memory': { readReadingMemory: () => ({ record: null, sessionOnly: false }), writeReadingMemory: () => false },
@@ -115,14 +115,27 @@ function listState({ initial, fetchPosts, profile = vue.ref(null), bookmarks = e
     '@/composables/useBlogBookmarks': { useBlogBookmarks: () => bookmarks },
     '@/composables/blogBrowseCache': { trackBlogBrowseNavigation: noop, takeBlogBrowseSnapshot: () => restored ? ({ listPath: '/blog', posts: initial, nextOffset: initial.length, hasMore: true }) : undefined },
     '@/config': { blogConfig: {}, coupleConfig: { names: ['A', 'B'] } },
-    '@/lib/blog-recommendations': blogCollections,
-    '@/lib/blog-collections': blogCollections,
     '@/lib/blog-collections-minimal': blogCollections,
-    '@/lib/blog-collection-browser': blogCollections,
     '@/lib/blog-search-suggestions': { suggestLoadedBlogFilters },
-    '@/lib/blog-archive': blogArchive,
     '@/lib/api': { fetchPosts },
   }, { setTimeout: () => 1, clearTimeout: noop })
+}
+
+function coupleState({ coupleListMomentsPaged = async () => [], coupleConfig = { names: ['A', 'B'], anniversary: '2024-01-01', quotes: [] }, document = { activeElement: null }, globals = {} } = {}) {
+  return setup('CoupleView', {
+    '@/config': { coupleConfig },
+    '@/composables/useSiteSettings': { useSiteSettings: () => vue.ref(null) },
+    '@/composables/useCoupleProfile': { useCoupleProfile: () => vue.ref(null) },
+    '@/composables/usePausableInterval': { usePausableInterval: noop },
+    '@/lib/api': { coupleListMomentsPaged, fetchCoupleDates: async () => [] },
+    '@/lib/coupleCountdown': coupleCountdown,
+  }, {
+    window: { matchMedia: () => ({ matches: true }), clearTimeout: noop },
+    document,
+    cancelAnimationFrame: noop,
+    requestAnimationFrame: () => 1,
+    ...globals,
+  })
 }
 
 test('blog search covers later pages, keeps tags exact and follows the saved author profile', async () => {
@@ -244,13 +257,10 @@ test('couple counts and quotes follow local calendar days through DST and skip a
   process.env.TZ = 'America/New_York'
   try {
     let frames = 0
-    const state = setup('CoupleView', {
-      '@/config': { coupleConfig: { names: ['A', 'B'], anniversary: '2024-01-01', quotes: ['a', 'b', 'c'] } },
-      '@/composables/useSiteSettings': { useSiteSettings: () => vue.ref(null) },
-      '@/composables/useCoupleProfile': { useCoupleProfile: () => vue.ref(null) },
-      '@/composables/usePausableInterval': { usePausableInterval: noop }, '@/lib/api': {},
-      '@/lib/coupleCountdown': coupleCountdown,
-    }, { window: { matchMedia: () => ({ matches: true }), clearTimeout: noop }, cancelAnimationFrame: noop, requestAnimationFrame: () => ++frames })
+    const state = coupleState({
+      coupleConfig: { names: ['A', 'B'], anniversary: '2024-01-01', quotes: ['a', 'b', 'c'] },
+      globals: { requestAnimationFrame: () => ++frames },
+    })
     state.now.value = new Date(2024, 2, 11, 0, 1)
     assert.equal(state.daysTogether.value, 71)
     assert.equal(state.todayQuote.value, 'c')
@@ -266,4 +276,101 @@ test('couple counts and quotes follow local calendar days through DST and skip a
     if (previousTZ === undefined) delete process.env.TZ
     else process.env.TZ = previousTZ
   }
+})
+
+test('couple empty states distinguish author filters, photo filters, and unloaded pages', () => {
+  const state = coupleState()
+  state.moments.value = [{ id: 1, author: 'tangwz', content: '散步', images: [], created_at: 1700000000000 }]
+  state.photosOnly.value = true
+  assert.equal(state.momentEmptyText.value, '还没有带照片的动态。')
+  state.hasMore.value = true
+  assert.equal(state.momentEmptyText.value, '已加载的动态里还没有照片。')
+  state.photosOnly.value = false
+  state.hasMore.value = false
+  state.authorFilter.value = 'lixq'
+  assert.deepEqual(state.visibleMoments.value, [])
+  assert.equal(state.momentEmptyText.value, '还没有B的动态。')
+  state.hasMore.value = true
+  assert.equal(state.momentEmptyText.value, '已加载的动态里还没有B的动态。')
+  state.photosOnly.value = true
+  assert.equal(state.momentEmptyText.value, '已加载的动态里还没有B发布的照片动态。')
+  state.authorFilter.value = 'tangwz'
+  assert.equal(state.momentEmptyText.value, '已加载的动态里还没有A发布的照片动态。')
+})
+
+test('keyboard pagination focuses the first newly loaded row matching both active couple filters', async () => {
+  const document = { activeElement: null }
+  const older = [
+    { id: 20, author: 'lixq', content: '另一位的照片', images: ['/lixq.webp'], created_at: 1700000000000 },
+    { id: 19, author: 'tangwz', content: '沒有照片', images: [], created_at: 1699999999000 },
+    { id: 18, author: 'Tangwz', content: '目前的照片', images: ['/tangwz.webp'], created_at: 1699999998000 },
+  ]
+  const state = coupleState({ coupleListMomentsPaged: async () => older, document })
+  state.moments.value = Array.from({ length: 20 }, (_, index) => ({
+    id: 40 - index, author: 'tangwz', content: `已有动态 ${index}`, images: [], created_at: 1700000000000 - index,
+  }))
+  state.hasMore.value = true
+  state.authorFilter.value = 'tangwz'
+  state.photosOnly.value = true
+  const trigger = {}
+  const button = { focusCount: 0, focus() { this.focusCount++ } }
+  const row = { querySelector: () => button }
+  let selector = ''
+  state.momentList.value = { querySelector: value => { selector = value; return row } }
+  document.activeElement = trigger
+
+  await state.loadMoreMoments({ currentTarget: trigger, detail: 0 })
+
+  assert.equal(selector, '[data-moment-id="18"]')
+  assert.equal(button.focusCount, 1)
+})
+
+test('keyboard pagination does not steal focus after the visitor moves during the request', async () => {
+  const document = { activeElement: null }
+  let complete
+  const pending = new Promise(resolve => { complete = resolve })
+  const state = coupleState({ coupleListMomentsPaged: () => pending, document })
+  state.moments.value = Array.from({ length: 20 }, (_, index) => ({
+    id: 40 - index, author: 'tangwz', content: `已有动态 ${index}`, images: [], created_at: 1700000000000 - index,
+  }))
+  state.hasMore.value = true
+  const trigger = {}
+  const visitorFocus = {}
+  let focusCount = 0
+  state.momentList.value = { querySelector: () => ({ focus() { focusCount++ } }) }
+  document.activeElement = trigger
+
+  const request = state.loadMoreMoments({ currentTarget: trigger, detail: 0 })
+  document.activeElement = visitorFocus
+  complete([{ id: 20, author: 'tangwz', content: '较早动态', images: [], created_at: 1600000000000 }])
+  await request
+
+  assert.equal(document.activeElement, visitorFocus)
+  assert.equal(focusCount, 0)
+})
+
+test('keyboard pagination returns to a selected filter when the final page adds no matching moments', async () => {
+  const document = { activeElement: null }
+  const state = coupleState({ coupleListMomentsPaged: async () => [], document })
+  state.moments.value = Array.from({ length: 20 }, (_, index) => ({
+    id: 40 - index, author: 'tangwz', content: `已有动态 ${index}`, images: [], created_at: 1700000000000 - index,
+  }))
+  state.hasMore.value = true
+  state.authorFilter.value = 'tangwz'
+  state.photosOnly.value = true
+  const trigger = {}
+  let focusCount = 0
+  let selector = ''
+  state.momentList.value = { querySelector: () => null }
+  state.momentFilter.value = { querySelector: value => {
+    selector = value
+    return { focus() { focusCount++ } }
+  } }
+  document.activeElement = trigger
+
+  await state.loadMoreMoments({ currentTarget: trigger, detail: 0 })
+
+  assert.equal(selector, '[aria-pressed="true"]')
+  assert.equal(focusCount, 1)
+  assert.equal(state.hasMore.value, false)
 })

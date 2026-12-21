@@ -11,7 +11,7 @@ const ordinaryViews = ['HomeView', 'HubView', ...ROUTE_ENTRIES.filter(name => na
 const keyFor = name => `src/views/${name}.vue`
 const coldTargets = {
   initial: { js: 76_500, css: 13_600 },
-  BlogListView: { js: 76_500, css: 12_750 },
+  BlogListView: { js: 74_500, css: 12_750 },
   BlogPostView: { js: 114_750, css: 12_750 },
 }
 
@@ -89,11 +89,11 @@ test('ordinary-route isolation rejects article, Nest and Three leaks through ent
   }
 })
 
-test('cold blog limits preserve the 15% headroom and fail independently for JS and CSS', () => {
+test('cold blog limits preserve the explicit BlogList cap and fail independently for JS and CSS', () => {
   assert.equal(ordinaryViews.length, 13)
-  for (const name of ['BlogListView', 'BlogPostView']) {
-    for (const type of ['js', 'css']) assert.equal(coldTargets[name][type], Math.floor(ROUTE_BUDGETS[name][type] * 0.85))
-  }
+  assert.equal(coldTargets.BlogListView.js, ROUTE_BUDGETS.BlogListView.js)
+  assert.equal(coldTargets.BlogPostView.js, Math.floor(ROUTE_BUDGETS.BlogPostView.js * 0.85))
+  for (const name of ['BlogListView', 'BlogPostView']) assert.equal(coldTargets[name].css, Math.floor(ROUTE_BUDGETS[name].css * 0.85))
   for (const [name, limits] of Object.entries(coldTargets)) {
     assert.doesNotThrow(() => assertLimit(name, limits, limits))
     for (const type of ['js', 'css']) {
@@ -122,7 +122,7 @@ test('BackTop keeps its focusable 44px control without a no-op transition, and r
 // After the integration build only:
 // BLOG_STAGE6_BUILD=1 node --test tests/blog-stage6-budget.test.mjs
 // Set BLOG_STAGE6_REPORT to an ignored output path to save exact cold measurements.
-test('fresh build keeps all 13 ordinary route closures isolated and original route budgets intact, with cold blog headroom', {
+test('fresh build isolates 13 ordinary routes and enforces the explicit cold BlogList cap', {
   skip: process.env.BLOG_STAGE6_BUILD !== '1' && 'Run explicitly after integration build with BLOG_STAGE6_BUILD=1',
 }, async () => {
   const manifest = JSON.parse(await readFile(privateManifestPath, 'utf8'))

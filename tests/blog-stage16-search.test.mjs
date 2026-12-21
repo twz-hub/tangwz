@@ -5,7 +5,7 @@ import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
 import vm from 'node:vm'
 import * as vue from 'vue'
-import * as blogCollections from '../src/lib/blog-collections.ts'
+import * as blogCollections from '../src/lib/blog-collections-minimal.ts'
 import { suggestLoadedBlogFilters } from '../src/lib/blog-search-suggestions.ts'
 import { highlightSearchText } from '../src/lib/blog-search-highlight.ts'
 
@@ -42,9 +42,7 @@ function harness(posts, snapshot) {
       saveBlogBrowseSnapshot: value => { savedSnapshot = value },
     },
     '@/config': { blogConfig: { since: '2020-01-01' }, coupleConfig: { names: ['Tangwz', 'Lixq'] } },
-    '@/lib/blog-collections': blogCollections,
     '@/lib/blog-collections-minimal': blogCollections,
-    '@/lib/blog-collection-browser': blogCollections,
     '@/lib/blog-search-suggestions': { suggestLoadedBlogFilters },
     '@/lib/api': { fetchPosts: async (...args) => { calls.push(args); return { posts: [], hasMore: false } } },
     '@/lib/blog-search-highlight': { highlightSearchText },

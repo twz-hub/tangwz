@@ -3,12 +3,11 @@ import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { test } from 'node:test'
 import { gzipSync } from 'node:zlib'
-import { collectClosure } from '../scripts/check-performance-budget.mjs'
+import { collectClosure, ROUTE_BUDGETS } from '../scripts/check-performance-budget.mjs'
 import { privateManifestPath } from '../scripts/private-build-manifest.mjs'
 
 const list = 'src/views/BlogListView.vue'
-const limit = 76_500
-const block69Target = 74_500
+const limit = 74_500
 // npm test runs before build; validate emitted artifacts only after a fresh build.
 const builtOnly = { skip: process.env.BLOG_STAGE10_BUILD !== '1' && 'Run after integration build with BLOG_STAGE10_BUILD=1' }
 
@@ -30,10 +29,10 @@ async function measure(manifest, entry) {
   return { files, js }
 }
 
-test('BlogList cold closure remains within the unchanged gzip budget', builtOnly, async () => {
+test('BlogList cold closure stays within the explicit gzip cap', builtOnly, async () => {
+  assert.equal(ROUTE_BUDGETS.BlogListView.js, limit)
   const manifest = await readManifest()
   assert.equal(manifest[list]?.isDynamicEntry, true, 'BlogList remains an independent lazy route')
   const cold = await measure(manifest, list)
   assert.ok(cold.js <= limit, `BlogList cold JavaScript ${cold.js} gzip bytes exceeds ${limit}`)
-  assert.ok(cold.js <= block69Target, `Block69 BlogList cold JavaScript ${cold.js} gzip bytes must be <= ${block69Target} with at least 2 KB headroom`)
 })

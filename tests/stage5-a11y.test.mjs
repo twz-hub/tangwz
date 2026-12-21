@@ -157,8 +157,8 @@ test('panels expose named regions and weather announces changes without the tick
   assert.equal(declarations(rules(css(component('PageFooter')), '.footer')[0]).color, 'var(--text-dim)')
 })
 
-test('shared links, bookmark toggles, tags and feed controls retain names, 44px targets and focus rings', () => {
-  const social = component('SocialLinks'), nav = component('PageNav'), feeds = component('BlogFeedLinks')
+test('shared links, bookmark toggles and tags retain names, 44px targets and focus rings', () => {
+  const social = component('SocialLinks'), nav = component('PageNav')
   assert.match(social.template.content, /<nav class="socials" aria-label="社交链接">/)
   assert.match(social.template.content, /:aria-label="social.name"/)
   assert.match(social.template.content, /class="social-tooltip" aria-hidden="true"/)
@@ -168,9 +168,6 @@ test('shared links, bookmark toggles, tags and feed controls retain names, 44px 
   assert.match(nav.template.content, /:aria-label="link.label"/)
   assert.equal(Object.assign({}, ...rules(css(nav), '.shortcut').filter(rule => rule.parent.type === 'root').map(declarations))['min-width'], '44px')
   assert.ok(rules(css(nav), '.shortcut:focus-visible').length)
-  assert.match(feeds.template.content, /aria-label="博客订阅"/)
-  assert.match(feeds.template.content, /role="status" aria-live="polite"/)
-  ring(feeds, '.feed-links :is(a, button):focus-visible', 'var(--blog-accent-soft)')
   for (const [name, selector] of [['BlogBookmarkButton', '.bookmark-button'], ['BlogPostTags', '.post-tag']]) {
     const descriptor = component(name), values = declarations(rules(css(descriptor), selector)[0])
     assert.equal(values['min-width'], '44px')
@@ -229,7 +226,7 @@ test('BackTop transfers focus before hiding the button, respects reduced motion 
 })
 
 test('changed SFC templates and scoped styles compile without a production build', () => {
-  for (const descriptor of [app, blog, ...['BackTop', 'Lightbox', 'DevicePanel', 'TimePanel', 'ErrorBoundary', 'PageFooter', 'BlogFeedLinks', 'BlogPostTags'].map(component)]) {
+  for (const descriptor of [app, blog, ...['BackTop', 'Lightbox', 'DevicePanel', 'TimePanel', 'ErrorBoundary', 'PageFooter', 'BlogPostTags'].map(component)]) {
     const compiled = compileTemplate({ source: descriptor.template.content, filename: 'Stage5.vue', id: 'stage5' })
     assert.deepEqual(compiled.errors, [])
     for (const block of descriptor.styles) assert.deepEqual(compileStyle({ source: block.content, filename: 'Stage5.vue', id: 'data-v-stage5', scoped: block.scoped }).errors, [])

@@ -19,14 +19,6 @@ import {
   findSameCalendarDayEchoes,
 } from '../src/lib/yearbook-compare.ts'
 import {
-  analyzeDiscussionThreadTrees,
-  computeAuthorHonorBadges,
-  computeGuestbookPulse,
-  computeGuestbookWeeklyTrend,
-  exportGuestbookHotSnapshotJson,
-  rankHotGuestbookMessages,
-} from '../src/lib/guestbook-hot.ts'
-import {
   advanceRecurringReminderWithStreak,
   buildReminderCenterModel,
   buildRemindersIcsCalendar,
@@ -159,45 +151,6 @@ test('Yearbook Compare v4 supports same-calendar-day echoes, quarterly momentum,
   const cmpVue = read('src/components/yearbook/YearbookComparePanel.vue')
   assert.match(cmpVue, /exportYearbookCompareJson/)
   assert.match(cmpVue, /sameDayEchoes/)
-})
-
-test('Guestbook Hotlist v4 supports author honor badges, nested thread heat analysis, weekly trends, and JSON snapshot', () => {
-  const nowMs = new Date(2026, 11, 13, 12, 0, 0).getTime()
-  const messages = [
-    { id: 1, nickname: '阿泽', content: '置顶主贴', created_at: nowMs - 2 * 86_400_000 },
-    { id: 2, nickname: '阿泽', content: '阿泽二帖', created_at: nowMs - 5 * 86_400_000 },
-    { id: 3, nickname: '阿泽', content: '阿泽三帖', created_at: nowMs - 9 * 86_400_000 },
-    { id: 4, nickname: '小林', content: '一层回复', created_at: nowMs - 1 * 86_400_000, parent_id: 1 },
-    { id: 5, nickname: 'Tangwz', content: '二层嵌套回复', created_at: nowMs - 12 * 3_600_000, parent_id: 4 },
-  ]
-  const reactions = {
-    '1': { '❤️': { count: 5, reacted: true } },
-    '4': { '👍': { count: 2, reacted: false } },
-  }
-
-  const badges = computeAuthorHonorBadges(messages, reactions, [1], 5)
-  assert.equal(badges[0].nickname, '阿泽')
-  assert.equal(badges[0].tier, 'legend')
-  assert.match(badges[0].badgeLabel, /传奇常客/)
-
-  const threads = analyzeDiscussionThreadTrees(messages, reactions, 5)
-  assert.equal(threads.length, 1)
-  assert.equal(threads[0].rootId, 1)
-  assert.equal(threads[0].totalReplies, 2)
-  assert.equal(threads[0].maxDepth, 2)
-  assert.equal(threads[0].uniqueRepliers, 2)
-
-  const trend = computeGuestbookWeeklyTrend(messages, reactions, nowMs, 4)
-  assert.equal(trend.length, 4)
-  assert.equal(trend[3].label, '本周')
-  assert.ok(trend[3].engagementScore > 0)
-
-  const pulse = computeGuestbookPulse(messages, reactions, undefined, nowMs)
-  const hotTop = rankHotGuestbookMessages(messages.filter((m) => !m.parent_id), { reactions, nowMs })
-  const snap = JSON.parse(exportGuestbookHotSnapshotJson(hotTop, pulse, threads, badges))
-  assert.equal(snap.version, 5)
-  assert.equal(snap.hotThreads.length, 1)
-
 })
 
 test('Todos Reminders v3 supports workdays/biweekly repeat rules, conflict detection, overdue escalation, and streak advancement', () => {

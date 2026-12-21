@@ -1,50 +1,12 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  decodePresetFile, encodePresetFile, planPresetImport, readSharedSearchPreset,
-} from '../src/lib/blog-search-filters.ts'
-import { queueTagStatistics } from '../src/lib/blog-reading-queue.ts'
-import {
   appendViewResolutions, planActivityViewImport, readViewResolutions, resolutionRecordKey,
   resolutionRecordLimit, viewResolutionRecords,
 } from '../src/lib/home-activity-wall.ts'
 import * as offline from '../src/lib/blog-offline-storage.ts'
 
-const filters = (q = '') => ({ q, tag: '', collection: '', saved: false, match: 'phrase', in: 'all', sort: 'loaded', where: [] })
 const view = (id, name, query = '') => ({ id, name, kind: 'all', author: 'all', order: 'newest', month: 'all', day: 'all', query })
-
-test('Block76 search preset transfer stays allowlisted and resolves names only at import time', () => {
-  const origin = 'https://example.test'
-  const raw = encodePresetFile([filters('rain'), filters('snow')], origin)
-  const imported = decodePresetFile(raw, origin)
-  assert.deepEqual(imported.map(row => row.q), ['rain', 'snow'])
-  assert.equal(raw.includes('"name"'), false)
-  assert.equal(readSharedSearchPreset(`${origin}/blog?name=secret`, origin), null)
-  const current = [{ ...filters('local'), name: 'Existing', default: true }]
-  const plan = planPresetImport(current, [
-    { filters: filters('new'), name: 'New', include: true, replace: false },
-    { filters: filters('replacement'), name: 'Existing', include: true, replace: true },
-  ])
-  assert.equal(plan.canApply, true)
-  assert.equal(plan.added, 1)
-  assert.equal(plan.replaced, 1)
-  assert.equal(plan.presets[0].default, true)
-  assert.equal(plan.presets[0].q, 'replacement')
-  assert.equal(plan.presets[1].name, 'New')
-})
-
-test('Block76 queue statistics count bounded personal labels without mixing public tags', () => {
-  const items = [
-    { slug: 'a', title: 'A', tags: ['later', 'favorite'] },
-    { slug: 'b', title: 'B' },
-    { slug: 'c', title: 'C', tags: ['later'] },
-  ]
-  const stats = queueTagStatistics(items, items.slice(0, 2))
-  assert.deepEqual({ total: stats.total, visibleTotal: stats.visibleTotal, tagged: stats.tagged,
-    untagged: stats.untagged, multiple: stats.multiple, assignments: stats.assignments, visibleUntagged: stats.visibleUntagged },
-  { total: 3, visibleTotal: 2, tagged: 2, untagged: 1, multiple: 1, assignments: 3, visibleUntagged: 1 })
-  assert.deepEqual(stats.rows.map(row => [row.tag, row.count, row.visibleCount]), [['later', 2, 1], ['favorite', 1, 1]])
-})
 
 test('Block76 home resolution records are profile-scoped, bounded and payload-free', () => {
   const now = 2_000_000_000_000

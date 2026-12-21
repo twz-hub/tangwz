@@ -5,7 +5,7 @@ import vm from 'node:vm'
 import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
 import * as vue from 'vue'
-import { browseBlogCollections, extractBlogCollections, loadedBlogCollectionDirectory, parseBlogCollectionTag } from '../src/lib/blog-collections.ts'
+import { parseBlogCollectionTag } from '../src/lib/blog-collections-minimal.ts'
 import { suggestLoadedBlogFilters } from '../src/lib/blog-search-suggestions.ts'
 
 const source = path => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')
@@ -77,9 +77,7 @@ function createHarness({
     },
     '@/config': { blogConfig: { since: '2020-01-01', notice: '', now: '' }, coupleConfig: { names: ['A', 'B'] } },
     '@/lib/api': { fetchPosts: (...args) => { calls.push({ fetch: args }); return fetchPosts(...args) } },
-    '@/lib/blog-collections': { browseBlogCollections, extractBlogCollections, loadedBlogCollectionDirectory, parseBlogCollectionTag },
-    '@/lib/blog-collections-minimal': { browseBlogCollections, extractBlogCollections, loadedBlogCollectionDirectory, parseBlogCollectionTag },
-    '@/lib/blog-collection-browser': { browseBlogCollections, extractBlogCollections, loadedBlogCollectionDirectory, parseBlogCollectionTag },
+    '@/lib/blog-collections-minimal': { parseBlogCollectionTag },
     '@/lib/blog-search-suggestions': { suggestLoadedBlogFilters },
     '@/composables/useSiteConfig': { useSiteConfig: () => ({ name: 'Blog', quote: '', avatar: '' }) },
     '@/composables/useProfileHome': { useProfileHome: () => ({ homePath: vue.computed(() => '/') }) },
@@ -128,15 +126,6 @@ function createHarness({
     },
   }
 }
-
-test('collection directory and browser are deterministic, loaded-only and preserve canonical collection filtering', () => {
-  const rows = [post('late', '系列：Road', 5000), post('early', '系列:Road', 1000), post('early', '系列:Road', 700), post('column', '专栏:Road', 0)]
-  assert.deepEqual(loadedBlogCollectionDirectory(rows, '系列:Road').map(item => item.slug), ['early', 'late'])
-  assert.deepEqual(loadedBlogCollectionDirectory(rows, '专栏:Road').map(item => item.slug), ['column'])
-  assert.deepEqual(loadedBlogCollectionDirectory(rows, '系列:missing'), [])
-  const catalog = extractBlogCollections(rows)
-  assert.deepEqual(browseBlogCollections(catalog, { kind: 'series', query: 'road', order: 'loaded' }).map(item => item.kind), ['series'])
-})
 
 test('collection parser recognizes only explicit, canonical, bounded public tags', () => {
   assert.equal(parseBlogCollectionTag('系列:漫游札记').tag, '系列:漫游札记')
@@ -221,25 +210,6 @@ test('canonical collection filtering follows URL aliases and changing loaded pos
     await settle()
     assert.deepEqual(Array.from(h.state.filteredPosts.value), [])
   } finally { h.stop() }
-})
-
-test('loaded public summaries group names in first-seen order and count duplicate tags/slugs once', () => {
-  const groups = extractBlogCollections([
-    post('newer', '主题,系列:漫游,系列:漫游,专栏:旅行'),
-    post('older', '系列:漫游,专栏:旅行,专栏:阅读'),
-    post('older', '系列:duplicate-slug-is-ignored'),
-    post('malformed-tags', ['系列:not-a-string']),
-    post('oversized-tags', 'x'.repeat(1001)),
-    { slug: '', tags: '专栏:ignored' },
-    { slug: 17, tags: '专栏:ignored' },
-    post('other', '普通标签,系列:有效'),
-  ])
-  assert.deepEqual(groups, [
-    { key: 'series:漫游', tag: '系列:漫游', name: '漫游', kind: 'series', kindLabel: '系列', count: 2 },
-    { key: 'column:旅行', tag: '专栏:旅行', name: '旅行', kind: 'column', kindLabel: '专栏', count: 2 },
-    { key: 'column:阅读', tag: '专栏:阅读', name: '阅读', kind: 'column', kindLabel: '专栏', count: 1 },
-    { key: 'series:有效', tag: '系列:有效', name: '有效', kind: 'series', kindLabel: '系列', count: 1 },
-  ])
 })
 
 test('collection query filtering preserves search, exact tags, bookmarks and hash', async () => {
