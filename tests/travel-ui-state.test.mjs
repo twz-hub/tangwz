@@ -17,7 +17,7 @@ class HttpError extends Error {
   constructor(status) { super('Synthetic request failed'); this.status = status }
 }
 
-function fixture(api = {}, { confirm = () => true } = {}) {
+function fixture(api = {}, { confirm = () => true, documentMock = { activeElement: null, body: {}, getElementById: () => null } } = {}) {
   const storage = new Map()
   const module = { exports: {} }
   const travel = {
@@ -50,12 +50,22 @@ function fixture(api = {}, { confirm = () => true } = {}) {
     module, exports: module.exports,
     require: (name) => name in mocks ? mocks[name] : name.endsWith('.vue') ? {} : require(name),
     window: { confirm, addEventListener() {}, removeEventListener() {} },
-    document: { getElementById: () => null }, AbortController, crypto, console, Error,
+    document: documentMock, AbortController, crypto, console, Error, Object, Boolean, String, Set, JSON, Math, Date, HTMLElement: class HTMLElement {},
   })
   const state = module.exports.default.setup({}, { expose() {} })
-  return { state, storage }
+  return { state, storage, template: descriptor.template.content }
 }
 
+function deferred() {
+  let resolve, reject
+  const promise = new Promise((done, fail) => { resolve = done; reject = fail })
+  return { promise, resolve, reject }
+}
+
+const place = (id, patch = {}) => ({
+  id, name: `Place ${id}`, city: 'Synthetic city', visited_on: '2026-11-21', note: '', photos: [],
+  photo_count: 0, author: 'tangwz', version: 1, ...patch,
+})
 const trip = (id) => ({
   id, title: `Trip ${id}`, destination: 'Synthetic city', start_date: '2026-11-21', end_date: '2026-11-22',
   status: 'completed', itinerary: [], checklist: [], author: 'tangwz', journal_id: null, version: 1,
@@ -305,14 +315,302 @@ test('successful travel archive applies the updated trip and clears only the sav
   assert.equal(state.notice.value, '旅行回忆已存入书架')
 })
 
-test('travel empty states are shown only after the matching list loaded successfully', async () => {
-  const { state } = fixture({ listTrips: async () => { throw new Error('Network unavailable') } })
+test('empty lists remain truthful and a network failure exposes a source-labelled retry without writes', async () => {
+  let attempts = 0
+  const { state, template } = fixture({ listTrips: async () => {
+    if (++attempts === 1) throw new Error('Network unavailable')
+    return { trips: [], hasMore: false }
+  } })
   await state.login('tangwz')
   assert.equal(state.tripsLoaded.value, false)
   assert.equal(state.trips.value.length, 0)
-  assert.match(state.error.value, /Network unavailable/)
-  assert.match(descriptor.template.content, /tripsLoaded && !linkedTrips\.length && !loading/)
-  assert.match(descriptor.template.content, /v-else-if="tripsLoaded && !loading && trips\.length === 0"/)
-  assert.match(descriptor.template.content, /placesLoaded && !filteredPlaces\.length && !loading/)
-  assert.match(descriptor.template.content, /v-else-if="placesLoaded && !loading && places\.length === 0"/)
+  assert.match(state.tripReadFailure.value.message, /Network unavailable/)
+  assert.match(template, /tripsLoaded && !linkedTrips\.length && !loading/)
+  assert.match(template, /v-else-if="tripsLoaded && !loading && trips\.length === 0"/)
+  assert.match(template, /placesLoaded && !filteredPlaces\.length && !loading/)
+  assert.match(template, /v-else-if="placesLoaded && !loading && places\.length === 0"/)
+  assert.match(template, /@click="retryRead"/)
+  assert.match(template, /:role="readIssuePending \? undefined : 'alert'">\{\{ readIssue\.message \}\}/)
+
+  await state.retryRead()
+
+  assert.equal(attempts, 2)
+  assert.equal(state.tripsLoaded.value, true)
+  assert.equal(state.tripReadFailure.value, null)
+  assert.match(state.tripReadStatus.value, /已读取 0 个行程/)
+  assert.match(template, /role="status" aria-live="polite" aria-atomic="true"/)
+})
+
+test('failed trip pagination retains loaded rows, selection and the exact next-page retry', async () => {
+  const offsets = []
+  let pages = 0
+  const focusTarget = { focused: false, focus() { this.focused = true } }
+  const { state } = fixture({ listTrips: async (_token, offset) => {
+    offsets.push(offset)
+    if (offset === 1 && ++pages === 1) throw new Error('Older trips unavailable')
+    return offset === 0
+      ? { trips: [trip(1)], hasMore: true }
+      : { trips: [trip(2)], hasMore: false }
+  } }, { documentMock: { activeElement: null, body: {}, getElementById: (id) => id === 'trip-read-status' ? focusTarget : null } })
+  await state.login('tangwz')
+  const existingSelection = state.selectedTripId.value
+  await state.loadTripList(true)
+
+  assert.deepEqual(offsets, [0, 1])
+  assert.deepEqual(Array.from(state.trips.value, (item) => item.id), [1])
+  assert.equal(state.selectedTripId.value, existingSelection)
+  assert.equal(state.tripReadFailure.value.more, true)
+  assert.equal(focusTarget.focused, false, 'a still-visible retry button keeps keyboard focus')
+  assert.match(state.tripReadStatus.value, /已读内容保留/)
+
+  await state.retryRead()
+
+  assert.equal(focusTarget.focused, false, 'focus is not stolen after a visitor activates retry with another input method')
+  assert.deepEqual(offsets, [0, 1, 1])
+  assert.deepEqual(Array.from(state.trips.value, (item) => item.id), [1, 2])
+  assert.equal(state.tripReadFailure.value, null)
+  assert.equal(state.tripsMore.value, false)
+})
+
+test('a failed place refresh preserves loaded entries and active filters until successful retry', async () => {
+  let attempts = 0
+  const original = place(1)
+  const { state } = fixture({ listPlaces: async () => {
+    if (++attempts === 1) return { places: [original], hasMore: false }
+    if (attempts === 2) throw new Error('Places unavailable')
+    return { places: [place(1, { city: 'Changed city' }), place(2, { city: '杭州' })], hasMore: false }
+  } }, { documentMock: { activeElement: null, body: {}, getElementById: () => null } })
+  state.tab.value = 'places'
+  await state.login('tangwz')
+  state.placesCity.value = 'Synthetic city'
+  assert.match(state.placeReadStatus.value, /已读取 1 条足迹，当前显示 1 条/)
+
+  state.placesCity.value = '杭州'
+  await state.loadPlaceList()
+
+  assert.equal(state.places.value[0].name, 'Place 1')
+  assert.equal(state.placesCity.value, '杭州')
+  assert.equal(state.filteredPlaces.value.length, 0)
+  assert.equal(state.placeReadFailure.value.more, false)
+  assert.match(state.placeReadStatus.value, /已读内容和筛选保留/)
+
+  await state.retryRead()
+
+  assert.equal(state.placesCity.value, '杭州')
+  assert.deepEqual(state.places.value.map((item) => item.id), [1, 2])
+  assert.equal(state.filteredPlaces.value.length, 1)
+  assert.equal(state.placeReadFailure.value, null)
+})
+
+test('failed place detail retains the prior place and retry opens only the requested detail', async () => {
+  const failedDetail = deferred()
+  const recoveredDetail = deferred()
+  let detailAttempts = 0
+  let focusedId = null
+  let activeElement = null
+  const document = {
+    body: {},
+    get activeElement() { return activeElement },
+    set activeElement(value) { activeElement = value },
+    getElementById(id) { return ['place-detail-status', 'place-read-status'].includes(id) ? { focus() { focusedId = id; activeElement = this } } : null },
+  }
+  const { state } = fixture({
+    listPlaces: async () => ({ places: [place(1), place(2)], hasMore: false }),
+    getPlace: async (_token, id) => {
+      if (id === 1) return place(id)
+      if (++detailAttempts === 1) return failedDetail.promise
+      return recoveredDetail.promise
+    },
+  }, { documentMock: document })
+  state.tab.value = 'places'
+  await state.login('tangwz')
+  state.selectedPlace.value = place(1)
+  const pending = state.openPlace(place(2))
+  assert.equal(state.detailPending.value.id, 2)
+  assert.match(state.detailReadStatus.value, /正在读取「Place 2」详情。仍显示「Place 1」/)
+  failedDetail.reject(new Error('Detail unavailable'))
+  await pending
+
+  assert.equal(state.selectedPlace.value.id, 1)
+  assert.equal(state.detailReadFailure.value.place.id, 2)
+  assert.equal(state.detailReadStatus.value, '当前详情：「Place 1」。')
+  assert.match(state.readIssue.value.message, /「Place 2」详情读取失败：Detail unavailable/)
+  assert.doesNotMatch(state.detailReadStatus.value, /失败|重试/, 'read errors have one alert, not a second live announcement')
+  assert.equal(focusedId, null, 'the failure leaves focus on the row action that invoked it')
+
+  const retryTrigger = { isConnected: true, focus() {} }
+  document.activeElement = retryTrigger
+  const retrying = state.retryRead({ currentTarget: retryTrigger })
+  assert.equal(state.detailPending.value.id, 2)
+  assert.equal(state.detailReadFailure.value.place.id, 2, 'the retry action survives while the request is pending')
+  assert.equal(state.readIssuePending.value, true)
+  await state.retryRead({ currentTarget: retryTrigger })
+  assert.equal(detailAttempts, 2, 'aria-disabled retry is also guarded against repeated activation')
+  retryTrigger.isConnected = false
+  document.activeElement = document.body
+  recoveredDetail.resolve(place(2))
+  await retrying
+
+  assert.equal(focusedId, 'place-detail-status', 'a removed keyboard retry returns focus to the durable detail status')
+  assert.equal(state.selectedPlace.value.id, 2)
+  assert.equal(state.detailReadFailure.value, null)
+  assert.equal(state.detailReadStatus.value, '当前详情：「Place 2」。')
+})
+
+for (const kind of ['plans', 'places']) {
+  test(`${kind} retries stay focusable and preserve data across repeated failures and tab changes`, async () => {
+    const request = deferred()
+    let attempts = 0
+    const api = kind === 'plans' ? 'listTrips' : 'listPlaces'
+    const rows = kind === 'plans' ? 'trips' : 'places'
+    const record = kind === 'plans' ? trip : place
+    const statusId = kind === 'plans' ? 'trip-read-status' : 'place-read-status'
+    const document = { body: {}, activeElement: null, getElementById: () => null }
+    let focused = 0
+    document.getElementById = (id) => id === statusId ? { focus() { focused++ } } : null
+    const { state, template } = fixture({ [api]: async () => {
+      if (++attempts === 1) return { [rows]: [record(1)], hasMore: true }
+      if (attempts === 2) throw new Error('Older page unavailable')
+      return request.promise
+    } }, { documentMock: document })
+    state.tab.value = kind
+    await state.login('tangwz')
+    const loadMore = () => kind === 'plans' ? state.loadTripList(true) : state.loadPlaceList(true)
+    await loadMore()
+    const failure = kind === 'plans' ? state.tripReadFailure : state.placeReadFailure
+    assert.equal(failure.value.more, true)
+    await state.changeTab('planner')
+    await state.changeTab(kind)
+    assert.equal(failure.value.more, true, 'switching tabs must not erase a retryable paging failure')
+    assert.equal(attempts, 2)
+    const trigger = { isConnected: true }
+    document.activeElement = trigger
+    const retry = state.retryRead({ currentTarget: trigger })
+    assert.equal(failure.value.more, true, 'pending retry keeps the original control mounted')
+    assert.equal(state.readIssuePending.value, true)
+    await state.retryRead({ currentTarget: trigger })
+    assert.equal(attempts, 3)
+    request.reject(new Error('Still unavailable'))
+    await retry
+    assert.equal(failure.value.more, true)
+    assert.equal(document.activeElement, trigger)
+    assert.equal(focused, 0, 'a surviving retry keeps its focus after another failure')
+    assert.deepEqual(Array.from(state[rows].value, (item) => item.id), [1])
+    assert.match(template, /<span :role="readIssuePending \? undefined : 'alert'">\{\{ readIssue\.message \}\}<\/span>/)
+    assert.match(template, /:aria-disabled="working \|\| tripEditor \|\| placeEditor \? 'true' : undefined" @click="retryRead"/)
+  })
+
+  test(`${kind} empty continuation pages remain retryable without advancing the source offset`, async () => {
+    const api = kind === 'plans' ? 'listTrips' : 'listPlaces'
+    const rows = kind === 'plans' ? 'trips' : 'places'
+    const record = kind === 'plans' ? trip : place
+    const offsets = []
+    const { state } = fixture({ [api]: async (_token, offset) => {
+      offsets.push(offset)
+      if (offsets.length === 2) return { [rows]: [], hasMore: true }
+      return { [rows]: [record(offset + 1)], hasMore: offsets.length === 1 }
+    } })
+    state.tab.value = kind
+    await state.login('tangwz')
+    if (kind === 'plans') await state.loadTripList(true)
+    else await state.loadPlaceList(true)
+    assert.equal(state.readIssue.value.more, true)
+    assert.deepEqual(Array.from(state[rows].value, (item) => item.id), [1])
+    await state.retryRead()
+    assert.deepEqual(offsets, [0, 1, 1])
+    assert.deepEqual(Array.from(state[rows].value, (item) => item.id), [1, 2])
+    assert.equal(state.readIssue.value, null)
+  })
+}
+
+test('terminal focus recovery never steals an intentionally moved focus or revives a locked session', async () => {
+  const request = deferred()
+  const body = {}
+  const visitorTarget = {}
+  let focused = 0
+  const document = { body, activeElement: body, getElementById: () => ({ focus() { focused++ } }) }
+  let attempts = 0
+  const { state } = fixture({ listTrips: async () => {
+    if (++attempts === 1) throw new Error('Initial read failed')
+    return request.promise
+  } }, { documentMock: document })
+  await state.login('tangwz')
+  const trigger = { isConnected: true }
+  document.activeElement = trigger
+  const retry = state.retryRead({ currentTarget: trigger })
+  trigger.isConnected = false
+  document.activeElement = visitorTarget
+  request.resolve({ trips: [trip(1)], hasMore: false })
+  await retry
+  assert.equal(focused, 0)
+  assert.equal(document.activeElement, visitorTarget)
+  state.tripReadFailure.value = { message: 'Retry needed', more: false }
+  state.lock()
+  assert.equal(state.tripReadFailure.value, null)
+  assert.equal(state.readIssue.value, null)
+})
+
+for (const kind of ['plans', 'places', 'detail']) {
+  test(`${kind} late read results cannot restore errors, private content or focus after locking`, async () => {
+    const request = deferred()
+    let attempts = 0
+    let focused = 0
+    const trigger = { isConnected: true }
+    const document = { body: {}, activeElement: trigger, getElementById: () => ({ focus() { focused++ } }) }
+    const api = kind === 'plans' ? 'listTrips' : kind === 'places' ? 'listPlaces' : 'getPlace'
+    const { state } = fixture({ [api]: async () => {
+      if (++attempts === 1) throw new Error('Read failed')
+      return request.promise
+    } }, { documentMock: document })
+    state.tab.value = kind === 'plans' ? 'plans' : 'places'
+    await state.login('tangwz')
+    if (kind === 'detail') {
+      state.selectedPlace.value = place(0)
+      state.detailReadFailure.value = { message: 'Read failed', place: place(1) }
+    }
+    const retry = state.retryRead({ currentTarget: trigger })
+    trigger.isConnected = false
+    document.activeElement = document.body
+    state.handleError(new HttpError(401))
+    if (kind === 'detail') request.resolve(place(1))
+    else request.reject(new Error('Late failure'))
+    await retry
+    assert.equal(state.author.value, null)
+    assert.equal(state.readIssue.value, null)
+    assert.equal(state.trips.value.length, 0)
+    assert.equal(state.places.value.length, 0)
+    assert.equal(state.selectedPlace.value, null)
+    assert.equal(focused, 0)
+  })
+}
+
+test('tab selection and focus move before a cold list request settles', async () => {
+  const firstPlaces = deferred()
+  let active = null
+  let reads = 0
+  const tabButtons = {
+    plans: { focus() { active = this } },
+    places: { focus() { active = this } },
+    planner: { focus() { active = this } },
+  }
+  const { state, template } = fixture({ listPlaces: async () => { reads++; return firstPlaces.promise } }, {
+    documentMock: {
+      activeElement: null, body: {},
+      getElementById(id) { return tabButtons[id === 'trip-tab' ? 'plans' : id === 'place-tab' ? 'places' : 'planner'] },
+    },
+  })
+  await state.login('tangwz')
+  const pending = state.changeTab('places')
+  assert.equal(state.tab.value, 'places')
+  assert.equal(active, tabButtons.places, 'the selected tab receives focus on keyboard activation')
+  assert.equal(reads, 1)
+  assert.equal(state.loading.value, true)
+  assert.match(template, /id="place-tab"[^>]*:aria-disabled=/)
+  assert.doesNotMatch(template, /id="place-tab"[^>]*:disabled=/, 'pending reads must not blur the selected tab')
+  await state.changeTab('plans')
+  assert.equal(state.tab.value, 'places', 'pending tab interactions are guarded without disabling the focused node')
+  firstPlaces.resolve({ places: [], hasMore: false })
+  await pending
+  assert.equal(state.placesLoaded.value, true)
+  assert.equal(active, tabButtons.places)
 })

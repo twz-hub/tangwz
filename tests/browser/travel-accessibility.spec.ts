@@ -32,8 +32,10 @@ const place = {
   updated_at: Date.UTC(2026, 10, 8),
 }
 
-async function fixtures(page: Page) {
+async function fixtures(page: Page, options: { failFirstPlaces?: boolean; failFirstDetail?: boolean } = {}) {
   const writes: string[] = []
+  let placeListAttempts = 0
+  let placeDetailAttempts = 0
   await page.route('**/api/**', async (route) => {
     const request = route.request()
     const url = new URL(request.url())
@@ -58,9 +60,19 @@ async function fixtures(page: Page) {
     } else if (url.pathname === '/api/couple/trips') {
       await route.fulfill({ json: { trips: [trip], hasMore: false, author: 'tangwz' } })
     } else if (url.pathname === '/api/couple/places') {
-      await route.fulfill({ json: { places: [place], hasMore: false, author: 'tangwz' } })
+      placeListAttempts++
+      if (options.failFirstPlaces && placeListAttempts === 1) {
+        await route.fulfill({ status: 503, json: { error: 'synthetic unavailable' } })
+      } else {
+        await route.fulfill({ json: { places: [place], hasMore: false, author: 'tangwz' } })
+      }
     } else if (url.pathname === '/api/couple/places/81') {
-      await route.fulfill({ json: { place: { ...place, photos: [] } } })
+      placeDetailAttempts++
+      if (options.failFirstDetail && placeDetailAttempts === 1) {
+        await route.fulfill({ status: 503, json: { error: 'synthetic detail unavailable' } })
+      } else {
+        await route.fulfill({ json: { place: { ...place, photos: [] } } })
+      }
     } else {
       await route.fulfill({ status: 404, json: { error: 'unconfigured synthetic request' } })
     }
@@ -107,8 +119,41 @@ test('travel locked and unlocked states stay accessible and keyboard-operable wi
   await expect(plans).toBeFocused()
 
   await page.getByRole('tab', { name: '去过的地方', exact: true }).click()
-  await page.getByRole('button', { name: /西湖边/ }).click()
+  await page.getByRole('link', { name: /西湖边/ }).click()
   await expect(page.getByRole('article').filter({ hasText: '西湖边' })).toBeVisible()
+  await expectAccessible(page)
+  expect(api.writes).toEqual([])
+  expect(errors).toEqual([])
+})
+
+test('travel list and detail retries retain prior data and return keyboard focus to durable status', async ({ page }) => {
+  const api = await fixtures(page, { failFirstPlaces: true, failFirstDetail: true })
+  const errors: string[] = []
+  page.on('pageerror', (error) => errors.push(error.message))
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.goto('/trips')
+  await page.getByLabel('情侣口令', { exact: true }).fill(TOKEN)
+  await page.getByRole('button', { name: '解锁', exact: true }).click()
+  await page.getByRole('tab', { name: '去过的地方', exact: true }).click()
+
+  const retryList = page.getByRole('button', { name: '重试读取足迹', exact: true })
+  await expect(retryList).toBeVisible()
+  await retryList.focus()
+  await expect(retryList).toBeFocused()
+  await retryList.press('Enter')
+  await expect(page.getByRole('link', { name: /西湖边/ })).toBeVisible()
+  await expect(page.getByRole('status').filter({ hasText: '已读取 1 条足迹' })).toBeFocused()
+  await expect(page.getByRole('status').filter({ hasText: '已读取 1 条足迹' })).toBeVisible()
+
+  await page.getByRole('link', { name: /西湖边/ }).click()
+  const retryDetail = page.getByRole('button', { name: '重试读取「西湖边」详情', exact: true })
+  await expect(retryDetail).toBeVisible()
+  await retryDetail.focus()
+  await expect(retryDetail).toBeFocused()
+  await retryDetail.press('Enter')
+  await expect(page.getByRole('article').filter({ hasText: '西湖边' })).toBeVisible()
+  await expect(retryDetail).toHaveCount(0)
+  await expect(page.getByRole('status').filter({ hasText: '当前详情：「西湖边」。' })).toBeFocused()
   await expectAccessible(page)
   expect(api.writes).toEqual([])
   expect(errors).toEqual([])

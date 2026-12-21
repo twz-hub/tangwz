@@ -47,6 +47,21 @@ const loading = ref(false)
 const busy = ref(false)
 const imageBusy = ref(false)
 const error = ref('')
+type ListReadFailure = { message: string; more: boolean }
+const tripReadFailure = ref<ListReadFailure | null>(null)
+const placeReadFailure = ref<ListReadFailure | null>(null)
+const detailReadFailure = ref<{ message: string; place: PlaceSummary } | null>(null)
+const listPending = ref<{ kind: 'plans' | 'places'; more: boolean } | null>(null)
+const detailPending = ref<PlaceSummary | null>(null)
+const readIssue = computed(() => {
+  if (tab.value === 'plans' && tripReadFailure.value) return { kind: 'plans' as const, ...tripReadFailure.value, message: `行程读取失败：${tripReadFailure.value.message}`, label: '重试读取行程' }
+  if (tab.value !== 'places') return null
+  if (detailReadFailure.value) return { kind: 'detail' as const, ...detailReadFailure.value, message: `「${detailReadFailure.value.place.name}」详情读取失败：${detailReadFailure.value.message}`, label: `重试读取「${detailReadFailure.value.place.name}」详情` }
+  return placeReadFailure.value ? { kind: 'places' as const, ...placeReadFailure.value, message: `足迹读取失败：${placeReadFailure.value.message}`, label: '重试读取足迹' } : null
+})
+const readIssuePending = computed(() => readIssue.value?.kind === 'detail'
+  ? Boolean(detailPending.value)
+  : Boolean(listPending.value && listPending.value.kind === readIssue.value?.kind))
 const notice = ref('')
 const tripEditor = ref(false)
 const editingTrip = ref<Trip | null>(null)
@@ -167,6 +182,19 @@ const filteredPlaces = computed(() => places.value.filter((place) =>
   && (placesCity.value === 'all' || place.city.trim() === placesCity.value),
 ))
 const hasActivePlaceFilter = computed(() => placesYear.value !== 'all' || placesCity.value !== 'all')
+const tripReadStatus = computed(() => listPending.value?.kind === 'plans'
+  ? '正在读取行程，已读内容会保留。'
+  : !tripsLoaded.value ? '行程尚未读取成功。'
+    : tripReadFailure.value ? `已读内容保留，当前有 ${trips.value.length} 个行程。`
+      : `已读取 ${trips.value.length} 个行程。${tripsMore.value ? '还有更早的行程未读取。' : '已读到最后一页。'}`)
+const placeReadStatus = computed(() => listPending.value?.kind === 'places'
+  ? '正在读取足迹，已读内容和筛选会保留。'
+  : !placesLoaded.value ? '足迹尚未读取成功。'
+    : placeReadFailure.value ? `已读内容和筛选保留，当前显示 ${filteredPlaces.value.length} / ${places.value.length} 条足迹。`
+      : `已读取 ${places.value.length} 条足迹，当前显示 ${filteredPlaces.value.length} 条。${placesMore.value ? '还有更早的足迹未读取。' : '已读到最后一页。'}`)
+const detailReadStatus = computed(() => detailPending.value
+  ? `正在读取「${detailPending.value.name}」详情。${selectedPlace.value ? `仍显示「${selectedPlace.value.name}」。` : ''}`
+  : selectedPlace.value ? `当前详情：「${selectedPlace.value.name}」。` : '')
 const sortedItinerary = computed(() => selectedTrip.value
   ? [...selectedTrip.value.itinerary].sort((a, b) => a.date.localeCompare(b.date))
   : [])
@@ -202,7 +230,12 @@ const paths = {
 }
 const newId = (): string => crypto.randomUUID()
 
-function stopRequests(): void { listController?.abort(); detailController?.abort(); generation++; actionId++; loading.value = false; busy.value = false; imageBusy.value = false; authenticating.value = false }
+function stopRequests(): void {
+  listController?.abort(); detailController?.abort(); generation++; actionId++
+  loading.value = false; busy.value = false; imageBusy.value = false; authenticating.value = false
+  listPending.value = null; detailPending.value = null
+  tripReadFailure.value = null; placeReadFailure.value = null; detailReadFailure.value = null
+}
 function clearPrivate(): void {
   stopRequests()
   trips.value = []; places.value = []; tripsLoaded.value = false; placesLoaded.value = false; tripsMore.value = false; placesMore.value = false
@@ -246,20 +279,42 @@ async function login(saved?: string): Promise<void> {
     token.value = value; author.value = who; candidate.value = ''; draftOwner = who
     safeStorage.set('tangwz:couple-token', value); safeStorage.set('tangwz:couple-author', who)
     if (tab.value === 'plans') await loadTripList()
-    else await loadPlaceList()
+    else if (tab.value === 'places') await loadPlaceList()
   } catch (cause) { if (alive && current === generation) authError.value = cause instanceof Error ? cause.message : '暂时无法解锁' }
   finally { if (current === generation) authenticating.value = false }
 }
 
-async function loadTripList(more = false): Promise<void> {
+function readFocus(event?: Event): HTMLElement | null {
+  const trigger = event?.currentTarget as HTMLElement | null | undefined
+  return trigger && typeof trigger.isConnected === 'boolean' && document.activeElement === trigger ? trigger : null
+}
+async function finishReadFocus(trigger: HTMLElement | null, current: number, panel: 'plans' | 'places', target: string): Promise<void> {
+  await nextTick()
+  if (!trigger || !alive || current !== generation || !author.value || tab.value !== panel) return
+  const focusWasRemoved = !trigger.isConnected && document.activeElement === document.body
+  const destination = document.getElementById(target)
+  if (focusWasRemoved && destination && typeof destination.focus === 'function') destination.focus({ preventScroll: true })
+}
+async function retryRead(event?: Event): Promise<void> {
+  const issue = readIssue.value
+  if (!issue || working.value || tripEditor.value || placeEditor.value) return
+  if (issue.kind === 'plans') await loadTripList(issue.more, event)
+  else if (issue.kind === 'places') await loadPlaceList(issue.more, event)
+  else await openPlace(issue.place, event)
+}
+async function loadTripList(more = false, event?: Event): Promise<void> {
   if (!author.value || loading.value || more && (busy.value || imageBusy.value)) return
   const current = generation
+  const trigger = readFocus(event)
   const start = more ? tripsOffset : 0
   const archiveSource = archiveDirty.value ? selectedTrip.value : null
   listController?.abort(); listController = new AbortController(); loading.value = true; error.value = ''
+  listPending.value = { kind: 'plans', more }
   try {
     const result = await listTrips(token.value, start, listController.signal)
     if (!alive || current !== generation) return
+    if (result.hasMore && result.trips.length === 0) throw new Error('这一页没有返回行程，请重试；已读内容会保留。')
+    tripReadFailure.value = null
     const known = new Set(trips.value.map((trip) => trip.id))
     trips.value = more ? [...trips.value, ...result.trips.filter((trip) => !known.has(trip.id))] : [...result.trips]
     // A retained archive draft must stay attached to its trip across a first-page refresh.
@@ -270,23 +325,45 @@ async function loadTripList(more = false): Promise<void> {
     if (selectedTripId.value === null || !trips.value.some((trip) => trip.id === selectedTripId.value)) {
       selectedTripId.value = planningTrip.value?.id ?? trips.value[0]?.id ?? null
     }
-  } catch (cause) { if (alive && current === generation) handleError(cause) }
-  finally { if (current === generation) loading.value = false }
+  } catch (cause) {
+    if (alive && current === generation) {
+      if (cause instanceof HttpError && cause.status === 401) handleError(cause)
+      else tripReadFailure.value = { message: cause instanceof Error ? cause.message : '暂时无法读取行程，请重试。', more }
+    }
+  } finally {
+    if (current === generation) {
+      loading.value = false; listPending.value = null
+      await finishReadFocus(trigger, current, 'plans', 'trip-read-status')
+    }
+  }
 }
-async function loadPlaceList(more = false): Promise<void> {
+async function loadPlaceList(more = false, event?: Event): Promise<void> {
   if (!author.value || loading.value || more && (busy.value || imageBusy.value)) return
   const current = generation
+  const trigger = readFocus(event)
   const start = more ? placesOffset : 0
   listController?.abort(); listController = new AbortController(); loading.value = true; error.value = ''
+  listPending.value = { kind: 'places', more }
   try {
     const result = await listPlaces(token.value, start, listController.signal)
     if (!alive || current !== generation) return
+    if (result.hasMore && result.places.length === 0) throw new Error('这一页没有返回足迹，请重试；已读内容和筛选会保留。')
+    placeReadFailure.value = null
     const known = new Set(places.value.map((place) => place.id))
     places.value = more ? [...places.value, ...result.places.filter((place) => !known.has(place.id))] : result.places
     placesOffset = start + result.places.length
     placesMore.value = result.hasMore; placesLoaded.value = true
-  } catch (cause) { if (alive && current === generation) handleError(cause) }
-  finally { if (current === generation) loading.value = false }
+  } catch (cause) {
+    if (alive && current === generation) {
+      if (cause instanceof HttpError && cause.status === 401) handleError(cause)
+      else placeReadFailure.value = { message: cause instanceof Error ? cause.message : '暂时无法读取足迹，请重试。', more }
+    }
+  } finally {
+    if (current === generation) {
+      loading.value = false; listPending.value = null
+      await finishReadFocus(trigger, current, 'places', 'place-read-status')
+    }
+  }
 }
 function canDiscard(): boolean {
   return !(tripDirty.value || placeDirty.value || archiveDirty.value) || window.confirm('离开会放弃尚未保存的内容，继续吗？')
@@ -295,10 +372,11 @@ async function changeTab(next: 'plans' | 'places' | 'planner'): Promise<void> {
   if (next === tab.value || working.value || loading.value || !canDiscard()) return
   tripEditor.value = false; placeEditor.value = false; archiveOpen.value = false; archiveContent.value = ''; archivePhotos.value = []; error.value = ''; notice.value = ''; deleteTarget.value = null
   tab.value = next
+  const focusId = next === 'plans' ? 'trip-tab' : next === 'places' ? 'place-tab' : 'planner-tab'
+  const selectedTab = document.getElementById(focusId)
+  if (selectedTab && typeof selectedTab.focus === 'function') selectedTab.focus({ preventScroll: true })
   if (next === 'places' && !placesLoaded.value) await loadPlaceList()
   else if (next === 'plans' && !tripsLoaded.value) await loadTripList()
-  const focusId = next === 'plans' ? 'trip-tab' : next === 'places' ? 'place-tab' : 'planner-tab'
-  document.getElementById(focusId)?.focus({ preventScroll: true })
 }
 function chooseTrip(trip: Trip): void {
   if (working.value || !canDiscard()) return
@@ -388,15 +466,27 @@ function startPlace(): void {
   editingPlace.value = null; placeForm.value = emptyPlace(); placeBaseline.value = JSON.stringify(placeForm.value)
   placeEditor.value = true; selectedPlace.value = null; error.value = ''; notice.value = ''
 }
-async function openPlace(item: PlaceSummary): Promise<void> {
+async function openPlace(item: PlaceSummary, event?: Event): Promise<void> {
   if (working.value || !canDiscard()) return
-  const current = generation; const operation = ++actionId; detailController?.abort(); detailController = new AbortController(); busy.value = true; error.value = ''
+  const current = generation; const operation = ++actionId; const trigger = readFocus(event)
+  detailController?.abort(); detailController = new AbortController(); busy.value = true; error.value = ''
+  detailPending.value = item
   try {
     const result = await getPlace(token.value, item.id, detailController.signal)
     if (!alive || current !== generation || operation !== actionId) return
+    detailReadFailure.value = null
     selectedPlace.value = result; placeEditor.value = false; deleteTarget.value = null
-  } catch (cause) { if (alive && current === generation) handleError(cause) }
-  finally { if (operation === actionId) busy.value = false }
+  } catch (cause) {
+    if (alive && current === generation && operation === actionId) {
+      if (cause instanceof HttpError && cause.status === 401) handleError(cause)
+      else detailReadFailure.value = { message: cause instanceof Error ? cause.message : '暂时无法读取这条足迹，请重试。', place: item }
+    }
+  } finally {
+    if (operation === actionId) {
+      busy.value = false; detailPending.value = null
+      await finishReadFocus(trigger, current, 'places', 'place-detail-status')
+    }
+  }
 }
 function editPlace(): void {
   const place = selectedPlace.value
@@ -771,14 +861,14 @@ onBeforeUnmount(() => { alive = false; clearPrivate(); window.removeEventListene
       </form>
 
       <template v-else>
-        <div class="travel-topline"><div class="travel-tabs" role="tablist" aria-label="出行记录"><button id="trip-tab" type="button" role="tab" :aria-selected="tab === 'plans'" aria-controls="trip-panel" :tabindex="tab === 'plans' ? 0 : -1" :disabled="working || loading" @click="changeTab('plans')" @keydown.right.prevent="changeTab('places')" @keydown.left.prevent="changeTab('planner')">行程计划</button><button id="place-tab" type="button" role="tab" :aria-selected="tab === 'places'" aria-controls="place-panel" :tabindex="tab === 'places' ? 0 : -1" :disabled="working || loading" @click="changeTab('places')" @keydown.left.prevent="changeTab('plans')" @keydown.right.prevent="changeTab('planner')">去过的地方</button><button id="planner-tab" type="button" role="tab" :aria-selected="tab === 'planner'" aria-controls="planner-panel" :tabindex="tab === 'planner' ? 0 : -1" :disabled="working || loading" @click="changeTab('planner')" @keydown.left.prevent="changeTab('places')" @keydown.right.prevent="changeTab('plans')">行程规划器</button></div><span>{{ authorName(author) }}</span></div>
-        <p v-if="error" class="travel-error" role="alert">{{ error }} <button v-if="!working && !tripEditor && !placeEditor" class="travel-link" @click="tab === 'plans' ? loadTripList() : loadPlaceList()">重新读取</button></p>
+        <div class="travel-topline"><div class="travel-tabs" role="tablist" aria-label="出行记录"><button id="trip-tab" type="button" role="tab" :aria-selected="tab === 'plans'" aria-controls="trip-panel" :tabindex="tab === 'plans' ? 0 : -1" :aria-disabled="working || loading ? 'true' : undefined" @click="changeTab('plans')" @keydown.right.prevent="changeTab('places')" @keydown.left.prevent="changeTab('planner')">行程计划</button><button id="place-tab" type="button" role="tab" :aria-selected="tab === 'places'" aria-controls="place-panel" :tabindex="tab === 'places' ? 0 : -1" :aria-disabled="working || loading ? 'true' : undefined" @click="changeTab('places')" @keydown.left.prevent="changeTab('plans')" @keydown.right.prevent="changeTab('planner')">去过的地方</button><button id="planner-tab" type="button" role="tab" :aria-selected="tab === 'planner'" aria-controls="planner-panel" :tabindex="tab === 'planner' ? 0 : -1" :aria-disabled="working || loading ? 'true' : undefined" @click="changeTab('planner')" @keydown.left.prevent="changeTab('places')" @keydown.right.prevent="changeTab('plans')">行程规划器</button></div><span>{{ authorName(author) }}</span></div>
+        <p v-if="error" class="travel-error" role="alert">{{ error }}</p>
+        <div v-if="readIssue" class="travel-error travel-read-error"><span :role="readIssuePending ? undefined : 'alert'">{{ readIssue.message }}</span><button v-if="readIssue.kind === 'detail' || !readIssue.more" class="travel-link" type="button" :aria-label="readIssue.label" :aria-disabled="working || tripEditor || placeEditor ? 'true' : undefined" @click="retryRead">{{ readIssuePending ? '正在重试…' : '重试' }}</button></div>
         <p v-if="notice" class="travel-notice" role="status">{{ notice }}</p>
         <p v-if="imageBusy" class="travel-notice" role="status">正在处理照片…</p>
 
         <section v-if="tab === 'plans'" id="trip-panel" role="tabpanel" aria-labelledby="trip-tab">
           <div class="travel-section-head"><h2>下一次，一起去</h2><button class="travel-primary" type="button" :disabled="working || Boolean(planningTrip)" @click="editTrip(null)"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.plus" /></svg>新行程</button></div>
-          <p v-if="loading" class="travel-state" role="status">正在读取行程…</p>
           <form v-if="tripEditor" class="travel-editor" @submit.prevent="saveTrip">
             <h3>{{ editingTrip ? '编辑行程' : '新行程' }}</h3>
             <fieldset :disabled="working">
@@ -798,12 +888,14 @@ onBeforeUnmount(() => { alive = false; clearPrivate(); window.removeEventListene
               <button class="travel-link" type="button" @click="clearLinkedCity">清除联动</button>
             </div>
             <aside class="travel-index" aria-label="行程列表">
+              <p id="trip-read-status" class="travel-state" role="status" aria-live="polite" aria-atomic="true" tabindex="-1">{{ tripReadStatus }}</p>
               <div v-for="trip in linkedTrips" :key="trip.id" class="travel-index-card" :class="{ 'is-linked': linkedCity !== 'all' && trip.destination.trim().toLowerCase() === linkedCity.toLowerCase(), 'is-active': trip.id === selectedTripId }">
                 <button type="button" class="travel-index-item" :aria-current="trip.id === selectedTripId ? 'true' : undefined" :disabled="working" @click="locateTripOnMap(trip)"><span>{{ trip.title }}</span><small>{{ trip.destination }} · {{ trip.status === 'planning' ? '计划中' : '已完成' }}</small><time>{{ trip.start_date }}</time></button>
                 <button v-if="trip.destination.trim()" type="button" class="travel-link travel-locate-btn" :disabled="working" @click.stop="locateTripOnMap(trip)">在地图中定位</button>
               </div>
               <p v-if="tripsLoaded && !linkedTrips.length && !loading" class="travel-state">{{ linkedCity !== 'all' ? `「${linkedCity}」暂无匹配行程。` : '还没有行程。' }}<button v-if="linkedCity !== 'all'" class="travel-link" type="button" @click="clearLinkedCity">查看全部</button></p>
-              <button v-if="tripsMore" class="travel-link" type="button" :disabled="working" @click="loadTripList(true)">更早的行程</button>
+              <button v-if="tripsMore && !tripReadFailure" class="travel-link" type="button" :aria-disabled="working ? 'true' : undefined" @click="!working && loadTripList(true, $event)">更早的行程</button>
+              <button v-if="tripReadFailure?.more" class="travel-link" type="button" :aria-disabled="working ? 'true' : undefined" @click="!working && loadTripList(true, $event)">重试读取更早行程</button>
             </aside>
             <article v-if="selectedTrip" class="travel-detail">
               <header class="travel-detail-heading"><div><span class="travel-status" :class="selectedTrip.status === 'planning' ? 'is-planning' : 'is-done'">{{ selectedTrip.status === 'planning' ? '计划中' : '已完成' }}</span><h3>{{ selectedTrip.title }}</h3><p>{{ selectedTrip.destination }}<span> · </span>{{ selectedTrip.start_date }} — {{ selectedTrip.end_date }}</p></div><div class="travel-detail-tools"><button class="travel-link" type="button" :disabled="working" @click="openShareCard">分享卡</button><button class="travel-link" type="button" :disabled="working" @click="downloadTravelOfflinePack({ trip: selectedTrip })">离线包</button><button class="travel-icon" type="button" aria-label="编辑行程" title="编辑行程" :disabled="working" @click="editTrip(selectedTrip)"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.edit" /></svg></button><button v-if="selectedTrip.author === author" class="travel-icon" type="button" aria-label="删除行程" title="删除行程" :disabled="working" @click="deleteTarget = 'trip'"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.trash" /></svg></button></div></header>
@@ -837,10 +929,9 @@ onBeforeUnmount(() => { alive = false; clearPrivate(); window.removeEventListene
           <TravelFootprintStats v-if="!placeEditor" :trips="trips" :places="places" :active-city="placesCity" :author-name="authorName" @filter-city="placesCity = $event" @filter-year="placesYear = $event" />
           <TravelPhotoWall v-if="!placeEditor" :places="places" :selected-place="selectedPlace" :token="token" :disabled="working" :author-name="authorName" :linked-city="linkedCity" @update:linked-city="setLinkedCity($event)" @switch-to-plans="tab = 'plans'" @select-place="openPlace" @open-lightbox="lightbox = $event" />
           <div class="travel-place-filter"><div class="travel-filter-fields"><label>年份<select v-model="placesYear"><option value="all">全部年份</option><option v-for="year in years" :key="year" :value="year">{{ year }} 年</option></select></label><label>城市<select v-model="placesCity"><option value="all">全部城市</option><option v-for="city in cities" :key="city" :value="city">{{ city }}</option></select></label><button v-if="hasActivePlaceFilter" class="travel-link" type="button" @click="resetPlaceFilters">重置筛选</button></div><span>{{ filteredPlaces.length }} / {{ places.length }} 条记录</span></div>
-          <p v-if="loading" class="travel-state" role="status">正在读取足迹…</p>
           <form v-if="placeEditor" class="travel-editor" @submit.prevent="savePlace" @paste="handlePhotoPaste($event, 'place')"><h3>{{ editingPlace ? '编辑这一站' : '记下一站' }}</h3><fieldset :disabled="working"><div class="travel-fields"><label>地点名称<input v-model="placeForm.name" maxlength="120" placeholder="那家小店、海边或一座山" required /></label><label>城市<input v-model="placeForm.city" maxlength="120" required /></label><DatePicker v-model="placeForm.visited_on" label="到访日期" class="field" /></div><label>关于那一天<textarea v-model="placeForm.note" maxlength="12000" rows="6" /></label><div class="travel-photo-editor"><figure v-for="(photo,index) in placeForm.photos" :key="photo.id"><img :src="photo.dataUrl" :alt="photo.caption || `足迹照片 ${index+1}`" /><input v-model="photo.caption" :aria-label="`足迹照片 ${index+1} 注释`" maxlength="240" placeholder="关于这一刻" /><button class="travel-icon" type="button" :aria-label="`移除足迹照片 ${index+1}`" @click="placeForm.photos.splice(index,1)"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.close" /></svg></button></figure></div><label class="travel-upload" :class="{ 'is-drag': dragTarget === 'place' }" @dragover.prevent="dragTarget = 'place'" @dragleave="dragTarget = null" @drop.prevent="handlePhotoDrop($event, 'place')"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.photo" /></svg>夹入照片 {{ placeForm.photos.length }}/4 · 可粘贴或拖拽<input type="file" accept="image/jpeg,image/png,image/webp,image/avif,image/gif" multiple :disabled="working || placeForm.photos.length >= 4" @change="addPhotos($event,'place')" /></label><footer class="travel-form-actions"><button class="travel-link" type="button" @click="cancelEditing">取消编辑</button><button class="travel-primary" type="submit">{{ busy ? '保存中…' : '保存这一站' }}</button></footer></fieldset></form>
           <div v-else class="travel-workspace">
-            <aside class="travel-index" aria-label="旅行足迹"><a v-for="place in filteredPlaces" :key="place.id" :href="`#place-${place.id}`" class="travel-index-item" :class="{ 'is-disabled': working, 'is-linkage-highlight': isPlaceLinkageMatch(place) }" :aria-current="place.id === selectedPlace?.id ? 'true' : undefined" :aria-disabled="working ? 'true' : undefined" @click.prevent="!working && openPlace(place)"><span>{{ place.name }}</span><small>{{ place.city }} · {{ place.photo_count }} 张照片</small><time>{{ place.visited_on }}</time></a><p v-if="placesLoaded && !filteredPlaces.length && !loading" class="travel-state">{{ hasActivePlaceFilter ? '当前筛选下还没有足迹。' : '这一页还没有足迹。' }}<button v-if="hasActivePlaceFilter" class="travel-link" type="button" @click="resetPlaceFilters">查看全部</button></p><button v-if="placesMore" class="travel-link" type="button" :disabled="working" @click="loadPlaceList(true)">更早的足迹</button></aside>
+            <aside class="travel-index" aria-label="旅行足迹"><p id="place-read-status" class="travel-state" role="status" aria-live="polite" aria-atomic="true" tabindex="-1">{{ placeReadStatus }}</p><p id="place-detail-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true" tabindex="-1">{{ detailReadStatus }}</p><a v-for="place in filteredPlaces" :key="place.id" :href="`#place-${place.id}`" class="travel-index-item" :class="{ 'is-disabled': working, 'is-linkage-highlight': isPlaceLinkageMatch(place) }" :aria-current="place.id === selectedPlace?.id ? 'true' : undefined" :aria-disabled="working ? 'true' : undefined" @click.prevent="!working && openPlace(place)"><span>{{ place.name }}</span><small>{{ place.city }} · {{ place.photo_count }} 张照片</small><time>{{ place.visited_on }}</time></a><p v-if="placesLoaded && !filteredPlaces.length && !loading" class="travel-state">{{ hasActivePlaceFilter ? '当前筛选下还没有足迹。' : '这一页还没有足迹。' }}<button v-if="hasActivePlaceFilter" class="travel-link" type="button" @click="resetPlaceFilters">查看全部</button></p><button v-if="placesMore && !placeReadFailure?.more" class="travel-link" type="button" :aria-disabled="working ? 'true' : undefined" @click="!working && loadPlaceList(true, $event)">更早的足迹</button><button v-if="placeReadFailure?.more" class="travel-link" type="button" :aria-disabled="working ? 'true' : undefined" @click="!working && loadPlaceList(true, $event)">重试读取更早足迹</button></aside>
             <article v-if="selectedPlace" class="travel-detail" :class="{ 'is-linkage-highlight': isPlaceLinkageMatch(selectedPlace) }"><header class="travel-detail-heading"><div><span class="travel-status is-done">{{ selectedPlace.city }}</span><h3>{{ selectedPlace.name }}</h3><p>{{ selectedPlace.visited_on }} · {{ authorName(selectedPlace.author) }}</p></div><div class="travel-detail-tools"><RouterLink class="travel-link travel-cross-link" :to="{ path: '/memories', query: { place: selectedPlace.city || selectedPlace.name, date: selectedPlace.visited_on } }">查看同地/同日年鉴</RouterLink><RouterLink class="travel-link travel-cross-link" :to="{ path: '/guestbook', query: { place: selectedPlace.city || selectedPlace.name, date: selectedPlace.visited_on } }">查看同地留言</RouterLink><button v-if="selectedPlace.photos.length" class="travel-link" type="button" :disabled="working" @click="openStoryMode(selectedPlace)">故事模式</button><template v-if="selectedPlace.author === author"><button class="travel-icon" type="button" aria-label="编辑足迹" title="编辑足迹" :disabled="working" @click="editPlace"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.edit" /></svg></button><button class="travel-icon" type="button" aria-label="删除足迹" title="删除足迹" :disabled="working" @click="deleteTarget = 'place'"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.trash" /></svg></button></template></div></header><p class="travel-place-note">{{ selectedPlace.note }}</p><div class="travel-photo-gallery"><figure v-for="(photo,index) in selectedPlace.photos" :key="photo.id"><button type="button" :aria-label="`查看足迹照片 ${index+1}`" @click="lightbox = { images: selectedPlace.photos.map(item => item.dataUrl), index }"><img :src="photo.dataUrl" :alt="photo.caption || `足迹照片 ${index+1}`" /></button><figcaption v-if="photo.caption">{{ photo.caption }}</figcaption></figure></div></article>
             <div v-else-if="placesLoaded && !loading && places.length === 0" class="travel-empty"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.map" /></svg><h3>把走过的路留在这里</h3><button class="travel-link" type="button" @click="startPlace">记下一个地方</button></div>
           </div>

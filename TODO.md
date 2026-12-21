@@ -1,5 +1,18 @@
 # Project TODO
 
+## C lane — Travel 列表／详情可恢复读取与键盘焦点（2026-12-21，本地工程验收通过，交付核验见外部 STATUS）
+
+- [x] 行程／足迹列表区分初次未成功、读取中、失败保留内容、尚有更早页及读到最后一页；首次失败不当作真正空态。首次／刷新失败使用原顶部紧凑具名 retry，分页由原列表位置恢复；仅成功才清错、更新数据及 offset。offset 按服务端条数推进，空 continuation 且 hasMore 时保留原位置与已读内容并可重试。
+- [x] 足迹列表刷新／分页失败保留旧列表和筛选；详情读取失败保留先前详情并记住明确请求目标，重试只读该目标。沿用原只读 API、auth／generation／actionId／Abort 守卫；401、锁定或卸载后迟到回包不恢复私密数据、错误或焦点。无新增公开面板、管理入口、路由、网络接口、存储 schema、依赖或生产配置，访客简约与站主隐藏边界不变。
+- [x] pending retry／tab 用 aria-disabled 呈现并由 handler 防重复，原焦点节点不会因原生 disabled 而失焦；冷 tab 先同步选择并聚焦再等读取。动作成功或终端分页卸载后，仅在请求由当时已聚焦控件发起、控件真实断开且焦点落至 body、仍为当前会话／tab 时，将焦点交给同面板持续状态。主动移动焦点、锁定或离页不抢焦点；读取错误保持单一 alert，不在详情 status 复述失败。
+- [x] 冻结源快照匹配的十五文件聚焦 **117/117，0 fail／cancelled／skip／todo**，覆盖初次失败／真空态、行程和足迹分页 offset、空 continuation、筛选／旧详情保留、重复 retry、切 tab 保留错误、401 迟到回包及焦点；本轮完整全链复用该同源聚焦日志，未重复计数。两条合成 Playwright 场景严格 TypeScript exit 0；未运行真实浏览器／Axe／视觉／真机／屏幕阅读器，既有主机浏览器 policy 未绕过，类型和 VM 检查不替代这些验收。
+- [x] 正式 fresh 串行验收 runner `output/c-travel-read-recovery-20261221/serial-20261221-022642-8248/` exit 0；CPU0、普通 Node heap **768 MiB**、测试并发 1、vue-tsc 日志确认 **1,536 MiB**。每 5 秒采样，成功 attempt 的启动样本无其他 validator、MemAvailable **2,079,200 KiB (>700 MiB)**，随即启动，不提高阈值、不要求连续静默、不等释放通知、不干预其他工作树。执行期按 5 秒抽样，fresh-check 最终接受 attempt 共 93 个执行期样本，均未观察到外部 validator；不宣称采样间隙绝对无并发。fresh npm run check 于 **2026-12-21 11:34:44–2026-12-21 11:42:30 +08:00** exit 0：Node **3,465 总／3,458 pass／0 fail／0 cancelled／7 默认 build-gated skip／0 todo**；Worker／Functions／Vue 类型、生产构建、**引用 238 个资源（已扫描 134 个文件），缺失/孤儿 0**及所有既有预算通过。本 runner 的重叠阶段尝试：23 次因执行期观察到外部 validator 而拒绝，原始日志逐次保留；如有重叠则仅停止本树对应进程组，回原门槛重试，不将被拒绝 attempt 计入成功。
+- [x] 对同一 fresh build 显式补跑六份 post-build gates **24/24，0 fail／cancelled／skip／todo**，逐项覆盖全部 7 个默认 skip；browser spec TypeScript exit 0。严格 gzip 限额未放宽：Nest route **1,681 B**、Nest Experience **48,536 B**（分别 ≤54,000 B），BlogList cold JS **74,139 B**（≤74,500 B）。**809 源／251 产物**全链指纹一致，验收后仅补本节。保留本地 %VITE_API_BASE% 未设、既有 Nest 动态导入与 Vite 插件提示；本地 gzip 非线上传输／设备性能。
+- 历史轮次不计成功：002035 的 Node 1,143 总／909 pass／228 cancelled；002947 虽 Node 3,465 总／3,458 pass／0 cancelled／7 skip，完整 check 被停止、未完成后续阶段；004102 为 684 总／418 pass／266 cancelled；004607 为 556 总／280 pass／276 cancelled；004743 为 2,801 总／2,731 pass／63 cancelled／7 skip。010452 全链命令 exit 0，但 fresh 期间观察到 9 个外部 validator 样本，不计严格串行；013527、014347 未启动测试即停止等待（前者为错误主动停止），014430 聚焦 exit 0 但有 3 个外部样本，015722 聚焦 117/117 无外部样本但 fresh 因 1 个外部样本 exit -15。020755 两次 fresh、022012 一次 fresh 均因外部 validator 被拒绝，exit -15；022239 仅在原门槛轮询，未启动测试即被运行时中断。当前 runner 的重试详见上一条及各 attempt 原始日志。原门控漏识别 npm 改写进程名，已修正并验证 6 用例；后续执行期采样拒绝重叠 attempt，重试仅对本树进程组操作，原始日志保留。两条旧历史描述已据原 TAP 更正，不以并发观察断言未决 Promise 的共同根因，未干预 peer。
+- 流程偏差：先前侦察 workflow 有两条失败启动记录（agentId 为空），随后误又启动两个只读审查代理并停止，0 完成／采用报告；超过最多 2 个（含只读）的尝试限制，不宣称流程数量合规或独立最终审查完成，此后不再新增／恢复／嵌套代理。
+- [x] 严格五路径：本节 TODO、Travel view/style、UI-state 与 browser spec；完整旧 TODO、公开 Hub SHA-256 `2babd1c6b030540640a973bc57ed86c3b173a66564af7b5c6dd40d0fbf1e7107`、其余 tracked 路径保持基线，错误迁移不存在且未触碰。范围／受保护文件、源／产物、凭证模式与 git diff --check 审计在提交前执行并留证；凭证模式只查新增行，不是完整 secret audit。
+- 文档在提交前完成；先认证 fetch origin/main 并确认 `9e0ce7f7334557248e8fd68e0a6cb0fa3d8eafd4` 已是 HEAD 祖先，无需 merge。仅全绿后单一署名提交，origin／alt 各以专用 SSH key 与固定 known-hosts 推一次并认证 ls-remote 核对完整 feature SHA 与 main；推后仅更新外部 STATUS，工作区干净后停等评审，不追加回填提交／推送。未合 main、部署、执行迁移、写生产／Cloudflare 或删留言。证据 `output/c-travel-read-recovery-20261221/`。
+
 ## C lane — Yearbook 四来源覆盖、部分失败恢复与键盘焦点（2026-12-21，本地工程验收通过，交付核验见外部 STATUS）
 
 - [x] 在年度回忆册既有来源区明确区分三本私密手账与公开情侣动态的未读、读取中、失败、尚有旧页、完整读取和读取上限未确认状态；聚合提示只报来源计数，空态在四源读完前不称该年份为空。沿用原只读 API 与 session／abort 守卫；已读成功数据在其他来源失败或重试中保留，手账 offset 到 10,000 后满页只说明更早记录未确认，不越过 API 上限。
