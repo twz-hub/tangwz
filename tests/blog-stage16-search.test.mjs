@@ -7,6 +7,7 @@ import vm from 'node:vm'
 import * as vue from 'vue'
 import * as blogCollections from '../src/lib/blog-collections.ts'
 import { suggestLoadedBlogFilters } from '../src/lib/blog-search-suggestions.ts'
+import { listSuggestions } from './helpers/blog-list-empty.mjs'
 import { highlightSearchText } from '../src/lib/blog-search-highlight.ts'
 import * as blogArchive from '../src/lib/blog-archive.ts'
 
@@ -85,9 +86,8 @@ test('loaded article search and suggestions treat canonically equivalent Unicode
     h.state.activeTag.value = 'Missing'
     await vue.nextTick()
     assert.equal(h.state.filteredPosts.value.length, 0)
-    assert.deepEqual(Array.from(h.state.searchSuggestions.value, item => [item.kind, item.value]), [
-      ['tag', 'Café'],
-    ])
+    assert.deepEqual(listSuggestions(h.state).map(item => [item.kind, item.value]), [['tag', 'Café']])
+    assert.deepEqual(Array.from(h.state.allTags.value, item => item.name), ['Café'])
   } finally { h.close() }
 })
 
@@ -143,7 +143,7 @@ test('Greek sigma empty-result suggestions recover the same loaded article as di
         s.activeTag.value = 'Missing'
         await vue.nextTick()
         assert.equal(s.filteredPosts.value.length, 0)
-        const suggestion = s.searchSuggestions.value.find(item => item.kind === kind)
+        const suggestion = listSuggestions(s).find(item => item.kind === kind)
         assert.ok(suggestion, `${JSON.stringify(query)} must suggest the loaded ${kind}`)
         s.selectSearchSuggestion(suggestion)
         await vue.nextTick()
@@ -226,7 +226,7 @@ for (const kind of ['collection', 'tag']) {
       else s.selectedCollection.value = '系列:Home'
       await vue.nextTick()
       assert.equal(s.filteredPosts.value.length, 0)
-      const suggestion = s.searchSuggestions.value.find(item => item.kind === kind)
+      const suggestion = listSuggestions(s).find(item => item.kind === kind)
       assert.ok(suggestion)
       s.selectSearchSuggestion(suggestion)
       await vue.nextTick()
@@ -235,7 +235,7 @@ for (const kind of ['collection', 'tag']) {
       assert.equal(s.selectedCollection.value, kind === 'collection' ? '系列:Road' : '')
       assert.equal(s.search.value, ' road ')
       assert.equal(s.searchHistory.value.length, 0)
-      assert.equal(s.searchSuggestions.value.length, 0)
+      assert.equal(listSuggestions(s).length, 0)
     } finally { h.close() }
   })
 }
@@ -246,11 +246,11 @@ test('desktop suggestion selection restores search focus after the suggestion di
     try {
       const s = h.state
       let focused = 0
-      s.searchInput.value = { focus() { focused++; assert.equal(s.searchSuggestions.value.length, 0) } }
+      s.searchInput.value = { focus() { focused++; assert.equal(listSuggestions(s).length, 0) } }
       s.search.value = ' road '
       s.activeTag.value = 'Missing'
       await vue.nextTick()
-      const suggestion = s.searchSuggestions.value.find(item => item.kind === kind)
+      const suggestion = listSuggestions(s).find(item => item.kind === kind)
       assert.ok(suggestion)
       s.selectSearchSuggestion(suggestion)
       await vue.nextTick()
@@ -274,7 +274,7 @@ test('queued suggestion focus does not leave the mobile filter toggle or outlive
     s.search.value = 'road'
     s.activeTag.value = 'Missing'
     await vue.nextTick()
-    s.selectSearchSuggestion(s.searchSuggestions.value[0])
+    s.selectSearchSuggestion(listSuggestions(s)[0])
     h.close()
     await vue.nextTick()
     assert.equal(inputFocus, 0)
@@ -294,7 +294,7 @@ test('selecting a loaded tag suggestion clears the archive filter and retains th
     s.archiveFilter.value = { year: 2025, month: null }
     assert.equal(s.archiveFiltering.value, true)
     assert.equal(s.search.value, 'road')
-    const suggestion = s.searchSuggestions.value.find(item => item.kind === 'tag' && item.value === 'Road')
+    const suggestion = listSuggestions(s).find(item => item.kind === 'tag' && item.value === 'Road')
     assert.ok(suggestion)
     s.selectSearchSuggestion(suggestion)
     await vue.nextTick()
@@ -311,7 +311,7 @@ test('returning before URL sync keeps the suggestion and does not revive the pre
   try {
     const s = h.state
     assert.equal(s.selectedCollection.value, '系列:Home')
-    s.selectSearchSuggestion(s.searchSuggestions.value.find(item => item.kind === 'tag'))
+    s.selectSearchSuggestion(listSuggestions(s).find(item => item.kind === 'tag'))
     await vue.nextTick()
     assert.equal(s.filteredPosts.value.length, 1)
     snapshot = h.leave()

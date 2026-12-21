@@ -7,6 +7,7 @@ import * as collections from '../src/lib/blog-collections.ts'
 import { suggestLoadedBlogFilters } from '../src/lib/blog-search-suggestions.ts'
 import vm from 'node:vm'
 import * as vue from 'vue'
+import { listSuggestions } from './helpers/blog-list-empty.mjs'
 
 const read = path => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')
 const source = read('src/views/BlogListView.vue')
@@ -56,7 +57,7 @@ test('no-result suggestions use only loaded tags and collections, deduplicate, a
     h.state.search.value = ' road '
     h.state.activeTag.value = 'Missing filter'
     await vue.nextTick()
-    assert.deepEqual(Array.from(h.state.searchSuggestions.value, item => ({ ...item })), [
+    assert.deepEqual(Array.from(listSuggestions(h.state), item => ({ ...item })), [
       { kind: 'tag', label: 'Road', value: 'Road', count: 1 },
       { kind: 'collection', label: '系列 · Road Trip', value: '系列:Road Trip', count: 1 },
       { kind: 'collection', label: '专栏 · Road Trip', value: '专栏:Road Trip', count: 1 },
@@ -65,10 +66,10 @@ test('no-result suggestions use only loaded tags and collections, deduplicate, a
     ])
     h.state.search.value = 'needles'
     await vue.nextTick()
-    assert.equal(h.state.searchSuggestions.value.length, 0)
+    assert.equal(listSuggestions(h.state).length, 0)
     h.state.search.value = 'x'.repeat(81)
     await vue.nextTick()
-    assert.equal(h.state.searchSuggestions.value.length, 0)
+    assert.equal(listSuggestions(h.state).length, 0)
   } finally { h.close() }
 })
 
@@ -76,10 +77,15 @@ test('the actual BlogList template wires compact typed suggestions without expan
   assert.deepEqual(template.errors, [])
   assert.match(script.content, /defineAsyncComponent<Component>\(\{\s*loader: \(\) => import\('@\/components\/BlogSearchHighlight\.vue'\)\.catch\(\(\) => BlogSearchTextFallback\)/)
   assert.doesNotMatch(script.content, /^import\s+BlogSearchHighlight/m)
-  assert.match(source, /searchTooLong\.value \? \[\] : suggestLoadedBlogFilters\(/)
-  assert.match(descriptor.template.content, /v-if="searchSuggestions\.length && !readUnavailable" class="search-suggestions" aria-label="已加载标签建议"/)
-  assert.match(descriptor.template.content, /@click="selectSearchSuggestion\(suggestion\)"/)
-  assert.match(source, /\.suggestion-chip[\s\S]*?min-height: 48px/)
+  const empty = read('src/components/BlogListEmpty.vue')
+  const { descriptor: emptyDescriptor } = parse(empty)
+  assert.match(source, /<BlogListEmpty[^>]+:query="search"[^>]+:has-results="filteredPosts\.length > 0"/)
+  assert.match(source, /@suggest="selectSearchSuggestion"/)
+  assert.match(empty, /suggestLoadedBlogFilters\(query, false, props\.tags \?\? \[\], props\.collections \?\? \[\]\)/)
+  assert.match(emptyDescriptor.template.content, /v-if="suggestions\.length" class="search-suggestions" aria-label="已加载标签建议"/)
+  assert.match(emptyDescriptor.template.content, /@click="emit\('suggest', suggestion\)"/)
+  assert.match(empty, /\.suggestion-chip[^}]*min-height: 48px/)
+  assert.doesNotMatch(source, /suggestLoadedBlogFilters|searchSuggestions/)
   assert.match(descriptor.template.content, /feedLinksComponent/)
   assert.doesNotMatch(descriptor.template.content, /v-html/)
 })

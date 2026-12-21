@@ -4,6 +4,17 @@ Status checked: 2026-12-21 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
+## B lane Block112 — 冷 JS 减重与空态建议键盘恢复（2026-12-21，本地工程验收完成，交付核验见外部 STATUS）
+
+- [x] 先重建已评审Block111基线：BlogList冷gzip JS／CSS为 **74,499／7,119 B**。将已加载标签／专栏／系列的未命中建议计算与列表移入原有懒加载 `BlogListEmpty`，保留父级选择handler、五项排名／去重规则、已加载数据边界、收藏筛选范围和读取不可用时隐藏建议；不提高 **74,500 B**硬预算，减重目标≤**74,199 B**。初次纯提取实测74,084 B（减415 B）后才深化键盘交互；最终源码冻结fresh构建冷gzip JS／CSS **74,106／7,100 B**（比Block111同口径基线低393 B）。
+- [x] 在原生建议按钮上增加有限上下键、Home／End与Escape回搜索框；边界不环绕、不自动选用，Tab／Enter／空格保持原生行为，IME／修饰键／已处理事件不接管，焦点移动 `preventScroll`。48px建议目标、focus-visible与原状态区兄弟布局保留；复审发现提取误删父侧栏 `.tag-count` 样式，已恢复。选用仍走原父级过滤、清归档与桌面／手机焦点恢复，不新增历史／网络／存储写入。
+- [x] 空态懒块加载失败局部显示恢复文字，保留原搜索／清除筛选控件；重新进入空态显式重挂载才重试，不循环重试、不让可选导入失败替换整个列表。加载成功后的运行时异常仍交给真实ErrorBoundary，迟到卸载回调不恢复UI或抢焦。
+- [x] 最终聚焦 **105/105**，0失败／取消／跳过／todo；新增编译真实BlogList父模板、实际懒子组件及ErrorBoundary的Vue内存renderer集成回归，覆盖延迟加载、收藏facet动态变化、未核实收藏、键盘边界／IME、桌面与手机焦点、失败／重挂载／卸载／运行时异常，以及80字符／Unicode边界。旧Node／Unicode和相邻可选工具测试保留；新增产物门禁要求建议代码只在原空态懒块、不得回冷闭包。内存renderer的浏览器指令／服务／布局使用桩，不代表浏览器／读屏／设备验收。
+- [x] 唯一计入的源码冻结attempt2完整 `npm run check` 退出0：Node **3,234总／3,226通过／8既有build-gated skip／0失败／0取消／0todo**，Worker／Functions类型、vue-tsc heap **1,536 MiB**、生产构建、资源检查与既有性能预算通过；Node并发1／heap **768 MiB**。同一fresh build的Stage4／5／6／BlogList／Post／Home六门禁 **113/113**（**7／24／71／4／4／3**），均0失败／取消／跳过／todo；**731源／231产物**指纹贯穿验收且匹配磁盘。最终BlogList冷gzip JS／CSS **74,106／7,100 B**，比重建Block111基线 **74,499 B**少 **393 B**，低于目标 **74,199 B**且不变 **74,500 B**上限；初次post-feature测量74,102 B差异来自复用既有构建缓存／同构建以check门禁的74106为准。Nest shell＋deferred experience gzip **1,685＋48,538＝50,223 B／54,000 B**，不含共享依赖／可选后代，预算未放宽。
+- 两次只读workflow代理执行（依赖勘察、独立源码复审），无嵌套委派，已达≤2上限；一次workflow脚本在启动前解析失败、未产生代理。复审提出的侧栏CSS与手工parent-props测试覆盖缺口已由协调者直接修复；不追加／恢复代理。访客主页简约、写博客入口隐藏、无新增主页面板／API／路由／存储schema／依赖；不改Worker／Functions／Nest／其他lane／subhub-worker，不合并B→main、不部署或操作生产／Cloudflare。
+- [x] 10路径范围审计通过，772个baseline tracked文件中764个范围外未改，Block111及更早历史和两条受保护生产TODO原文不变；错误迁移不存在／未执行，新增有限凭证模式命中0（非完整secret audit）；`git diff --check`通过。证据 `output/block112-final/scope-audit-final.json`。
+- [ ] 开块与推前fetch／`merge --ff-only origin/main`均Already up to date，main仍为B祖先。全绿后单一署名提交、origin／alt每端仅用专用key与固定known-hosts推一次并认证ls-remote；最终SHA／推送／干净树只更新外部STATUS，随后停止等评审。
+
 ## B lane Block111 — 本机收藏空态、读取错误与重试恢复（2026-12-21，本地工程验收完成，交付核验见外部 STATUS）
 
 - [x] 在原BlogList收藏筛选内区分确认无收藏、当前无法核实和已知收藏暂无公开内容。读取被拒、损坏JSON、错误结构或混合无效项不再静默当成空集，也不覆盖原始存储；保留本页已知状态与pending选择。恢复读取后，按最新可读快照合并本标签页待保存的增删，不回写其他标签页已删除的无关旧项。真实不存在的key／有效空数组仍是确认空态，配额失败仅提示会话内保留。

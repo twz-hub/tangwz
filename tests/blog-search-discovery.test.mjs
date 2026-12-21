@@ -8,6 +8,7 @@ import vm from 'node:vm'
 import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
 import * as vue from 'vue'
+import { createEmptyState as mountedEmpty, listSuggestions } from './helpers/blog-list-empty.mjs'
 
 const noop = () => {}
 const key = 'tangwz:blog-search-history'
@@ -120,15 +121,12 @@ const compiledBookmarkStatus = compileTemplate({ source: bookmarkTemplate, filen
   compilerOptions: { bindingMetadata: script.bindings } })
 assert.deepEqual(compiledBookmarkStatus.errors, [])
 const renderBookmarkStatus = evaluate(compiledBookmarkStatus.code, { vue }).render
-const emptyDescriptor = parse(readFileSync(new URL('../src/components/BlogListEmpty.vue', import.meta.url), 'utf8')).descriptor
-const emptyScript = compileScript(emptyDescriptor, { id: 'bookmark-empty', inlineTemplate: true })
-const emptyComponent = evaluate(emptyScript.content, { vue, './EmptyState.vue': {} }).default
 function renderEmpty(options = {}) {
-  const props = { savedOnly: true, hasSaved: false, bookmarksUnavailable: false, filtering: false,
-    hasPosts: true, hasMore: false, searching: false, hasFacets: false, ...options }
-  return emptyComponent.setup(props, { expose: noop, emit: noop })({}, [])
+  const h = mountedEmpty(options)
+  try { return h.tree } finally { h.stop() }
 }
 function emptyMessage(tree) { return nodes(tree).find(node => node.props?.text)?.props.text }
+function emptySuggestions(tree) { return nodes(tree).filter(node => node.type === 'button' && node.props['aria-label']?.startsWith('按已加载')) }
 
 test('saved-filter empty output separates unavailable, confirmed empty and non-public bookmarks', () => {
   for (const hasSaved of [false, true]) {
@@ -229,22 +227,34 @@ test('external bookmark storage recovery returns focus from the disappearing ret
   } finally { h.unmount() }
 })
 
-test('loaded filter suggestions prioritize match quality across facets, then tag and loaded-count ties', () => {
-  const suggestions = suggestLoadedBlogFilters(' garden ', false, [
-    { name: 'Kitchen garden', count: 8 },
-    { name: 'Garden', count: 1 },
-    { name: 'Gardening notes', count: 2 },
-    { name: 'Garden design', count: 5 },
-  ], [
-    { key: 'series:Garden notes', name: 'Garden notes', tag: '系列:Garden notes', kindLabel: '系列', count: 20 },
-  ], 5)
-  assert.deepEqual(suggestions, [
-    { kind: 'tag', label: 'Garden', value: 'Garden', count: 1 },
-    { kind: 'tag', label: 'Garden design', value: 'Garden design', count: 5 },
-    { kind: 'tag', label: 'Gardening notes', value: 'Gardening notes', count: 2 },
-    { kind: 'collection', label: '系列 · Garden notes', value: '系列:Garden notes', count: 20 },
-    { kind: 'tag', label: 'Kitchen garden', value: 'Kitchen garden', count: 8 },
-  ])
+test('lazy empty state preserves ranked loaded suggestions and hides them for results, blank, long or unreadable state', () => {
+  const h = mountedEmpty({ savedOnly: false, hasPosts: true, query: ' garden ', filtering: true, searching: true,
+    tags: [{ name: 'Kitchen garden', count: 8 }, { name: 'Garden', count: 1 }, { name: 'Gardening notes', count: 2 }, { name: 'Garden design', count: 5 }],
+    collections: [{ key: 'series:Garden notes', name: 'Garden notes', tag: '系列:Garden notes', kindLabel: '系列', count: 20 }] })
+  try {
+    const buttons = emptySuggestions(h.tree)
+    assert.deepEqual(buttons.map(node => node.props['aria-label']), [
+      '按已加载标签筛选：Garden，1 篇', '按已加载标签筛选：Garden design，5 篇',
+      '按已加载标签筛选：Gardening notes，2 篇', '按已加载专栏或系列筛选：系列 · Garden notes，20 篇',
+      '按已加载标签筛选：Kitchen garden，8 篇',
+    ])
+    assert.ok(buttons.every(node => node.props.type === 'button' && node.props.onClick))
+    buttons[0].props.onClick()
+    assert.equal(h.emitted[0][0], 'suggest')
+    assert.deepEqual({ ...h.emitted[0][1] }, { kind: 'tag', label: 'Garden', value: 'Garden', count: 1 })
+    h.state.hasResults = true
+    assert.equal(emptySuggestions(h.tree).length, 0)
+    h.state.hasResults = false
+    h.state.bookmarksUnavailable = true
+    assert.equal(emptySuggestions(h.tree).length, 0)
+    assert.equal(emptyMessage(h.tree), '已加载文章中没有匹配项')
+    h.state.bookmarksUnavailable = false
+    h.state.query = 'x'.repeat(81)
+    assert.equal(emptySuggestions(h.tree).length, 0)
+    h.state.query = '   '
+    assert.equal(emptySuggestions(h.tree).length, 0)
+    assert.equal(h.emitted.length, 1, 'computing or hiding suggestions does not change filters')
+  } finally { h.stop() }
 })
 
 test('exact collection suggestions survive the shared limit ahead of looser tag matches', () => {
@@ -258,13 +268,15 @@ test('exact collection suggestions survive the shared limit ahead of looser tag 
   assert.deepEqual(suggestions.map(item => item.value), [
     '系列:Garden', '专栏:Garden notes', 'My garden 0', 'My garden 1', 'My garden 2',
   ])
+  const h = mountedEmpty({ query: ' GARDEN ', tags, collections })
+  try { assert.deepEqual(Array.from(h.setup.suggestions.value, item => ({ ...item })), suggestions) } finally { h.stop() }
   assert.deepEqual(suggestLoadedBlogFilters('garden', false, tags, collections, 1), [suggestions[0]])
   assert.deepEqual(suggestLoadedBlogFilters('garden', true, tags, collections), [])
   assert.deepEqual(suggestLoadedBlogFilters('garden', false, tags, collections, 0), [])
   assert.deepEqual(suggestLoadedBlogFilters('missing', false, tags, collections), [])
 })
 
-test('saved-only suggestions count only loaded bookmarks and never offer unsaved matches', async () => {
+test('saved-only empty state receives only loaded bookmark suggestions and preserves filter semantics', async () => {
   const h = harness({ initial: [
     row('one', 'Garden,系列:Garden'),
     row('two', 'Garden,系列:Garden,专栏:Garden notes'),
@@ -276,15 +288,21 @@ test('saved-only suggestions count only loaded bookmarks and never offer unsaved
     s.search.value = 'garden'
     s.activeTag.value = 'Other'
     await settle()
-    assert.equal(s.searchSuggestions.value.length, 0)
+    assert.equal(s.savedOnly.value, true)
+    assert.equal(s.filteredPosts.value.length, 0)
+    assert.deepEqual(listSuggestions(s), [])
+    assert.deepEqual([...s.savedTags.value], [])
     h.savedSlugs.value = new Set(['one'])
     await settle()
-    assert.deepEqual(values(s.searchSuggestions.value).map(item => [item.kind, item.value, item.count]), [
-      ['tag', 'Garden', 1], ['collection', '系列:Garden', 1], ['tag', '系列:Garden', 1],
-    ])
+    assert.deepEqual([...s.savedTags.value].map(item => [item.name, item.count]), [['Garden', 1], ['系列:Garden', 1]])
+    assert.deepEqual([...s.savedCollections.value].map(item => [item.tag, item.count]), [['系列:Garden', 1]])
     assert.equal(s.allTags.value.find(item => item.name === 'Garden').count, 2)
     assert.equal(s.collectionGroups.value.find(item => item.name === 'Garden').count, 2)
-    s.selectSearchSuggestion(s.searchSuggestions.value[1])
+    const suggestions = listSuggestions(s)
+    assert.deepEqual(suggestions.map(item => [item.kind, item.value, item.count]), [
+      ['tag', 'Garden', 1], ['collection', '系列:Garden', 1], ['tag', '系列:Garden', 1],
+    ])
+    s.selectSearchSuggestion(suggestions[1])
     await settle()
     assert.equal(s.savedOnly.value, true)
     assert.deepEqual(values(s.filteredPosts.value).map(item => item.slug), ['one'])
@@ -293,7 +311,7 @@ test('saved-only suggestions count only loaded bookmarks and never offer unsaved
   } finally { h.unmount() }
 })
 
-test('compiled empty-result suggestions rank loaded exact series first without fetching or changing filters', async () => {
+test('empty-state suggestion clicks use the parent filter handler without fetching or changing history', async () => {
   const h = harness({ initial: [
     row('one', 'Garden design,系列:Garden'),
     row('two', 'Kitchen garden,专栏:Garden notes'),
@@ -304,19 +322,22 @@ test('compiled empty-result suggestions rank loaded exact series first without f
     h.state.activeTag.value = 'Unloaded tag'
     await settle()
     assert.equal(h.state.filteredPosts.value.length, 0)
-    const suggestions = h.state.searchSuggestions.value
+    const suggestions = listSuggestions(h.state)
     assert.equal(suggestions[0].kind, 'collection')
     assert.equal(suggestions[0].value, '系列:Garden')
     assert.equal(suggestions[0].count, 1)
-    assert.equal(suggestions[1].value, 'Garden design') // tag wins an equal-quality tie
+    assert.equal(suggestions[1].value, 'Garden design')
+    h.state.selectSearchSuggestion(suggestions[0])
+    await settle()
+    assert.deepEqual(values(h.state.filteredPosts.value).map(item => item.slug), ['one'])
     assert.equal(h.state.search.value, 'garden')
-    assert.equal(h.state.activeTag.value, 'Unloaded tag')
+    assert.equal(h.state.activeTag.value, '')
     assert.equal(h.calls.length, 0)
     assert.equal(h.storage.writes.length, 0)
-    h.state.activeTag.value = ''
+    h.state.selectedCollection.value = ''
     await settle()
     assert.equal(h.state.filteredPosts.value.length, 2)
-    assert.equal(h.state.searchSuggestions.value.length, 0)
+    assert.deepEqual(listSuggestions(h.state), [])
     assert.equal(h.calls.length, 0)
   } finally { h.unmount() }
 })
@@ -369,7 +390,9 @@ test('locale-independent suggestions agree with compiled loaded search without r
     h.state.activeTag.value = 'Unloaded tag'
     await settle()
     assert.equal(h.state.filteredPosts.value.length, 0)
-    assert.deepEqual(values(h.state.searchSuggestions.value).map(item => item.value), ['INDEX', '系列:INDEX', '系列:INDEX'])
+    assert.deepEqual(values(h.state.allTags.value).map(item => item.name), ['INDEX', '系列:INDEX'])
+    assert.deepEqual(values(h.state.collectionGroups.value).map(item => item.tag), ['系列:INDEX'])
+    assert.deepEqual(listSuggestions(h.state).map(item => item.value), ['INDEX', '系列:INDEX', '系列:INDEX'])
     assert.equal(h.state.search.value, 'index')
     assert.equal(h.state.activeTag.value, 'Unloaded tag')
     assert.equal(h.state.savedOnly.value, false)
@@ -379,7 +402,7 @@ test('locale-independent suggestions agree with compiled loaded search without r
     h.state.activeTag.value = ''
     await settle()
     assert.equal(h.state.filteredPosts.value.length, 1)
-    assert.equal(h.state.searchSuggestions.value.length, 0)
+    assert.equal(listSuggestions(h.state).length, 0)
     assert.equal(h.calls.length, 0)
   } finally { h.unmount() }
 })

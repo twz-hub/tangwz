@@ -6,7 +6,11 @@ const SocialLinks = defineAsyncComponent(() => import('@/components/SocialLinks.
 const PageFooter = defineAsyncComponent(() => import('@/components/PageFooter.vue'))
 const BlogListEmpty = defineAsyncComponent({
   loader: () => import('@/components/BlogListEmpty.vue'),
-  errorComponent: () => h('p', { role: 'status' }, '暂无匹配文章，请修改筛选条件。'),
+  errorComponent: () => h('p', { role: 'status' }, '筛选说明暂未加载，请修改搜索或清除筛选后重试。'),
+  onError: (error, _retry, fail) => {
+    optionalToolLoaderFailures.add(error)
+    fail()
+  },
 })
 const BlogPostTags = defineAsyncComponent(() => import('@/components/BlogPostTags.vue'))
 const BlogBookmarkButton = defineAsyncComponent(() => import('@/components/BlogBookmarkButton.vue'))
@@ -26,7 +30,6 @@ import {
 import { fetchPosts, type PostSummary } from '@/lib/api'
 import { extractBlogCollections, parseBlogCollectionTag } from '@/lib/blog-collections-minimal'
 import { browseBlogCollections } from '@/lib/blog-collection-browser'
-import { suggestLoadedBlogFilters } from '@/lib/blog-search-suggestions'
 import type { BlogArchiveFilter, matchesBlogArchiveFilter } from '@/lib/blog-archive'
 
 const navigation = { '/tangwz': 'Tangwz 主页', '/love': '情侣空间', '/guestbook': '留言板', '/about': '关于' }
@@ -260,13 +263,6 @@ const LazyHighlight = defineAsyncComponent<Component>({
   delay: 0,
 })
 const BlogSearchHighlight = computed(() => search.value.trim() && searchMode.value === 'phrase' ? LazyHighlight : BlogSearchTextFallback)
-const searchSuggestions = computed(() => searchTooLong.value ? [] : suggestLoadedBlogFilters(
-  search.value,
-  filteredPosts.value.length > 0,
-  savedOnly.value ? savedTags.value : allTags.value,
-  savedOnly.value ? savedCollections.value : collectionGroups.value,
-))
-
 function plainSearchKey(event: KeyboardEvent): boolean {
   return !event.isComposing && event.keyCode !== 229 && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
 }
@@ -1250,15 +1246,9 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
             <div v-else-if="filteredPosts.length === 0" class="state">
               <BlogListEmpty :saved-only="savedOnly" :has-saved="!!savedSlugs.size" :bookmarks-unavailable="readUnavailable" :filtering="listFiltering"
                 :has-posts="!!posts.length" :has-more="hasMore" :searching="!!search.trim() && !searchTooLong"
-                :has-facets="!!(activeTag || selectedCollection || archiveFiltering)"
-                @relax="relaxSearchFacets" @show-all="savedOnly = false; searchInput?.focus()" @edit="searchInput?.focus()" />
-              <ul v-if="searchSuggestions.length && !readUnavailable" class="search-suggestions" aria-label="已加载标签建议">
-                <li v-for="suggestion in searchSuggestions" :key="`${suggestion.kind}:${suggestion.value}`">
-                  <button class="tag-chip suggestion-chip" type="button" :aria-label="`按已加载${suggestion.kind === 'collection' ? '专栏或系列' : '标签'}筛选：${suggestion.label}，${suggestion.count} 篇`" @click="selectSearchSuggestion(suggestion)">
-                    <span>{{ suggestion.label }}</span><span class="tag-count">{{ suggestion.count }}</span>
-                  </button>
-                </li>
-              </ul>
+                :has-facets="!!(activeTag || selectedCollection || archiveFiltering)" :query="search" :has-results="filteredPosts.length > 0"
+                :tags="savedOnly ? savedTags : allTags" :collections="savedOnly ? savedCollections : collectionGroups"
+                @suggest="selectSearchSuggestion" @relax="relaxSearchFacets" @show-all="savedOnly = false; searchInput?.focus()" @edit="searchInput?.focus()" />
               <p v-if="moreResults" role="status">{{ loadingMore ? '正在查找更多文章…' : '还有文章未加载，可用下方按钮继续；每次查找最多读取 3 批摘要。' }}</p>
               <button v-if="filtering || savedOnly" class="btn ghost" type="button" @click="resetFilters">清除全部筛选，浏览文章</button>
               <RouterLink v-else :to="homePath" class="btn ghost">返回主页</RouterLink>
@@ -1580,8 +1570,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
   gap: 8px;
 }
 
-.collection-list,
-.search-suggestions {
+.collection-list {
   display: grid;
   gap: 6px;
   margin: 0;
@@ -1589,8 +1578,7 @@ const nowText = computed(() => siteSettings.value?.now_text || blogConfig.now)
   list-style: none;
 }
 
-.collection-chip,
-.suggestion-chip {
+.collection-chip {
   display: flex;
   align-items: center;
   justify-content: space-between;

@@ -33,6 +33,16 @@
 
 保留原有入场设施、鼠标倾斜与明确的键盘焦点；动效用于一次性引导或交互反馈，不使用签名常驻流光。头像继续使用统一 Lightbox。保留减弱动态效果、触屏、长文本换行和外链提示。
 
+## Block112：冷 JS 减重与空态建议键盘恢复（2026-12-21，本地工程验收完成，交付核验见外部 STATUS）
+
+- 先重建精确Block111 HEAD的冷闭包基线 **74,499／7,119 B JS／CSS**，将未命中时的已加载标签／专栏／系列建议计算和列表迁入原已懒加载的 `BlogListEmpty`。纯提取后实测 **74,084／7,058 B**（JS减415 B）才深化交互；源码冻结的最终fresh build为 **74,106／7,100 B**（JS减393 B）。**74,500 B**硬预算未改，本块至少减300 B的目标≤**74,199 B**；口径为入口与BlogList静态依赖并集逐文件gzip，不含动态后代，非线上网络或设备性能。
+- 子组件直接复用canonical `suggestLoadedBlogFilters`，不新增另一套排名；仍只用已加载摘要，最多五项，收藏模式只传已加载收藏facet，读取不可用时隐藏未核实建议。保留80字符／Unicode边界、原标签／合集筛选选择和父级归档清理。列表仍为原 `.state` 内空态说明的兄弟，不包进窄容器；父侧栏计数样式已按复审恢复，子组件48px目标与focus-visible独立保留。
+- 原生建议按钮新增有限上下键与Home／End首尾导航，Escape通过原edit事件返回搜索框；只移动焦点、不环绕／选用，IME、修饰键及已处理事件不接管，Enter／空格／Tab保持原生。实际选择仍发给既有父handler，桌面返回搜索框、手机收起筛选并回持久筛选按钮，不写搜索历史／存储或请求额外数据，不增加主页显眼面板或露出写博客入口。
+- `BlogListEmpty` loader失败复用本实例可选工具错误标记路径，仅提供局部恢复文字；原搜索和清除全部筛选仍可使用，显式重挂载可重试，不自动循环。真实运行时错误仍由实际ErrorBoundary处理；卸载后的迟到导入不恢复界面／焦点。既有其他工具行为不变。
+- 聚焦 **105/105**，0失败／取消／跳过／todo。新增实际编译父／子模板、可控异步loader与真实ErrorBoundary的Vue内存renderer集成，覆盖延迟加载、动态收藏facet、读取不可用、兄弟结构、键盘边界／IME、双端焦点、失败后重挂载与卸载竞态、运行时错误区别及Unicode边界；手工prop helper不再是唯一集成证据。新增Stage10产物断言检查原动态import边和建议代码／CSS不进入冷闭包。未运行真实浏览器／视觉／Axe／读屏／实体设备，Ego不可用；DOM指令、服务和布局仍用测试桩，不能冒充浏览器端到端。
+- attempt1完整check退出0（Node **3,234总／3,226通过／8既有skip**），但非必要helper变更触发源码指纹保护，未执行门禁，不计整批；改动已撤回，attempt2全量源码冻结。唯一计入的attempt2 `npm run check`退出0：上述Node结果，Worker／Functions类型、vue-tsc heap1536 MiB、构建、资源完整性**218引用／123文件／缺失孤儿0**和既有预算均通过。同一fresh build Stage4／5／6／BlogList／Post／Home六门禁 **113/113**（**7／24／71／4／4／3**），所有门禁0失败／取消／跳过／todo；**731源／231产物**指纹贯穿并匹配磁盘。Nest壳＋deferred experience gzip **1,685＋48,538＝50,223／54,000 B**，不含共享依赖／可选后代。全量保留**318条Vue fixture warnings**、Stage6门禁35条与本机API变量／Nest构建提示，不称零warning。CPU0、Node并发1／heap768 MiB、显式vue-tsc heap1536 MiB；未等其他lane释放或连续静默，不干预其他进程，不称机器独占。
+- 严格两次只读workflow代理执行（依赖勘察、源码复审）、无嵌套委派；一次脚本解析失败发生于代理启动前，未产生执行。复审发现的父侧栏CSS误删与手工helper覆盖缺口由协调者直接修复，不追加或恢复代理。10路径范围审计通过，772个baseline tracked文件中764个范围外未变，两条受保护生产TODO原文不变；错误 `worker/migrations/0005_auth_rate_limit.sql` 不存在／未执行，有限凭证模式扫描新增命中0（非完整secret audit），历史Block111及更早文档保持原样。`git diff --check`通过。访客简约／隐藏写博客入口；不改Worker／Functions／Nest／API／路由／存储schema／依赖／其他lane／subhub-worker，不部署、迁移、写生产数据或改Cloudflare，不合并B→main。完整日志与指纹在 `output/block112-final/`。
+
 ## Block111：本机收藏空态与读取恢复（2026-12-21，本地工程验收完成，交付核验见外部 STATUS）
 
 - 在原BlogList的“只看收藏”路径区分当前确认无收藏、当前无法核实和已知收藏暂无公开内容。沿用 `tangwz:blog-bookmarks` 的字符串数组及共享ref／pending模型；拒绝读取、损坏JSON、错误结构和部分无效条目视为不可读，不丢弃本页已知状态、不覆盖损坏原文。恢复后以当前可读快照为底合并本标签页pending增删；缺key和有效 `[]` 仍确认空，quota／写入失败继续是会话内状态，不误当读取失败。localStorage没有CAS，仍不作真正并发read/set原子保证。
