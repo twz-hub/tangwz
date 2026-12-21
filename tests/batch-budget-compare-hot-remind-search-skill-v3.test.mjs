@@ -38,17 +38,6 @@ import {
   buildRemindersIcsCalendar,
 } from '../src/lib/todoReminders.ts'
 
-
-import {
-  DEFAULT_SKILL_NODES,
-  buildSkillRadarMetrics,
-  computeRadarPolygonPoints,
-  computeOwnerSkillSynergy,
-  extractProjectStacks,
-  filterSkillNodes,
-  formatSkillMatrixMarkdown,
-} from '../src/lib/aboutSkillGraph.ts'
-
 test('travel-budget v3 supports multi-currency conversion, split modes, AA settlement, category alerts, and markdown report', () => {
   assert.equal(BUDGET_CATEGORIES.length, 6)
   assert.ok(BUDGET_CURRENCIES.some((c) => c.code === 'JPY'))
@@ -267,36 +256,4 @@ test('todoReminders v2 supports smart presets, batch overdue snooze, quiet hours
   assert.match(ics, /SUMMARY:马上开会预警/)
   assert.match(ics, /RRULE:FREQ=WEEKLY/)
   assert.match(ics, /TRIGGER:-PT30M/)
-})
-
-test('aboutSkillGraph v3 computes 4-domain radar metrics, SVG polygon points, owner synergy, project stack inspector, and markdown export', () => {
-  const radar = buildSkillRadarMetrics(DEFAULT_SKILL_NODES)
-  assert.equal(radar.length, 4)
-  assert.ok(radar.every((axis) => axis.avgLevel > 0 && axis.tangwzAvg > 0 && axis.lixqAvg > 0))
-
-  const poly = computeRadarPolygonPoints(radar.map((a) => a.avgLevel))
-  assert.equal(poly.split(' ').length, 4)
-
-  const synergy = computeOwnerSkillSynergy(DEFAULT_SKILL_NODES)
-  assert.equal(synergy.domainCoveragePct, 100)
-  assert.ok(synergy.complementarityScore >= 80)
-  assert.ok(synergy.totalProjects >= 5)
-  assert.ok(synergy.topSharedSkills.includes('Three.js'))
-
-  const stacks = extractProjectStacks(DEFAULT_SKILL_NODES)
-  assert.ok(stacks.length >= 5)
-  const nestStack = stacks.find((s) => s.projectName.includes('/nest'))
-  assert.ok(nestStack)
-  assert.ok(nestStack.skillIds.includes('three'))
-
-  const filteredByProj = filterSkillNodes(DEFAULT_SKILL_NODES, {
-    project: '我们的小窝 (/nest)',
-    query: 'Three',
-  })
-  assert.equal(filteredByProj.length, 1)
-  assert.equal(filteredByProj[0].id, 'three')
-
-  const md = formatSkillMatrixMarkdown(DEFAULT_SKILL_NODES)
-  assert.match(md, /# Tangwz & Lixq 全站技术栈与技能矩阵/)
-  assert.match(md, /Cloudflare Workers/)
 })

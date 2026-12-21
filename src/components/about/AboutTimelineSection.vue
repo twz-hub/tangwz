@@ -295,7 +295,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section class="card glass enter" style="--d: 0.305s" aria-label="站点时间线">
+  <section class="card glass liquid-glass enter" style="--d: 0.305s" aria-label="站点时间线">
     <!-- 顶栏：标题 + 视图切换 + 分类筛选 -->
     <div class="timeline-head">
       <div class="timeline-title-wrap">
@@ -769,7 +769,8 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.card { padding: 24px 28px; display: grid; gap: 14px; }
+.card { min-width: 0; padding: 24px 28px; display: grid; gap: 14px; overflow-wrap: anywhere; }
+.liquid-glass { background: transparent; }
 .card-title { font-size: 14px; font-weight: 600; color: rgba(255, 255, 255, 0.72); letter-spacing: 0.08em; }
 .timeline-head, .timeline-title-wrap, .timeline-view-switch, .timeline-filters, .timeline-toolbar-row, .timeline-periods, .timeline-search-group, .timeline-tag-bar, .timeline-summary-bar, .timeline-stat-group, .timeline-action-group, .timeline-detail-head, .timeline-detail-title-row, .timeline-nav-group, .timeline-nav-controls, .timeline-inline-foot, .timeline-detail-foot, .timeline-detail-links { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .timeline-head, .timeline-toolbar-row, .timeline-summary-bar, .timeline-detail-head, .timeline-inline-foot, .timeline-detail-foot { justify-content: space-between; }
@@ -779,7 +780,7 @@ onBeforeUnmount(() => {
 .skill-filter-chip:hover, .skill-filter-chip:focus-visible, .skill-filter-chip.is-active, .timeline-tag-chip:hover, .timeline-tag-chip:focus-visible, .timeline-tag-chip.is-active, .timeline-action-btn.is-active { color: var(--text-strong); border-color: rgba(165, 180, 252, 0.52); }
 .skill-cat-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
 .timeline-controls { display: grid; gap: 10px; }
-.timeline-search-input { min-width: 170px; padding: 5px 12px; border-radius: 999px; font-size: 12px; color: var(--text-strong); outline: none; }
+.timeline-search-input { width: 100%; min-width: 0; max-width: 240px; padding: 5px 12px; border-radius: 999px; font-size: 12px; color: var(--text-strong); outline: none; }
 .timeline-search-input::placeholder { color: rgba(255, 255, 255, 0.45); }
 .timeline-search-input:focus-visible { border-color: rgba(165, 180, 252, 0.55); }
 .timeline-tag-label { font-size: 11.5px; color: rgba(255, 255, 255, 0.56); }
@@ -823,7 +824,7 @@ onBeforeUnmount(() => {
 .compare-selectors { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .compare-field { flex: 1; min-width: 180px; display: grid; gap: 4px; }
 .compare-label { font-size: 11.5px; color: rgba(255, 255, 255, 0.6); }
-.compare-select { width: 100%; padding: 6px 10px; border-radius: 10px; font-size: 12px; color: var(--text-strong); background: rgba(15, 23, 42, 0.55); }
+.compare-select { width: 100%; min-width: 0; padding: 6px 10px; border-radius: 10px; font-size: 12px; color: var(--text-strong); background: rgba(15, 23, 42, 0.55); }
 .compare-vs { font-size: 12px; font-weight: 700; color: var(--accent-soft); padding-top: 16px; }
 @media (max-width: 560px) {
   .card { padding: 20px 18px; }
