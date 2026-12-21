@@ -237,12 +237,14 @@ export interface CoupleMoment {
 export async function coupleListMomentsPaged(
   limit = 20,
   beforeId?: number,
+  signal?: AbortSignal,
 ): Promise<CoupleMoment[]> {
   const params = new URLSearchParams({ limit: String(limit) })
   if (beforeId) params.set('before_id', String(beforeId))
   const data = await fetchJson<{ moments: CoupleMoment[] }>(
     `${API_BASE}/api/couple/moments?${params}`,
     8000,
+    { signal },
   )
   return data.moments
 }

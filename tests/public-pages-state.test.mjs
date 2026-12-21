@@ -9,6 +9,7 @@ import vm from 'node:vm'
 import { compileScript, parse } from '@vue/compiler-sfc'
 import MarkdownIt from 'markdown-it'
 import { applyMarkdownImageDimensions } from '../src/lib/markdown-image-size.ts'
+import * as coupleCountdown from '../src/lib/coupleCountdown.ts'
 import ts from 'typescript'
 import * as vue from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
@@ -248,15 +249,7 @@ test('couple counts and quotes follow local calendar days through DST and skip a
       '@/composables/useSiteSettings': { useSiteSettings: () => vue.ref(null) },
       '@/composables/useCoupleProfile': { useCoupleProfile: () => vue.ref(null) },
       '@/composables/usePausableInterval': { usePausableInterval: noop }, '@/lib/api': {},
-      '@/utils': { safeStorage: { get: () => null, set: () => {}, remove: () => {} } },
-      '@/lib/coupleAlbum': { collectAlbumPhotos: () => [], filterAlbumPhotos: () => [], formatAlbumDate: () => '' },
-      '@/lib/coupleCountdown': {
-        calendarDay: (v) => { const d = typeof v === 'string' ? v.split('-').map(Number) : [v.getFullYear(), v.getMonth() + 1, v.getDate()]; return Math.floor(Date.UTC(d[0], d[1] - 1, d[2]) / 86400000) },
-        computeYearMonthDayBreakdown: () => ({ years: 0, months: 0, days: 0 }),
-        computeNextAnniversary: () => ({ nextDate: '2025-01-01', daysLeft: 100, yearsCount: 1 }),
-        computeMilestoneInfo: () => ({ current: 0, next: 100, daysLeft: 28, progress: 72, targetDate: '2024-04-09' }),
-        buildDateDisplays: () => [],
-      },
+      '@/lib/coupleCountdown': coupleCountdown,
     }, { window: { matchMedia: () => ({ matches: true }), clearTimeout: noop }, cancelAnimationFrame: noop, requestAnimationFrame: () => ++frames })
     state.now.value = new Date(2024, 2, 11, 0, 1)
     assert.equal(state.daysTogether.value, 71)

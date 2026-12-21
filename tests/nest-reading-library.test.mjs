@@ -3,9 +3,9 @@ import { test } from 'node:test'
 import { SHELF_BOOKS, getShelfBook } from '../src/nest/bookshelf-catalog.ts'
 import { getReadingBook, parseReadingBookmark, readingBookmarkKey, readingBooks } from '../src/lib/nest-reading-library.ts'
 
-test('every non-journal shelf book resolves to its own complete original reading content', () => {
-  const catalogue = SHELF_BOOKS.filter((book) => book.kind !== 'journal')
-  assert.equal(catalogue.length, 13)
+test('every original non-record shelf book resolves to its own complete reading content', () => {
+  const catalogue = SHELF_BOOKS.filter((book) => book.kind === 'poetry' || book.kind === 'essay')
+  assert.equal(catalogue.length, 7)
   assert.equal(readingBooks.length, catalogue.length)
   assert.equal(new Set(readingBooks.map((book) => book.id)).size, readingBooks.length)
   const contents = new Set()
@@ -26,18 +26,19 @@ test('every non-journal shelf book resolves to its own complete original reading
       chapterIds.add(chapter.id)
     }
   }
-  assert.equal(contents.size, 48)
+  assert.equal(contents.size, 30)
   assert.equal(getReadingBook('diary'), undefined)
+  assert.equal(getReadingBook('couple-album'), undefined)
   assert.equal(getReadingBook('missing'), undefined)
 })
 
 test('bookmarks keep chapter and page separate for every physical book', () => {
-  const book = getReadingBook('star-post')
+  const book = getReadingBook('spring-notes')
   const data = { chapter: book.chapters[1].id, page: 4 }
   assert.deepEqual(parseReadingBookmark(book, JSON.stringify(data)), data)
-  assert.equal(parseReadingBookmark(getReadingBook('rain-house'), JSON.stringify(data)), null)
-  assert.equal(new Set(readingBooks.map((book) => readingBookmarkKey(book.id))).size, 13)
-  assert.equal(getShelfBook(book.id).kind, 'story')
+  assert.equal(parseReadingBookmark(getReadingBook('summer-tide'), JSON.stringify(data)), null)
+  assert.equal(new Set(readingBooks.map((book) => readingBookmarkKey(book.id))).size, 7)
+  assert.equal(getShelfBook(book.id).kind, 'poetry')
 })
 
 test('the seasonal volume has one stable chapter for every month and keeps an independent bookmark', () => {

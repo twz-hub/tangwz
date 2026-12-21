@@ -153,24 +153,25 @@ test('quota failures block leaving and changing identity; same-author reauthenti
   assert.deepEqual(events, [['choose', 'daily']]); assert.equal(JSON.parse(options.storage.get('tangwz:nest-answer:tangwz:remember')).input.content, '不能丢的回答')
 })
 
-test('shelf categories expose all 16 books and the distinct six/six/one/three groups without selecting a book', t => {
+test('shelf categories expose records, poems, seasons, and private journals without selecting a book', t => {
   const { state, events } = component(t, 'NestShelfPicker', { selected: 'diary' })
   assert.equal(state.visibleBooks.value.length, 16)
-  for (const [kind, count] of [['story', 6], ['poetry', 6], ['essay', 1], ['journal', 3]]) {
+  for (const [kind, count] of [['record', 9], ['poetry', 6], ['essay', 1]]) {
     state.filter.value = kind
     assert.equal(state.visibleBooks.value.length, count)
-    assert.ok(state.visibleBooks.value.every(book => book.kind === kind))
+    if (kind === 'record') assert.ok(state.visibleBooks.value.every(book => ['journal', 'record'].includes(book.kind)))
+    else assert.ok(state.visibleBooks.value.every(book => book.kind === kind))
   }
   state.filter.value = 'all'
   assert.equal(state.visibleBooks.value.length, 16)
   assert.deepEqual(events, [])
 })
 
-test('random choice covers the filtered originals while excluding private books and the current book', t => {
-  const { state, props, events, random } = component(t, 'NestShelfPicker', { selected: 'star-post' })
-  for (const category of ['all', 'story', 'poetry', 'essay']) {
+test('random choice covers original reading books while excluding records and the current book', t => {
+  const { state, props, events, random } = component(t, 'NestShelfPicker', { selected: 'couple-album' })
+  for (const category of ['all', 'poetry', 'essay']) {
     state.filter.value = category
-    const expected = catalogue.SHELF_BOOKS.filter(book => book.kind !== 'journal' && book.id !== props.selected && (category === 'all' || book.kind === category))
+    const expected = catalogue.SHELF_BOOKS.filter(book => !['journal', 'record'].includes(book.kind) && book.id !== props.selected && (category === 'all' || book.kind === category))
     events.length = 0
     for (let index = 0; index < expected.length; index++) {
       random.value = (index + 0.5) / expected.length
@@ -179,13 +180,13 @@ test('random choice covers the filtered originals while excluding private books 
     assert.deepEqual(events.map(([, id]) => id), expected.map(book => book.id))
     assert.ok(events.every(([event]) => event === 'choose'))
   }
-  state.filter.value = 'journal'
+  state.filter.value = 'record'
   events.length = 0
   state.chooseRandomBook()
-  assert.deepEqual(events, [], 'Private records cannot be opened randomly')
+  assert.deepEqual(events, [], 'Record books are not random recommendations')
   state.filter.value = 'all'
   props.selected = 'diary'
-  assert.equal(state.randomBooks.value.length, 13, 'A private current book does not remove any original candidate')
+  assert.equal(state.randomBooks.value.length, 7, 'A private current book does not remove any original candidate')
   state.filter.value = 'essay'
   props.selected = 'twelve-windows'
   events.length = 0
@@ -195,13 +196,13 @@ test('random choice covers the filtered originals while excluding private books 
 })
 
 test('busy state blocks manual and random selection, and filtered-out or invalid ids never emit', t => {
-  const { state, props, events } = component(t, 'NestShelfPicker', { selected: 'star-post', busy: true })
-  state.chooseBook('rain-house')
+  const { state, props, events } = component(t, 'NestShelfPicker', { selected: 'spring-notes', busy: true })
+  state.chooseBook('couple-album')
   state.chooseRandomBook()
   assert.deepEqual(events, [])
   props.busy = false
   state.filter.value = 'poetry'
-  state.chooseBook('rain-house')
+  state.chooseBook('couple-album')
   state.chooseBook('missing')
   assert.deepEqual(events, [])
   state.chooseBook('summer-tide')
@@ -230,7 +231,7 @@ test('picker reveal targets the book instead of the selected category and filter
   assert.equal(queries.includes('[aria-pressed="true"]'), false)
   currentVisible = false
   container.querySelector = selector => selector === '[data-shelf-book][aria-pressed="true"]' ? null : { getBoundingClientRect: () => ({ bottom: 130 }) }
-  state.filter.value = 'story'
+  state.filter.value = 'record'
   await vue.nextTick()
   assert.equal(container.scrollTop, 0)
   assert.deepEqual(events, [], 'Filtering and positioning do not choose a book or move focus')
@@ -255,19 +256,19 @@ test('random selection retains the private draft gate and only leaves after a su
   options.storageWritable = true
   picker.state.chooseRandomBook()
   assert.deepEqual(timeline, ['save', 'save', 'choose'])
-  assert.deepEqual(journal.events, [['choose', 'star-post']])
+  assert.deepEqual(journal.events, [['choose', 'spring-notes']])
   assert.equal(JSON.parse(journal.writes[1][1]).input.title, '仍在写的书页')
 })
 
 test('choosing the current original keeps the chapter and reading position instead of remounting the book', async t => {
-  const { state, events, writes } = component(t, 'NestReadingBook', { bookId: 'star-post' })
+  const { state, events, writes } = component(t, 'NestReadingBook', { bookId: 'spring-notes' })
   let focused = 0
   state.shell.value = { querySelector: selector => selector === '.change-book' ? { focus(options) { assert.equal(options.preventScroll, true); focused++ } } : null }
   state.openChapter(2)
   state.remember(4, 125)
   state.chooserOpen.value = true
   const before = { revision: state.readerRevision.value, bookmark: JSON.stringify(state.bookmark.value) }
-  state.chooseShelfBook('star-post')
+  state.chooseShelfBook('spring-notes')
   await vue.nextTick()
   assert.equal(state.mode.value, 'reading')
   assert.equal(state.chapterIndex.value, 2)
@@ -279,12 +280,12 @@ test('choosing the current original keeps the chapter and reading position inste
   assert.equal(writes.length, 1)
   state.chooseShelfBook('missing')
   assert.deepEqual(events, [])
-  state.chooseShelfBook('rain-house')
-  assert.deepEqual(events, [['choose', 'rain-house']])
+  state.chooseShelfBook('summer-tide')
+  assert.deepEqual(events, [['choose', 'summer-tide']])
 })
 
 test('original-book Escape closes the chooser and restores its trigger before the next Escape closes the book', async t => {
-  const { state, events } = component(t, 'NestReadingBook', { bookId: 'star-post' })
+  const { state, events } = component(t, 'NestReadingBook', { bookId: 'spring-notes' })
   let focused = 0
   state.shell.value = { querySelector: selector => selector === '.change-book' ? { focus() { focused++ } } : null }
   state.chooserOpen.value = true
@@ -301,7 +302,7 @@ test('original-book Escape closes the chooser and restores its trigger before th
 })
 
 test('returning to contents keeps the active chapter visible across compact and spacious reflows', async t => {
-  const { state } = component(t, 'NestReadingBook', { bookId: 'star-post' })
+  const { state } = component(t, 'NestReadingBook', { bookId: 'spring-notes' })
   state.contentsHeight.value = 230
   await vue.nextTick()
   assert.equal(state.contentsSize.value, 1)
@@ -326,7 +327,7 @@ test('returning to contents keeps the active chapter visible across compact and 
 })
 
 test('a saved chapter is marked and located from the cover while a fresh book starts at the first contents page', async t => {
-  const book = library.getReadingBook('star-post')
+  const book = library.getReadingBook('spring-notes')
   const saved = component(t, 'NestReadingBook', { bookId: book.id }, { bookmark: JSON.stringify({ chapter: book.chapters[2].id, page: 2, offset: 55 }) })
   saved.state.showContents()
   saved.state.contentsHeight.value = 230

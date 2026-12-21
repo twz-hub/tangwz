@@ -1,4 +1,3 @@
-import { storyBooks } from '../content/nest-stories.ts'
 import { poetryBooks } from '../content/nest-poems.ts'
 import { seasonalBook } from '../content/nest-months.ts'
 import { getShelfBook, type ReadingBookId } from '../nest/bookshelf-catalog.ts'
@@ -8,13 +7,13 @@ export interface ReadingBook {
   id: ReadingBookId
   title: string
   subtitle: string
-  kind: 'story' | 'poetry' | 'essay'
+  kind: 'poetry' | 'essay'
   color: string
   chapters: ReadingChapter[]
 }
 export interface ReadingBookmark { chapter: string; page: number; offset?: number }
 
-export const readingBooks: ReadingBook[] = [...storyBooks, ...poetryBooks, seasonalBook].map((book) => ({ ...book, id: book.id as ReadingBookId, color: getShelfBook(book.id)!.color }))
+export const readingBooks: ReadingBook[] = [...poetryBooks, seasonalBook].map((book) => ({ ...book, id: book.id as ReadingBookId, color: getShelfBook(book.id)!.color }))
 export function getReadingBook(id: string): ReadingBook | undefined { return readingBooks.find((book) => book.id === id) }
 
 export function readingBookmarkKey(id: ReadingBookId): string { return `tangwz:nest-reading:${id}` }
