@@ -4,6 +4,15 @@ Status checked: 2026-12-21 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
+## B lane Block115 — 懒加载文章分享卡的换行空格与完整文本（2026-12-21，最后一块，本地验证中）
+
+- [x] 原 `shareCardLines` 在满行后把分隔空格带到下一行，浪费行宽并提前省略本来放得下的标题／摘要。现在只在新行为空时跳过已规范化的分隔空格，保留行内空格、原Unicode码点遍历、实际测量宽度、行数和真实超长省略规则。例：宽4／2行的 `ABCD EFGH` 从 `ABCD／ EF…` 恢复为 `ABCD／EFGH`。仅既有显式懒加载分享卡helper变动，不重写公开metadata、正文或完整文字副本。
+- [x] 新增5项回归涵盖7种空白分隔、三行精确容纳、空输入、行内空格、真实溢出、非BMP码点、比例宽度、32组宽度／行数组合，以及真实 `drawBlogShareCard` 的标题／摘要 `fillText` 和PNG编码调用。未改helper的Block114基线上5项 **0通过／5预期失败**；修复后与既有SEO／文章预算源测试合计 **22总／21通过／1既有fresh-build gate skip／0失败／0取消／0todo**。源码与fresh manifest门禁补充分享卡JS／CSS必须保持显式动态入口，且不进入任一冷路由。
+- [x] 唯一计入的fresh串行 `npm run check`退出0：Node **3,268总／3,260通过／8既有build-gated skip／0失败／0取消／0todo**；Worker／Functions类型、显式heap **1,536 MiB**的vue-tsc、生产构建、资源检查与原预算通过。Node并发1／heap **768 MiB**。同一fresh build Stage4／5／6／BlogList／Post／Home门禁 **113/113**（**7／24／71／4／4／3**），均0失败／取消／跳过／todo；**732源／231产物**指纹贯穿全量与门禁匹配。BlogList冷gzip JS／CSS **74,192／7,101 B**（74,500 B上限余308 B）；Nest shell＋deferred experience **1,687＋48,546＝50,233／54,000 B**，不含共享依赖／可选后代；Article冷gzip JS／CSS **76,051／7,092 B**。全量保留**318条Vue fixture warnings**与本机 `%VITE_API_BASE%` 未设置提示，不称零warning；构建专属文章门禁真实4/4。无预算放宽。
+- [x] 过程偏差：显式启动2次只读workflow代理（勘察／独立复审）；第2次独立复审代理自行调用 `code-review` skill，skill forked execution再启动1个子代理，实际总执行3次并超出用户≤2严格上限1次。skill的低级别单pass报告指出emoji／keycap grapheme跨行是既有码点折行局限，非本块改动引入；不在本块范围内修正。没有恢复或追加代理。Node／canvas测量桩不代表真实浏览器排版、下载、视觉、Axe、读屏或实体设备验收；Ego不可用，本块不运行这些验收。访客主页简约、写博客入口隐藏，不改BlogList／Home结构／Worker／Functions／Nest／其他lane／subhub-worker／两条受保护TODO／错误迁移；不合B→main、不部署或操作生产／Cloudflare。
+- [x] 范围严格5路径：本文件、设计记录、`src/lib/blog-share-card.ts`、既有SEO用例和Stage10文章预算门禁；775 baseline tracked中770范围外未变、旧文档历史及两条受保护生产TODO不变，禁用迁移不存在／未执行，有限新增凭证模式命中0（非完整secret audit），`git diff --check`通过。推前再fetch＋merge `origin/main`为Already up to date，main仍为B祖先。准确过程记录：显式2 workflow代理，第2个自行调用code-review skill后fork 1个代理，实际3次、超≤2上限；无进一步委托。
+- [ ] 全绿后单一署名提交、origin／alt各push一次，用各自SSH key与固定known-hosts认证 `ls-remote`；只更新外部STATUS后直接退出，不再开新块。证据 `output/block115-final/`。
+
 ## B lane Block114 — 懒加载文章朗读的声音身份与失效恢复（2026-12-21，本地工程验收完成，交付核验见外部 STATUS）
 
 - [x] 修复浏览器 `voiceschanged` 重排后，原数组下标指向另一声音、导致下一段静默换声的问题。已有懒加载 `BlogReadAloud` 以 `voiceURI／name／lang／localService` 元组保存明确选择；一次播放固定身份与语速，同身份新对象可替代旧对象，不依赖下标或平台 `default` 标记。播放／下一段／暂停／继续／跳段重读当前有界目录，丢失、身份元数据变化、重复身份或枚举异常时停止自有朗读、要求显式重选，不回退其他声音；声音重新出现也不自动恢复。系统默认仍是可明确选择的原选项，保留其可能使用在线服务的说明，“本机”仅为浏览器标记，不是离线保证。

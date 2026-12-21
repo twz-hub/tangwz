@@ -33,6 +33,13 @@
 
 保留原有入场设施、鼠标倾斜与明确的键盘焦点；动效用于一次性引导或交互反馈，不使用签名常驻流光。头像继续使用统一 Lightbox。保留减弱动态效果、触屏、长文本换行和外链提示。
 
+## Block115：文章分享卡换行不再浪费分隔空格（2026-12-21，最后一块，本地验证中）
+
+- 仅深化现有显式打开的文章分享卡。原码点折行把满行后的规范化分隔空格放在新行开头，导致 `ABCD EFGH` 在宽4／2行时错误生成 `ABCD／ EF…`。helper现在只在空的新行跳过该空格；保留行内空格、原空白规范化、码点完整性、真实 `measureText` 宽度、行数和省略号规则。公开metadata与卡片外完整文字不改，不新增访客面板、站主入口、请求、存储、依赖或路由。
+- 新增5项回归覆盖7种空白、行内空格／空值、2／3行精确容量、真实超长、省略号、非BMP码点、比例宽度和32组容量组合；实际 `drawBlogShareCard` 的1200×630画布、标题／摘要 `fillText` 和PNG编码亦检查。未改helper时新增5项全部预期失败；修复后SEO＋文章预算源测试 **22总／21通过／1既有fresh-build gate skip／0失败／0取消／0todo**。实际canvas是确定性测量桩，不是系统字体／浏览器像素或真实下载验收。
+- Stage10源及fresh-build manifest门禁增加分享卡必须是文章显式动态入口、JS／CSS不进任一冷路由的断言；不把helper移进BlogList冷路径，不提高74,500 B cap，也不改Nest shell＋deferred experience的54,000 B限制。唯一计入fresh串行 `npm run check`退出0：Node **3,268／3,260通过／8既有build-gated skip／0失败／0取消／0todo**，Worker／Functions类型、heap1536 MiB vue-tsc、构建、资源和原预算通过；Node并发1／heap768 MiB。同一fresh build六门禁 **113/113**（7／24／71／4／4／3），各0失败／取消／跳过／todo；**732源／231产物**指纹匹配。BlogList冷gzip JS／CSS **74,192／7,101 B**（cap余308 B），Nest shell＋deferred experience **1,687＋48,546＝50,233／54,000 B**，Article冷JS／CSS **76,051／7,092 B**。保留318条Vue fixture warnings与本机API变量提示，不称零warning。
+- 过程偏差：显式2次只读workflow代理（勘察／独立源码复审）；第二个复审代理自行调用 `code-review` skill，skill forked execution再启动1个代理，实际3次执行，超出用户≤2严格上限1次。复审结果无本块变更的已确认缺陷；嵌套skill的低级别单pass报告指出keycap／ZWJ emoji按码点跨行是helper原有局限，不是本块引入，未扩展范围修复。不再启动／恢复任何代理。测试串行、Node heap768 MiB、vue-tsc heap1536 MiB，不等释放通知或连续静默，不干预其他工作树。Ego不可用；本块未运行真实浏览器／视觉／Axe／读屏／实体设备验收。范围严格5路径，775个baseline tracked中770范围外文件和此前文档历史、两条受保护生产TODO未改；禁用迁移不存在／未执行，有限凭证模式扫描新增命中0（非完整secret audit），`git diff --check`通过。仅本地全绿后单一署名提交、origin／alt各仅push一次，专用SSH key＋固定known-hosts认证ls-remote并更新外部STATUS后直接退出，不再开新块；不合并B→main，不部署或操作Worker／D1／生产数据／Cloudflare／Nest／其他lane／subhub-worker，两条受保护生产TODO和错误迁移不变。
+
 ## Block114：朗读声音身份与显式失效恢复（2026-12-21，本地工程验收完成，交付核验见外部 STATUS）
 
 - 既有 `BlogReadAloud` 只在明确打开文章朗读时加载。本块不改访客BlogList／Home布局或隐藏站主入口；只修声音列表重排后数字下标指向另一声音的问题。选择保存 `voiceURI／name／lang／localService` 元组，`default` 标记变化不改变身份；同一身份的新平台对象可供后续段落使用，一次run固定语速，选择控件在run期间保持禁用并有handler保护。

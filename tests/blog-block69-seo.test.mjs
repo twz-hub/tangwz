@@ -257,6 +257,68 @@ test('Block69 share-card wrapping preserves visible text with explicit ellipsis'
   assert.equal(shareCardLines('A🌙B', value => Array.from(value).length, 10, 1).join(''), 'A🌙B')
 })
 
+test('Block115 share-card wrapping does not spend a new line on a separator space', () => {
+  const measure = value => Array.from(value).length
+  for (const separator of [' ', '   ', '\t', '\n', '\r\n', ' ', '　']) {
+    assert.deepEqual(shareCardLines(`ABCD${separator}EFGH`, measure, 4, 2), ['ABCD', 'EFGH'], JSON.stringify(separator))
+    assert.deepEqual(shareCardLines(`ABCD${separator}EFGH${separator}IJKL`, measure, 4, 3), ['ABCD', 'EFGH', 'IJKL'])
+  }
+  assert.deepEqual(shareCardLines('ABC DEFG', measure, 4, 2), ['ABC', 'DEFG'], 'A separator already on the previous line stays trimmed')
+  assert.deepEqual(shareCardLines('AB CD', measure, 5, 1), ['AB CD'], 'In-line separators are retained')
+  assert.deepEqual(shareCardLines('  ABCD   ', measure, 4, 1), ['ABCD'])
+  assert.deepEqual(shareCardLines(' \t\n ', measure, 4, 2), [])
+})
+
+test('Block115 share-card truncation reserves ellipsis for actual omitted content', () => {
+  const measure = value => Array.from(value).length
+  assert.deepEqual(shareCardLines('ABCD EFGH IJKLM', measure, 4, 3), ['ABCD', 'EFGH', 'IJK…'])
+  assert.deepEqual(shareCardLines('ABCD EFGH', measure, 4, 1), ['ABC…'])
+  assert.deepEqual(shareCardLines('ABCD EFGH IJKL', measure, 4, 2), ['ABCD', 'EFG…'])
+  assert.deepEqual(shareCardLines('ABCD EFGH IJKL ', measure, 4, 3), ['ABCD', 'EFGH', 'IJKL'])
+  assert.deepEqual(shareCardLines('ABCD EFGHI', measure, 4, 2), ['ABCD', 'EFG…'])
+})
+
+test('Block115 share-card wrapping keeps code points and respects proportional separator widths', () => {
+  const measure = value => Array.from(value).reduce((sum, point) => sum + (point === ' ' ? 1 : 2), 0)
+  assert.deepEqual(shareCardLines('山🌙 间🪴', measure, 4, 2), ['山🌙', '间🪴'])
+  assert.deepEqual(shareCardLines('A🌙 B山 C🪴', measure, 4, 3), ['A🌙', 'B山', 'C🪴'])
+  assert.deepEqual(shareCardLines('A🌙 B山 C🪴D', measure, 4, 3), ['A🌙', 'B山', 'C…'])
+  assert.deepEqual(shareCardLines('A B', measure, 5, 1), ['A B'])
+})
+
+test('Block115 share-card wrapping uses all available lines without losing non-space content', () => {
+  const measure = value => Array.from(value).length
+  const tokens = ['ABCD', '山间🌙路', 'A🌙B山', 'EFGH']
+  for (let width = 1; width <= 8; width++) {
+    for (let count = 1; count <= 4; count++) {
+      const text = tokens.slice(0, count).map(token => Array.from(token).slice(0, width).join('')).join(' ')
+      const lines = shareCardLines(text, measure, width, count)
+      assert.ok(lines.length <= count, `${width}/${count}: line count`)
+      assert.ok(lines.every(line => line === line.trim() && measure(line) <= width), `${width}/${count}: bounds`)
+      assert.equal(lines.join('').replaceAll(' ', ''), text.replaceAll(' ', ''), `${width}/${count}: content`)
+      assert.equal(lines.some(line => line.includes('…')), false, `${width}/${count}: no omitted content`)
+    }
+  }
+})
+
+test('Block115 actual share-card drawing preserves exact-fit spaced public title and summary before PNG export', async () => {
+  const texts = []
+  const context = { fillStyle: '', font: '', fillRect() {}, measureText: value => ({ width: Array.from(value).length * 264 }), fillText: (...args) => texts.push(args), drawImage: () => assert.fail('no image access') }
+  const canvas = { width: 0, height: 0, getContext: () => context, toBlob: callback => callback(new Blob(['png'], { type: 'image/png' })) }
+  const meta = article()
+  meta.articleTitle = 'ABCD EFGH IJKL'
+  meta.description = '山间🌙路 A🌙B山 EFGH'
+  const data = blogShareCardData(meta)
+  drawBlogShareCard(canvas, data)
+  assert.deepEqual(texts.filter(([, , y]) => y >= 147 && y <= 279).map(([value]) => value), ['ABCD', 'EFGH', 'IJKL'])
+  assert.deepEqual(texts.filter(([, , y]) => y >= 365 && y <= 437).map(([value]) => value), ['山间🌙路', 'A🌙B山', 'EFGH'])
+  assert.equal(canvas.width, 1200)
+  assert.equal(canvas.height, 630)
+  assert.equal((await blogShareCardBlob(canvas)).type, 'image/png')
+  assert.equal(meta.articleTitle, 'ABCD EFGH IJKL', 'Metadata is never rewritten')
+  assert.equal(meta.description, '山间🌙路 A🌙B山 EFGH')
+})
+
 test('Block69 share-card canvas exports only fixed text primitives and PNG blob', async () => {
   const operations = []
   const context = { fillStyle: '', font: '', fillRect: (...args) => operations.push(['rect', ...args]), measureText: text => ({ width: Array.from(text).length * 10 }), fillText: (...args) => operations.push(['text', ...args]), drawImage: () => assert.fail('no source image draw') }

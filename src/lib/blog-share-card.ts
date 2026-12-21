@@ -42,7 +42,8 @@ export function shareCardLines(text: string, measure: (value: string) => number,
         return lines
       }
     }
-    line += point
+    // A separator at a wrap boundary must not consume the next line's width.
+    if (line || point !== ' ') line += point
   }
   if (line.trim()) lines.push(line.trim())
   return lines

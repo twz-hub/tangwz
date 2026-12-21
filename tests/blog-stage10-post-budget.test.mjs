@@ -139,6 +139,8 @@ test('article keeps direct Markdown, lazy image Lightbox, accessible feedback sc
   assert.doesNotMatch(source, /^import .*BlogPostInteractions/m)
   assert.doesNotMatch(source, /^import .*BlogReadAloud/m)
   assert.match(source, /import\('@\/components\/BlogReadAloud\.vue'\)/)
+  assert.doesNotMatch(source, /^import .*BlogShareCard/m)
+  assert.match(source, /import\('@\/components\/BlogShareCard\.vue'\)/)
   assert.match(source, /v-html="renderedArticle.html"/)
   assert.match(source, /:disabled="interactionsLoading" :aria-expanded="interactionsOpen" @click="toggleInteractions"/)
   assert.match(source, /反馈与笔记仅保存在当前浏览器，不会上传；当前未开放公开评论/)
@@ -151,12 +153,12 @@ test('article keeps direct Markdown, lazy image Lightbox, accessible feedback sc
 // Source tests run before build. Main integration runs this gate after its fresh build:
 // BLOG_STAGE10_BUILD=1 node --test tests/blog-stage10-post-budget.test.mjs
 // Never use a previous artifact to claim this split's byte savings.
-test('fresh build article cold JS stays within 114750 bytes and optional feedback/speech remain outside every cold route', {
+test('fresh build article cold JS stays within 114750 bytes and optional feedback/speech/share card remain outside every cold route', {
   skip: process.env.BLOG_STAGE10_BUILD !== '1' && 'Run explicitly after fresh integration build with BLOG_STAGE10_BUILD=1',
 }, async () => {
   const manifest = JSON.parse(await readFile(privateManifestPath, 'utf8'))
   const articleKey = 'src/views/BlogPostView.vue'
-  const deferredKeys = ['src/components/BlogPostInteractions.vue', 'src/components/BlogReadAloud.vue']
+  const deferredKeys = ['src/components/BlogPostInteractions.vue', 'src/components/BlogReadAloud.vue', 'src/components/BlogShareCard.vue']
   for (const key of deferredKeys) {
     assert.equal(manifest[key]?.isDynamicEntry, true)
     assert.ok(manifest[articleKey].dynamicImports?.includes(key), `${key} remains an explicit article import`)
