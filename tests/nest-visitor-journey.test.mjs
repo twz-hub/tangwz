@@ -1074,7 +1074,12 @@ test('route sharing exports fixed route codes only; typing previews without appl
   assert.match(textOf(transfer.preview()), /添一把火.*摸摸麦麦.*喝杯热茶/)
   assert.equal(guide.control('restore').disabled, false)
   const facts = panel.props.state
+  const transferSummary = sharing.children.find(node => node.type === 'summary')
+  const restore = guide.control('restore')
+  restore.focus()
   await guide.send('restore', undefined, keyboardClick())
+  await vue.nextTick()
+  assert.equal(panel.document.activeElement, transferSummary, 'restoring from the focused control returns focus to the surviving sharing disclosure')
   assert.deepEqual(guide.rows(), ['fire', 'pet', 'tea'])
   assert.deepEqual(guide.counts(), [1, 0])
   assert.equal(transfer.draft(), undefined, 'adoption closes sharing and clears the temporary input and preview')

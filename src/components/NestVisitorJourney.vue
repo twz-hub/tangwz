@@ -125,7 +125,7 @@ const routeAction = computed(() => {
     if (surface?.open && event.currentTarget === surface && routeOpen.value && snapshot === route.value && facts === props.state
       && routeView.value && button && surface.contains(button) && !button.disabled && accepts(event, presentation, session, generation)) {
       const next = routeEditor?.apply(button.getAttribute('data-route-action'), button.getAttribute('data-route-action') === 'restore' ? routeCodeDraft.value : button.getAttribute('data-route-id'), Number(button.getAttribute('data-route-direction')), facts)
-      if (next) { route.value = next; clearTransfer() }
+      if (next) { route.value = next; closeTransfer(true) }
     }
   }
 })

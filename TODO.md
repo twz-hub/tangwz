@@ -451,6 +451,15 @@ Shared project backlog. Agents should update this file when an item is completed
 
 ## Nest Cartoon Redesign (2026-12-12, Branch Only)
 
+### 第一百一十三块 Nest：路线采用后的焦点连续性（2026-12-21，本地工程验收完成，最后一块交付核验见外部 STATUS）
+- [x] 访客在既有默认收拢的路线分享／恢复里可信采用有效路线后，输入层关闭、草稿与预览清空，焦点回到仍存在的“路线分享／恢复”summary，不再留在已移除的恢复按钮。成功路线编辑复用原 `closeTransfer(true)`，沿用焦点范围／外层打开／页面可见守卫；外部编辑不抢焦点。没有新访客入口、状态字段、持久化、网络、路由、timer或Three.js资源，真实事实／场景请求和完成规则不变。
+- [x] 增强既有分享回归：先聚焦恢复按钮，以keyboard-generated click替身执行采用，等待Vue更新后断言焦点落在分享summary；原路线、草稿清理、撤回／重做、真实事实不变和无场景反应断言保留。分享格式与可信事件／epoch／session／generation／IME、隐藏和失效清理守卫不变。Fake renderer不代表浏览器原生默认按键、实际Tab顺序或辅助技术验收。
+- [x] 最终冻结源码聚焦 **119/119**、0失败／取消／跳过／todo；唯一串行 fresh `npm run check` 退出 **0**：Node **3,229总／3,222 pass／7个既有build-gated skip／0 fail／0 cancelled／0 todo**，Worker／Functions／Vue类型、Vite生产构建、资源和原性能预算通过。同一fresh build六项Blog／Home显式门禁 **24/24**、0失败／取消／跳过／todo；门禁前后 **230个**构建产物与私有清单SHA-256一致。Node测试并发1、其他heap768MiB，vue-tsc wrapper实证 **1536MiB**。资源结果：引用 217 个资源（已扫描 123 个文件），缺失/孤儿 0。
+- [x] fresh manifest三个Nest dynamic-entry Node zlib gzip：NestView **1,687 B**＋NestExperience **46,689 B**＋NestVisitorJourney **5,343 B**＝**53,719 B（≤54,000，余281 B）**；BlogList cold JS **74,091 B（≤74,500，余409 B）**。未抬预算或移至未测chunk；三个entry直加不是依赖闭包，gzip不是线上传输／GPU显存／FPS。保留 **174条Vue fixture warnings**（useId 110／缺profileKey 61／Date 3）、2条本机`%VITE_API_BASE%`提示和0条`PLUGIN_TIMINGS`诊断，不声称零warning。
+- [x] 本块只计 `final1` 聚焦→全量→同构建门禁与测量整链实际exit0；证据在忽略目录 `output/nest-hundredthirteenth/`，含完整日志、`measurement-final.json`、`validation-summary-final.json`和指纹。首次默认SSH fetch因host-key verification失败，显式origin key＋known-hosts后成功，`merge --ff-only origin/main`返回Already up to date；main仍为`9e0ce7f7334557248e8fd68e0a6cb0fa3d8eafd4`祖先。TODO尚未加入时范围断言因允许集合含TODO、实际只有两文件diff失败，文档完成后重新审计；未将该前置审计失败算作通过，未覆盖attempt日志。
+- [x] 范围仅本条TODO、`src/components/NestVisitorJourney.vue`与`tests/nest-visitor-journey.test.mjs`；769个范围外跟踪路径及TODO本块外逐字节不变，交付前审计、diff与新增凭证模式扫描核实后以外部STATUS记录（模式扫描不是完整secret audit）。错误迁移不存在／未执行。严格 **2/2** 个只读scout、无更多／嵌套代理；另一个scout提出的菜单关闭与pending lazy feature竞态未纳入此焦点小修复，不声称已修复。Ego不可用，未做真实浏览器／Axe／视觉／读屏／实体设备验收；未等释放通知或连续60秒门槛，未干预其他工作树进程。
+- 最后一块交付边界：全绿且文档完成后只在本分支单一署名提交；origin／alt各用专用SSH key及指定known-hosts各push一次，认证`ls-remote`核完整SHA与main不变，推后仅更新外部STATUS，不追加仓库提交。不合main、不部署／上线、不迁移、不操作Worker／D1／生产／Cloudflare；不读取／提交私钥内容、token、口令、`.dev.vars`或本机敏感设置。用户11:35派发为当日最后一块，完成提交双推与STATUS后直接退出，不再开新块。
+
 ### 第一百一十二块 Nest：分享层级退出与原生动作导航（2026-12-21，本地工程验收完成，交付核验见外部 STATUS）
 - [x] 在既有双层折叠路线分享／恢复中，焦点位于分享输入或预览控件内时第一次独立 Escape 仅收起分享层、清除本页输入草稿与预览，并回焦“路线分享／恢复”summary；外层临时路线及其 undo／redo 分支保留。held-key repeat 仍阻止穿层；第二次独立 Escape 才关闭外层路线并沿用原有清理。沿用可用性、可见性、composition／IME、默认阻止、epoch、session、scene generation、当前事件目标与过时处理器守卫；关闭后旧 input／restore 回调无效，重新打开同样预览也不能复活旧恢复回调。既不自动采用分享码，也不改真实完成／场景请求事实。
 - [x] 移除 Nest“更多互动”外层按钮组的 Arrow／Home／End 伪菜单式 roving focus；按钮保留原生 Tab／Shift+Tab、Enter／空格和普通方向键行为。避免把焦点移至闭合 disclosure 内不可见按钮。保留首次打开焦点进入、Escape 关闭与回触发器、IME与关闭清理；面板继续作为原生 group，不冒充 menu。原有导出策略测试与 helper 未改。
