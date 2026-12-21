@@ -812,7 +812,7 @@ test('prune control is explicit and undoable, tracks new facts without auto-edit
 
 test('keyboard route editing preserves native controls and nests Escape dismissal with focus restoration', async t => {
   const state = ['cat', 'tea'].reduce((value, kind, index) => complete(value, index + 1, kind), journey.createVisitorJourneyState(6))
-  const panel = mount(state), guide = routeHarness(panel)
+  const panel = mount(state), guide = routeHarness(panel), transfer = transferHarness(panel, guide)
   t.after(() => panel.app.unmount())
   const section = panel.all().find(value => value.type === 'section')
   const parentEscapes = []
@@ -830,7 +830,7 @@ test('keyboard route editing preserves native controls and nests Escape dismissa
   const hint = panel.all().find(value => /-route-boundary$/.test(value.props.id ?? ''))
   const editGroup = panel.all().find(value => value.props['aria-label'] === '路线编辑')
   assert.equal(editGroup.props['aria-describedby'], hint.props.id)
-  assert.match(panel.text(), /Tab\/Shift\+Tab 浏览，Enter\/空格操作，Escape 收起并回标题/)
+  assert.match(panel.text(), /Tab\/Shift\+Tab 浏览，Enter\/空格操作，Escape 逐层收起并回标题/)
   assert.ok(panel.buttons().filter(value => value.props['data-route-action']).every(value => value.props.type === 'button'))
 
   for (const key of ['Tab', 'Shift+Tab']) {
@@ -893,6 +893,22 @@ test('keyboard route editing preserves native controls and nests Escape dismissa
   assert.equal(outsideEscape.cancelBubble, false, 'Escape outside the disclosure remains available to the parent menu')
   assert.equal(parentEscapes.length, 1)
   assert.equal(guide.surface().open, true, 'an outside Escape does not clear a still-open route')
+
+  await transfer.open()
+  const transferInput = transfer.draft(), transferSummary = panel.all().find(value => value.type === 'details' && value.props.class === 'route-transfer').children.find(value => value.type === 'summary')
+  transferInput.focus()
+  const sharingEscape = deliver(keyEvent('keydown', 'Escape'))
+  assert.equal(sharingEscape.cancelBubble, true, 'Escape inside sharing is handled before the parent menu')
+  await vue.nextTick()
+  assert.equal(guide.surface().open, true, 'Escape inside sharing does not close the route')
+  assert.equal(panel.document.activeElement, transferSummary)
+  assert.equal(transfer.draft(), undefined)
+  const summaryEscape = deliver(keyEvent('keydown', 'Escape'))
+  await vue.nextTick()
+  assert.equal(summaryEscape.cancelBubble, true, 'a separate Escape on the sharing summary closes the outer route')
+  assert.equal(guide.surface().open, false)
+  assert.equal(parentEscapes.length, 1)
+  await guide.open()
 
   guide.control('prune').focus()
   const composingEscape = deliver(keyEvent('keydown', 'Escape', { isComposing: true }))
@@ -961,6 +977,61 @@ test('composition lifecycle alone protects Enter and Escape when browser key fla
   assert.equal(escape.defaultPrevented, false)
   await guide.open()
   assert.deepEqual(guide.counts(), [0, 0])
+})
+
+test('Escape closes nested route sharing without losing route history or reviving stale callbacks', async t => {
+  const facts = journey.createVisitorJourneyState(6)
+  const panel = mount(facts), guide = routeHarness(panel), transfer = transferHarness(panel, guide)
+  t.after(() => panel.app.unmount())
+  await guide.open()
+  await guide.send('preset', 'quiet')
+  await guide.send('toggle', 'fire')
+  await guide.send('undo')
+  assert.deepEqual(guide.counts(), [1, 1], 'the route has both undo and redo history')
+  await transfer.open()
+  await transfer.enter('nest1:custom:fire,pet,tea')
+  const input = transfer.draft(), staleInput = input.props.onInput
+  const restore = guide.control('restore'), stale = guide.surface().props.onClick
+  const summary = panel.all().find(value => value.type === 'details' && value.props.class === 'route-transfer').children.find(value => value.type === 'summary')
+  const section = panel.all().find(value => value.type === 'section')
+  const escape = (repeat = false) => {
+    const event = keyEvent('keydown', 'Escape', { repeat })
+    Object.defineProperty(event, 'target', { value: panel.document.activeElement })
+    section.props.onKeydown(event)
+    return event
+  }
+  input.focus()
+  const first = escape()
+  assert.equal(first.defaultPrevented, true)
+  assert.equal(first.cancelBubble, true)
+  await vue.nextTick()
+  assert.equal(guide.surface().open, true)
+  assert.deepEqual(guide.counts(), [1, 1])
+  assert.deepEqual(guide.rows(), ['tea', 'curtain', 'art'])
+  assert.equal(transfer.draft(), undefined)
+  assert.equal(transfer.preview(), undefined)
+  assert.equal(panel.document.activeElement, summary)
+  assert.equal(escape(true).cancelBubble, true)
+  assert.equal(guide.surface().open, true, 'holding Escape cannot close the next disclosure')
+  input.value = 'nest1:custom:fire'
+  staleInput(currentTarget(new TestInputEvent(), input))
+  stale(delegated(click(), restore, guide.surface()))
+  await vue.nextTick()
+  assert.equal(transfer.draft(), undefined)
+  await transfer.open()
+  await transfer.enter('nest1:custom:fire,pet,tea')
+  stale(delegated(click(), guide.control('restore'), guide.surface()))
+  await vue.nextTick()
+  assert.deepEqual(guide.counts(), [1, 1], 'reopening the same preview cannot revive its old restore callback')
+  assert.deepEqual(guide.rows(), ['tea', 'curtain', 'art'])
+  assert.equal(escape().cancelBubble, true)
+  await vue.nextTick()
+  assert.equal(guide.surface().open, true)
+  assert.equal(escape().cancelBubble, true)
+  await vue.nextTick()
+  assert.equal(guide.surface().open, false, 'the next independent Escape closes only the outer route')
+  assert.equal(panel.props.state, facts)
+  assert.deepEqual(panel.emitted, [])
 })
 
 function transferHarness(panel, guide) {

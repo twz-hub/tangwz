@@ -451,6 +451,15 @@ Shared project backlog. Agents should update this file when an item is completed
 
 ## Nest Cartoon Redesign (2026-12-12, Branch Only)
 
+### 第一百一十二块 Nest：分享层级退出与原生动作导航（2026-12-21，本地工程验收完成，交付核验见外部 STATUS）
+- [x] 在既有双层折叠路线分享／恢复中，焦点位于分享输入或预览控件内时第一次独立 Escape 仅收起分享层、清除本页输入草稿与预览，并回焦“路线分享／恢复”summary；外层临时路线及其 undo／redo 分支保留。held-key repeat 仍阻止穿层；第二次独立 Escape 才关闭外层路线并沿用原有清理。沿用可用性、可见性、composition／IME、默认阻止、epoch、session、scene generation、当前事件目标与过时处理器守卫；关闭后旧 input／restore 回调无效，重新打开同样预览也不能复活旧恢复回调。既不自动采用分享码，也不改真实完成／场景请求事实。
+- [x] 移除 Nest“更多互动”外层按钮组的 Arrow／Home／End 伪菜单式 roving focus；按钮保留原生 Tab／Shift+Tab、Enter／空格和普通方向键行为。避免把焦点移至闭合 disclosure 内不可见按钮。保留首次打开焦点进入、Escape 关闭与回触发器、IME与关闭清理；面板继续作为原生 group，不冒充 menu。原有导出策略测试与 helper 未改。
+- [x] 冻结源码聚焦 **119/119**、0失败／取消／跳过／todo；串行 fresh `npm run check` 退出 **0**：Node **3,229总／3,222 pass／7个既有 build-gated skip／0 fail／0 cancelled／0 todo**，Worker／Functions／Vue类型、Vite生产构建、既有资源完整性和性能预算通过。同一 fresh build 六项 Blog／Home 显式门禁 **24/24**、0失败／取消／跳过／todo；门禁前后 **230个**构建产物与私有清单 SHA-256一致。Node测试并发1、其他Node heap768MiB，vue-tsc wrapper实证 `--max-old-space-size=1536`。保留 **174条**Vue fixture warnings（`useId()`110、缺`profileKey`61、Date fixture 3）、2条本机`%VITE_API_BASE%`未设置提示和1条`PLUGIN_TIMINGS`构建诊断；不声称零warning。
+- [x] 同一 fresh manifest 三个 Nest dynamic-entry Node zlib gzip：NestView **1,683 B**＋NestExperience **46,686 B**＋NestVisitorJourney **5,340 B**＝**53,709 B（≤54,000 B，余291 B）**；BlogList cold JS **74,093 B（≤74,500 B，余407 B）**。既有预算未抬高，功能未迁至未测 chunk；三entry直加不是完整依赖闭包，Node gzip不是线上传输／GPU显存／FPS。本机资源检查为 **217项引用／123文件／缺失孤儿0**。
+- [x] 失败历史不混作通过：早先三个聚焦尝试分别暴露错误测试夹具 (`transfer` 未声明、`transferInput` 重复声明)，修复后重跑；一次早期全量任务 exit 1 的可用日志缺失，原因未验证、明确不归因。`accepted-1` 的聚焦 **120/120**、完整 **3,230总／3,223 pass／7 skip／0 fail**、同构建门禁 **24/24**、预算测量都通过，但其测试文件误含一份重复既有IME生命周期测试，故作为被取代轮而非最终源码验收。删除重复项并增强嵌套Escape／重开旧回调回归后，最终按聚焦→全量→同构建门禁串行重跑，以上列为准。证据与日志在忽略目录 `output/nest-hundredtwelfth/`，重点 `focused-accepted-2.log`、`check-accepted-2.log`、`build-gates-accepted-2.log`、`measurement-accepted-2.json`、`validation-summary-accepted-2.json` 与推前审计。
+- [x] 对照 Block112 开始 SHA `2dc68656354d8ae145f76734a928abd319b5c9ab`：严格仅本条TODO、`NestExperience.vue`、`NestVisitorJourney.vue`及两个对应测试共五路径；**767个**范围外跟踪文件 hash 不变，TODO本块之外与开始基线逐字节一致，`git diff --check`通过。追加凭证模式扫描命中0（非完整secret audit）；错误迁移 `0005_auth_rate_limit.sql` 未存在／未执行。共 **2/2** 个只读 scout，无额外或嵌套代理；fresh fetch/`merge --ff-only origin/main`为Already up to date，main为`9e0ce7f7334557248e8fd68e0a6cb0fa3d8eafd4`。Fake SFC/Node只测到源码契约，不代表浏览器原生键盘、视觉焦点、读屏、Axe或设备验收；Ego不可用，未运行浏览器验收。不合main、不部署／上线、不操作生产／Worker／D1／Cloudflare。
+- 交付边界：全绿且文档完成后仅本分支一个署名提交；origin／alt各用其专用SSH key和指定known-hosts push一次并认证`ls-remote`核完整SHA与main不变。推后仅更新外部 STATUS，不追加仓库提交；停止等评审。未读取／提交私钥内容、token、口令、`.dev.vars`或本机敏感设置。
+
 ### 第一百一十一块 Nest：路线分享与恢复（2026-12-21，本地工程验收完成，交付核验见外部 STATUS）
 - [x] 在既有双层折叠的本次相伴小径内提供手动路线分享码与恢复：`nest1:<预设或custom>:<固定停靠ID列表>` 仅保存 canonical preset 或 1–5 个固定、无重复停靠项，文本最大64字符；三种预设及3,619种有序自选路线逐一往返。拒绝未知版、字段、顺序伪装预设、过长／畸形／访问器／代理数据；不编码或恢复真实体验、奖励、完成状态、身份、日期、场景或会话事实。
 - [x] 导出只读且由访客手动复制；输入仅作本页只读预览，不访问链接、不自动应用，必须再经可信独立点击恢复为一个可撤回的纯路线编辑。当前相同／无效／被阻止操作不消耗撤回重做历史；撤回后新恢复清除重做分支。实际完成仍只由既有场景 revision／session／generation reducer 记录，恢复只重新投影现有事实。

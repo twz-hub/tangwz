@@ -81,6 +81,11 @@ function clearRoute(restoreFocus = false) {
   clearTransfer()
   if (restoreFocus && focused && !document.hidden) surface?.querySelector('summary')?.focus()
 }
+function closeTransfer(restoreFocus: boolean) {
+  const surface = transferSurface.value, focused = restoreFocus && surface?.contains(document.activeElement)
+  clearTransfer()
+  if (focused && routeOpen.value && !document.hidden) surface?.querySelector('summary')?.focus()
+}
 function clear() {
   epoch.value++
   opened.value = null
@@ -158,7 +163,11 @@ function guardKeyboard(event: KeyboardEvent) {
     if (event.type === 'keydown' && event.key === 'Enter') event.preventDefault()
   } else if (event.key === 'Escape') {
     if (event.type !== 'keydown' || !routeSurface.value?.contains(event.target as Node) || !(routeOpen.value || event.repeat)) return
-    if (!event.defaultPrevented && !event.repeat) { event.preventDefault(); clearRoute(true) }
+    if (!event.defaultPrevented && !event.repeat) {
+      event.preventDefault()
+      if (transferOpen.value && transferSurface.value?.contains(event.target as Node)) closeTransfer(true)
+      else clearRoute(true)
+    }
   }
   event.stopPropagation()
 }
@@ -186,7 +195,7 @@ const JourneyContent = withCtx(() => {
       onToggle: routeDisclosure, onClick: routeAction.value }, [
       h('summary', '自选探访小径（不触发互动）'),
       routeOpen.value && routeView.value ? h('div', [
-        h('p', { id: id + '-route-boundary', class: 'boundary' }, 'Tab/Shift+Tab 浏览，Enter/空格操作，Escape 收起并回标题。顺序自选，不自动移动/互动。'),
+        h('p', { id: id + '-route-boundary', class: 'boundary' }, 'Tab/Shift+Tab 浏览，Enter/空格操作，Escape 逐层收起并回标题。顺序自选，不自动移动/互动。'),
         h('p', routeView.value.summary),
         h('details', { ref: transferSurface, class: 'route-transfer', open: transferOpen.value, onToggle: transferDisclosure }, [
           h('summary', '路线分享／恢复'),

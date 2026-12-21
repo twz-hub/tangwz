@@ -59,7 +59,6 @@ import { createVisitorReactionGate } from '@/nest/visitor-reaction'
 import { sampleTouchVector, validTouchFrameSample, type TouchPace, type TouchFrameSample } from '@/nest/touch-controls'
 import { isVisitorGreetingMood } from '@/nest/visitor-greetings'
 import type { CatInteractionAction } from '@/nest/cat-interaction-cards'
-import { shouldHandleActionMenuNavigation } from '@/nest/accessibility-policy'
 import type { RoomTimeMode, VisitorMood, VisitorReactionResult } from '@/nest/visitor-reaction'
 import { createVisitorJourneyState, reduceVisitorJourney, visitorJourneyRewards, type VisitorJourneyState } from '@/nest/visitor-journey'
 import { sampleCatStatus, type CatStatusSnapshot } from '@/nest/cat-status'
@@ -649,22 +648,11 @@ function closeActions(event: Event): void {
 }
 
 function actionsKey(event: KeyboardEvent): void {
-  if (!actionsOpen.value || event.isComposing || event.keyCode === 229) return
-  if (event.key === 'Escape') {
-    event.preventDefault()
-    actionsOpen.value = false
-    clearBoard()
-    actionsButton.value?.focus()
-    return
-  }
-  if (!shouldHandleActionMenuNavigation(event.key, event.target as HTMLElement | null, event.isComposing, event.keyCode)) return
-  const buttons = [...(actionsRef.value?.querySelectorAll<HTMLButtonElement>('.actions-panel button:not(:disabled)') ?? [])]
-  if (!buttons.length) return
+  if (!actionsOpen.value || event.isComposing || event.keyCode === 229 || event.key !== 'Escape') return
   event.preventDefault()
-  const index = buttons.indexOf(document.activeElement as HTMLButtonElement)
-  const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1
-    : (index + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length
-  buttons[next]?.focus()
+  actionsOpen.value = false
+  clearBoard()
+  actionsButton.value?.focus()
 }
 
 function performAction(kind: 'tea' | 'book' | 'curtain' | 'art'): void {

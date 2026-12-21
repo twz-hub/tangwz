@@ -751,6 +751,23 @@ test('visitor modal excludes station, reading, atlas, camera, joystick and page 
   assert.deepEqual(moves, [])
 })
 
+test('outer action controls retain native arrow, Home and End handling instead of pseudo-menu roving', () => {
+  const { state, document } = view()
+  state.actionsOpen.value = true
+  let hiddenFocus = 0
+  const activeButton = { focus() {} }
+  const hiddenDisclosureButton = { focus() { hiddenFocus++ } }
+  document.activeElement = activeButton
+  state.actionsRef.value = { querySelectorAll: () => [hiddenDisclosureButton, activeButton] }
+  for (const key of ['ArrowUp', 'ArrowDown', 'Home', 'End']) {
+    const event = { key, target: activeButton, isComposing: false, keyCode: 0, defaultPrevented: false, preventDefault() { this.defaultPrevented = true } }
+    state.actionsKey(event)
+    assert.equal(event.defaultPrevented, false, `${key} is not intercepted by the outer action group`)
+    assert.equal(state.actionsOpen.value, true)
+  }
+  assert.equal(hiddenFocus, 0, 'outer navigation cannot focus a button hidden inside a closed disclosure')
+})
+
 test('parent Escape closes the menu left available by a collapsed route and restores its trigger', () => {
   const { state } = view()
   let focus = 0
