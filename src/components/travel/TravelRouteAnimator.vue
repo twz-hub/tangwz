@@ -205,7 +205,7 @@ onBeforeUnmount(() => {
     </header>
 
     <div v-if="stops.length" class="tra-stage">
-      <svg class="tra-svg" viewBox="0 0 800 220" role="img" aria-label="旅行路线轨迹画布">
+      <svg class="tra-svg" viewBox="0 0 800 220" role="group" aria-label="旅行路线轨迹画布">
         <defs>
           <linearGradient :id="`tra-line-${uid}`" x1="0%" y1="0%" x2="100%" y2="0%">
             <stop offset="0%" stop-color="#55a88b" />
@@ -401,7 +401,7 @@ onBeforeUnmount(() => {
 .tra-track-bg, .tra-track-fg { fill: none; stroke-linecap: round; }
 .tra-track-bg { stroke: rgba(139, 224, 196, 0.18); stroke-width: 2; stroke-dasharray: 4 6; }
 .tra-track-fg { stroke-width: 3; transition: stroke-dashoffset 0.08s linear; }
-.tra-stop { cursor: pointer; outline: none; }
+.tra-stop { cursor: pointer; }
 .tra-dot { fill: #23473e; stroke: rgba(139, 224, 196, 0.55); stroke-width: 1.8; transition: fill 0.2s, r 0.2s; }
 .tra-stop.is-passed .tra-dot { fill: #8be0c4; stroke: #0b1b1c; }
 .tra-stop.is-current .tra-dot { fill: #fff; stroke: #8be0c4; stroke-width: 2.4; }

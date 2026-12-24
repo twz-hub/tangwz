@@ -2,12 +2,19 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import vm from 'node:vm'
-import { compileScript, parse } from '@vue/compiler-sfc'
+import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
 import * as vue from 'vue'
 
 const source = readFileSync(new URL('../src/views/AdminView.vue', import.meta.url), 'utf8')
-const script = ts.transpileModule(compileScript(parse(source).descriptor, { id: 'admin-state' }).content, {
+const descriptor = parse(source).descriptor
+const setup = compileScript(descriptor, { id: 'admin-state' })
+const template = compileTemplate({
+  source: descriptor.template.content, filename: 'AdminView.vue', id: 'admin-state',
+  compilerOptions: { bindingMetadata: setup.bindings },
+})
+assert.deepEqual(template.errors, [])
+const script = ts.transpileModule(`${setup.content}\n${template.code}`, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
 }).outputText
 const noop = () => {}
@@ -27,9 +34,13 @@ function deferred() {
 function fixture(api = {}, utils = {}) {
   const module = { exports: {} }
   const storage = new Map()
+  const session = new Map([['tangwz:admin-token', 'stale-session']])
+  const route = vue.reactive({ query: {} })
+  const moderationPanel = { name: 'GuestbookModerationPanel' }
   const settings = vue.ref({ tangwz_avatar: '/old.webp', lixq_avatar: '', tangwz_city: '', lixq_city: '', notice: '', now_text: '' })
   let unmount = noop, confirmations = 0
   const imports = {
+    'vue-router': { useRoute: () => route },
     '@/lib/api': { ApiError, adminListPosts: async () => [], coupleCheckAuth: async token => token === 'second' ? 'lixq' : 'tangwz', ...api },
     '@/composables/useSiteSettings': {
       useSiteSettings: () => settings, useSiteSettingsReady: () => vue.ref(true),
@@ -47,9 +58,10 @@ function fixture(api = {}, utils = {}) {
   }
   vm.runInNewContext(script, {
     module, exports: module.exports, console, Date, setTimeout: callback => { queueMicrotask(callback); return 1 },
-    window: { setTimeout: () => 1, clearTimeout: noop, confirm: () => { confirmations++; return true }, removeEventListener: noop },
+    window: { sessionStorage: { removeItem: key => session.delete(key) }, setTimeout: () => 1, clearTimeout: noop, confirm: () => { confirmations++; return true }, removeEventListener: noop },
     require(id) {
-      if (id === 'vue') return { ...vue, onMounted: noop, onUnmounted: callback => { unmount = callback } }
+      if (id === 'vue') return { ...vue, onMounted: noop, onUnmounted: callback => { unmount = callback },
+        withDirectives: node => node, resolveComponent: name => name, defineAsyncComponent: () => moderationPanel }
       if (id.endsWith('.vue')) return {}
       assert.ok(Object.hasOwn(imports, id), `Missing dependency: ${id}`)
       return imports[id]
@@ -57,8 +69,79 @@ function fixture(api = {}, utils = {}) {
   })
   const state = module.exports.default.setup({}, { expose: noop })
   state.loadSettingsForm()
-  return { state, storage, settings, unmount: () => unmount(), confirmations: () => confirmations }
+  function panel() {
+    const visit = node => {
+      if (node?.type === moderationPanel) return Object.fromEntries(Object.entries(node.props).map(([key, value]) => [vue.camelize(key), value]))
+      if (Array.isArray(node?.children)) {
+        for (const child of node.children) {
+          const found = visit(child)
+          if (found) return found
+        }
+      }
+    }
+    return visit(module.exports.render({}, [], {}, vue.proxyRefs(state)))
+  }
+  return { state, storage, session, route, panel, settings, unmount: () => unmount(), confirmations: () => confirmations }
 }
+
+test('moderation requires the explicit admin query and a verified admin session, never a stored token', async () => {
+  const writes = []
+  const { state, route, session, panel, unmount } = fixture({
+    adminListPosts: async token => {
+      if (token === 'invalid') throw new ApiError(401)
+      return []
+    },
+    coupleCheckAuth: async token => {
+      if (token === 'unknown') throw new Error('offline')
+      return ['tangwz', 'lixq'].includes(token) ? token : null
+    },
+    adminDeleteGuestbook: async (token, id) => writes.push([token, id]),
+  })
+  route.query.moderation = '1'
+  assert.equal(panel(), undefined)
+  for (const token of ['invalid', 'tangwz', 'lixq', 'unknown']) {
+    await state.login(token)
+    assert.equal(panel(), undefined, token)
+    state.logout()
+  }
+  route.query.moderation = '0'
+  await state.login('administrator')
+  assert.equal(panel(), undefined)
+  route.query.moderation = '1'
+  const active = panel()
+  assert.ok(active)
+  assert.ok(!Object.values(active).includes('administrator'))
+  await active.deleteMessage(12)
+  route.query.moderation = '0'
+  assert.equal(panel(), undefined)
+  await assert.rejects(async () => active.deleteMessage(13))
+  state.logout()
+  assert.equal(session.has('tangwz:admin-token'), false)
+  route.query.moderation = '1'
+  assert.equal(panel(), undefined)
+  await state.login('next-admin')
+  await assert.rejects(async () => active.deleteMessage(14))
+  const next = panel()
+  unmount()
+  await assert.rejects(async () => next.deleteMessage(15))
+  assert.deepEqual(writes, [['administrator', 12]])
+})
+
+test('malformed successful couple identity responses cannot promote the caller to admin', async () => {
+  const module = { exports: {} }
+  const apiSource = readFileSync(new URL('../src/lib/api.ts', import.meta.url), 'utf8').replaceAll('import.meta.env.VITE_API_BASE', "''")
+  const compiled = ts.transpileModule(apiSource, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText
+  let response
+  vm.runInNewContext(compiled, { module, exports: module.exports,
+    require: () => ({ HttpError: ApiError, fetchJson: async () => response }) })
+  for (response of [{}, { author: null }, { author: 'all' }, { author: 'unknown' }]) {
+    await assert.rejects(module.exports.coupleCheckAuth('test'))
+  }
+  response = { author: 'lixq' }
+  assert.equal(await module.exports.coupleCheckAuth('test'), 'lixq')
+})
 
 test('new draft cancels an article load immediately and its late completion cannot unlock the next article', async () => {
   const old = deferred(), current = deferred()
@@ -292,6 +375,54 @@ test('late settings acknowledgement preserves newer edits and the next save incl
   await state.saveSettings()
   assert.equal(writes[1].tangwz_avatar, '/old.webp')
   assert.equal(writes[1].notice, 'Newer unsaved notice')
+})
+
+test('only the loaded or successfully saved slug is an update target', async () => {
+  const writes = []
+  const { state, storage } = fixture({
+    adminGetPost: async () => ({ ...post('existing'), status: 'published' }),
+    adminSavePost: async (_token, input) => {
+      writes.push({ ...input })
+      if (input.slug === 'taken') throw new Error('Already taken')
+      return { slug: input.slug || 'generated' }
+    },
+  })
+  await state.login('first')
+  state.editing.value = post('taken')
+  state.persistDraft()
+  await state.save('draft')
+  assert.equal(writes[0].intent, 'create')
+  assert.equal(state.editingExisting.value, false)
+  assert.equal(state.editing.value.slug, 'taken')
+  assert.ok(storage.has('tangwz:post-draft:tangwz'))
+  state.editing.value.slug = ''
+  await state.save('draft')
+  await state.save('published')
+  await state.loadEditor('existing')
+  await state.save('published')
+  state.editing.value.slug = 'taken'
+  state.onKeyDown({ ctrlKey: true, key: 's', preventDefault: noop })
+  await turn()
+  assert.deepEqual(writes.slice(1).map(input => [input.slug, input.intent, input.status]), [
+    ['', 'create', 'draft'], ['generated', 'update', 'published'], ['existing', 'update', 'published'], ['taken', 'create', 'draft'],
+  ])
+})
+
+test('deleting a server post does not discard a new draft with the same typed slug', async () => {
+  const draft = { ...post('existing'), title: 'Local draft', content_md: 'Unsaved text' }
+  let deleted = false
+  const { state, storage } = fixture({
+    adminListPosts: async () => deleted ? [] : [post('existing')],
+    adminDeletePost: async () => { deleted = true },
+  })
+  const key = 'tangwz:post-draft:tangwz'
+  storage.set(key, JSON.stringify(draft))
+  await state.login('first')
+  await state.remove('existing')
+  assert.equal(deleted, true)
+  assert.equal(state.posts.value.length, 0)
+  assert.equal(state.editing.value.title, draft.title)
+  assert.equal(JSON.parse(storage.get(key)).content_md, draft.content_md)
 })
 
 test('successful deletion restores the local new draft even if refreshing the server list fails', async () => {

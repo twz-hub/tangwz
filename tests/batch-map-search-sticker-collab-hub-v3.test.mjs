@@ -52,6 +52,23 @@ import {
 
 const read = (rel) => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8')
 
+test('shared helpers retain active exports without retired keys, catalogs or aliases', async () => {
+  const remaining = []
+  for (const [helpers, active, retired] of [
+    [await import('../src/lib/guestbook-stickers.ts'), 'buildStickerComboText', [
+      'STICKER_CATEGORIES', 'FAVORITE_STICKERS_STORAGE_KEY', 'CUSTOM_KAOMOJI_STORAGE_KEY',
+      'CUSTOM_COMBOS_STORAGE_KEY', 'applyStickerCombo', 'STICKER_USAGE_LEDGER_STORAGE_KEY', 'PINNED_STICKERS_STORAGE_KEY',
+    ]],
+    [await import('../src/lib/todoReminders.ts'), 'formatRemainingTime', ['formatRelativeDueLabel']],
+    [await import('../src/lib/todosCollab.ts'), 'sanitizeTodoCollabMap', ['COLLAB_STORAGE_KEY']],
+    [await import('../src/lib/yearbook-search.ts'), 'parseYearbookSearchQuery', ['DEFAULT_YEARBOOK_SYNONYMS', 'DEFAULT_YEARBOOK_TAG_GROUPS']],
+  ]) {
+    assert.equal(typeof helpers[active], 'function', active)
+    remaining.push(...retired.filter(name => Object.hasOwn(helpers, name)))
+  }
+  assert.deepEqual(remaining, [])
+})
+
 test('performance budgets remain strictly untouched for Phase 3 batch', () => {
   assert.equal(ROUTE_BUDGETS.AboutView.css, 13_000)
   assert.equal(ROUTE_BUDGETS.GuestbookView.css, 14_000)

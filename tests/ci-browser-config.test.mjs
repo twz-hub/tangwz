@@ -97,7 +97,9 @@ test('CI initializes the complete local schema before browser startup and bounds
   for (const step of steps.filter(step => /(?:^|\n)\s*run:/.test(step))) {
     assert.match(step, /timeout-minutes: [1-9]\d*/, 'every command needs its own deadline')
   }
-  assert.ok(workflow.indexOf('npm run db:init') < workflow.indexOf('npm run test:browser'))
+  const init = steps.findIndex(step => /^\s*run: npm run db:init\s*$/m.test(step))
+  const browser = steps.findIndex(step => /^\s*run: npm run test:browser\s*$/m.test(step))
+  assert.ok(init >= 0 && browser > init, 'browser tests require the local database initialization step')
   assert.doesNotMatch(workflow, /--remote|deploy:|continue-on-error/)
   const artifact = steps.find(step => step.includes('actions/upload-artifact'))
   assert.match(artifact, /if: always\(\)/)
@@ -121,12 +123,15 @@ test('Nest specs retain failure screenshots and DOM traces without WebGL trace s
 
 test('npm run check executes the fresh-build budget suites after building instead of leaving them skipped', () => {
   const pkg = JSON.parse(read('../package.json'))
-  const check = pkg.scripts.check
+  const steps = pkg.scripts.check.split(/\s*&&\s*/)
+  const build = steps.indexOf('npm run build')
+  const budgets = steps.findIndex(step => /\bnode --test\b.*tests\/blog-stage10-list-budget\.test\.mjs/.test(step))
+  assert.ok(build >= 0 && budgets > build, 'budget suites need the fresh build first')
+  const [environment, command] = steps[budgets].split('node --test')
   for (const flag of ['BLOG_STAGE10_BUILD=1', 'BLOG_STAGE4_BUILD=1', 'BLOG_STAGE5_BUILD=1', 'BLOG_STAGE6_BUILD=1', 'HOME_STAGE10_BUILD=1']) {
-    assert.ok(check.includes(flag), `check must enable ${flag}`)
+    assert.ok(environment.split(/\s+/).includes(flag), `check must enable ${flag}`)
   }
   for (const file of ['blog-stage10-list-budget', 'blog-stage10-post-budget', 'blog-stage4-budget', 'blog-stage5-budget', 'blog-stage6-budget', 'home-stage10-budget']) {
-    assert.ok(check.includes(`tests/${file}.test.mjs`), `check must run ${file}`)
+    assert.ok(command.split(/\s+/).includes(`tests/${file}.test.mjs`), `check must run ${file}`)
   }
-  assert.ok(check.indexOf('npm run build') < check.indexOf('BLOG_STAGE10_BUILD=1'), 'budget suites need the fresh build first')
 })

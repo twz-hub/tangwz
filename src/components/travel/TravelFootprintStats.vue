@@ -183,9 +183,7 @@ async function copyReport(): Promise<void> {
   const v7Text = formatFootprintV7Digest(v7Insights.value)
   const text = `${baseText}\n✨ ${v5Text}\n🏅 ${v6Text}\n🗺️ ${v7Text}`
   try {
-    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text)
-    }
+    await navigator.clipboard.writeText(text)
     copied.value = true
     if (copyTimer) clearTimeout(copyTimer)
     copyTimer = setTimeout(() => {

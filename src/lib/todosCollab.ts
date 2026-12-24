@@ -31,8 +31,6 @@ export interface TodoCollabMeta {
 
 export type TodoCollabMap = Record<string, TodoCollabMeta>
 
-export const COLLAB_STORAGE_KEY = 'tangwz:todo-collab-v2'
-
 export const HANDOFF_LABELS: Record<CollabHandoffState, string> = {
   none: '常规执行',
   'needs-review': '需对方确认',

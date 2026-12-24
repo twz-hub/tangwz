@@ -207,8 +207,6 @@ export function formatRemainingTime(dueMs: number, nowMs: number): string {
   return `${month}/${day} ${hh}:${mm}`
 }
 
-export const formatRelativeDueLabel = formatRemainingTime
-
 function normalizePriority(p?: string): TodoPriority {
   if (p === 'high' || p === 'medium') return p
   return 'normal'

@@ -121,6 +121,7 @@ export interface AdminPostSummary extends PostSummary {
 }
 
 export interface PostInput {
+  intent: 'create' | 'update'
   slug?: string
   title: string
   summary: string
@@ -192,6 +193,7 @@ export type CoupleAuthor = 'tangwz' | 'lixq'
 export async function coupleCheckAuth(token: string): Promise<CoupleAuthor | null> {
   try {
     const data = await requestJson<{ author: CoupleAuthor }>('/api/couple/check', { token })
+    if (data.author !== 'tangwz' && data.author !== 'lixq') throw new Error('身份响应无效')
     return data.author
   } catch (error) {
     if (error instanceof HttpError && error.status === 401) return null

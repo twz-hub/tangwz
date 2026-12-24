@@ -3,6 +3,30 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import vm from 'node:vm'
 import ts from 'typescript'
+import { parse } from '@vue/compiler-sfc'
+
+test('photo story shortcuts respect nested controls, modifiers and keyboard photo activation', () => {
+  const { scriptSetup, template } = parse(readFileSync(new URL('../src/components/travel/TravelPhotoWall.vue', import.meta.url), 'utf8')).descriptor
+  const script = ts.createSourceFile('wall.ts', scriptSetup.content, ts.ScriptTarget.ES2022)
+  const handler = script.statements.find(node => ts.isFunctionDeclaration(node) && node.name.text === 'handleStoryKeydown')
+  const calls = []
+  const handle = vm.runInNewContext(`${ts.transpile(handler.getText(script))}\nhandleStoryKeydown`, {
+    storyOpen: { value: true }, currentStorySlide: { value: { photo: {} } },
+    toggleStoryAutoPlay: () => calls.push('play'), handleToggleFavorite: () => calls.push('favorite'),
+  })
+  const player = {}
+  const event = { key: ' ', currentTarget: player, target: player, preventDefault: () => calls.push('prevent') }
+  handle({ ...event, target: {} })
+  handle({ ...event, ctrlKey: true, key: 's' })
+  handle({ ...event, isComposing: true })
+  assert.deepEqual(calls, [])
+  handle(event)
+  assert.deepEqual(calls, ['prevent', 'play'])
+  const photo = template.content.match(/<img\b[^>]*class="tpw-story-img"[^>]*>/)?.[0]
+  assert.match(photo, /role="button"/)
+  assert.match(photo, /tabindex="0"/)
+  for (const key of ['enter', 'space']) assert.ok(photo.includes(`@keydown.${key}.prevent="handlePhotoClick(currentStorySlide.photo)"`))
+})
 
 function loadTsModule(relativePath) {
   const source = readFileSync(new URL(relativePath, import.meta.url), 'utf8')

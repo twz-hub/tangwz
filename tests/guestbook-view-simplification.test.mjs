@@ -2,9 +2,10 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import vm from 'node:vm'
-import { compileScript, parse } from '@vue/compiler-sfc'
+import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
 import * as vue from 'vue'
+import { renderToString } from 'vue/server-renderer'
 import { groupGuestbookReplies, getRepliesFor } from '../src/lib/guestbook-replies.ts'
 import { selectVisibleGuestbookThreads } from '../src/lib/guestbook-filters.ts'
 import * as moderation from '../src/lib/guestbook-moderation.ts'
@@ -12,18 +13,23 @@ import * as stickers from '../src/lib/guestbook-stickers.ts'
 
 const source = readFileSync(new URL('../src/views/GuestbookView.vue', import.meta.url), 'utf8')
 const descriptor = parse(source).descriptor
-const compiled = ts.transpileModule(compileScript(descriptor, { id: 'guestbook-view' }).content, {
+const script = compileScript(descriptor, { id: 'guestbook-view' })
+const template = compileTemplate({
+  source: descriptor.template.content, filename: 'GuestbookView.vue', id: 'guestbook-view',
+  compilerOptions: { bindingMetadata: script.bindings },
+})
+assert.deepEqual(template.errors, [])
+const compiled = ts.transpileModule(`${script.content}\n${template.code}`, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
 }).outputText
 
 const flush = () => new Promise(resolve => setImmediate(resolve))
 const deferred = () => Promise.withResolvers()
 
-function loadView({ fetches = [], post = async () => {}, query = {} } = {}) {
+function loadView({ fetches = [], post = async () => {}, query = {}, storage = new Map() } = {}) {
   const mounted = []
   const unmounted = []
   const calls = { fetch: 0, posts: [] }
-  const storage = new Map()
   const safeStorage = {
     get(key) { return storage.get(key) ?? null },
     set(key, value) { storage.set(key, String(value)) },
@@ -41,13 +47,16 @@ function loadView({ fetches = [], post = async () => {}, query = {} } = {}) {
     },
   }
   const imports = {
-    vue: { ...vue, onMounted: fn => mounted.push(fn), onUnmounted: fn => unmounted.push(fn) },
+    vue: {
+      ...vue, onMounted: fn => mounted.push(fn), onUnmounted: fn => unmounted.push(fn),
+      defineAsyncComponent: () => () => vue.h('span', 'GuestbookModerationPanel'),
+    },
     'vue-router': { useRoute: () => ({ query }) },
-    '@/components/BackTop.vue': {},
-    '@/components/EmptyState.vue': {},
-    '@/components/PageNav.vue': {},
-    '@/components/PageFooter.vue': {},
-    '@/components/guestbook/GuestbookThreadNode.vue': {},
+    '@/components/BackTop.vue': () => null,
+    '@/components/EmptyState.vue': () => null,
+    '@/components/PageNav.vue': () => null,
+    '@/components/PageFooter.vue': () => null,
+    '@/components/guestbook/GuestbookThreadNode.vue': () => null,
     '@/lib/api': api,
     '@/lib/guestbook-replies': { getRepliesFor, groupGuestbookReplies },
     '@/lib/guestbook-filters': { selectVisibleGuestbookThreads },
@@ -71,6 +80,11 @@ function loadView({ fetches = [], post = async () => {}, query = {} } = {}) {
     state,
     calls,
     storage,
+    render() {
+      const app = vue.createSSRApp({ setup: () => state, render: module.exports.render })
+      app.config.globalProperties.$route = { query }
+      return renderToString(app)
+    },
     async mount() {
       mounted.forEach(fn => fn())
       await flush()
@@ -96,7 +110,6 @@ test('setup keeps the composer essentials, six stickers, anonymous validation, a
   const view = loadView({ fetches: [[first]] })
   await view.mount()
   const { state } = view
-  assert.equal(state.showModeration.value, false)
   assert.equal(state.GUESTBOOK_STICKERS.length, 6)
   assert.equal(state.messages.value.length, 1)
 
@@ -145,10 +158,29 @@ test('latest load wins and an unmounted view ignores late responses', async () =
   assert.equal(Array.from(ignored.state.messages.value).length, 0)
 })
 
-test('moderation query is the only visitor-visible switch and old filter storage is irrelevant', () => {
-  const normal = loadView({ query: { search: 'old', dateFrom: '2020-01-01', moderation: '0' } })
-  const moderator = loadView({ query: { moderation: '1' } })
-  assert.equal(normal.state.showModeration.value, false)
-  assert.equal(moderator.state.showModeration.value, true)
-  assert.equal(normal.state.visibleThreads.value.topLevel.length, 0)
+test('visitor queries cannot mount moderation or bypass local message filtering', async () => {
+  for (const [query, includePending] of [
+    [{}, false],
+    [{ search: 'old', dateFrom: '2020-01-01', moderation: '0' }, true],
+    [{ moderation: '1' }, false],
+  ]) {
+    const storage = new Map([[moderation.MODERATION_STATE_STORAGE_KEY, JSON.stringify({ 2: 'hidden', 3: 'pending' })]])
+    if (includePending) storage.set(moderation.MODERATION_HIDE_WALL_STORAGE_KEY, '0')
+    const original = new Map(storage)
+    const view = loadView({ query, storage, fetches: [[message(1), message(2), message(3)]] })
+    assert.equal(view.state.visibleThreads.value.topLevel.length, 0)
+    await view.mount()
+    const html = await view.render()
+    assert.match(html, /写留言/)
+    assert.match(html, /最近留言/)
+    assert.match(html, /内容1/)
+    assert.doesNotMatch(html, /内容2/)
+    assert.equal(html.includes('内容3'), includePending)
+    assert.doesNotMatch(html, /GuestbookModerationPanel|guestbook-moderation-title|留言审核/)
+    assert.equal((html.match(/<section\b/g) ?? []).length, 2)
+    await view.unmount()
+    assert.deepEqual(storage, original)
+  }
+  assert.doesNotMatch(descriptor.template.content, /GuestbookModerationPanel|showModeration/)
+  assert.doesNotMatch(script.content, /GuestbookModerationPanel|showModeration|useRoute\b|updateModerationMap|updateHideFlagged|onModeratedDeleted/)
 })

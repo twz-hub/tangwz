@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 
 import {
+  adminDeleteGuestbook,
   adminDeletePost,
   adminGetPost,
   adminListPosts,
@@ -25,6 +27,7 @@ const TOKEN_KEY = 'tangwz:admin-token'
 // 历史迁移键：早期版本少打了 w 且没带 tangwz: 前缀，读后即删；不要按命名约定"纠正"它
 const LEGACY_TOKEN_KEY = 'tangz-admin-token'
 
+try { window.sessionStorage.removeItem(TOKEN_KEY) } catch {}
 const token = ref(safeStorage.get(TOKEN_KEY) ?? safeStorage.get(LEGACY_TOKEN_KEY) ?? '')
 const tokenInput = ref('')
 const authError = ref('')
@@ -36,7 +39,9 @@ let disposed = false
 
 const posts = ref<AdminPostSummary[]>([])
 const editing = ref<Partial<PostFull>>({ title: '', summary: '', tags: '', content_md: '', status: 'draft' })
-const editingExisting = ref(false)
+const savedSlug = ref('')
+const editingExisting = computed(() => savedSlug.value !== '')
+const updatingOriginal = computed(() => editingExisting.value && editing.value.slug?.trim().toLowerCase() === savedSlug.value)
 const saving = ref(false)
 const deleting = ref(false)
 const message = ref('')
@@ -133,6 +138,16 @@ function onEditorDrop(event: DragEvent): void {
 
 /** 登录身份：couple 口令 → 各自只看自己的文章；管理令牌 → 全部 */
 const myAuthor = ref<CoupleAuthor | 'all' | 'unknown'>('unknown')
+const route = useRoute()
+const GuestbookModerationPanel = defineAsyncComponent(() => import('@/components/guestbook/GuestbookModerationPanel.vue'))
+const deleteGuestbookMessage = computed(() => {
+  if (!loggedIn.value || myAuthor.value !== 'all' || route.query.moderation !== '1') return null
+  const currentSession = sessionId
+  return (id: number) => {
+    if (disposed || currentSession !== sessionId || route.query.moderation !== '1') throw new Error('审核会话已结束')
+    return adminDeleteGuestbook(token.value, id)
+  }
+})
 const myPosts = computed(() =>
   myAuthor.value === 'all' || myAuthor.value === 'unknown' ? posts.value : posts.value.filter((p) => p.author === myAuthor.value),
 )
@@ -339,7 +354,7 @@ function logout(): void {
   myAuthor.value = 'unknown'
   tokenInput.value = ''
   editing.value = { title: '', summary: '', tags: '', content_md: '', status: 'draft' }
-  editingExisting.value = false
+  savedSlug.value = ''
   message.value = ''
   authError.value = ''
   settingsMessage.value = ''
@@ -351,7 +366,7 @@ function resetEditor(): void {
   const leavingExisting = editingExisting.value
   editorRequestId++
   editorLoading.value = false
-  editingExisting.value = false
+  savedSlug.value = ''
   editing.value = { title: '', summary: '', tags: '', content_md: '', status: 'draft' }
   message.value = ''
   window.clearTimeout(draftTimer)
@@ -407,7 +422,7 @@ function restoreDraft(): void {
         tags: typeof fields.tags === 'string' ? fields.tags : '',
         status: 'draft',
       }
-      editingExisting.value = false
+      savedSlug.value = ''
       message.value = '已恢复上次未发布的草稿'
       if (safeStorage.set(draftKey.value, JSON.stringify(editing.value)) && myAuthor.value === 'all') {
         safeStorage.remove(DRAFT_KEY)
@@ -424,7 +439,7 @@ function onKeyDown(event: KeyboardEvent): void {
     event.preventDefault()
     if (event.repeat || editorBusy.value || editorLoading.value) return
     if (editing.value.title?.trim() && editing.value.content_md?.trim()) {
-      void save(editing.value.slug && editing.value.status === 'published' ? 'published' : 'draft')
+      void save(updatingOriginal.value && editing.value.status === 'published' ? 'published' : 'draft')
     } else {
       message.value = '标题和内容齐了才能保存（Ctrl+S）'
     }
@@ -462,7 +477,7 @@ async function loadEditor(slug: string): Promise<void> {
   try {
     const post = await adminGetPost(token.value, slug)
     if (requestId !== editorRequestId) return
-    editingExisting.value = true
+    savedSlug.value = post.slug
     editing.value = post
     message.value = ''
   } catch (error) {
@@ -487,6 +502,7 @@ async function save(status: 'published' | 'draft'): Promise<void> {
   message.value = ''
   try {
     const result = await adminSavePost(token.value, {
+      intent: updatingOriginal.value ? 'update' : 'create',
       slug: editing.value.slug || '',
       title: editing.value.title ?? '',
       summary: editing.value.summary ?? '',
@@ -495,7 +511,7 @@ async function save(status: 'published' | 'draft'): Promise<void> {
       status,
     })
     if (currentSession !== sessionId) return
-    editingExisting.value = true
+    savedSlug.value = result.slug
     editing.value = { ...editing.value, slug: result.slug, status }
     window.clearTimeout(draftTimer)
     if (savingNewDraft) safeStorage.remove(savedDraftKey)
@@ -522,7 +538,7 @@ async function remove(slug: string): Promise<void> {
   try {
     await adminDeletePost(token.value, slug)
     if (currentSession !== sessionId) return
-    if (editing.value.slug === slug) resetEditor()
+    if (updatingOriginal.value && savedSlug.value === slug) resetEditor()
     posts.value = posts.value.filter(post => post.slug !== slug)
     try {
       const refreshed = await adminListPosts(token.value)
@@ -585,6 +601,7 @@ function formatDate(ts: number): string {
         <!-- The route hint is not authorization. Unknown identities cannot mount
              local profile management, and logout tears down pending child work. -->
         <HomeManagementEntry v-if="myAuthor !== 'unknown'" :key="`${sessionId}-${myAuthor}`" :author="myAuthor" />
+        <GuestbookModerationPanel v-if="deleteGuestbookMessage" :key="sessionId" :delete-message="deleteGuestbookMessage" />
 
         <!-- 系统设置：头像按登录身份只显示自己的，公告/此刻全站共用 -->
         <section v-if="myAuthor !== 'unknown'" class="settings glass enter" style="--d: 0.16s">
