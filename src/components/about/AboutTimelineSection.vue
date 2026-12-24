@@ -266,12 +266,10 @@ function resetTimelineFilters() {
 async function copyTimelineReport() {
   const markdown = formatTimelineMarkdown(filteredMilestones.value, timelineStats.value)
   try {
-    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(markdown)
-    }
+    await navigator.clipboard.writeText(markdown)
     copyFeedback.value = '已复制演进报告'
   } catch {
-    copyFeedback.value = '已生成演进报告'
+    copyFeedback.value = '复制失败'
   }
   if (copyTimer !== null) clearTimeout(copyTimer)
   copyTimer = setTimeout(() => {
@@ -576,7 +574,12 @@ onBeforeUnmount(() => {
               :key="item.id"
               class="phase-card glass-chip"
               :class="{ 'is-active': activeMilestone?.id === item.id }"
+              role="button"
+              tabindex="0"
+              :aria-pressed="activeMilestone?.id === item.id"
               @click="selectMilestone(item.id)"
+              @keydown.enter.prevent="selectMilestone(item.id)"
+              @keydown.space.prevent="selectMilestone(item.id)"
             >
               <div class="phase-card-top">
                 <span class="timeline-meta">
@@ -780,14 +783,14 @@ onBeforeUnmount(() => {
 .skill-filter-chip:hover, .skill-filter-chip:focus-visible, .skill-filter-chip.is-active, .timeline-tag-chip:hover, .timeline-tag-chip:focus-visible, .timeline-tag-chip.is-active, .timeline-action-btn.is-active { color: var(--text-strong); border-color: rgba(165, 180, 252, 0.52); }
 .skill-cat-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
 .timeline-controls { display: grid; gap: 10px; }
-.timeline-search-input { width: 100%; min-width: 0; max-width: 240px; padding: 5px 12px; border-radius: 999px; font-size: 12px; color: var(--text-strong); outline: none; }
+.timeline-search-input { width: 100%; min-width: 0; max-width: 240px; padding: 5px 12px; border-radius: 999px; font-size: 12px; color: var(--text-strong); }
 .timeline-search-input::placeholder { color: rgba(255, 255, 255, 0.45); }
 .timeline-search-input:focus-visible { border-color: rgba(165, 180, 252, 0.55); }
 .timeline-tag-label { font-size: 11.5px; color: rgba(255, 255, 255, 0.56); }
 .timeline-stat-pill, .timeline-score-pill { font-size: 11.5px; color: rgba(255, 255, 255, 0.68); padding: 3px 9px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.1); background: rgba(255, 255, 255, 0.03); font-variant-numeric: tabular-nums; }
 .timeline-action-btn, .timeline-nav-btn, .timeline-rel-btn, .timeline-route-link { padding: 4px 10px; border-radius: 999px; font-size: 11.5px; color: var(--text-normal); cursor: pointer; text-decoration: none; transition: border-color 0.2s, color 0.2s; }
 .timeline-route-link { color: var(--accent-soft); }
-.timeline-action-btn:hover, .timeline-action-btn:focus-visible, .timeline-nav-btn:hover:not(:disabled), .timeline-nav-btn:focus-visible:not(:disabled), .timeline-rel-btn:hover, .timeline-rel-btn:focus-visible, .timeline-route-link:hover, .timeline-route-link:focus-visible { border-color: rgba(165, 180, 252, 0.5); color: var(--text-strong); outline: none; }
+.timeline-action-btn:hover, .timeline-action-btn:focus-visible, .timeline-nav-btn:hover:not(:disabled), .timeline-nav-btn:focus-visible:not(:disabled), .timeline-rel-btn:hover, .timeline-rel-btn:focus-visible, .timeline-route-link:hover, .timeline-route-link:focus-visible { border-color: rgba(165, 180, 252, 0.5); color: var(--text-strong); }
 .timeline-nav-btn:disabled { opacity: 0.35; cursor: not-allowed; }
 .timeline-nav-pos { font-size: 11.5px; color: rgba(255, 255, 255, 0.68); font-variant-numeric: tabular-nums; min-width: 34px; text-align: center; }
 .timeline-list { position: relative; list-style: none; margin: 0; padding: 0 0 0 18px; display: grid; gap: 10px; }
@@ -798,7 +801,7 @@ onBeforeUnmount(() => {
 .timeline-card.is-active, .phase-card.is-active { border-color: rgba(165, 180, 252, 0.52); box-shadow: 0 0 16px rgba(99, 102, 241, 0.2); }
 .timeline-card-row, .phase-group-head, .phase-card-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .timeline-btn { flex: 1; min-width: 0; background: none; border: none; padding: 0; text-align: left; display: grid; gap: 4px; cursor: pointer; color: var(--text-normal); }
-.timeline-btn:hover, .timeline-btn:focus-visible { color: var(--text-strong); outline: none; }
+.timeline-btn:hover, .timeline-btn:focus-visible { color: var(--text-strong); }
 .timeline-title, .timeline-detail-title, .phase-group-title { font-size: 14px; font-weight: 600; color: var(--text-strong); margin: 0; }
 .timeline-detail-title { font-size: 15px; }
 .timeline-expand-btn { flex-shrink: 0; width: 28px; height: 28px; display: grid; place-items: center; border-radius: 8px; border: 1px solid rgba(255, 255, 255, 0.1); background: rgba(255, 255, 255, 0.04); color: rgba(255, 255, 255, 0.72); cursor: pointer; }

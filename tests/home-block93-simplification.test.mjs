@@ -6,6 +6,7 @@ import { compileScript, compileStyle, compileTemplate, parse } from '@vue/compil
 import { baseParse } from '@vue/compiler-dom'
 import ts from 'typescript'
 import * as vue from 'vue'
+import { lixqConfig, tangwzConfig } from '../src/config.ts'
 
 const read = path => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')
 const parseSfc = path => {
@@ -65,28 +66,39 @@ test('visitor Home has only the six approved sections and no extra modules, requ
   assert.match(siteOrderHelper, /readHomeAppearance/)
   assert.match(panel.scriptSetup.content, /saveAppearance\(moveHomeShortcut\(siteOrder\.value, index, offset\), atmosphere\.value\)/)
   assert.match(read('src/lib/home-appearance.ts'), /moveHomeShortcut/)
-  const config = read('src/config.ts')
-  for (const site of sixSites) assert.ok(config.includes(`{ name: '${site.name}', icon: '${site.icon}', url: '${site.url}' }`), `Missing configured visitor tile ${site.name}`)
-  assert.match(config, /socials:\s*\[[\s\S]*?name: '邮箱'[\s\S]*?subscriptionSite/)
-  assert.match(config, /lixqConfig:[\s\S]*?socials:\s*\[\]/)
-  const configuredSites = config.match(/sites: \[([\s\S]*?)\n  \],/)?.[1] ?? ''
-  assert.equal((configuredSites.match(/\{ name:/g) ?? []).length, 6, 'visitor tile count comes from config, not this fixture')
+  assert.deepEqual(tangwzConfig.sites, sixSites)
+  assert.deepEqual(lixqConfig.sites, [sixSites[0], sixSites[2], sixSites[1], ...sixSites.slice(3)])
+  assert.deepEqual(tangwzConfig.socials.map(item => item.name), ['GitHub', 'Bilibili', 'Discord', 'QQ', '邮箱', '订阅管家'])
+  assert.deepEqual(lixqConfig.socials, [])
   assert.doesNotMatch(read('src/views/HubView.vue'), /HubCommandBar|HubDataCards|HubWidgetsBar|全站数据概览|自定义小组件/)
 })
 
-test('visitor Home and Hub templates use only allowlisted components, so renamed panels cannot slip in', () => {
-  const componentTags = (template) => {
-    const tags = new Set()
+test('visitor Home and Hub keep the complete layout without duplicate components or extra panels and controls', () => {
+  const structure = (template) => {
+    const tags = []
     const walk = (node) => {
-      if (node.type === 1 && /^[A-Z]/.test(node.tag)) tags.add(node.tag)
+      if (node.type === 1 && !['svg', 'path', 'span', 'img', 'p'].includes(node.tag)) {
+        const layout = node.props.find(prop => prop.name === 'class')?.value?.content.split(' ')[0]
+        tags.push(node.tag === 'div' ? `div.${layout}` : node.tag)
+      }
       for (const child of node.children ?? []) walk(child)
     }
-    walk(baseParse(template))
-    return [...tags].sort()
+    walk(template.ast)
+    return tags
   }
-  assert.deepEqual(componentTags(home.template.content),
-    ['DevicePanel', 'HeroCard', 'PageFooter', 'ProfileScope', 'RouterLink', 'SiteList', 'TimePanel', 'Transition'])
-  assert.deepEqual(componentTags(parseSfc('src/views/HubView.vue').template.content), ['RouterLink'])
+  assert.deepEqual(structure(home.template), [
+    'div.page', 'header', 'RouterLink', 'nav', 'RouterLink', 'button', 'Transition', 'ProfileScope', 'main',
+    'div.col-side', 'div.m-hero', 'HeroCard', 'div.m-device', 'DevicePanel',
+    'div.col-main', 'div.m-time', 'TimePanel', 'div.m-sites', 'SiteList', 'PageFooter',
+  ])
+  const hub = parseSfc('src/views/HubView.vue')
+  assert.deepEqual(structure(hub.template), [
+    'div.hub-page', 'main', 'header', 'h1', 'div.profiles', 'template', 'div.cell', 'RouterLink',
+    'div.avatar', 'div.profile-copy', 'h2', 'div.heart-cell', 'RouterLink',
+  ])
+  assert.match(hub.template.content, /class="sub"/)
+  assert.match(hub.template.content, /class="hub-milestone"[^>]*>[\s\S]*?在一起第 {{ daysTogether }} 天/)
+  assert.match(hub.template.content, /class="heart" to="\/love"/)
 })
 
 test('profile name is the subtle keyboard-accessible /admin entry and keeps the original heading identity', () => {

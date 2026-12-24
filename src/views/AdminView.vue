@@ -36,7 +36,9 @@ let disposed = false
 
 const posts = ref<AdminPostSummary[]>([])
 const editing = ref<Partial<PostFull>>({ title: '', summary: '', tags: '', content_md: '', status: 'draft' })
-const editingExisting = ref(false)
+const savedSlug = ref('')
+const editingExisting = computed(() => savedSlug.value !== '')
+const updatingOriginal = computed(() => editingExisting.value && editing.value.slug?.trim().toLowerCase() === savedSlug.value)
 const saving = ref(false)
 const deleting = ref(false)
 const message = ref('')
@@ -339,7 +341,7 @@ function logout(): void {
   myAuthor.value = 'unknown'
   tokenInput.value = ''
   editing.value = { title: '', summary: '', tags: '', content_md: '', status: 'draft' }
-  editingExisting.value = false
+  savedSlug.value = ''
   message.value = ''
   authError.value = ''
   settingsMessage.value = ''
@@ -351,7 +353,7 @@ function resetEditor(): void {
   const leavingExisting = editingExisting.value
   editorRequestId++
   editorLoading.value = false
-  editingExisting.value = false
+  savedSlug.value = ''
   editing.value = { title: '', summary: '', tags: '', content_md: '', status: 'draft' }
   message.value = ''
   window.clearTimeout(draftTimer)
@@ -407,7 +409,7 @@ function restoreDraft(): void {
         tags: typeof fields.tags === 'string' ? fields.tags : '',
         status: 'draft',
       }
-      editingExisting.value = false
+      savedSlug.value = ''
       message.value = '已恢复上次未发布的草稿'
       if (safeStorage.set(draftKey.value, JSON.stringify(editing.value)) && myAuthor.value === 'all') {
         safeStorage.remove(DRAFT_KEY)
@@ -424,7 +426,7 @@ function onKeyDown(event: KeyboardEvent): void {
     event.preventDefault()
     if (event.repeat || editorBusy.value || editorLoading.value) return
     if (editing.value.title?.trim() && editing.value.content_md?.trim()) {
-      void save(editing.value.slug && editing.value.status === 'published' ? 'published' : 'draft')
+      void save(updatingOriginal.value && editing.value.status === 'published' ? 'published' : 'draft')
     } else {
       message.value = '标题和内容齐了才能保存（Ctrl+S）'
     }
@@ -462,7 +464,7 @@ async function loadEditor(slug: string): Promise<void> {
   try {
     const post = await adminGetPost(token.value, slug)
     if (requestId !== editorRequestId) return
-    editingExisting.value = true
+    savedSlug.value = post.slug
     editing.value = post
     message.value = ''
   } catch (error) {
@@ -487,6 +489,7 @@ async function save(status: 'published' | 'draft'): Promise<void> {
   message.value = ''
   try {
     const result = await adminSavePost(token.value, {
+      intent: updatingOriginal.value ? 'update' : 'create',
       slug: editing.value.slug || '',
       title: editing.value.title ?? '',
       summary: editing.value.summary ?? '',
@@ -495,7 +498,7 @@ async function save(status: 'published' | 'draft'): Promise<void> {
       status,
     })
     if (currentSession !== sessionId) return
-    editingExisting.value = true
+    savedSlug.value = result.slug
     editing.value = { ...editing.value, slug: result.slug, status }
     window.clearTimeout(draftTimer)
     if (savingNewDraft) safeStorage.remove(savedDraftKey)
@@ -522,7 +525,7 @@ async function remove(slug: string): Promise<void> {
   try {
     await adminDeletePost(token.value, slug)
     if (currentSession !== sessionId) return
-    if (editing.value.slug === slug) resetEditor()
+    if (updatingOriginal.value && savedSlug.value === slug) resetEditor()
     posts.value = posts.value.filter(post => post.slug !== slug)
     try {
       const refreshed = await adminListPosts(token.value)

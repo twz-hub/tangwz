@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { parse } from '@vue/compiler-sfc'
 import { aggregateTravelMap, inferRegion, resolveMapPoint } from '../src/lib/travel-map-aggregation.ts'
 
 test('inferRegion maps known cities, provinces, and fallback regions', () => {
@@ -126,6 +127,42 @@ test('keyboard-focusable SVG map markers and route stops show a visible focus st
   assert.match(animator, /class="tra-stop"[\s\S]*?tabindex="0"/)
   assert.match(animator, /\.tra-stop:focus-visible \.tra-dot \{[^}]*stroke: #fff/)
 })
+
+for (const [component, markers] of [
+  ['travel/TravelMapAggregation', ['tma-traj-step', 'tma-marker']],
+  ['travel/TravelRouteAnimator', ['tra-stop']],
+  ['yearbook/YearbookMapPanel', ['yb-spot-node']],
+]) {
+  test(`${component} exposes each map action to keyboard and assistive technology even when selected`, () => {
+    const { template, styles } = parse(readFileSync(new URL(`../src/components/${component}.vue`, import.meta.url), 'utf8')).descriptor
+    const attribute = (node, name) => node.props.find(prop => prop.name === name)?.value?.content
+    const found = []
+    function visit(node, svg) {
+      if (node.tag === 'svg') svg = node
+      if (node.tag === 'g' && markers.includes(attribute(node, 'class'))) {
+        const marker = attribute(node, 'class')
+        found.push(marker)
+        assert.equal(attribute(node, 'role'), 'button', marker)
+        assert.equal(attribute(node, 'tabindex'), '0', marker)
+        assert.ok(node.props.some(prop => prop.arg?.content === 'aria-label'), marker)
+        const events = node.props.filter(prop => prop.name === 'on')
+        const click = events.find(prop => prop.arg.content === 'click')
+        assert.ok(click)
+        if (marker === 'tma-traj-step') {
+          for (const key of ['enter', 'space']) {
+            const action = events.find(prop => prop.arg.content === 'keydown' && prop.modifiers.some(modifier => modifier.content === key))
+            assert.equal(action?.exp.content, click.exp.content, key)
+          }
+        }
+        assert.equal(attribute(svg, 'role'), 'group', 'an image role flattens interactive children')
+        assert.doesNotMatch(styles[0].content, new RegExp(`\\.${marker}\\s*\\{[^}]*outline:\\s*none`))
+      }
+      for (const child of node.children ?? []) visit(child, svg)
+    }
+    visit(template.ast)
+    assert.deepEqual(found, markers)
+  })
+}
 
 test('gantt track button responds to both Enter and Space like other role=button controls', () => {
   const gantt = readFileSync(new URL('../src/components/todos/TodosGanttChart.vue', import.meta.url), 'utf8')

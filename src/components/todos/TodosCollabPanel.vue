@@ -487,7 +487,7 @@ async function copyBoardJson(): Promise<void> {
           <li v-for="item in filterLaneItems(lane.key)" :key="item.id" class="cp-card" :class="{ 'is-done': item.done }">
             <div class="cp-card-top">
               <label class="cp-select">
-                <input type="checkbox" :checked="selectedIds.includes(item.id)" @change="toggleSelect(item.id)" />
+                <input type="checkbox" :aria-label="`选择待办：${item.content}`" :checked="selectedIds.includes(item.id)" @change="toggleSelect(item.id)" />
               </label>
               <button type="button" class="cp-done-toggle" :aria-label="item.done ? '标为未完成' : '标为已完成'" @click="emit('toggle-todo', item.id)">
                 {{ item.done ? '✓' : '○' }}
@@ -508,7 +508,13 @@ async function copyBoardJson(): Promise<void> {
                 <button type="button" :class="{ on: lane.key === 'shared' }" @click="setAssignee(item.id, 'shared')">共</button>
                 <button type="button" :class="{ on: lane.key === 'lixq' }" @click="setAssignee(item.id, 'lixq')">L</button>
               </div>
-              <button type="button" class="cp-expand-btn" @click="expandedTodoId = expandedTodoId === item.id ? null : item.id">
+              <button
+                type="button"
+                class="cp-expand-btn"
+                :aria-label="`子步骤 ${item.subtaskDone}/${item.subtaskTotal}：${item.content}`"
+                :aria-expanded="expandedTodoId === item.id"
+                @click="expandedTodoId = expandedTodoId === item.id ? null : item.id"
+              >
                 子步骤 {{ item.subtaskDone }}/{{ item.subtaskTotal }} {{ expandedTodoId === item.id ? '▴' : '▾' }}
               </button>
             </div>

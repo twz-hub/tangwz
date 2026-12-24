@@ -5,6 +5,7 @@ import vm from 'node:vm'
 import { compileScript, compileStyle, parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
 import * as vue from 'vue'
+import * as timelineData from '../src/lib/aboutTimeline.ts'
 
 const read = path => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')
 const source = read('src/views/AboutView.vue')
@@ -106,7 +107,7 @@ function mountAbout(context, options = {}) {
     AbortSignal,
     fetch(url, request) {
       requests.push({ url, request })
-      return options.fetch?.(url, request) ?? Promise.resolve({ ok: false, json: async () => null })
+      return Promise.resolve({ ok: false })
     },
     require(id) {
       assert.ok(Object.hasOwn(imports, id), `Unexpected About import: ${id}`)
@@ -191,7 +192,7 @@ test('AboutView falls back to profile initials when no configured or shared avat
   assert.equal(page.byClass('us-card').length, 2)
 })
 
-test('AboutView retains local visit and session counts, first visit, current visit time, and its bounded stats request', async context => {
+test('AboutView keeps visit statistics local without calling an unimplemented stats endpoint', async context => {
   const local = storage({ [visitKey]: JSON.stringify({ totalVisits: 5, firstVisit, lastVisit: firstVisit }) })
   const session = storage({ [sessionKey]: '2' })
   const page = mountAbout(context, { local, session })
@@ -200,44 +201,25 @@ test('AboutView retains local visit and session counts, first visit, current vis
   assert.deepEqual(JSON.parse(local.values.get(visitKey)), { totalVisits: 6, firstVisit, lastVisit: fixedNow })
   assert.equal(session.values.get(sessionKey), '3')
   assert.deepEqual(page.byClass('status-pill').map(page.text), ['本地记录'])
-  assert.equal(page.requests.length, 1)
-  assert.equal(page.requests[0].url, 'https://api.example.test/api/site/stats')
-  assert.ok(page.requests[0].request.signal instanceof AbortSignal)
-  assert.equal(page.requests[0].request.signal.aborted, false)
+  assert.deepEqual(page.requests, [])
 })
 
-test('AboutView accepts a cloud total of zero and the visits alias without replacing local first or session records', async context => {
-  for (const response of [{ totalVisits: 0 }, { visits: 42 }]) {
-    const page = mountAbout(context, {
-      local: storage({ [visitKey]: JSON.stringify({ totalVisits: 5, firstVisit, lastVisit: firstVisit }) }),
-      session: storage({ [sessionKey]: '2' }),
-      fetch: async () => ({ ok: true, json: async () => response }),
-    })
-    await settle()
-    assert.deepEqual(page.visitValues(), [`${response.totalVisits ?? response.visits} 次`, '3 次', formatTime(firstVisit), formatTime(fixedNow)])
-    assert.deepEqual(page.byClass('status-pill').map(page.text), ['云端同步'])
-    assert.equal(JSON.parse(page.local.values.get(visitKey)).totalVisits, 6)
-    assert.equal(page.requests.length, 1)
-  }
+test('unavailable session storage does not erase a valid local visit history from the page', async context => {
+  const local = storage({ [visitKey]: JSON.stringify({ totalVisits: 5, firstVisit }) })
+  const page = mountAbout(context, { local, session: storage({}, true) })
+  await settle()
+  assert.deepEqual(page.visitValues(), ['6 次', '1 次', formatTime(firstVisit), formatTime(fixedNow)])
+  assert.equal(JSON.parse(local.values.get(visitKey)).totalVisits, 6)
 })
 
-test('AboutView keeps local visit statistics when cloud requests fail, time out, or return invalid totals', async context => {
-  const responses = [
-    async () => ({ ok: false, json: async () => { throw new Error('HTTP body must not be read') } }),
-    async () => { throw new Error('Offline') },
-    async () => { throw new DOMException('Timed out', 'TimeoutError') },
-    async () => ({ ok: true, json: async () => null }),
-    async () => ({ ok: true, json: async () => ({ totalVisits: -1 }) }),
-    async () => ({ ok: true, json: async () => ({ totalVisits: '99' }) }),
-    async () => ({ ok: true, json: async () => { throw new SyntaxError('Invalid JSON') } }),
-  ]
-  for (const fetch of responses) {
-    const page = mountAbout(context, { local: storage({ [visitKey]: JSON.stringify({ totalVisits: 3, firstVisit }) }), fetch })
-    await settle()
-    assert.deepEqual(page.visitValues(), ['4 次', '1 次', formatTime(firstVisit), formatTime(fixedNow)])
-    assert.deepEqual(page.byClass('status-pill').map(page.text), ['本地记录'])
-    assert.equal(page.requests.length, 1)
-  }
+test('invalid local counters cannot produce concatenated, fractional or negative visit counts', async context => {
+  const local = storage({ [visitKey]: JSON.stringify({ totalVisits: '5', firstVisit }) })
+  const page = mountAbout(context, { local, session: storage({ [sessionKey]: '-7' }) })
+  await settle()
+  assert.deepEqual(page.visitValues().slice(0, 2), ['1 次', '1 次'])
+  const next = mountAbout(context, { local: storage({ [visitKey]: '{' }), session: storage({ [sessionKey]: '4' }) })
+  await settle()
+  assert.deepEqual(next.visitValues().slice(0, 2), ['1 次', '5 次'])
 })
 
 test('AboutView still renders visitor footprints with corrupt or unavailable local storage', async context => {
@@ -317,4 +299,47 @@ test('the actual retained timeline component keeps one labelled liquid-glass sec
   assert.equal(attributes['aria-label'], '站点时间线')
   assert.ok(['card', 'glass', 'liquid-glass'].every(name => attributes.class.split(/\s+/).includes(name)))
   assert.match(timeline.descriptor.template.content, /<h2 class="card-title">站点时间线<\/h2>/)
+})
+
+test('timeline controls do not suppress the shared keyboard focus ring', () => {
+  const timeline = parse(read('src/components/about/AboutTimelineSection.vue')).descriptor
+  const css = compileStyle({ source: timeline.styles[0].content, id: 'timeline', filename: 'AboutTimelineSection.vue' })
+  assert.match(read('src/style.css'), /^:focus-visible\s*\{[^}]*outline:\s*2px solid/m)
+  css.rawResult.root.walkDecls('outline', declaration => {
+    assert.doesNotMatch(declaration.value, /^(none|0)\b/, declaration.parent.selector)
+  })
+})
+
+test('phase cards select the corresponding milestone by Enter and Space as well as click', async context => {
+  const timeline = parse(read('src/components/about/AboutTimelineSection.vue')).descriptor
+  const script = ts.transpileModule(compileScript(timeline, { id: 'timeline', inlineTemplate: true }).content, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText
+  const module = { exports: {} }
+  const imports = { vue: { ...vue, vModelText: {}, vModelSelect: {} }, '@/lib/aboutTimeline': timelineData }
+  vm.runInNewContext(script, { module, exports: module.exports, require: name => imports[name] })
+  const app = renderer.createApp(module.exports.default)
+  app.directive('reveal', {})
+  app.component('RouterLink', { setup: (_, { slots }) => () => vue.h('a', slots.default?.()) })
+  const root = new RenderNode('root')
+  app.mount(root)
+  context.after(() => app.unmount())
+  allElements(root).find(node => node.text === '阶段矩阵').props.onClick()
+  await vue.nextTick()
+  const cards = () => allElements(root).filter(node => node.props.class?.split(' ').includes('phase-card'))
+  assert.ok(cards().length >= 2)
+  for (const [index, key] of [[1, 'Enter'], [0, ' '], [1, null]]) {
+    const { props } = cards()[index]
+    assert.equal(props.role, 'button')
+    assert.equal(props.tabindex, '0')
+    assert.equal(props['aria-pressed'], false)
+    if (key) {
+      let prevented = false
+      for (const handler of [props.onKeydown].flat()) handler({ key, preventDefault() { prevented = true } })
+      assert.ok(prevented)
+    } else props.onClick()
+    await vue.nextTick()
+    assert.equal(cards()[index].props['aria-pressed'], true)
+    assert.equal(cards().filter(card => card.props['aria-pressed']).length, 1)
+  }
 })

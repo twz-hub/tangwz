@@ -9,14 +9,6 @@ export interface GuestbookStickerItem {
   label: string
 }
 
-export const STICKER_CATEGORIES: ReadonlyArray<{ id: StickerCategory | 'all'; label: string }> = [
-  { id: 'all', label: '全部' },
-  { id: 'warm', label: '暖心互动' },
-  { id: 'celebrate', label: '庆祝祝福' },
-  { id: 'daily', label: '日常打卡' },
-  { id: 'kaomoji', label: '颜文字' },
-]
-
 export const GUESTBOOK_STICKERS_V2: ReadonlyArray<GuestbookStickerItem> = [
   { key: '抱抱', token: '[抱抱]', icon: '🫂', kaomoji: '(つ´ω`)つ', category: 'warm', label: '温暖拥抱' },
   { key: '比心', token: '[比心]', icon: '🫶', kaomoji: '(｡･ω･｡)ﾉ♡', category: 'warm', label: '双手比心' },
@@ -35,10 +27,6 @@ export const GUESTBOOK_STICKERS_V2: ReadonlyArray<GuestbookStickerItem> = [
 ]
 
 export const REACTION_PALETTE_V2 = ['❤️', '👍', '🎉', '🤗', '✨', '🔥', '🍀', '🌙'] as const
-
-export const FAVORITE_STICKERS_STORAGE_KEY = 'tangwz:gb-fav-stickers-v3'
-export const CUSTOM_KAOMOJI_STORAGE_KEY = 'tangwz:gb-custom-kaomoji-v3'
-export const CUSTOM_COMBOS_STORAGE_KEY = 'tangwz:gb-custom-combos-v4'
 
 const STICKER_MAP_V2 = new Map<string, GuestbookStickerItem>(
   GUESTBOOK_STICKERS_V2.map((item) => [item.token, item]),
@@ -280,8 +268,6 @@ export function buildStickerComboText(combo: StickerComboPack, includeKaomoji = 
   }
   return parts.join(' ').slice(0, 120).trim()
 }
-
-export const applyStickerCombo = buildStickerComboText
 
 export interface CustomKaomojiItem {
   id: string
@@ -547,8 +533,6 @@ export interface StickerWorkshopPackV4 {
 
 // --- Guestbook Stickers v5 ---
 
-export const STICKER_USAGE_LEDGER_STORAGE_KEY = 'tangwz:gb-sticker-usage-v5'
-
 export type StickerDayPeriod = 'morning' | 'afternoon' | 'night'
 
 export interface SeasonalStickerSpotlight {
@@ -581,8 +565,6 @@ export interface StickerWorkshopPackV5 {
 // ============================================================================
 // Guestbook Stickers v6
 // ============================================================================
-
-export const PINNED_STICKERS_STORAGE_KEY = 'tangwz:gb-pinned-stickers-v6'
 
 export interface ReactionCooldownResult {
   allowed: boolean

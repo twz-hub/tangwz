@@ -271,7 +271,7 @@ async function copyPrintChecklist(): Promise<void> {
     config.value,
   )
   try {
-    await navigator.clipboard?.writeText(md)
+    await navigator.clipboard.writeText(md)
     copyHint.value = '已复制印前清单'
     setTimeout(() => {
       copyHint.value = ''

@@ -17,7 +17,7 @@
  *   GET  /api/posts                已发布文章列表（分页）
  *   GET  /api/posts/:slug          单篇文章
  *   GET  /api/admin/posts          自己的文章（含草稿；管理令牌可读全部）
- *   POST /api/admin/posts          新建/更新文章（按 slug 判定）
+ *   POST /api/admin/posts          新建/更新文章（旧客户端按 slug 判定）
  *   DELETE /api/admin/posts/:slug
  *   GET  /api/couple/check         情侣口令校验（返回登录身份）
  *   GET  /api/couple/profile       空间设置（公开读）
@@ -747,7 +747,7 @@ export default {
 
     if (path === '/api/admin/posts' && request.method === 'POST') {
       if (!(await hasManageAccess(request, env))) return json({ error: 'unauthorized' }, env, request, 401)
-      const body = await readJsonBody(request, ['slug', 'title', 'summary', 'content_md', 'tags', 'status'])
+      const body = await readJsonBody(request, ['slug', 'title', 'summary', 'content_md', 'tags', 'status', 'intent'])
       if (!body.title?.trim() || !body.content_md?.trim()) {
         return json({ error: 'title 和 content_md 必填' }, env, request, 400)
       }
@@ -764,38 +764,32 @@ export default {
       const author = await manageAuthor(request, env)
       if (!author) return json({ error: 'unauthorized' }, env, request, 401)
       const wantedSlug = body.slug?.trim() ?? ''
+      if (body.intent !== undefined && body.intent !== 'create' && body.intent !== 'update') {
+        return json({ error: '文章保存方式无效' }, env, request, 400)
+      }
+      if (body.intent === 'update' && !wantedSlug) return json({ error: '更新文章需要 slug' }, env, request, 400)
       let slug = (wantedSlug || slugify(body.title)).toLowerCase()
       if (!/^[a-z0-9-]{1,200}$/.test(slug)) {
         return json({ error: 'slug 只能包含小写字母、数字和连字符' }, env, request, 400)
       }
-      const status = body.status === 'draft' ? 'draft' : 'published'
       const summary = body.summary?.trim() ?? ''
       const tags = body.tags?.trim() ?? ''
       const now = Date.now()
 
-      const existing = wantedSlug
-        ? await env.DB.prepare('SELECT id, author FROM posts WHERE slug = ?1').bind(slug).first<{ id: number; author: string }>()
+      const existing = body.intent === undefined && wantedSlug
+        ? await env.DB.prepare('SELECT author FROM posts WHERE slug = ?1').bind(slug).first<{ author: string }>()
         : null
-      // 管理令牌与 DELETE 同权：可编辑任意作者的文章（归属保持原 author 不变）
-      const isAdmin = await tokenEquals(bearer(request), env.ADMIN_TOKEN)
-      if (existing && !isAdmin && existing.author !== author) {
-        // 与插入撞 slug 同一响应，避免借此探测对方未发布草稿的 slug 是否存在
-        return json({ error: '文章地址已被占用，请换一个 slug 后重试' }, env, request, 409)
-      }
-      if (existing) {
-        const updated = isAdmin
-          ? await env.DB.prepare(
-              `UPDATE posts SET title = ?1, summary = ?2, content_md = ?3, tags = ?4, status = ?5, updated_at = ?6
-               WHERE slug = ?7`,
-            )
-              .bind(body.title.trim(), summary, body.content_md, tags, status, now, slug)
-              .run()
-          : await env.DB.prepare(
-              `UPDATE posts SET title = ?1, summary = ?2, content_md = ?3, tags = ?4, status = ?5, updated_at = ?6
-               WHERE slug = ?7 AND author = ?8`,
-            )
-              .bind(body.title.trim(), summary, body.content_md, tags, status, now, slug, author)
-              .run()
+      if (body.intent === 'update' || existing) {
+        const isAdmin = await tokenEquals(bearer(request), env.ADMIN_TOKEN)
+        if (existing && !isAdmin && existing.author !== author) {
+          return json({ error: '文章地址已被占用，请换一个 slug 后重试' }, env, request, 409)
+        }
+        const updated = await env.DB.prepare(
+          `UPDATE posts SET title = ?1, summary = ?2, content_md = ?3, tags = ?4, status = COALESCE(?5, status), updated_at = ?6
+           WHERE slug = ?7 AND (?8 IS NULL OR author = ?8)`,
+        )
+          .bind(body.title.trim(), summary, body.content_md, tags, body.status ?? null, now, slug, isAdmin ? null : author)
+          .run()
         if (updated.meta.changes === 0) return json({ error: 'not found' }, env, request, 404)
       } else {
         const baseSlug = slug.slice(0, 190)
@@ -807,7 +801,7 @@ export default {
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)
              ON CONFLICT(slug) DO NOTHING`,
           )
-            .bind(slug, body.title.trim(), summary, body.content_md, tags, status, author, now)
+            .bind(slug, body.title.trim(), summary, body.content_md, tags, body.status ?? 'draft', author, now)
             .run()
           if (result.meta.changes > 0) {
             inserted = true
@@ -1287,7 +1281,7 @@ export default {
         'image/jpeg': 'jpg', 'image/png': 'png', 'image/gif': 'gif',
         'image/webp': 'webp', 'image/avif': 'avif',
       }
-      const ext = extensions[contentType]
+      const ext = Object.hasOwn(extensions, contentType) ? extensions[contentType] : undefined
       if (!ext) {
         return json({ error: '只接受 JPEG、PNG、GIF、WebP 或 AVIF 图片' }, env, request, 400)
       }

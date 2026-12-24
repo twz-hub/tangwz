@@ -10,6 +10,15 @@ import {
   sanitizeTodoComments,
 } from '../src/lib/todosCollaboration.ts'
 
+test('the collaboration checkbox and disclosure identify the todo they control', () => {
+  const panel = readFileSync(new URL('../src/components/todos/TodosCollabPanel.vue', import.meta.url), 'utf8')
+  const checkbox = panel.match(/<input\b[^>]*@change="toggleSelect\(item.id\)"[^>]*>/)?.[0]
+  assert.match(checkbox, /:aria-label="`选择待办：\$\{item.content\}`"/)
+  const expand = panel.match(/<button\b[^>]*class="cp-expand-btn"[^>]*>/)?.[0]
+  assert.match(expand, /:aria-expanded="expandedTodoId === item.id"/)
+  assert.match(expand, /:aria-label="`[^`]*\$\{item.content\}/)
+})
+
 test('todos collaboration: add, sanitize, and delete comments', () => {
   const empty = {}
   const ignored = addTodoComment(empty, 101, 'tangwz', '   ', 1000)

@@ -285,6 +285,57 @@ test('draft content stays private on both article routes', async (t) => {
   }
 })
 
+test('saving without an explicit publication status never publishes new or existing drafts', async (t) => {
+  const { request, sqlite } = fixture(t)
+  seedPost(sqlite, 'private', 'lixq', 'draft')
+  const save = (slug, token, status) => request('/api/admin/posts', {
+    method: 'POST', token, body: { slug, title: 'Updated', content_md: 'Revision', status },
+  })
+  for (const token of ['test-lixq', 'test-admin']) {
+    assert.equal((await save('private', token)).status, 200)
+    assert.equal((await request('/api/posts/private')).status, 404)
+  }
+  assert.equal((await save('new', 'test-lixq')).status, 200)
+  assert.equal((await request('/api/posts/new')).status, 404)
+  assert.deepEqual((await (await request('/api/posts')).json()).posts, [])
+  assert.equal((await save('private', 'test-lixq', 'published')).status, 200)
+  assert.equal((await save('private', 'test-admin')).status, 200)
+  const published = await request('/api/posts/private')
+  assert.equal(published.status, 200)
+  assert.equal((await published.json()).post.content_md, 'Revision')
+})
+
+test('creating at an occupied slug cannot overwrite an article even with edit permission', async (t) => {
+  const { request, sqlite } = fixture(t)
+  const save = (token, intent, content_md) => request('/api/admin/posts', {
+    method: 'POST', token, body: { slug: 'shared', title: 'Title', content_md, status: 'draft', intent },
+  })
+  assert.equal((await save('test-lixq', 'create', 'Original')).status, 200)
+  for (const token of ['test-lixq', 'test-admin', 'test-tangwz']) {
+    const conflict = await save(token, 'create', 'Replacement')
+    assert.equal(conflict.status, 409)
+    assert.equal(sqlite.prepare('SELECT content_md FROM posts').get().content_md, 'Original')
+  }
+  assert.equal((await save('test-lixq', 'update', 'Real edit')).status, 200)
+  assert.equal(sqlite.prepare('SELECT content_md FROM posts').get().content_md, 'Real edit')
+})
+
+test('explicit updates cannot discover another draft or recreate a deleted article', async (t) => {
+  const { request, sqlite } = fixture(t)
+  seedPost(sqlite, 'private', 'lixq', 'draft')
+  const update = (slug, intent = 'update') => request('/api/admin/posts', {
+    method: 'POST', token: 'test-tangwz', body: { slug, title: 'Title', content_md: 'Edit', intent },
+  })
+  for (const slug of ['private', 'gone']) {
+    const response = await update(slug)
+    assert.equal(response.status, 404)
+    assert.deepEqual(await response.json(), { error: 'not found' })
+  }
+  assert.equal((await update('')).status, 400)
+  assert.equal((await update('gone', 'invalid')).status, 400)
+  assert.deepEqual(sqlite.prepare('SELECT slug FROM posts').all().map(row => row.slug), ['private'])
+})
+
 test('admin listing filters every author at the server while retaining the admin overview', async (t) => {
   const { request, sqlite } = fixture(t)
   seedPost(sqlite, 'tangwz-draft', 'tangwz', 'draft', 1)
@@ -364,15 +415,19 @@ test('moment pictures preserve inline data and configured R2 URLs', async (t) =>
 
 test('upload requires a usable public image base and accepts only raster MIME types', async (t) => {
   const { request, env } = fixture(t)
-  env.IMAGES = { async head() { return null }, async put() {} }
+  const calls = []
+  env.IMAGES = { async head(key) { calls.push(key); return null }, async put(key) { calls.push(key) } }
   env.PUBLIC_IMG_BASE = ''
   assert.equal((await request('/api/upload', {
     method: 'POST', token: 'test-tangwz', body: 'image', headers: { 'Content-Type': 'image/jpeg' },
   })).status, 503)
   env.PUBLIC_IMG_BASE = 'https://images.test/gallery'
-  assert.equal((await request('/api/upload', {
-    method: 'POST', token: 'test-tangwz', body: '<svg/>', headers: { 'Content-Type': 'image/svg+xml' },
-  })).status, 400)
+  for (const contentType of ['image/svg+xml', 'constructor', '__proto__']) {
+    assert.equal((await request('/api/upload', {
+      method: 'POST', token: 'test-tangwz', body: 'image', headers: { 'Content-Type': contentType },
+    })).status, 400, contentType)
+  }
+  assert.deepEqual(calls, [])
 })
 
 test('uploads enforce actual bytes and cancel oversized streams without trusting content length', async (t) => {

@@ -294,6 +294,54 @@ test('late settings acknowledgement preserves newer edits and the next save incl
   assert.equal(writes[1].notice, 'Newer unsaved notice')
 })
 
+test('only the loaded or successfully saved slug is an update target', async () => {
+  const writes = []
+  const { state, storage } = fixture({
+    adminGetPost: async () => ({ ...post('existing'), status: 'published' }),
+    adminSavePost: async (_token, input) => {
+      writes.push({ ...input })
+      if (input.slug === 'taken') throw new Error('Already taken')
+      return { slug: input.slug || 'generated' }
+    },
+  })
+  await state.login('first')
+  state.editing.value = post('taken')
+  state.persistDraft()
+  await state.save('draft')
+  assert.equal(writes[0].intent, 'create')
+  assert.equal(state.editingExisting.value, false)
+  assert.equal(state.editing.value.slug, 'taken')
+  assert.ok(storage.has('tangwz:post-draft:tangwz'))
+  state.editing.value.slug = ''
+  await state.save('draft')
+  await state.save('published')
+  await state.loadEditor('existing')
+  await state.save('published')
+  state.editing.value.slug = 'taken'
+  state.onKeyDown({ ctrlKey: true, key: 's', preventDefault: noop })
+  await turn()
+  assert.deepEqual(writes.slice(1).map(input => [input.slug, input.intent, input.status]), [
+    ['', 'create', 'draft'], ['generated', 'update', 'published'], ['existing', 'update', 'published'], ['taken', 'create', 'draft'],
+  ])
+})
+
+test('deleting a server post does not discard a new draft with the same typed slug', async () => {
+  const draft = { ...post('existing'), title: 'Local draft', content_md: 'Unsaved text' }
+  let deleted = false
+  const { state, storage } = fixture({
+    adminListPosts: async () => deleted ? [] : [post('existing')],
+    adminDeletePost: async () => { deleted = true },
+  })
+  const key = 'tangwz:post-draft:tangwz'
+  storage.set(key, JSON.stringify(draft))
+  await state.login('first')
+  await state.remove('existing')
+  assert.equal(deleted, true)
+  assert.equal(state.posts.value.length, 0)
+  assert.equal(state.editing.value.title, draft.title)
+  assert.equal(JSON.parse(storage.get(key)).content_md, draft.content_md)
+})
+
 test('successful deletion restores the local new draft even if refreshing the server list fails', async () => {
   let reads = 0
   const { state, storage } = fixture({

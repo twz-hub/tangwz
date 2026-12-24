@@ -347,19 +347,6 @@ export interface YearbookFacetCounts {
 
 // --- Inlined from yearbook-search-v8 ---
 
-export const DEFAULT_YEARBOOK_SYNONYMS: Readonly<Record<string, ReadonlyArray<string>>> = {
-  樱花: ['赏花', '花海'],
-  赏花: ['樱花', '郁金香'],
-  海边: ['看海', '沙滩', '海风'],
-  看海: ['海边', '沙滩'],
-  旅行: ['出游', '旅游', '春游', '秋游'],
-  出游: ['旅行', '旅游', '春游'],
-  奶茶: ['饮品', '咖啡'],
-  拍照: ['照片', '摄影', '合影'],
-  生日: ['庆生', '蛋糕'],
-  纪念日: ['周年', '恋爱'],
-}
-
 export interface YearbookFacetOption {
   value: string
   label: string
@@ -388,13 +375,6 @@ export interface YearbookResultPreview {
 }
 
 // --- Inlined from yearbook-search-v9 ---
-
-export const DEFAULT_YEARBOOK_TAG_GROUPS: Readonly<Record<string, ReadonlyArray<string>>> = {
-  户外: ['春游', '秋游', '海边', '沙滩', '赏花', '旅行', '出游'],
-  美食: ['奶茶', '咖啡', '蛋糕', '火锅', '甜品'],
-  纪念: ['生日', '庆生', '周年', '纪念日', '恋爱'],
-  日常: ['日常', '家里', '散步', '拍照', '合影'],
-}
 
 export interface YearbookDateRangeFacet {
   key: string

@@ -288,9 +288,7 @@ function resetAllFilters(): void {
 
 async function copyWithNotice(text: string, label: string): Promise<void> {
   try {
-    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text)
-    }
+    await navigator.clipboard.writeText(text)
     copyStatus.value = label
   } catch {
     copyStatus.value = '复制失败'
@@ -438,7 +436,7 @@ async function exportJsonBundle(): Promise<void> {
 
     <div class="tma-body">
       <div class="tma-map-wrap">
-        <svg class="tma-svg" viewBox="0 0 1000 560" role="img" aria-label="旅行足迹聚合地图">
+        <svg class="tma-svg" viewBox="0 0 1000 560" role="group" aria-label="旅行足迹聚合地图">
           <defs>
             <radialGradient id="tma-glow" cx="50%" cy="50%" r="50%">
               <stop offset="0%" stop-color="rgba(236, 72, 153, 0.34)" />
@@ -483,7 +481,13 @@ async function exportJsonBundle(): Promise<void> {
               :key="stop.id"
               class="tma-traj-step"
               :class="{ 'is-current': activeTrajectoryStop?.id === stop.id }"
+              role="button"
+              tabindex="0"
+              :aria-label="`第 ${stop.step} 站：${stop.destination}`"
+              :aria-current="activeTrajectoryStop?.id === stop.id ? 'step' : undefined"
               @click="activeStep = stop.step"
+              @keydown.enter.prevent="activeStep = stop.step"
+              @keydown.space.prevent="activeStep = stop.step"
             >
               <circle class="tma-traj-badge" :cx="stop.x + 12" :cy="stop.y - 12" r="9" />
               <text class="tma-traj-num" :x="stop.x + 12" :y="stop.y - 9">{{ stop.step }}</text>
@@ -501,6 +505,7 @@ async function exportJsonBundle(): Promise<void> {
             tabindex="0"
             role="button"
             :aria-label="`${cluster.destination}，${cluster.count} 条记录`"
+            :aria-pressed="activeCity === cluster.destination"
             @click="toggleCity(cluster.destination)"
             @keydown.enter.prevent="toggleCity(cluster.destination)"
             @keydown.space.prevent="toggleCity(cluster.destination)"
@@ -680,7 +685,7 @@ async function exportJsonBundle(): Promise<void> {
 .tma-stepper { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 10px; border-top: 1px solid rgba(255, 255, 255, 0.08); font-size: 0.76rem; }
 .tma-stepper-info { display: flex; flex-direction: column; gap: 2px; }
 .tma-stepper-btns { display: flex; align-items: center; gap: 6px; }
-.tma-marker { cursor: pointer; outline: none; }
+.tma-marker { cursor: pointer; }
 .tma-dot { fill: rgba(99, 102, 241, 0.75); stroke: rgba(255, 255, 255, 0.75); stroke-width: 1.5; transition: transform 0.16s ease, fill 0.16s ease; }
 .tma-marker.heat-medium .tma-dot { fill: rgba(139, 92, 246, 0.82); }
 .tma-marker.heat-high .tma-dot { fill: rgba(217, 70, 239, 0.86); }

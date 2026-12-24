@@ -272,12 +272,10 @@ function downloadShareCard(format: 'txt' | 'md'): void {
 async function exportShareCard(): Promise<void> {
   const text = formatTripShareCard(activePlan.value, scheduleItems.value)
   try {
-    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text)
-    }
+    await navigator.clipboard.writeText(text)
     statusMsg.value = '已复制分享卡'
   } catch {
-    statusMsg.value = '已生成分享卡'
+    statusMsg.value = '复制失败'
   }
 }
 

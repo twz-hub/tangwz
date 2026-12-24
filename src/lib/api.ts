@@ -121,6 +121,7 @@ export interface AdminPostSummary extends PostSummary {
 }
 
 export interface PostInput {
+  intent: 'create' | 'update'
   slug?: string
   title: string
   summary: string

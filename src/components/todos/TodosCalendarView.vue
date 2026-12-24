@@ -361,7 +361,7 @@ function batchPostponeDayPending(deltaDays: number): void {
 async function copyMonthAgenda(): Promise<void> {
   const md = exportMonthAgendaMarkdown(monthModel.value, props.authorName)
   try {
-    await navigator.clipboard?.writeText(md)
+    await navigator.clipboard.writeText(md)
     copyAgendaHint.value = '已复制日程 Markdown'
     setTimeout(() => {
       copyAgendaHint.value = ''

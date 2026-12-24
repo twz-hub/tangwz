@@ -382,7 +382,7 @@ async function exportBatchManifestJson(): Promise<void> {
   if (!targets.length) return
   const manifest = buildTravelPhotoExportManifest(targets)
   try {
-    await navigator.clipboard?.writeText(JSON.stringify(manifest, null, 2))
+    await navigator.clipboard.writeText(JSON.stringify(manifest, null, 2))
     copyNotice.value = `已复制 ${targets.length} 张清单 JSON`
     setTimeout(() => {
       if (alive) copyNotice.value = ''
@@ -421,7 +421,7 @@ const storyFormattedCaption = computed(() => {
 async function copyStoryCaption(): Promise<void> {
   if (!storyFormattedCaption.value) return
   try {
-    await navigator.clipboard?.writeText(storyFormattedCaption.value)
+    await navigator.clipboard.writeText(storyFormattedCaption.value)
     copyNotice.value = '已复制故事文案'
     setTimeout(() => {
       if (alive) copyNotice.value = ''
@@ -443,7 +443,7 @@ async function copyShareBundle(): Promise<void> {
     favoritedIds: favoritedSet.value,
   })
   try {
-    await navigator.clipboard?.writeText(`${bundle.title}\n${bundle.summaryLine}\n\n${bundle.markdown}`)
+    await navigator.clipboard.writeText(`${bundle.title}\n${bundle.summaryLine}\n\n${bundle.markdown}`)
     copyNotice.value = `已复制 ${bundle.itemCount} 张分享包`
     setTimeout(() => {
       if (alive) copyNotice.value = ''
@@ -579,19 +579,20 @@ async function copyAlbumMarkdown(): Promise<void> {
     favoritedIds: favoritedIds.value,
   })
   try {
-    await navigator.clipboard?.writeText(md)
+    await navigator.clipboard.writeText(md)
     v10Copied.value = true
     if (v10CopyTimer) clearTimeout(v10CopyTimer)
     v10CopyTimer = setTimeout(() => {
       v10Copied.value = false
     }, 2000)
   } catch {
-    // 剪贴板不可用时静默降级
+    v10Copied.value = false
   }
 }
 
 function handleStoryKeydown(event: KeyboardEvent): void {
-  if (!storyOpen.value) return
+  if (!storyOpen.value || event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return
+  if (event.target !== event.currentTarget && event.key !== 'Escape') return
   if (event.key === 'ArrowLeft') {
     event.preventDefault()
     stepStory(-1)
@@ -668,7 +669,7 @@ async function copyMarkdownIndex(): Promise<void> {
     favoritedIds: favoritedSet.value,
   })
   try {
-    await navigator.clipboard?.writeText(md)
+    await navigator.clipboard.writeText(md)
     copyNotice.value = `已复制 ${filteredPhotos.value.length} 张照片索引`
     setTimeout(() => {
       if (alive) copyNotice.value = ''
@@ -1021,7 +1022,12 @@ onBeforeUnmount(() => {
             :src="currentStorySlide.photo.dataUrl"
             :alt="currentStorySlide.caption"
             class="tpw-story-img"
+            role="button"
+            tabindex="0"
+            :aria-label="`查看照片：${currentStorySlide.caption || currentStorySlide.title}`"
             @click="handlePhotoClick(currentStorySlide.photo)"
+            @keydown.enter.prevent="handlePhotoClick(currentStorySlide.photo)"
+            @keydown.space.prevent="handlePhotoClick(currentStorySlide.photo)"
           />
         </Transition>
         <div class="tpw-story-meta">

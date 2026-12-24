@@ -179,7 +179,7 @@ const backdropRegions = [
         <svg
           class="yb-map-svg"
           viewBox="0 0 960 540"
-          role="img"
+          role="group"
           :aria-label="`${year} 年鉴足迹地图，共点亮 ${report.totalCities} 个坐标`"
         >
           <defs>
@@ -500,7 +500,6 @@ const backdropRegions = [
 
 .yb-spot-node {
   cursor: pointer;
-  outline: none;
 }
 
 .yb-spot-core {

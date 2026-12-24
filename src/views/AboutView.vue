@@ -37,7 +37,11 @@ interface VisitRecord {
 
 const visitStats = ref<VisitRecord>({ totalVisits: 1, firstVisit: '', lastVisit: '' })
 const sessionVisits = ref(1)
-const remoteTotalVisits = ref<number | null>(null)
+
+function nextCount(previous: unknown): number {
+  return typeof previous === 'number' && Number.isSafeInteger(previous) && previous > 0 && previous < Number.MAX_SAFE_INTEGER
+    ? previous + 1 : 1
+}
 
 function formatVisitTime(iso: string): string {
   const d = iso ? new Date(iso) : null
@@ -51,27 +55,21 @@ onMounted(() => {
   try {
     const parsed = JSON.parse(localStorage.getItem('tangwz:about-visits') || '{}') as Partial<VisitRecord>
     const next: VisitRecord = {
-      totalVisits: (parsed.totalVisits && parsed.totalVisits > 0 ? parsed.totalVisits : 0) + 1,
-      firstVisit: parsed.firstVisit || nowIso,
+      totalVisits: nextCount(parsed.totalVisits),
+      firstVisit: typeof parsed.firstVisit === 'string' && Number.isFinite(Date.parse(parsed.firstVisit)) ? parsed.firstVisit : nowIso,
       lastVisit: nowIso,
     }
     localStorage.setItem('tangwz:about-visits', JSON.stringify(next))
     visitStats.value = next
-    const sCount = (Number.parseInt(sessionStorage.getItem('tangwz:about-session-visits') || '0', 10) || 0) + 1
-    sessionStorage.setItem('tangwz:about-session-visits', String(sCount))
-    sessionVisits.value = sCount
   } catch {
     visitStats.value = { totalVisits: 1, firstVisit: nowIso, lastVisit: nowIso }
   }
-  fetch(`${(import.meta.env.VITE_API_BASE as string | undefined) || ''}/api/site/stats`, {
-    signal: AbortSignal.timeout(2500),
-  })
-    .then((r) => (r.ok ? r.json() : null))
-    .then((d: { totalVisits?: number; visits?: number } | null) => {
-      const c = d?.totalVisits ?? d?.visits
-      if (typeof c === 'number' && c >= 0) remoteTotalVisits.value = c
-    })
-    .catch(() => {})
+  try {
+    sessionVisits.value = nextCount(Number(sessionStorage.getItem('tangwz:about-session-visits')))
+    sessionStorage.setItem('tangwz:about-session-visits', String(sessionVisits.value))
+  } catch {
+    sessionVisits.value = 1
+  }
 })
 </script>
 
@@ -123,12 +121,12 @@ onMounted(() => {
           <section class="card glass liquid-glass enter" style="--d: 0.28s" aria-label="访客足迹">
             <div class="visit-head">
               <h2 class="card-title">访客足迹</h2>
-              <span class="status-pill">{{ remoteTotalVisits !== null ? '云端同步' : '本地记录' }}</span>
+              <span class="status-pill">本地记录</span>
             </div>
             <div class="visit-grid">
               <div class="visit-item glass-chip">
                 <span class="visit-label">累计访问</span>
-                <strong class="visit-val">{{ remoteTotalVisits ?? visitStats.totalVisits }} 次</strong>
+                <strong class="visit-val">{{ visitStats.totalVisits }} 次</strong>
               </div>
               <div class="visit-item glass-chip">
                 <span class="visit-label">本次会话</span>
