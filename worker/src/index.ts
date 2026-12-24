@@ -4,7 +4,9 @@
  * D1 存储，零运行时依赖，全部跑在 Cloudflare 免费额度内。
  *
  * 鉴权模型：
- *   - 管理令牌（ADMIN_TOKEN）：博客文章管理 + 留言板清理
+ *   - 管理令牌（ADMIN_TOKEN）：站长超级令牌，映射为 tangwz 身份——博客文章
+ *     管理（可读写删两人全部）、留言板清理、系统设置、图床上传，以及与
+ *     TANGWZ_TOKEN 相同的小窝手账/行程权限
  *   - 情侣双人令牌：TANGWZ_TOKEN（Tangwz）/ LIXQ_TOKEN（Lixq），
  *     登录后解析出作者身份，只能管理自己发布的内容；空间设置两人都可改
  *
@@ -44,6 +46,12 @@
  *   GET  /api/guestbook            留言板（公开读）
  *   POST /api/guestbook            留言（60s/IP 频控）
  *   DELETE /api/guestbook/:id      管理令牌清理
+ *   GET  /api/site/settings        全站设置（公开读）
+ *   PUT  /api/site/settings        全站设置（管理身份，头像/城市字段级归属）
+ *   POST /api/upload               图床上传（管理身份；未配 R2 时 503）
+ *   POST /api/telemetry            前端错误遥测（限频，无业务数据）
+ *   GET/HEAD /sitemap.xml          已发布文章 + 静态页站点地图
+ *   /api/nest/journal*             小窝手账（口令门内，见 nest-journal.ts）
  */
 
 import { receiveTelemetry } from './telemetry.ts'
@@ -230,8 +238,9 @@ async function readBodyBytes(
 async function readJsonBody<T extends string>(
   request: Request,
   stringFields: readonly T[],
+  maxBytes = 4_500_000,
 ): Promise<Partial<Record<T, string>> & Record<string, unknown>> {
-  const bytes = await readBodyBytes(request, 4_500_000, '请求体过大', '请求内容必须是 JSON 对象')
+  const bytes = await readBodyBytes(request, maxBytes, '请求体过大', '请求内容必须是 JSON 对象')
   let body: unknown
   try { body = JSON.parse(new TextDecoder().decode(bytes)) } catch { throw new RequestError('请求内容必须是 JSON 对象') }
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
@@ -367,11 +376,20 @@ const blockedRateLimits = new WeakMap<D1Database, { bucket: number; keys: Map<st
 async function rateLimited(env: Env, key: string, cap: number): Promise<boolean> {
   const bucket = Math.floor(Date.now() / 60_000)
   let blocked = blockedRateLimits.get(env.DB)
+  let rolled = false
   if (!blocked || blocked.bucket !== bucket) {
     blocked = { bucket, keys: new Map() }
     blockedRateLimits.set(env.DB, blocked)
+    rolled = true
   }
   if (blocked.keys.has(key)) return false
+  if (rolled) {
+    // key 含原始 IP：每 isolate 每分钟至多清理一次，只保留当前/上一分钟桶，
+    // 避免按 IP 无界积累行与长期留存。清理失败不影响本次限频判定。
+    try {
+      await env.DB.prepare('DELETE FROM rate_limit WHERE bucket < ?1').bind(bucket - 1).run()
+    } catch { /* best-effort retention cleanup */ }
+  }
   const counted = await env.DB.prepare(
     `INSERT INTO rate_limit (key, bucket, count) VALUES (?1, ?2, 1)
      ON CONFLICT(key) DO UPDATE SET
@@ -574,7 +592,8 @@ export default {
       const deviceType = idMatch[2] ?? 'pc'
       const deviceName = `${deviceAuthor === 'tangwz' ? 'Tangwz' : 'Lixq'} - ${deviceType === 'pc' ? 'PC' : 'Phone'}`
 
-      const body: Record<string, unknown> = request.body ? await readJsonBody(request, []) : {}
+      // 心跳载荷只有电量/充电两个字段，给小上限避免无谓的大 body 解析
+      const body: Record<string, unknown> = request.body ? await readJsonBody(request, [], 4096) : {}
       if (
         (body.battery != null && (typeof body.battery !== 'number' || !Number.isFinite(body.battery))) ||
         (body.charging != null && typeof body.charging !== 'boolean')
@@ -760,7 +779,8 @@ export default {
       // 管理令牌与 DELETE 同权：可编辑任意作者的文章（归属保持原 author 不变）
       const isAdmin = await tokenEquals(bearer(request), env.ADMIN_TOKEN)
       if (existing && !isAdmin && existing.author !== author) {
-        return json({ error: '只能管理自己的文章' }, env, request, 403)
+        // 与插入撞 slug 同一响应，避免借此探测对方未发布草稿的 slug 是否存在
+        return json({ error: '文章地址已被占用，请换一个 slug 后重试' }, env, request, 409)
       }
       if (existing) {
         const updated = isAdmin
@@ -814,9 +834,10 @@ export default {
         .bind(slug)
         .first<PostRow>()
       if (!post) return json({ error: 'not found' }, env, request, 404)
-      // 草稿只有作者本人（或管理令牌）能读，已发布文章任何管理身份可读
+      // 草稿只有作者本人（或管理令牌）能读，已发布文章任何管理身份可读；
+      // 对方草稿与不存在统一 404，不泄露草稿 slug 的存在性
       if (!isAdmin && post.status !== 'published' && post.author !== author) {
-        return json({ error: '只能管理自己的内容' }, env, request, 403)
+        return json({ error: 'not found' }, env, request, 404)
       }
       return json({ post }, env, request)
     }
@@ -833,7 +854,8 @@ export default {
           .bind(slug)
           .first<{ author: string }>()
         if (!post) return json({ error: 'not found' }, env, request, 404)
-        if (post.author !== author) return json({ error: '只能管理自己的文章' }, env, request, 403)
+        // 对方文章（尤其草稿）与不存在统一 404，不泄露存在性
+        if (post.author !== author) return json({ error: 'not found' }, env, request, 404)
       }
 
       const deleted = isAdmin
@@ -1141,7 +1163,9 @@ export default {
       if (!/^application\/json(?:\s*;|$)/i.test(request.headers.get('Content-Type') ?? '')) {
         return json({ error: '请求内容必须使用 application/json' }, env, request, 415)
       }
-      const body = await readJsonBody(request, ['nickname', 'content'])
+      // 未登录写入口：昵称/内容截断后仅数百字，16KB 上限足够（含 JSON 转义膨胀），
+      // 避免频控判定前先解析数 MB 的 body
+      const body = await readJsonBody(request, ['nickname', 'content'], 16_384)
       const nickname = (body.nickname ?? '').trim().slice(0, 20) || '匿名'
       const content = (body.content ?? '').trim().slice(0, 500)
       if (!content) return json({ error: '内容不能为空' }, env, request, 400)
@@ -1293,7 +1317,8 @@ export default {
       if (error instanceof RequestError) {
         return json({ error: error.message }, env, request, error.status)
       }
-      console.error('Unhandled API error', error)
+      // 只记错误类型，不打完整对象：D1 等下游错误信息可能夹带绑定值
+      console.error('Unhandled API error', error instanceof Error ? error.name : typeof error)
       return json({ error: '服务暂时不可用' }, env, request, 500)
     }
   },

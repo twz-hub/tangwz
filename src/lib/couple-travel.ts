@@ -45,9 +45,7 @@ function request<T>(token: string, path: string, method = 'GET', body?: unknown,
 export function listTrips(token: string, offset = 0, signal?: AbortSignal) {
   return request<{ trips: Trip[]; hasMore: boolean; author: JournalAuthor }>(token, `/trips?offset=${offset}`, 'GET', undefined, signal)
 }
-export async function getTrip(token: string, id: number, signal?: AbortSignal): Promise<Trip> {
-  return (await request<{ trip: Trip }>(token, `/trips/${id}`, 'GET', undefined, signal)).trip
-}
+
 export async function createTrip(token: string, input: TripInput, signal?: AbortSignal): Promise<Trip> {
   return (await request<{ trip: Trip }>(token, '/trips', 'POST', input, signal)).trip
 }

@@ -1,4 +1,4 @@
-import { bodyReadingRatio, bodyReadingTop } from './blog-reading-memory.ts'
+
 
 export const BLOG_READING_PREFERENCES_KEY = 'tangwz:blog-reading-preferences'
 export interface BlogReadingPreferences {
@@ -83,12 +83,4 @@ export function applyBlogReadingPreferences(article: HTMLElement, preferences: B
 }
 
 export interface BlogReadingViewport { ratio: number; body: HTMLElement }
-/** Do not drag a reader from the title/toolbar or adjacent-article navigation into the body. */
-export function captureBlogReadingViewport(body: HTMLElement, viewportHeight: number): BlogReadingViewport | null {
-  const rect = body.getBoundingClientRect()
-  if (rect.top > 0 || rect.bottom <= 0) return null
-  return { body, ratio: bodyReadingRatio(body, viewportHeight) }
-}
-export function blogReadingViewportTop(anchor: BlogReadingViewport, viewportHeight: number, scrollY: number): number {
-  return bodyReadingTop(anchor.body, anchor.ratio, viewportHeight, scrollY)
-}
+

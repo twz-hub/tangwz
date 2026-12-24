@@ -29,12 +29,19 @@ for (const path of ['/.vite/manifest.json', '/.vite/', '/assets/.vite/manifest.j
   }
   console.log(`404 ${path}: private build metadata blocked for GET/HEAD`)
 }
-const list = await (await fetch(api + '/api/posts?limit=1')).json()
-if (list.posts?.length) {
+const listResponse = await fetch(api + '/api/posts?limit=1')
+assert.equal(listResponse.status, 200, '/api/posts must be healthy for the article metadata check')
+const list = await listResponse.json()
+assert.ok(Array.isArray(list.posts), '/api/posts must return a posts array')
+if (list.posts.length) {
   const post = list.posts[0]
   const response = await fetch(`${base}/blog/${encodeURIComponent(post.slug)}`)
   const html = await response.text()
   assert.equal(response.status, 200)
   assert.ok(html.includes('<meta property="og:type" content="article"'))
   console.log('Published article: 200 with crawler-visible article metadata')
-} else console.log('No published article at this API; article rendering covered by local integration and browser/unit tests')
+} else if (process.env.PAGES_ALLOW_EMPTY_POSTS === '1') {
+  console.log('No published article at this API (explicitly allowed); article metadata check skipped')
+} else {
+  assert.fail('No published article at this API; article metadata check would be silently skipped. Set PAGES_ALLOW_EMPTY_POSTS=1 only for a genuinely empty blog.')
+}

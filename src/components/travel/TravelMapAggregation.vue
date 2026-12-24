@@ -659,6 +659,7 @@ async function exportJsonBundle(): Promise<void> {
 .tma-toolbar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
 .tma-filter-group { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .tma-select, .tma-search { padding: 4px 10px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.16); background: rgba(15, 23, 42, 0.45); color: inherit; font-size: 0.78rem; outline: none; }
+.tma-select:focus-visible, .tma-search:focus-visible { border-color: rgba(139, 224, 196, 0.52); box-shadow: 0 0 0 3px rgba(139, 224, 196, 0.14); }
 .tma-search { min-width: 150px; }
 .tma-segmented { display: inline-flex; border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.14); background: rgba(255, 255, 255, 0.03); padding: 2px; gap: 2px; }
 .tma-segmented button { border: 0; background: transparent; color: inherit; padding: 3px 9px; border-radius: 999px; font-size: 0.75rem; cursor: pointer; opacity: 0.78; }
@@ -684,7 +685,7 @@ async function exportJsonBundle(): Promise<void> {
 .tma-marker.heat-medium .tma-dot { fill: rgba(139, 92, 246, 0.82); }
 .tma-marker.heat-high .tma-dot { fill: rgba(217, 70, 239, 0.86); }
 .tma-marker.heat-peak .tma-dot { fill: rgba(244, 63, 94, 0.92); }
-.tma-marker:hover .tma-dot, .tma-marker.is-active .tma-dot { fill: rgba(236, 72, 153, 0.95); stroke: #fff; }
+.tma-marker:hover .tma-dot, .tma-marker:focus-visible .tma-dot, .tma-marker.is-active .tma-dot { fill: rgba(236, 72, 153, 0.95); stroke: #fff; stroke-width: 3; }
 .tma-count { fill: #fff; font-size: 11px; font-weight: 700; text-anchor: middle; pointer-events: none; }
 .tma-label { fill: rgba(255, 255, 255, 0.85); font-size: 11px; text-anchor: middle; pointer-events: none; }
 .tma-summary { display: flex; flex-direction: column; gap: 8px; max-height: 300px; overflow-y: auto; }

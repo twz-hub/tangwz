@@ -69,14 +69,31 @@ test('visitor Home has only the six approved sections and no extra modules, requ
   for (const site of sixSites) assert.ok(config.includes(`{ name: '${site.name}', icon: '${site.icon}', url: '${site.url}' }`), `Missing configured visitor tile ${site.name}`)
   assert.match(config, /socials:\s*\[[\s\S]*?name: '邮箱'[\s\S]*?subscriptionSite/)
   assert.match(config, /lixqConfig:[\s\S]*?socials:\s*\[\]/)
-  assert.equal(sixSites.length, 6)
+  const configuredSites = config.match(/sites: \[([\s\S]*?)\n  \],/)?.[1] ?? ''
+  assert.equal((configuredSites.match(/\{ name:/g) ?? []).length, 6, 'visitor tile count comes from config, not this fixture')
   assert.doesNotMatch(read('src/views/HubView.vue'), /HubCommandBar|HubDataCards|HubWidgetsBar|全站数据概览|自定义小组件/)
+})
+
+test('visitor Home and Hub templates use only allowlisted components, so renamed panels cannot slip in', () => {
+  const componentTags = (template) => {
+    const tags = new Set()
+    const walk = (node) => {
+      if (node.type === 1 && /^[A-Z]/.test(node.tag)) tags.add(node.tag)
+      for (const child of node.children ?? []) walk(child)
+    }
+    walk(baseParse(template))
+    return [...tags].sort()
+  }
+  assert.deepEqual(componentTags(home.template.content),
+    ['DevicePanel', 'HeroCard', 'PageFooter', 'ProfileScope', 'RouterLink', 'SiteList', 'TimePanel', 'Transition'])
+  assert.deepEqual(componentTags(parseSfc('src/views/HubView.vue').template.content), ['RouterLink'])
 })
 
 test('profile name is the subtle keyboard-accessible /admin entry and keeps the original heading identity', () => {
   const template = hero.template.content
   assert.match(template, /<h1 class="name"><RouterLink class="management-name" :to="\{ path: '\/admin', query: \{ profile: profileKey/)
-  assert.ok(template.includes(':aria-label="`${siteConfig.name} · 进入管理后台`" title="进入管理后台">{{ siteConfig.name }}</RouterLink></h1>'))
+  assert.ok(template.includes(':aria-label="`${siteConfig.name} · 进入管理后台`">{{ siteConfig.name }}</RouterLink></h1>'))
+  assert.doesNotMatch(template, /title="进入管理后台"/, 'hidden entry must not leak through a visitor-visible hover tooltip')
   assert.match(template, /<button[\s\S]*?aria-label="`查看 \$\{siteConfig\.name\} 的头像`"[\s\S]*?@click="openAvatar"/)
   assert.match(template, /<SocialLinks class="hero-socials" \/>/)
   const css = hero.styles.map(style => style.content).join('\n')

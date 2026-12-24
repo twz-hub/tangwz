@@ -1033,6 +1033,11 @@ const activeFilterPills = computed(() => {
   outline: none;
 }
 
+.yb-sb-save-input:focus-visible {
+  border-color: rgba(244, 114, 182, 0.55);
+  box-shadow: 0 0 0 3px rgba(244, 114, 182, 0.16);
+}
+
 .yb-sb-syntax-help {
   display: flex;
   flex-wrap: wrap;

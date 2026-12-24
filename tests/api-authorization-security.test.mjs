@@ -120,8 +120,9 @@ test('drafts stay author-scoped in lists and both detail routes while published 
     for (const prefix of ['/api/posts', '/api/admin/posts']) {
       assert.equal((await request(`${prefix}/${author}-draft`, { token })).status, 200)
       const denied = await request(`${prefix}/${other}-draft`, { token })
-      assert.equal(denied.status, prefix === '/api/posts' ? 404 : 403)
-      assert.ok(!(await denied.text()).includes(`${other} confidential body`))
+      // 对方草稿与不存在的 slug 响应一致，不泄露草稿存在性
+      assert.equal(denied.status, 404)
+      assert.deepEqual(await denied.json(), { error: 'not found' })
     }
     assert.equal((await request(`/api/posts/${author}-draft`)).status, 404)
     assert.equal((await request(`/api/posts/${author}-published`)).status, 200)
@@ -135,8 +136,9 @@ test('post writes preserve ownership and reject cross-author modification and de
     const other = authors.find((value) => value !== author)
     const token = tokenFor(author)
     const previousContent = sqlite.prepare('SELECT content_md FROM posts WHERE slug=?').get(`${other}-draft`).content_md
-    assert.equal((await request('/api/admin/posts', { method: 'POST', token, body: postInput({ slug: `${other}-draft`, author }) })).status, 403)
-    assert.equal((await request(`/api/admin/posts/${other}-draft`, { method: 'DELETE', token })).status, 403)
+    // 撞对方 slug 与普通 slug 占用同为 409，删对方文章与不存在同为 404：不泄露草稿存在性
+    assert.equal((await request('/api/admin/posts', { method: 'POST', token, body: postInput({ slug: `${other}-draft`, author }) })).status, 409)
+    assert.equal((await request(`/api/admin/posts/${other}-draft`, { method: 'DELETE', token })).status, 404)
     assert.equal(sqlite.prepare('SELECT content_md FROM posts WHERE slug=?').get(`${other}-draft`).content_md, previousContent)
     assert.equal((await request('/api/admin/posts', { method: 'POST', token, body: postInput({ slug: `${author}-new`, author: other }) })).status, 200)
     assert.equal(sqlite.prepare('SELECT author FROM posts WHERE slug=?').get(`${author}-new`).author, author)

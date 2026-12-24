@@ -1545,111 +1545,6 @@ export interface TravelAlbumSeasonalDigestEntry {
   favoritedCount: number
 }
 
-const SEASON_ORDER: Record<TravelSeasonKey, number> = {
-  spring: 1,
-  summer: 2,
-  autumn: 3,
-  winter: 4,
-}
-
-export function buildTravelAlbumSeasonalDigest(
-  items: readonly TravelWallPhotoItem[],
-  favoritedIds?: ReadonlySet<string> | readonly string[],
-): TravelAlbumSeasonalDigestEntry[] {
-  const favSet =
-    favoritedIds instanceof Set
-      ? favoritedIds
-      : new Set(Array.isArray(favoritedIds) ? favoritedIds : [])
-
-  const buckets = new Map<
-    string,
-    {
-      year: string
-      season: TravelSeasonKey
-      items: TravelWallPhotoItem[]
-    }
-  >()
-
-  for (const item of items) {
-    const year = item.year || '未知年份'
-    const season = item.season
-    const key = `${year}-${season}`
-    let bucket = buckets.get(key)
-    if (!bucket) {
-      bucket = { year, season, items: [] }
-      buckets.set(key, bucket)
-    }
-    bucket.items.push(item)
-  }
-
-  const entries: TravelAlbumSeasonalDigestEntry[] = []
-  for (const [key, bucket] of buckets.entries()) {
-    const citiesSet = new Set<string>()
-    const captionsSet = new Set<string>()
-    let favoritedCount = 0
-
-    for (const item of bucket.items) {
-      if (item.city) citiesSet.add(item.city)
-      const cap = (item.caption ?? '').trim()
-      if (cap && captionsSet.size < 3) captionsSet.add(cap)
-      if (favSet.has(item.id) || favSet.has(makePhotoUniqueKey(item))) {
-        favoritedCount += 1
-      }
-    }
-
-    entries.push({
-      key,
-      year: bucket.year,
-      season: bucket.season,
-      seasonLabel: TRAVEL_SEASON_LABELS[bucket.season],
-      count: bucket.items.length,
-      cities: [...citiesSet],
-      coverDataUrl: bucket.items[0]?.dataUrl ?? '',
-      sampleCaptions: [...captionsSet],
-      favoritedCount,
-    })
-  }
-
-  entries.sort((a, b) => {
-    const yearDiff = b.year.localeCompare(a.year)
-    if (yearDiff !== 0) return yearDiff
-    return SEASON_ORDER[b.season] - SEASON_ORDER[a.season]
-  })
-
-  return entries
-}
-
-export function applyBatchCaptionPrefix(
-  items: readonly TravelWallPhotoItem[],
-  targetIds: ReadonlySet<string> | readonly string[],
-  prefix: string,
-  options: { onlyEmpty?: boolean } = {},
-): TravelWallPhotoItem[] {
-  const cleanPrefix = prefix.trim()
-  if (!cleanPrefix) return [...items]
-
-  const targetSet =
-    targetIds instanceof Set ? targetIds : new Set(targetIds)
-
-  return items.map((item) => {
-    if (!targetSet.has(item.id) && !targetSet.has(makePhotoUniqueKey(item))) {
-      return item
-    }
-    const existing = (item.caption ?? '').trim()
-    if (options.onlyEmpty && existing.length > 0) {
-      return item
-    }
-    if (existing.startsWith(cleanPrefix)) {
-      return item
-    }
-    const nextCaption = existing ? `${cleanPrefix} ${existing}` : cleanPrefix
-    return {
-      ...item,
-      caption: nextCaption,
-    }
-  })
-}
-
 export interface TravelCityPassport {
   city: string
   visitCount: number
@@ -1783,22 +1678,6 @@ export function buildTravelMemoryFlashbacks(
 }
 
 export type TravelPhotoQuickPreset = 'all' | 'favorited' | 'uncaptioned' | 'captioned'
-
-export function filterTravelPhotosByQuickPreset(
-  items: readonly TravelWallPhotoItem[],
-  preset: TravelPhotoQuickPreset,
-  favoritedIds: ReadonlySet<string> | readonly string[] = [],
-): TravelWallPhotoItem[] {
-  if (preset === 'all') return [...items]
-  if (preset === 'uncaptioned') {
-    return items.filter((p) => !(p.caption || '').trim())
-  }
-  if (preset === 'captioned') {
-    return items.filter((p) => Boolean((p.caption || '').trim()))
-  }
-  const favSet = favoritedIds instanceof Set ? favoritedIds : new Set(favoritedIds)
-  return items.filter((p) => favSet.has(makePhotoUniqueKey(p)) || favSet.has(p.id))
-}
 
 export interface TravelPhotoTimelineCluster {
   monthKey: string
@@ -2338,21 +2217,6 @@ export function buildTravelCaptionCoverage(
   return { total, captioned, uncaptioned, coverageRate }
 }
 
-export function filterTravelPhotosByKeyword(
-  items: readonly TravelWallPhotoItem[],
-  keyword: string,
-): TravelWallPhotoItem[] {
-  const q = (keyword || '').trim().toLowerCase()
-  if (!q) return [...items]
-  return items.filter((item) => {
-    if (item.placeName.toLowerCase().includes(q)) return true
-    if (item.city.toLowerCase().includes(q)) return true
-    if (item.caption.toLowerCase().includes(q)) return true
-    if (item.noteExcerpt.toLowerCase().includes(q)) return true
-    return item.tags.some((t) => t.toLowerCase().includes(q))
-  })
-}
-
 export interface TravelCityComparison {
   city: string
   photoCount: number
@@ -2511,40 +2375,6 @@ export function buildTravelStorylineArc(
     dateRange: { start: minDate, end: maxDate },
     stops,
   }
-}
-
-export function formatTravelAlbumComparisonMarkdown(
-  items: readonly TravelWallPhotoItem[],
-  title = '旅行相册城市对比与故事线',
-): string {
-  const cities = buildTravelCityComparison(items)
-  const arc = buildTravelStorylineArc(items)
-  const lines: string[] = [`# ${title}`, '']
-
-  if (items.length === 0) {
-    lines.push('暂无照片记录。')
-    return lines.join('\n')
-  }
-
-  lines.push(
-    `- 总照片：${arc.totalPhotos} 张 · 覆盖城市：${arc.totalCities} 座 · 时间跨度：${arc.dateRange.start || '未知'} ~ ${arc.dateRange.end || '未知'}`,
-    '',
-    '## 城市对比',
-  )
-
-  for (const c of cities) {
-    lines.push(
-      `- **${c.city}**：${c.photoCount} 张（${c.placeCount} 处足迹，配文 ${c.captionedCount} 张，Tangwz ${c.tangwzCount} / Lixq ${c.lixqCount}）`,
-    )
-  }
-
-  lines.push('', '## 故事线')
-  for (const s of arc.stops) {
-    const captionSuffix = s.leadCaption ? ` — “${s.leadCaption}”` : ''
-    lines.push(`- ${s.visitedOn || '未知日期'} · ${s.city} · ${s.placeName}（${s.photoCount} 张）${captionSuffix}`)
-  }
-
-  return lines.join('\n')
 }
 
 export interface TravelSeasonBreakdownEntry {
