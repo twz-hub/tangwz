@@ -1,6 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onMounted, onUnmounted, ref } from 'vue'
-import { useRoute } from 'vue-router'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 
 import BackTop from '@/components/BackTop.vue'
 import EmptyState from '@/components/EmptyState.vue'
@@ -14,7 +13,7 @@ import {
   MODERATION_HIDE_WALL_STORAGE_KEY,
   MODERATION_STATE_STORAGE_KEY,
   filterModeratedMessages,
-  type ModerationStateMap,
+  parseModerationMap,
 } from '@/lib/guestbook-moderation'
 import {
   GUESTBOOK_STICKERS_V2,
@@ -22,9 +21,6 @@ import {
 } from '@/lib/guestbook-stickers'
 import { safeStorage } from '@/utils'
 
-const GuestbookModerationPanel = defineAsyncComponent(() => import('@/components/guestbook/GuestbookModerationPanel.vue'))
-const route = useRoute()
-const showModeration = computed(() => route.query.moderation === '1')
 const GUESTBOOK_STICKERS = GUESTBOOK_STICKERS_V2.slice(0, 6)
 
 const messages = ref<GuestbookMessage[]>([])
@@ -41,43 +37,18 @@ const replyTarget = ref<GuestbookMessage | null>(null)
 let disposed = false
 let loadId = 0
 
-function loadModerationMap(): ModerationStateMap {
-  try {
-    const raw = safeStorage.get(MODERATION_STATE_STORAGE_KEY)
-    const parsed = raw ? JSON.parse(raw) : {}
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}
-  } catch {
-    return {}
-  }
-}
-
-const moderationMap = ref<ModerationStateMap>(loadModerationMap())
-const hideFlaggedOnWall = ref(safeStorage.get(MODERATION_HIDE_WALL_STORAGE_KEY) !== '0')
+const moderationMap = parseModerationMap(safeStorage.get(MODERATION_STATE_STORAGE_KEY))
+const hideFlaggedOnWall = safeStorage.get(MODERATION_HIDE_WALL_STORAGE_KEY) !== '0'
 const groupedMessages = computed(() => groupGuestbookReplies(messages.value))
 const visibleThreads = computed(() => {
-  const visibleIds = new Set(filterModeratedMessages(messages.value, moderationMap.value, {
-    includePending: !hideFlaggedOnWall.value,
+  const visibleIds = new Set(filterModeratedMessages(messages.value, moderationMap, {
+    includePending: !hideFlaggedOnWall,
   }).map((message) => message.id))
   return selectVisibleGuestbookThreads(groupedMessages.value, (message) => visibleIds.has(message.id))
 })
 
 function repliesFor(id: number): GuestbookMessage[] {
   return getRepliesFor(visibleThreads.value.repliesByParent, id)
-}
-
-function updateModerationMap(next: ModerationStateMap): void {
-  moderationMap.value = next
-  safeStorage.set(MODERATION_STATE_STORAGE_KEY, JSON.stringify(next))
-}
-
-function updateHideFlagged(value: boolean): void {
-  hideFlaggedOnWall.value = value
-  safeStorage.set(MODERATION_HIDE_WALL_STORAGE_KEY, value ? '1' : '0')
-}
-
-function onModeratedDeleted(ids: number[]): void {
-  const deletedIds = new Set(ids)
-  messages.value = messages.value.filter((message) => !deletedIds.has(message.id))
 }
 
 function insertSticker(token: string): void {
@@ -280,19 +251,6 @@ function formatDate(timestamp: number): string {
         </ul>
       </section>
 
-      <section v-if="showModeration" class="moderation glass" aria-labelledby="guestbook-moderation-title">
-        <h2 id="guestbook-moderation-title">留言审核</h2>
-        <GuestbookModerationPanel
-          :messages="messages"
-          :moderation-map="moderationMap"
-          :hide-flagged-on-wall="hideFlaggedOnWall"
-          @update:moderation-map="updateModerationMap"
-          @update:hide-flagged-on-wall="updateHideFlagged"
-          @deleted="onModeratedDeleted"
-          @refresh="loadMessages"
-        />
-      </section>
-
       <PageFooter class="enter" style="--d: 0.3s" />
       <BackTop />
     </main>
@@ -329,7 +287,7 @@ function formatDate(timestamp: number): string {
   color: transparent;
 }
 
-.composer, .wall, .moderation {
+.composer, .wall {
   display: grid;
   min-width: 0;
   padding: 28px 32px;
@@ -402,7 +360,7 @@ button:disabled { opacity: .55; cursor: wait; }
 @media (max-width: 560px) {
   .guestbook-page { padding: 24px 12px 0; }
   .container { gap: 20px; }
-  .composer, .wall, .moderation { padding: 20px 16px; gap: 16px; }
+  .composer, .wall { padding: 20px 16px; gap: 16px; }
   .message { padding: 16px; }
   .message-meta { flex-wrap: wrap; gap: 8px; }
   .form-row { gap: 8px; }

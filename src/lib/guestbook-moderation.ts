@@ -23,6 +23,15 @@ export type ModerationStateMap = Record<string, ModerationStatus>
 export const MODERATION_STATE_STORAGE_KEY = 'tangwz:guestbook-moderation'
 export const MODERATION_HIDE_WALL_STORAGE_KEY = 'tangwz:guestbook-hide-flagged'
 
+export function parseModerationMap(raw: string | null): ModerationStateMap {
+  try {
+    const parsed = raw ? JSON.parse(raw) : {}
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}
+  } catch {
+    return {}
+  }
+}
+
 export interface AuditableGuestbookMessage {
   id: number
   nickname: string

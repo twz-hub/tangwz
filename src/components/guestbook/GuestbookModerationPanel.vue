@@ -1,8 +1,11 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
-import { adminDeleteGuestbook, type GuestbookMessage } from '@/lib/api'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { fetchGuestbook, type GuestbookMessage } from '@/lib/api'
 import {
+  MODERATION_HIDE_WALL_STORAGE_KEY,
+  MODERATION_STATE_STORAGE_KEY,
   auditGuestbookList,
+  parseModerationMap,
   type MessageAuditResult,
   type ModerationFilterStatus,
   type ModerationStateMap,
@@ -10,36 +13,10 @@ import {
 } from '@/lib/guestbook-moderation'
 import { safeStorage } from '@/utils'
 
-const ADMIN_TOKEN_STORAGE_KEY = 'tangwz:admin-token'
-
-const props = withDefaults(
-  defineProps<{
-    messages: GuestbookMessage[]
-    moderationMap: ModerationStateMap
-    hideFlaggedOnWall?: boolean
-  }>(),
-  {
-    hideFlaggedOnWall: true,
-  },
-)
-
-const emit = defineEmits<{
-  'update:moderationMap': [map: ModerationStateMap]
-  'update:hideFlaggedOnWall': [val: boolean]
-  deleted: [ids: number[]]
-  refresh: []
-}>()
-
-function loadAdminToken(): string {
-  try {
-    return sessionStorage.getItem(ADMIN_TOKEN_STORAGE_KEY) ?? safeStorage.get(ADMIN_TOKEN_STORAGE_KEY) ?? ''
-  } catch {
-    return safeStorage.get(ADMIN_TOKEN_STORAGE_KEY) ?? ''
-  }
-}
-
-const adminToken = ref(loadAdminToken())
-const showTokenInput = ref(false)
+const props = defineProps<{ deleteMessage: (id: number) => Promise<void> }>()
+const messages = ref<GuestbookMessage[]>([])
+const moderationMap = ref(parseModerationMap(safeStorage.get(MODERATION_STATE_STORAGE_KEY)))
+const hideFlaggedOnWall = ref(safeStorage.get(MODERATION_HIDE_WALL_STORAGE_KEY) !== '0')
 const filterTab = ref<ModerationFilterStatus>('all')
 const searchQuery = ref('')
 const selectedIds = ref<number[]>([])
@@ -47,29 +24,39 @@ const busyDeleting = ref(false)
 const statusMessage = ref('')
 const errorMessage = ref('')
 
-const hasAdminToken = computed(() => adminToken.value.trim().length > 0)
+let disposed = false
+let loadId = 0
 
-function saveAdminToken(): void {
-  const trimmed = adminToken.value.trim()
-  adminToken.value = trimmed
+async function loadMessages(): Promise<void> {
+  if (disposed || busyDeleting.value) return
+  const requestId = ++loadId
+  errorMessage.value = ''
   try {
-    if (trimmed) {
-      sessionStorage.setItem(ADMIN_TOKEN_STORAGE_KEY, trimmed)
-      safeStorage.set(ADMIN_TOKEN_STORAGE_KEY, trimmed)
-      statusMessage.value = '管理令牌已保存，可执行云端删除'
-    } else {
-      sessionStorage.removeItem(ADMIN_TOKEN_STORAGE_KEY)
-      safeStorage.remove(ADMIN_TOKEN_STORAGE_KEY)
-      statusMessage.value = '已清除管理令牌'
-    }
-    errorMessage.value = ''
+    const result = await fetchGuestbook()
+    if (disposed || requestId !== loadId) return
+    messages.value = result
+    const valid = new Set(result.map(message => message.id))
+    selectedIds.value = selectedIds.value.filter(id => valid.has(id))
   } catch {
-    // ignore storage errors
+    if (!disposed && requestId === loadId) errorMessage.value = '读取留言失败，请刷新重试'
   }
 }
 
+onMounted(loadMessages)
+onBeforeUnmount(() => { disposed = true })
+
+function updateModerationMap(next: ModerationStateMap): void {
+  moderationMap.value = next
+  safeStorage.set(MODERATION_STATE_STORAGE_KEY, JSON.stringify(next))
+}
+
+function toggleHideFlagged(): void {
+  hideFlaggedOnWall.value = !hideFlaggedOnWall.value
+  safeStorage.set(MODERATION_HIDE_WALL_STORAGE_KEY, hideFlaggedOnWall.value ? '1' : '0')
+}
+
 const auditReport = computed(() =>
-  auditGuestbookList(props.messages, props.moderationMap),
+  auditGuestbookList(messages.value, moderationMap.value),
 )
 
 const summary = computed(() => auditReport.value.summary)
@@ -92,7 +79,7 @@ const filteredItems = computed<AuditedItem[]>(() => {
   const results = auditReport.value.results
   const list: AuditedItem[] = []
 
-  for (const msg of props.messages) {
+  for (const msg of messages.value) {
     const audit = results.get(msg.id)
     if (!audit) continue
 
@@ -124,14 +111,6 @@ const filteredItems = computed<AuditedItem[]>(() => {
   return list
 })
 
-watch(
-  () => props.messages,
-  (nextMessages) => {
-    const valid = new Set(nextMessages.map((m) => m.id))
-    selectedIds.value = selectedIds.value.filter((id) => valid.has(id))
-  },
-)
-
 const allVisibleSelected = computed(() => {
   if (filteredItems.value.length === 0) return false
   const selectedSet = new Set(selectedIds.value)
@@ -162,68 +141,50 @@ function toggleSelectAllVisible(): void {
 
 function setSingleStatus(id: number, status: ModerationStatus): void {
   const next: ModerationStateMap = {
-    ...props.moderationMap,
+    ...moderationMap.value,
     [String(id)]: status,
   }
-  emit('update:moderationMap', next)
+  updateModerationMap(next)
   statusMessage.value = `留言 #${id} 已标记为「${statusLabel(status)}」`
   errorMessage.value = ''
 }
 
 function applyBatchStatus(status: ModerationStatus): void {
   if (selectedIds.value.length === 0) return
-  const next: ModerationStateMap = { ...props.moderationMap }
+  const next: ModerationStateMap = { ...moderationMap.value }
   for (const id of selectedIds.value) {
     next[String(id)] = status
   }
-  emit('update:moderationMap', next)
+  updateModerationMap(next)
   statusMessage.value = `已将 ${selectedIds.value.length} 条留言批量设为「${statusLabel(status)}」`
   errorMessage.value = ''
   selectedIds.value = []
 }
 
-async function deleteSingleFromCloud(id: number): Promise<void> {
-  const token = adminToken.value.trim()
-  if (!token || busyDeleting.value) return
-  busyDeleting.value = true
-  errorMessage.value = ''
-  statusMessage.value = ''
-  try {
-    await adminDeleteGuestbook(token, id)
-    selectedIds.value = selectedIds.value.filter((item) => item !== id)
-    statusMessage.value = `已从云端删除留言 #${id}`
-    emit('deleted', [id])
-  } catch (err) {
-    errorMessage.value = err instanceof Error ? err.message : '云端删除失败'
-  } finally {
-    busyDeleting.value = false
-  }
+function deleteSingleFromCloud(id: number): Promise<void> {
+  return deleteFromCloud([id])
 }
 
-async function deleteBatchFromCloud(): Promise<void> {
-  const token = adminToken.value.trim()
-  if (!token || selectedIds.value.length === 0 || busyDeleting.value) return
+function deleteBatchFromCloud(): Promise<void> {
+  return deleteFromCloud([...selectedIds.value])
+}
+
+async function deleteFromCloud(targets: number[]): Promise<void> {
+  if (disposed || !targets.length || busyDeleting.value) return
+  ++loadId
   busyDeleting.value = true
   errorMessage.value = ''
   statusMessage.value = ''
-  const targets = [...selectedIds.value]
-  const deletedIds: number[] = []
   try {
     for (const id of targets) {
-      await adminDeleteGuestbook(token, id)
-      deletedIds.push(id)
+      await props.deleteMessage(id)
+      if (disposed) return
+      messages.value = messages.value.filter(message => message.id !== id)
+      selectedIds.value = selectedIds.value.filter(selected => selected !== id)
     }
-    selectedIds.value = selectedIds.value.filter((id) => !deletedIds.includes(id))
-    statusMessage.value = `已从云端批量删除 ${deletedIds.length} 条留言`
-    if (deletedIds.length > 0) {
-      emit('deleted', deletedIds)
-    }
+    statusMessage.value = targets.length === 1 ? `已从云端删除留言 #${targets[0]}` : `已从云端批量删除 ${targets.length} 条留言`
   } catch (err) {
-    if (deletedIds.length > 0) {
-      selectedIds.value = selectedIds.value.filter((id) => !deletedIds.includes(id))
-      emit('deleted', deletedIds)
-    }
-    errorMessage.value = err instanceof Error ? err.message : '批量云端删除中断'
+    errorMessage.value = err instanceof Error ? err.message : '云端删除失败'
   } finally {
     busyDeleting.value = false
   }
@@ -265,26 +226,19 @@ function formatTime(ts: number): string {
         <button
           type="button"
           class="check-chip"
-          :class="{ on: props.hideFlaggedOnWall }"
-          :aria-pressed="props.hideFlaggedOnWall"
-          @click="emit('update:hideFlaggedOnWall', !props.hideFlaggedOnWall)"
+          :class="{ on: hideFlaggedOnWall }"
+          :aria-pressed="hideFlaggedOnWall"
+          @click="toggleHideFlagged"
         >
           <span class="chip-dot" aria-hidden="true"></span>
-          <span>在公共留言墙隐藏待审与已屏蔽留言</span>
-        </button>
-        <button
-          type="button"
-          class="gb-mod-btn"
-          :aria-expanded="showTokenInput"
-          @click="showTokenInput = !showTokenInput"
-        >
-          {{ hasAdminToken ? '已配置管理令牌' : '配置管理令牌' }}
+          <span>本机留言墙隐藏待审留言</span>
         </button>
         <button
           type="button"
           class="gb-mod-btn"
           title="重新拉取最新留言"
-          @click="emit('refresh')"
+          :disabled="busyDeleting"
+          @click="loadMessages"
         >
           刷新列表
         </button>
@@ -309,29 +263,6 @@ function formatTime(ts: number): string {
         <span class="gb-stat-label">已屏蔽</span>
         <strong class="gb-stat-val">{{ summary.hidden }}</strong>
       </div>
-    </div>
-
-    <!-- 管理令牌配置抽屉 -->
-    <div v-if="showTokenInput" class="gb-mod-token-row form-row">
-      <input
-        v-model="adminToken"
-        class="field"
-        type="password"
-        autocomplete="off"
-        placeholder="输入 ADMIN_TOKEN 以解锁服务端永久删除 (DELETE /api/guestbook/:id)"
-        aria-label="管理令牌"
-      />
-      <button type="button" class="gb-mod-btn is-primary" @click="saveAdminToken">
-        保存令牌
-      </button>
-      <button
-        v-if="hasAdminToken"
-        type="button"
-        class="gb-mod-btn"
-        @click="adminToken = ''; saveAdminToken()"
-      >
-        清除
-      </button>
     </div>
 
     <!-- 筛选与搜索栏 -->
@@ -401,7 +332,6 @@ function formatTime(ts: number): string {
           批量屏蔽
         </button>
         <button
-          v-if="hasAdminToken"
           type="button"
           class="gb-mod-btn is-danger"
           :disabled="selectedIds.length === 0 || busyDeleting"
@@ -496,7 +426,6 @@ function formatTime(ts: number): string {
             屏蔽
           </button>
           <button
-            v-if="hasAdminToken"
             type="button"
             class="gb-action-chip is-danger"
             :disabled="busyDeleting"
@@ -593,13 +522,6 @@ function formatTime(ts: number): string {
   font-variant-numeric: tabular-nums;
 }
 
-.gb-mod-token-row {
-  padding: 10px 12px;
-  border-radius: 12px;
-  background: rgba(15, 23, 42, 0.42);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-}
-
 .gb-mod-toolbar {
   display: flex;
   flex-wrap: wrap;
@@ -692,12 +614,6 @@ function formatTime(ts: number): string {
 .gb-mod-btn:disabled {
   opacity: 0.42;
   cursor: not-allowed;
-}
-
-.gb-mod-btn.is-primary {
-  border-color: rgba(99, 102, 241, 0.55);
-  background: rgba(99, 102, 241, 0.25);
-  color: #fff;
 }
 
 .gb-mod-btn.is-approve {

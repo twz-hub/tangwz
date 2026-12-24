@@ -1,8 +1,15 @@
 # Project TODO
 
-Status checked: 2026-12-20 (Asia/Shanghai)
+Status checked: 2026-12-25 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
+
+## 第 2 轮审计（本地，基于 7613001）
+
+- [x] 修正省略发布状态、文章地址冲突和删除同名新稿；限制上传 MIME 为白名单自有键。清理死导出，补复制反馈、访问计数、键盘操作、首页结构及 CI 检查回归。首批完整检查见 `output/tangwz-r2-audit-check-final.log`。
+- [x] 旧访客留言审核参数不再挂载面板。审核限 `/admin?moderation=1` 已确认的管理员，删除复用当前会话，不保留独立令牌，离开后停止后续批量请求。访客模板、后台会话、授权等聚焦回归 83/83，见 `output/tangwz-r2-review-moderation-final.log`。
+- [x] 合并上述修复后串行 `npm run check` 退出 0：Node 2,904 项，2,898 通过、6 项待构建、0 失败或取消；Worker／Functions／Vue 类型、构建、199 项资源（113 文件，缺失／孤儿 0）及预算通过，构建后套件 23/23（含前述 6 项）。见 `output/tangwz-r2-audit-check-complete.log`。
+- [ ] 既有源码与生产页面尺度差异未改动；Ego 视觉验收待环境支持。管理员私人日记／旅行权限、动态分页和图床 magic-byte 校验待 tang 决策；8 条测试留言未处理。未部署或操作生产数据。
 
 ## B lane Block105 — 系列别名筛选状态统一（2026-12-20，本地工程验收通过，交付核验见外部 STATUS）
 

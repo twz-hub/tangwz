@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 
 import {
+  adminDeleteGuestbook,
   adminDeletePost,
   adminGetPost,
   adminListPosts,
@@ -25,6 +27,7 @@ const TOKEN_KEY = 'tangwz:admin-token'
 // 历史迁移键：早期版本少打了 w 且没带 tangwz: 前缀，读后即删；不要按命名约定"纠正"它
 const LEGACY_TOKEN_KEY = 'tangz-admin-token'
 
+try { window.sessionStorage.removeItem(TOKEN_KEY) } catch {}
 const token = ref(safeStorage.get(TOKEN_KEY) ?? safeStorage.get(LEGACY_TOKEN_KEY) ?? '')
 const tokenInput = ref('')
 const authError = ref('')
@@ -135,6 +138,16 @@ function onEditorDrop(event: DragEvent): void {
 
 /** 登录身份：couple 口令 → 各自只看自己的文章；管理令牌 → 全部 */
 const myAuthor = ref<CoupleAuthor | 'all' | 'unknown'>('unknown')
+const route = useRoute()
+const GuestbookModerationPanel = defineAsyncComponent(() => import('@/components/guestbook/GuestbookModerationPanel.vue'))
+const deleteGuestbookMessage = computed(() => {
+  if (!loggedIn.value || myAuthor.value !== 'all' || route.query.moderation !== '1') return null
+  const currentSession = sessionId
+  return (id: number) => {
+    if (disposed || currentSession !== sessionId || route.query.moderation !== '1') throw new Error('审核会话已结束')
+    return adminDeleteGuestbook(token.value, id)
+  }
+})
 const myPosts = computed(() =>
   myAuthor.value === 'all' || myAuthor.value === 'unknown' ? posts.value : posts.value.filter((p) => p.author === myAuthor.value),
 )
@@ -588,6 +601,7 @@ function formatDate(ts: number): string {
         <!-- The route hint is not authorization. Unknown identities cannot mount
              local profile management, and logout tears down pending child work. -->
         <HomeManagementEntry v-if="myAuthor !== 'unknown'" :key="`${sessionId}-${myAuthor}`" :author="myAuthor" />
+        <GuestbookModerationPanel v-if="deleteGuestbookMessage" :key="sessionId" :delete-message="deleteGuestbookMessage" />
 
         <!-- 系统设置：头像按登录身份只显示自己的，公告/此刻全站共用 -->
         <section v-if="myAuthor !== 'unknown'" class="settings glass enter" style="--d: 0.16s">
