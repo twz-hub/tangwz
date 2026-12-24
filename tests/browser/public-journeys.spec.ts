@@ -92,7 +92,7 @@ test('dimensioned article images reserve layout space until a delayed image load
   }
 })
 
-test('readers can apply a tag from the middle of a long blog list', async ({ page, isMobile }) => {
+test('readers can apply a card tag from the middle of a long blog list', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' })
   const posts = Array.from({ length: 24 }, (_, i) => ({
     slug: `qa-note-${i}`, title: `札记 ${i}`, summary: '出发前的一段记录。', author: 'tangwz',
@@ -102,29 +102,14 @@ test('readers can apply a tag from the middle of a long blog list', async ({ pag
   await page.goto('/blog')
   const notes = page.getByRole('heading', { name: /^札记 \d+$/ })
   await expect(notes).toHaveCount(24)
-  await notes.nth(12).scrollIntoViewIfNeeded()
+  await notes.nth(13).scrollIntoViewIfNeeded()
   expect(await page.evaluate(() => scrollY)).toBeGreaterThan(500)
-  const toggle = page.getByRole('button', { name: '筛选文章' })
-  const tag = page.getByRole('button', { name: /^旅行/ })
-  if (isMobile) {
-    await expect(toggle).toBeInViewport({ ratio: 1 })
-    await toggle.press('Enter')
-    await expect(tag).toBeInViewport({ ratio: 1 })
-    await page.keyboard.press('Escape')
-    await expect(toggle).toBeFocused()
-    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
-    await toggle.press('Enter')
-  }
+  const tag = notes.nth(13).locator('xpath=ancestor::li').getByRole('button', { name: '筛选标签：旅行', exact: true })
   await expect(tag).toBeInViewport({ ratio: 1 })
   await tag.click()
   await expect(notes).toHaveCount(12)
   await expect(page.getByRole('heading', { name: '札记 0', exact: true })).toHaveCount(0)
   await expect(page).toHaveURL(url => url.searchParams.get('tag') === '旅行')
-  if (isMobile) {
-    await expect(toggle).toBeFocused()
-    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
-    await expect(page.getByRole('heading', { name: '筛选结果' })).toBeInViewport({ ratio: 1 })
-  }
 })
 
 test('unavailable bookmarks can only be cleared after every catalog page succeeds', async ({ page }) => {
@@ -153,6 +138,7 @@ test('unavailable bookmarks can only be cleared after every catalog page succeed
     await route.fulfill({ json: { posts: posts.slice(offset, offset + 50), hasMore: offset + 50 < posts.length } })
   })
   await page.goto('/blog?saved=1')
+  await page.getByRole('button', { name: '继续查找收藏', exact: true }).click()
   const cleanup = page.getByRole('button', { name: '清理失效收藏' })
   const savedOnly = page.getByRole('button', { name: '只看收藏' })
   const stored = () => page.evaluate(key => JSON.parse(localStorage.getItem(key) ?? '[]'), key)

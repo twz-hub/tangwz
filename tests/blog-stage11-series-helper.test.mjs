@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
 import ts from 'typescript'
-import { parseBlogCollectionTag } from '../src/lib/blog-collections.ts'
+import { parseBlogCollectionTag } from '../src/lib/blog-collections-minimal.ts'
 
 const transpile = text => ts.transpileModule(text, { compilerOptions: {
   module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022,
@@ -14,7 +14,7 @@ vm.runInNewContext(transpile(helperSource), {
   module: helperModule,
   exports: helperModule.exports,
   require(id) {
-    if (id === '@/lib/blog-collections') return { parseBlogCollectionTag }
+    if (id === '@/lib/blog-collections-minimal') return { parseBlogCollectionTag }
     if (id === './blog-recommendations.ts') return { rankLoadedBlogRecommendations: () => [] }
     assert.fail(`Unexpected import ${id}`)
   },

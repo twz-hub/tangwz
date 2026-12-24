@@ -94,3 +94,23 @@ test('all authored rig pose vertices stay at or above support, including gait ex
     }
   })
 })
+
+test('lying pose keeps both forelegs in front of the lowered head', () => {
+  withRig((room, rig) => {
+    for (const blend of [0, 0.25, 0.5, 0.75, 1]) {
+      for (const gait of [0, Math.PI / 2, Math.PI, Math.PI * 1.5]) {
+        applyCatMotion(room, 0, 0, false)
+        applyCatLocomotion(room, sample('lie', gait, blend))
+        room.cat.updateMatrixWorld(true)
+        const head = new THREE.Box3().setFromObject(room.catHead)
+        for (const foreleg of rig.forelegs) {
+          const leg = new THREE.Box3().setFromObject(foreleg)
+          const overlap = Math.min(head.max.x, leg.max.x) - Math.max(head.min.x, leg.min.x) > 0
+            && Math.min(head.max.y, leg.max.y) - Math.max(head.min.y, leg.min.y) > 0
+            && Math.min(head.max.z, leg.max.z) - Math.max(head.min.z, leg.min.z) > 0
+          assert.equal(overlap, false, `lie/${blend}/${gait} foreleg must not pass through head`)
+        }
+      }
+    }
+  })
+})

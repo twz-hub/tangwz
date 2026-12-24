@@ -8,6 +8,7 @@ const read = path => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8'
 const shared = postcss.parse(read('src/style.css'))
 const components = Object.fromEntries([
   ['home', 'src/views/HomeView.vue'],
+  ['blog', 'src/views/BlogListView.vue'],
   ['manager', 'src/components/HomeManagementPanel.vue'],
   ['hero', 'src/components/HeroCard.vue'],
   ['sites', 'src/components/SiteList.vue'],
@@ -118,17 +119,23 @@ test('latest summaries use readable two-line wrapping and long author names can 
   assert.equal(declarations(base(css, '.article-copy'))['min-width'], '0')
 })
 
-test('Hero captions keep readable metadata sizing on narrow screens and use the normal text contrast tier', () => {
+test('Hero identity cards omit the redundant configured title caption', () => {
   const css = components.hero.css
-  const caption = declarations(base(css, '.identity-caption'))
-  assert.match(caption['font-size'], /var\(--home-size-meta\b/)
-  assert.match(caption['line-height'], /var\(--home-leading-body\b/)
-  assert.match(caption.color, /var\(--home-ink\b/)
-  assert.equal(caption['overflow-wrap'], 'anywhere')
-  for (const rule of rules(css, '.identity-caption')) {
-    const size = declarations(rule)['font-size']
-    assert.ok(!size || size === caption['font-size'], 'responsive rules must not shrink caption metadata')
+  assert.doesNotMatch(components.hero.descriptor.template.content, /identity-caption|siteConfig\.title/)
+  assert.equal(rules(css, '.identity-caption').length, 0)
+})
+
+test('blog typography reuses the homepage body and display stacks without adding font assets', () => {
+  const home = declarations(base(shared, '.home-page'))
+  const blog = declarations(base(components.blog.css, '.blog-page'))
+  for (const font of ['--home-font-body', '--home-font-display']) {
+    assert.equal(blog[font].replace(/\s+/g, ''), home[font].replace(/\s+/g, ''))
   }
+  assert.equal(blog['font-family'], 'var(--home-font-body)')
+  for (const selector of ['.profile-name', '.posts-header .section-title', '.post-title']) {
+    assert.equal(declarations(base(components.blog.css, selector))['font-family'], 'var(--home-font-display)')
+  }
+  assert.doesNotMatch(components.blog.descriptor.styles.map(style => style.content).join('\n'), /@font-face|https?:\/\//)
 })
 
 test('homepage keeps equal desktop columns, the 96px gutter and independent configured square tiles', () => {

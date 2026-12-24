@@ -7,7 +7,7 @@ import ts from 'typescript'
 import * as vue from 'vue'
 import * as preferences from '../src/lib/blog-reading-preferences.ts'
 import * as viewport from '../src/lib/blog-reading-viewport.ts'
-import { bodyReadingRatio, bodyReadingTop } from '../src/lib/blog-reading-memory.ts'
+import { bodyReadingRatio, bodyReadingTop, READING_MEMORY_KEY } from '../src/lib/blog-reading-memory.ts'
 
 const source = readFileSync(new URL('../src/components/BlogReadingSettings.vue', import.meta.url), 'utf8')
 const descriptor = parse(source).descriptor
@@ -86,6 +86,17 @@ test('preferences accept only bounded preset values and discard corrupt or overs
   for (const invalid of ['__proto__', 'constructor', 'url(https://evil)', '999px', null, 42]) {
     assert.deepEqual(preferences.parseBlogReadingPreferences(JSON.stringify({ fontSize: invalid, lineHeight: invalid, theme: invalid })), defaults)
   }
+})
+
+test('existing reading preference persistence stays allowlisted and independent', () => {
+  const saved = storage()
+  const store = preferences.createBlogReadingPreferencesStore(() => saved)
+  assert.deepEqual(store.read().preferences, preferences.parseBlogReadingPreferences(null))
+  const result = store.write({ fontSize: 'large', lineHeight: 'relaxed', theme: 'warm' })
+  assert.equal(result.sessionOnly, false)
+  assert.deepEqual(JSON.parse(saved.getItem(preferences.BLOG_READING_PREFERENCES_KEY)), { fontSize: 'large', lineHeight: 'relaxed', theme: 'warm' })
+  assert.deepEqual([...saved.data.keys()], [preferences.BLOG_READING_PREFERENCES_KEY])
+  assert.equal(READING_MEMORY_KEY, 'tangwz:blog-reading-progress')
 })
 
 test('stored preferences hydrate synchronously on the real article, without scrolling or recording progress', t => {

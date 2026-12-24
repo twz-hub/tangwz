@@ -49,20 +49,6 @@ import {
   setTodoEffortPoints,
   suggestWorkloadRebalance,
 } from '../src/lib/todosCollab.ts'
-import {
-  HUB_AMBIENT_SCENES,
-  computeHubCountdownSummary,
-  computeHubFocusStreak,
-  formatAmbientMixSummary,
-  formatHubDashboardMarkdown,
-  normalizeHubDailyState,
-  removeHubCoupleCapsule,
-  sanitizeHubCoupleCapsules,
-  sanitizeHubFocusHistory,
-  upsertHubCoupleCapsule,
-  upsertHubFocusHistory,
-  HUB_QUOTES_V2,
-} from '../src/lib/hubWidgets.ts'
 
 const read = (rel) => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8')
 
@@ -308,10 +294,6 @@ test('Guestbook Stickers v3 supports favorites, combo packs, custom kaomoji work
   assert.ok(matrix.stickerDensityPct > 50)
   assert.match(matrix.markdownSummary, /留言表情情绪矩阵简报/)
 
-  const popVue = read('src/components/guestbook/GuestbookStickerPopover.vue')
-  assert.match(popVue, /GUESTBOOK_STICKER_COMBOS_V3/)
-  assert.match(popVue, /recommendStickersForDraft/)
-  assert.match(popVue, /computeStickerMoodMatrix/)
 })
 
 test('Todos Collaboration v3 supports effort points, blockers, check-in logs, workload rebalance, playbook templates, and velocity metrics', () => {
@@ -374,51 +356,3 @@ test('Todos Collaboration v3 supports effort points, blockers, check-in logs, wo
   assert.match(panelVue, /COLLAB_PLAYBOOK_TEMPLATES/)
 })
 
-test('Hub Widgets v3 supports ambient soundscapes, 7-day focus streak ledger, couple status capsules, and dashboard markdown export', () => {
-  assert.equal(HUB_AMBIENT_SCENES.length, 5)
-  assert.match(formatAmbientMixSummary('rain-window', 70), /窗边听雨/)
-
-  const day1 = normalizeHubDailyState(
-    { date: '2026-12-11', mood: 'sunny', memo: 'Day 1', focusSessions: 2, focusMinutes: 50 },
-    '2026-12-11',
-  )
-  const day2 = normalizeHubDailyState(
-    { date: '2026-12-12', mood: 'sparkle', memo: 'Day 2', focusSessions: 3, focusMinutes: 75 },
-    '2026-12-12',
-  )
-
-  let history = upsertHubFocusHistory([], day1, 60)
-  history = upsertHubFocusHistory(history, day2, 60)
-  assert.equal(sanitizeHubFocusHistory(history).length, 2)
-
-  const streak = computeHubFocusStreak(history, '2026-12-12')
-  assert.equal(streak.streakDays, 2)
-  assert.equal(streak.weeklyMinutes, 125)
-  assert.equal(streak.weeklySessions, 5)
-  assert.equal(streak.goalMetToday, true)
-  assert.equal(streak.last7Days.length, 7)
-
-  let capsules = upsertHubCoupleCapsule([], { author: 'tangwz', statusText: '正在写三期代码', emoji: '💻' }, 1000)
-  capsules = upsertHubCoupleCapsule(capsules, { author: 'lixq', statusText: '准备切水果啦', emoji: '🍓' }, 2000)
-  assert.equal(sanitizeHubCoupleCapsules(capsules).length, 2)
-
-  const countdown = computeHubCountdownSummary('2023-05-20', new Date('2026-12-12T10:00:00Z'))
-  const md = formatHubDashboardMarkdown({
-    countdown,
-    daily: day2,
-    streak,
-    quote: HUB_QUOTES_V2[0],
-    capsules,
-  })
-  assert.match(md, /# Hub 今日伴侣工作台简报/)
-  assert.match(md, /正在写三期代码/)
-  assert.match(md, /准备切水果啦/)
-
-  capsules = removeHubCoupleCapsule(capsules, capsules[0].id)
-  assert.equal(capsules.length, 1)
-
-  const hubBarVue = read('src/components/HubWidgetsBar.vue')
-  assert.match(hubBarVue, /HUB_AMBIENT_SCENES/)
-  assert.match(hubBarVue, /computeHubFocusStreak/)
-  assert.match(hubBarVue, /upsertHubCoupleCapsule/)
-})

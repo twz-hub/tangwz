@@ -75,23 +75,23 @@ onUnmounted(() => {
 <template>
   <section class="home-management-entry glass" :aria-labelledby="`${id}-title`">
     <h2 :id="`${id}-title`" ref="panelTitle" tabindex="-1">主页工具管理</h2>
-    <p :id="`${id}-scope`">已迁入原主页附加工具。仅在本机使用，不修改公开内容；打开后读取最多三篇公开文章摘要。公开动态与媒体仍需另外点击。</p>
+    <p :id="`${id}-scope`" class="entry-scope">已迁入原主页附加工具。仅在本机使用，不修改公开内容；打开后读取最多三篇公开文章摘要。公开动态与媒体仍需另外点击。</p>
     <label v-if="author === 'all'" class="management-profile">
       <span>本机个人配置</span>
-      <select v-model="selectedProfile">
+      <select v-model="selectedProfile" class="glass-chip">
         <option value="tangwz">Tangwz</option>
         <option value="lixq">Lixq</option>
       </select>
     </label>
-    <p v-else>当前个人配置：{{ author === 'lixq' ? 'Lixq' : 'Tangwz' }}</p>
-    <button ref="button" type="button" class="btn ghost" :aria-expanded="opened"
+    <p v-else class="profile-current">当前个人配置：{{ author === 'lixq' ? 'Lixq' : 'Tangwz' }}</p>
+    <button ref="button" type="button" class="entry-toggle glass-chip" :aria-expanded="opened"
       :aria-controls="`${id}-panel`" :aria-describedby="`${id}-scope`"
       @click="opened && !failed ? close() : open()">
       {{ failed ? '重试打开主页工具' : opened ? '收起主页工具' : '打开主页工具' }}
     </button>
-    <div v-if="opened" :id="`${id}-panel`" :aria-busy="loading">
-      <p v-if="loading" role="status">正在打开主页工具，尚未读取文章或动态…</p>
-      <p v-else-if="failed" role="status">主页工具代码暂时无法打开，请重试；文章编辑与系统设置仍可使用。</p>
+    <div v-if="opened" :id="`${id}-panel`" class="entry-panel" :aria-busy="loading">
+      <p v-if="loading" class="entry-state" role="status">正在打开主页工具，尚未读取文章或动态…</p>
+      <p v-else-if="failed" class="entry-state" role="status">主页工具代码暂时无法打开，请重试；文章编辑与系统设置仍可使用。</p>
       <ProfileScope v-else-if="panel" :key="profileKey" :profile="profileKey">
         <component :is="panel" :profile-key="profileKey" :active="!hidden" :view-hash="viewHash" />
       </ProfileScope>
@@ -100,12 +100,54 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-.home-management-entry { min-width: 0; margin: 24px 0; padding: 24px; }
-h2 { font-size: 1rem; color: var(--text-strong); }
-p { margin: 12px 0; overflow-wrap: anywhere; }
-.management-profile { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 12px 0; }
-select { max-width: 100%; min-height: 44px; padding: 8px; border-radius: 8px; border: 1px solid var(--glass-border); background: var(--surface-0); }
-button { margin-bottom: 16px; max-width: 100%; overflow-wrap: anywhere; }
+.home-management-entry {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  margin: 18px 0 22px;
+  padding: clamp(16px, 2vw, 22px);
+  border-color: rgba(255, 255, 255, 0.11);
+  background: radial-gradient(ellipse at 8% 0%, rgba(129, 140, 248, 0.12), transparent 58%);
+}
+h2 { color: var(--text-strong); font-size: clamp(1.15rem, 1rem + 0.55vw, 1.4rem); line-height: 1.25; }
+p { margin: 0; overflow-wrap: anywhere; line-height: 1.65; }
+.entry-scope,.profile-current,.entry-state { color: var(--text-normal); font-size: 0.9rem; }
+.entry-scope { max-width: 72ch; color: var(--text-dim); }
+.profile-current { color: var(--text-strong); }
+.management-profile { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; color: var(--text-dim); font-size: 0.85rem; }
+.management-profile select {
+  max-width: 100%;
+  min-height: 44px;
+  padding: 8px 34px 8px 12px;
+  color: var(--text-strong);
+  color-scheme: dark;
+  cursor: pointer;
+}
+.management-profile option { background: #151824; color: #fff; }
+.entry-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: fit-content;
+  min-height: 44px;
+  max-width: 100%;
+  padding: 9px 16px;
+  border-color: rgba(196, 181, 253, 0.32);
+  border-radius: 999px;
+  color: var(--text-strong);
+  font-size: 0.9rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  transition: border-color 180ms ease, background-color 180ms ease, color 180ms ease;
+}
+.entry-toggle[aria-expanded='true'] { border-color: rgba(196, 181, 253, 0.62); color: var(--accent-soft); }
+.entry-panel { min-width: 0; padding-top: 16px; border-top: 1px solid rgba(255, 255, 255, 0.1); }
+.entry-state { padding: 4px 0; }
 :is(select, button, h2):focus-visible { outline: 2px solid var(--accent-soft); outline-offset: 4px; }
-@media (max-width: 540px) { .home-management-entry { padding: 20px 16px; } }
+@media (hover: hover) and (pointer: fine) {
+  .entry-toggle:hover { border-color: rgba(196, 181, 253, 0.65); background-color: rgba(196, 181, 253, 0.08); }
+}
+@media (prefers-reduced-motion: reduce) { .entry-toggle { transition: none; } }
+@media (max-width: 540px) { .home-management-entry { gap: 10px; } }
 </style>

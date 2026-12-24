@@ -5,14 +5,14 @@ import vm from 'node:vm'
 import { compileScript, parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
 import * as vue from 'vue'
-import * as collections from '../src/lib/blog-collections.ts'
+import * as collections from '../src/lib/blog-collections-minimal.ts'
 
 const helperCode = ts.transpileModule(readFileSync(new URL('../src/lib/blog-series-navigation.ts', import.meta.url), 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText
 const helperModule = { exports: {} }
 vm.runInNewContext(helperCode, { module: helperModule, exports: helperModule.exports, require(id) {
-  if (id === '@/lib/blog-collections') return collections
+  if (id === '@/lib/blog-collections-minimal') return collections
   if (id === './blog-recommendations.ts') return { rankLoadedBlogRecommendations: () => [] }
   assert.fail(`Unexpected import ${id}`)
 } })

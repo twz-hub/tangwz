@@ -23,9 +23,12 @@ test('each physical bookshelf slot has one distinct volume while the three priva
   assert.equal(shelfBookAt(-1, 0), undefined)
   assert.equal(getShelfBook('unknown'), undefined)
   assert.equal(getShelfBook({ id: 'diary' }), undefined)
-  assert.equal(SHELF_BOOKS.filter(({ kind }) => kind === 'story').length, 6)
+  assert.equal(SHELF_BOOKS.filter(({ kind }) => kind === 'record').length, 6)
   assert.equal(SHELF_BOOKS.filter(({ kind }) => kind === 'poetry').length, 6)
   assert.equal(SHELF_BOOKS.filter(({ kind }) => kind === 'essay').length, 1)
+  assert.deepEqual(new Set(SHELF_BOOKS.filter(({ kind }) => kind === 'record').map(({ id }) => id)), new Set([
+    'couple-album', 'couple-travel', 'couple-yearbook', 'blog-tangwz', 'blog-lixq', 'couple-moments',
+  ]))
 })
 
 test('bookshelf exposes three labelled journal volumes without making the planks clickable', () => {
@@ -90,7 +93,7 @@ test('all sixteen book covers and spines preserve their distinct picks after sce
   }
 })
 
-test('clicking a spine sends that book identity to the scene without converting story ids into private API sections', () => {
+test('clicking a spine sends its book identity without converting records into private API sections', () => {
   const scene = Object.create(NestScene.prototype)
   scene.journalSection = 'diary'
   const selected = []

@@ -61,9 +61,9 @@ import { isVisitorGreetingMood } from '@/nest/visitor-greetings'
 import type { CatInteractionAction } from '@/nest/cat-interaction-cards'
 import { shouldHandleActionMenuNavigation } from '@/nest/accessibility-policy'
 import type { RoomTimeMode, VisitorMood, VisitorReactionResult } from '@/nest/visitor-reaction'
-import { createVisitorJourneyState, reduceVisitorJourney, type VisitorJourneyState } from '@/nest/visitor-journey'
+import { createVisitorJourneyState, reduceVisitorJourney, visitorJourneyRewards, type VisitorJourneyState } from '@/nest/visitor-journey'
 import { sampleCatStatus, type CatStatusSnapshot } from '@/nest/cat-status'
-import { getShelfBook, type ReadingBookId, type ShelfBookId } from '@/nest/bookshelf-catalog'
+import { getShelfBook, type ReadingBookId, type RecordBookId, type ShelfBookId } from '@/nest/bookshelf-catalog'
 import type { JournalBook } from '@/lib/nest-journal'
 import { getNestObject, type NestObjectId } from '@/content/nest-objects'
 import { OBJECT_DISCOVERIES_KEY, parseObjectDiscoveries } from '@/lib/nest-object-discoveries'
@@ -79,6 +79,7 @@ const NestAudioControls = defineAsyncComponent({
 })
 const NestJournal = defineAsyncComponent(() => import('@/components/NestJournal.vue'))
 const NestReadingBook = defineAsyncComponent(() => import('@/components/NestReadingBook.vue'))
+const NestRecordBook = defineAsyncComponent(() => import('@/components/NestRecordBook.vue'))
 const NestObjectAtlas = shallowRef<typeof import('@/components/NestObjectAtlas.vue').default>()
 const NestCatDiary = defineAsyncComponent(() => import('@/components/NestCatDiary.vue'))
 const NestPhotoMode = shallowRef<typeof import('@/components/NestPhotoMode.vue').default>()
@@ -157,8 +158,6 @@ let gameReplayKeepsakeHandler: (boardId: unknown, report: (result: ReturnType<Vi
 const challengeBestMoves = ref<number | null>(null)
 let gameRecordResetHandler: () => void = () => {}
 let gameRecordModule: typeof import('@/nest/game-record') | null = null
-let visitorJourneyModule: typeof import('@/nest/visitor-journey') | null = null
-let visitorJourneyComponentLoaded = false
 const visitorJourney = shallowRef<VisitorJourneyState>(createVisitorJourneyState())
 let journeySessionToken = 0
 const visitorJourneyOpen = ref(false)
@@ -184,7 +183,11 @@ let lastInteractionRevision = 0
 let resumeAfterAtlas = false
 const activeShelfBook = ref<ShelfBookId>('diary')
 const shelfSwitching = ref(false)
-const readingBook = computed(() => getShelfBook(activeShelfBook.value)?.kind === 'journal' ? null : activeShelfBook.value as ReadingBookId)
+const readingBook = computed<ReadingBookId | null>(() => {
+  const book = getShelfBook(activeShelfBook.value)
+  return book && book.kind !== 'journal' && book.kind !== 'record' ? activeShelfBook.value as ReadingBookId : null
+})
+const recordBook = computed<RecordBookId | null>(() => getShelfBook(activeShelfBook.value)?.kind === 'record' ? activeShelfBook.value as RecordBookId : null)
 let shelfChange = 0
 
 const canvasRef = ref<HTMLCanvasElement | null>(null)
@@ -697,15 +700,15 @@ async function loadJourneyPanel(panel: number): Promise<void> {
   const token = ++journeySessionToken, generation = sceneGeneration
   visitorJourney.value = Object.freeze({ ...visitorJourney.value, sessionToken: token })
   visitorJourneyOpen.value = true
-  if (!visitorJourneyModule) visitorJourneyModule = await import('@/nest/visitor-journey')
-  if (disposed || token !== journeySessionToken || generation !== sceneGeneration || document.hidden || !actionsOpen.value || localPanel.value !== 'visitor-journey' || panel !== panelToken) return
-  if (!visitorJourneyComponentLoaded) {
-    NestVisitorJourneyComponent.value = (await import('@/components/NestVisitorJourney.vue')).default
-    visitorJourneyComponentLoaded = true
+  if (NestVisitorJourneyComponent.value) return
+  const isCurrent = () => !disposed && token === journeySessionToken && generation === sceneGeneration
+    && !document.hidden && actionsOpen.value && localPanel.value === 'visitor-journey' && panel === panelToken
+  try {
+    const component = await import('@/components/NestVisitorJourney.vue')
+    if (isCurrent()) NestVisitorJourneyComponent.value = component.default
+  } catch {
+    if (isCurrent()) clearLocalPanel()
   }
-  if (disposed || token !== journeySessionToken || generation !== sceneGeneration || document.hidden || !actionsOpen.value || localPanel.value !== 'visitor-journey' || panel !== panelToken) return
-  visitorJourney.value = Object.freeze({ ...visitorJourney.value, sessionToken: token })
-  visitorJourneyOpen.value = true
 }
 
 function toggleVisitorJourney(): void {
@@ -715,9 +718,10 @@ function toggleVisitorJourney(): void {
 }
 
 function requestJourneyReaction(event: MouseEvent, mood: VisitorMood, token: number, targetGeneration: number): void {
-  if (!visitorJourneyOpen.value || token !== journeySessionToken || targetGeneration !== sceneGeneration
+  if (!visitorJourneyOpen.value || !NestVisitorJourneyComponent.value || localPanel.value !== 'visitor-journey'
+    || token !== journeySessionToken || targetGeneration !== sceneGeneration
     || !actionsOpen.value || !visitorReactionAvailable.value || inputOverlayBlocked.value || document.hidden
-    || !visitorJourneyModule?.visitorJourneyRewards(visitorJourney.value).some(reward => reward.earned && reward.mood === mood)
+    || !visitorJourneyRewards(visitorJourney.value).some(reward => reward.earned && reward.mood === mood)
     || !(event instanceof MouseEvent) || event.type !== 'click' || !event.isTrusted) return
   acceptVisitorReaction(performance.now(), () => scene?.reactToVisitor?.(mood) === true)
 }
@@ -1088,7 +1092,7 @@ function toggleLocalPanel(panel: NonNullable<typeof localPanel.value>): void {
     reminderHandler = panel === 'status'
       ? createReminderHandler(token, scene, sceneGeneration)
       : () => {}
-    if (panel === 'visitor-journey') { visitorJourneyOpen.value = true; void loadJourneyPanel(token) }
+    if (panel === 'visitor-journey') void loadJourneyPanel(token)
     if (panel === 'cat-interactions') {
       catInteractionSessionToken = token
       catInteractionSceneGeneration = sceneGeneration
@@ -1468,7 +1472,7 @@ async function initialize(): Promise<void> {
         if (next.roomFestival !== undefined) roomFestival.value = next.roomFestival
         if (next.roomFestivalSeasonal !== undefined) roomFestivalSeasonal.value = next.roomFestivalSeasonal
         // Seed the new scene's sticky revision before routing real callbacks.
-        if (visitorJourneyModule && visitorJourney.value.sceneGeneration < generation) visitorJourney.value = visitorJourneyModule.reduceVisitorJourney(visitorJourney.value, { type: 'scene', sceneGeneration: generation, revision: next.interaction?.revision ?? 0 })
+        if (visitorJourney.value.sceneGeneration < generation) visitorJourney.value = reduceVisitorJourney(visitorJourney.value, { type: 'scene', sceneGeneration: generation, revision: next.interaction?.revision ?? 0 })
         // Consume sticky revisions even when hidden/ineligible, but never award them then.
         recordInteraction(next.interaction, recordCare)
         if (actionsOpen.value && localPanel.value === 'status') sampleCatStatusSnapshot(next)
@@ -2060,7 +2064,8 @@ onBeforeUnmount(() => {
       <span v-else-if="ready && state.feedback">{{ state.feedback }}</span>
     </div>
     <template v-if="state.bookOpen && !shelfSwitching">
-      <NestReadingBook v-if="readingBook" :key="readingBook" :book-id="readingBook" @choose="switchShelfBook" @close="closeJournal" />
+      <NestRecordBook v-if="recordBook" :key="recordBook" :book-id="recordBook" @choose="switchShelfBook" @close="closeJournal" />
+      <NestReadingBook v-else-if="readingBook" :key="readingBook" :book-id="readingBook" @choose="switchShelfBook" @close="closeJournal" />
       <NestJournal v-else :initial-book="activeShelfBook as JournalBook" @choose="switchShelfBook" @close="closeJournal" />
     </template>
     <NestObjectAtlas v-if="atlasOpen" :initial-id="atlasInitialId" :discovered="discoveredObjects" :storage-available="discoveriesStored" @close="closeAtlas" @visit="visitAtlasObject" />

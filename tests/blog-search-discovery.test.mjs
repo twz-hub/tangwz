@@ -1,6 +1,5 @@
-import * as blogCollections from '../src/lib/blog-collections.ts'
+import * as blogCollections from '../src/lib/blog-collections-minimal.ts'
 import { suggestLoadedBlogFilters } from '../src/lib/blog-search-suggestions.ts'
-import * as blogArchive from '../src/lib/blog-archive.ts'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
@@ -10,7 +9,6 @@ import ts from 'typescript'
 import * as vue from 'vue'
 
 const noop = () => {}
-const key = 'tangwz:blog-search-history'
 const source = readFileSync(new URL('../src/views/BlogListView.vue', import.meta.url), 'utf8')
 const descriptor = parse(source).descriptor
 const script = compileScript(descriptor, { id: 'search-discovery' })
@@ -24,17 +22,7 @@ async function settle() {
   await new Promise(resolve => setImmediate(resolve))
   await vue.nextTick()
 }
-function memoryStorage(raw) {
-  const data = new Map(raw === undefined ? [] : [[key, raw]])
-  const writes = []
-  return {
-    data, writes,
-    getItem: name => data.get(name) ?? null,
-    setItem(name, value) { writes.push([name, value]); data.set(name, value) },
-    removeItem(name) { writes.push([name, null]); data.delete(name) },
-  }
-}
-function harness({ storage = memoryStorage(), initial = rows(0), restored = true, query = {}, restoreOffset = initial.length,
+function harness({ initial = rows(0), restored = true, query = {}, restoreOffset = initial.length,
   fetchPosts = async (_limit, offset) => ({ posts: rows(offset), hasMore: true }) } = {}) {
   const scope = vue.effectScope(), mounted = [], unmounted = [], timers = new Map(), calls = [], snapshots = []
   let timerId = 0, leave
@@ -44,9 +32,6 @@ function harness({ storage = memoryStorage(), initial = rows(0), restored = true
     async replace({ query, hash }) { route.query = query; route.hash = hash },
     resolve(path) { return { query: Object.fromEntries(new URL(path, 'https://test.invalid').searchParams) } },
   }
-  const media = { matches: false, addEventListener: noop, removeEventListener: noop }
-  const document = { addEventListener: noop, removeEventListener: noop }
-  const window = { matchMedia: () => media, get localStorage() { if (storage instanceof Error) throw storage; return storage } }
   const imports = {
     'vue-router': { useRoute: () => route, useRouter: () => router, onBeforeRouteLeave: fn => { leave = fn } },
     '@/composables/useSiteSettings': { useSiteSettings: () => vue.ref(null) },
@@ -61,16 +46,13 @@ function harness({ storage = memoryStorage(), initial = rows(0), restored = true
       takeBlogBrowseSnapshot: () => restored ? { listPath: '/blog', posts: initial, nextOffset: restoreOffset, hasMore: true } : undefined,
     },
     '@/config': { blogConfig: {}, coupleConfig: { names: ['A', 'B'] } },
-    '@/lib/blog-collections': blogCollections,
     '@/lib/blog-collections-minimal': blogCollections,
-    '@/lib/blog-collection-browser': blogCollections,
     '@/lib/blog-search-suggestions': { suggestLoadedBlogFilters },
-    '@/lib/blog-archive': blogArchive,
     '@/lib/api': { fetchPosts: (limit, offset, signal) => { calls.push({ limit, offset, signal }); return fetchPosts(limit, offset, signal) } },
   }
   const module = { exports: {} }
   vm.runInNewContext(compiled, {
-    module, exports: module.exports, AbortController, Date, document, window,
+    module, exports: module.exports, AbortController, Date,
     setTimeout(fn) { timers.set(++timerId, fn); return timerId }, clearTimeout(id) { timers.delete(id) },
     require(id) {
       if (id === 'vue') return { ...vue, onMounted: fn => mounted.push(fn), onUnmounted: fn => unmounted.push(fn) }
@@ -81,7 +63,7 @@ function harness({ storage = memoryStorage(), initial = rows(0), restored = true
   })
   const state = scope.run(() => module.exports.default.setup({}, { expose: noop }))
   return {
-    state, calls, savedSlugs, route, snapshots, storage,
+    state, calls, savedSlugs, route, snapshots,
     mount() { for (const fn of mounted) fn() },
     leave() { leave({ name: 'blog-post' }, route) },
     unmount() { for (const fn of unmounted) fn(); scope.stop() },
@@ -141,16 +123,14 @@ test('saved-only suggestions count only loaded bookmarks and never offer unsaved
     h.savedSlugs.value = new Set(['one'])
     await settle()
     assert.deepEqual(values(s.searchSuggestions.value).map(item => [item.kind, item.value, item.count]), [
-      ['tag', 'Garden', 1], ['collection', '系列:Garden', 1], ['tag', '系列:Garden', 1],
+      ['tag', 'Garden', 1], ['tag', '系列:Garden', 1],
     ])
     assert.equal(s.allTags.value.find(item => item.name === 'Garden').count, 2)
-    assert.equal(s.collectionGroups.value.find(item => item.name === 'Garden').count, 2)
     s.selectSearchSuggestion(s.searchSuggestions.value[1])
     await settle()
     assert.equal(s.savedOnly.value, true)
     assert.deepEqual(values(s.filteredPosts.value).map(item => item.slug), ['one'])
     assert.equal(h.calls.length, 0)
-    assert.equal(h.storage.writes.length, 0)
   } finally { h.unmount() }
 })
 
@@ -166,14 +146,11 @@ test('compiled empty-result suggestions rank loaded exact series first without f
     await settle()
     assert.equal(h.state.filteredPosts.value.length, 0)
     const suggestions = h.state.searchSuggestions.value
-    assert.equal(suggestions[0].kind, 'collection')
-    assert.equal(suggestions[0].value, '系列:Garden')
-    assert.equal(suggestions[0].count, 1)
-    assert.equal(suggestions[1].value, 'Garden design') // tag wins an equal-quality tie
+    assert.ok(suggestions.every(item => item.kind === 'tag'))
+    assert.ok(suggestions.some(item => item.value === 'Garden design'))
     assert.equal(h.state.search.value, 'garden')
     assert.equal(h.state.activeTag.value, 'Unloaded tag')
     assert.equal(h.calls.length, 0)
-    assert.equal(h.storage.writes.length, 0)
     h.state.activeTag.value = ''
     await settle()
     assert.equal(h.state.filteredPosts.value.length, 2)
@@ -230,13 +207,11 @@ test('locale-independent suggestions agree with compiled loaded search without r
     h.state.activeTag.value = 'Unloaded tag'
     await settle()
     assert.equal(h.state.filteredPosts.value.length, 0)
-    assert.deepEqual(values(h.state.searchSuggestions.value).map(item => item.value), ['INDEX', '系列:INDEX', '系列:INDEX'])
+    assert.deepEqual(values(h.state.searchSuggestions.value).map(item => item.value), ['INDEX', '系列:INDEX'])
     assert.equal(h.state.search.value, 'index')
     assert.equal(h.state.activeTag.value, 'Unloaded tag')
     assert.equal(h.state.savedOnly.value, false)
-    assert.equal(h.state.searchHistory.value.length, 0)
     assert.equal(h.calls.length, 0)
-    assert.equal(h.storage.writes.length, 0)
     h.state.activeTag.value = ''
     await settle()
     assert.equal(h.state.filteredPosts.value.length, 1)
@@ -245,21 +220,17 @@ test('locale-independent suggestions agree with compiled loaded search without r
   } finally { h.unmount() }
 })
 
-test('history load and keystrokes stay local; Enter records only an explicit bounded search', async () => {
-  const storage = memoryStorage(JSON.stringify(['old search']))
-  const h = harness({ storage })
+test('search typing stays local; Enter starts only an explicit bounded discovery', async () => {
+  const h = harness()
   try {
     h.mount()
     await settle()
-    assert.deepEqual(values(h.state.searchHistory.value), ['old search'])
     assert.equal(h.calls.length, 0)
     for (const text of ['n', 'ne', 'needle']) { h.state.search.value = text; await settle() }
     assert.equal(h.calls.length, 0)
-    assert.equal(storage.writes.length, 0)
     await h.submit()
     assert.deepEqual(h.calls.map(call => call.offset), [50, 100, 150])
     assert.ok(h.calls.every(call => call.limit === 50))
-    assert.deepEqual(JSON.parse(storage.data.get(key)), ['needle', 'old search'])
     assert.equal(h.route.query.q, 'needle')
     assert.equal(h.route.hash, '#keep')
     await settle()
@@ -269,104 +240,7 @@ test('history load and keystrokes stay local; Enter records only an explicit bou
   } finally { h.unmount() }
 })
 
-test('history is trimmed, case-deduplicated, newest first, limited to six and rejects oversized or control text', async () => {
-  const h = harness({ restoreOffset: 10_001 })
-  try {
-    h.mount()
-    for (const text of ['one', 'two', 'three', 'four', 'five', 'six', 'seven', ' TWO ']) {
-      h.state.search.value = text
-      await h.submit()
-    }
-    assert.deepEqual(values(h.state.searchHistory.value), ['TWO', 'seven', 'six', 'five', 'four', 'three'])
-    const before = h.storage.writes.length
-    for (const text of ['', '   ', 'x'.repeat(81), 'private\nline']) { h.state.search.value = text; await h.submit() }
-    assert.equal(h.storage.writes.length, before)
-    h.state.search.value = 'x'.repeat(80)
-    await h.submit()
-    assert.equal(h.state.searchHistory.value[0].length, 80)
-    assert.equal(h.state.searchHistory.value.length, 6)
-    assert.equal(h.calls.length, 0)
-  } finally { h.unmount() }
-})
-
-test('history selection filters locally, reorders history and does not reset tag or saved filters', async () => {
-  const h = harness({ storage: memoryStorage(JSON.stringify(['essay-1', 'essay-2'])) })
-  try {
-    h.mount()
-    h.state.activeTag.value = 'Notes'
-    h.savedSlugs.value = new Set(['essay-2'])
-    h.state.savedOnly.value = true
-    await settle()
-    const before = h.calls.length
-    h.state.selectHistory('essay-2')
-    await settle()
-    assert.equal(h.state.search.value, 'essay-2')
-    assert.equal(h.state.activeTag.value, 'Notes')
-    assert.equal(h.state.savedOnly.value, true)
-    assert.equal(h.calls.length, before)
-    assert.deepEqual(values(h.state.searchHistory.value), ['essay-2', 'essay-1'])
-    assert.ok(h.state.filteredPosts.value.every(post => post.title.includes('essay-2')))
-  } finally { h.unmount() }
-})
-
-test('remove and clear erase persisted history, keep active search and return focus without requests', async () => {
-  const h = harness({ storage: memoryStorage(JSON.stringify(['one', 'two'])) })
-  try {
-    h.mount()
-    let focused = 0
-    h.state.searchInput.value = { focus() { focused++ } }
-    h.state.search.value = 'current'
-    await h.state.removeHistory('one')
-    assert.deepEqual(JSON.parse(h.storage.data.get(key)), ['two'])
-    assert.equal(h.state.search.value, 'current')
-    await h.state.removeHistory()
-    assert.equal(h.storage.data.has(key), false)
-    assert.equal(h.state.searchHistory.value.length, 0)
-    assert.equal(focused, 2)
-    await settle()
-    assert.equal(h.calls.length, 0)
-  } finally { h.unmount() }
-})
-
-test('corrupt, wrong-shaped and oversized stored history recover without writing or requesting', async t => {
-  for (const raw of ['{broken', '{"q":"secret"}', 'x'.repeat(10_001), JSON.stringify([null, 4, '', 'x'.repeat(81), 'one', ' ONE ', 'two'])]) {
-    await t.test(raw.slice(0, 25), async () => {
-      const storage = memoryStorage(raw), h = harness({ storage })
-      try {
-        h.mount(); await settle()
-        assert.deepEqual(values(h.state.searchHistory.value), raw.startsWith('[') ? ['one', 'two'] : [])
-        assert.equal(storage.writes.length, 0)
-        assert.equal(h.calls.length, 0)
-        h.state.search.value = 'recovered'
-        await h.submit()
-        assert.equal(JSON.parse(storage.data.get(key))[0], 'recovered')
-      } finally { h.unmount() }
-    })
-  }
-})
-
-test('disabled storage and write quota failure preserve usable session history and clear/remove controls', async t => {
-  for (const storage of [new Error('denied'), { getItem: () => '["previous"]', setItem() { throw Error('quota') }, removeItem() { throw Error('denied') } }]) {
-    await t.test(storage instanceof Error ? 'disabled getter' : 'quota', async () => {
-      const h = harness({ storage })
-      try {
-        h.mount()
-        h.state.search.value = 'session'
-        await h.submit()
-        assert.equal(h.state.historySessionOnly.value, true)
-        assert.equal(h.state.searchHistory.value[0], 'session')
-        h.state.selectHistory('again'); await settle()
-        assert.equal(h.calls.length, 3)
-        await h.state.removeHistory('session')
-        assert.ok(!h.state.searchHistory.value.includes('session'))
-        await h.state.removeHistory()
-        assert.equal(h.state.searchHistory.value.length, 0)
-      } finally { h.unmount() }
-    })
-  }
-})
-
-test('IME Enter and whitespace never save or start discovery', async () => {
+test('IME Enter and whitespace do not start discovery', async () => {
   const h = harness()
   try {
     h.mount()
@@ -375,7 +249,6 @@ test('IME Enter and whitespace never save or start discovery', async () => {
     await h.submit({ keyCode: 229 })
     h.state.search.value = '  '
     await h.submit()
-    assert.equal(h.storage.writes.length, 0)
     assert.equal(h.calls.length, 0)
   } finally { h.unmount() }
 })
@@ -469,14 +342,14 @@ test('overlapping Enter actions share the active batch and disposal ignores late
   assert.equal(h.calls.length, 1)
 })
 
-test('search history, loaded tag counts and actionable empty guidance compile with actual template bindings', () => {
+test('search, loaded suggestions and actionable empty guidance compile with actual template bindings', () => {
   const result = compileTemplate({ source: descriptor.template.content, filename: 'BlogListView.vue', id: 'search-discovery',
     compilerOptions: { bindingMetadata: script.bindings } })
   assert.deepEqual(result.errors, [])
   assert.match(result.code, /submitSearch/)
-  assert.match(result.code, /selectHistory/)
-  assert.match(result.code, /removeHistory/)
+  assert.match(result.code, /selectSearchSuggestion/)
   assert.match(result.code, /resetFilters/)
-  assert.match(result.code, /已加载标签云/)
   assert.match(result.code, /Enter 查找更多/)
+  assert.match(descriptor.template.content, /placeholder="搜索标题、摘要、标签或作者…"/)
+  assert.match(descriptor.template.content, /class="post-list"/)
 })

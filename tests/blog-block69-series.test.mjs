@@ -5,7 +5,7 @@ import vm from 'node:vm'
 import { compileScript, parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
 import * as vue from 'vue'
-import * as collections from '../src/lib/blog-collections.ts'
+import * as recommendations from '../src/lib/blog-recommendations.ts'
 
 const memoryKey = 'tangwz:blog-reading-progress'
 const read = path => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')
@@ -21,33 +21,22 @@ function evaluate(text, imports, globals = {}) {
   return module.exports
 }
 
-test('Block69 collection browser filters kinds and literal normalized names before bounded local paging', () => {
-  const groups = collections.extractBlogCollections(Array.from({ length: 20 }, (_, i) => post(`p${i}`, `${i % 2 ? '系列' : '专栏'}:Group ${i}`)))
-  assert.equal(collections.browseBlogCollections(groups, { kind: 'series', query: 'ＧＲＯＵＰ', order: 'loaded' }).length, 10)
-  assert.deepEqual(collections.browseBlogCollections(groups, { kind: 'column', query: 'group 18', order: 'loaded' }).map(g => g.name), ['Group 18'])
-  assert.deepEqual(collections.browseBlogCollections(groups, { kind: 'all', query: 'x'.repeat(81), order: 'loaded' }), [])
-  const tied = [{ ...groups[0], count: 2 }, { ...groups[1], count: 3 }, { ...groups[2], count: 3 }]
-  assert.deepEqual(collections.browseBlogCollections(tied, { kind: 'all', query: '', order: 'count' }).map(g => g.count), [3, 3, 2])
-  assert.deepEqual(collections.browseBlogCollections(tied, { kind: 'all', query: '', order: 'count' }).map(g => g.key), [tied[1].key, tied[2].key, tied[0].key])
-  assert.equal(groups[0].name, 'Group 0', 'browsing never mutates the source catalog')
-})
-
 test('Block69 loaded recommendations prefer canonical shared collections then shared topic count with deterministic date/slug ties', () => {
   const current = post('current', '系列:Road,JS,Vue', 5000)
   const rows = [post('z', 'JS', 4900), post('b', 'JS,Vue', 3000), post('a', 'JS,Vue', 3000), post('series', '系列：Road', 1000), post('column', '专栏:Elsewhere', 5000), post('unrelated', 'Other')]
-  const ranked = collections.rankLoadedBlogRecommendations(current, rows)
+  const ranked = recommendations.rankLoadedBlogRecommendations(current, rows)
   assert.deepEqual(ranked.map(item => item.post.slug), ['series', 'a', 'b'])
   assert.match(ranked[0].reason, /同系列.*Road/)
   assert.match(ranked[1].reason, /2 个共同主题/)
-  assert.deepEqual(collections.rankLoadedBlogRecommendations(current, [...rows].reverse()).map(item => item.post.slug), ['series', 'a', 'b'])
+  assert.deepEqual(recommendations.rankLoadedBlogRecommendations(current, [...rows].reverse()).map(item => item.post.slug), ['series', 'a', 'b'])
 })
 
 test('Block69 recommendation scoring is bounded to twelve supplied rows, three results and deduplicated tags/slugs', () => {
   const current = post('current', 'JS')
   const rows = [current, post('a', 'JS,JS,JS'), post('a', 'JS'), post('b', 'JS'), post('bad', 'JS,' + 'x'.repeat(1001)), post('..', 'JS'), ...Array.from({ length: 6 }, (_, i) => post(`none${i}`, 'other')), post('outside', 'JS')]
-  assert.deepEqual(collections.rankLoadedBlogRecommendations(current, rows).map(item => item.post.slug), ['a', 'b'])
-  assert.equal(collections.rankLoadedBlogRecommendations(current, Array.from({ length: 12 }, (_, i) => post(`p${i}`, 'JS'))).length, 3)
-  assert.deepEqual(collections.rankLoadedBlogRecommendations(post('current', ''), rows), [])
+  assert.deepEqual(recommendations.rankLoadedBlogRecommendations(current, rows).map(item => item.post.slug), ['a', 'b'])
+  assert.equal(recommendations.rankLoadedBlogRecommendations(current, Array.from({ length: 12 }, (_, i) => post(`p${i}`, 'JS'))).length, 3)
+  assert.deepEqual(recommendations.rankLoadedBlogRecommendations(post('current', ''), rows), [])
 })
 
 test('Block69 series progress distinguishes absent records, zero and end positions without claiming completion', () => {
@@ -192,18 +181,8 @@ test('Block69 series tool integrates progress and three loaded recommendations w
   assert.match(article, /同系列或专栏优先/)
 })
 
-test('Block69 collection sidebar exposes useful loaded-only browse controls and selected topic directory', () => {
+test('Block69 compact BlogList omits the removed collection sidebar and directory panel', () => {
   const source = read('src/views/BlogListView.vue')
-  assert.match(source, /v-model="collectionSearch"/)
-  assert.match(source, /v-model="collectionKind"/)
-  assert.match(source, /v-model="collectionOrder"/)
-  assert.match(source, /collectionVisibleLimit \+= COLLECTION_DISPLAY_LIMIT/)
-  assert.match(source, /import\('@\/components\/BlogCollectionDirectory\.vue'\)/)
-  assert.match(source, /<BlogCollectionDirectory v-if="selectedCollectionInfo" :key="selectedCollectionInfo.tag"\s+:collection="selectedCollectionInfo" :posts="posts"/)
-  assert.doesNotMatch(source, /loadedBlogCollectionDirectory/)
-  const directory = read('src/components/BlogCollectionDirectory.vue')
-  assert.match(directory, /专题目录/)
-  assert.match(directory, /loadedBlogCollectionDirectory\(props.posts, props.collection.tag\)/)
-  assert.match(directory, /limit \+= 12/)
-  assert.doesNotMatch(directory, /fetchPosts|fetch\s*\(|localStorage/)
+  assert.doesNotMatch(source, /collectionSearch|collectionKind|collectionOrder|collectionVisibleLimit/)
+  assert.doesNotMatch(source, /BlogCollectionDirectory|loadedBlogCollectionDirectory|专栏与系列|查找合集/)
 })

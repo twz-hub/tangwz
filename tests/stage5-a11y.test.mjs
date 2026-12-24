@@ -84,6 +84,11 @@ test('stronger shared focus is route-scoped, while the skip link is always visib
     assert.equal(values['outline-offset'], '2px')
   }
   assert.equal(declarations(rules(style, '.skip-link:focus')[0]).transform, 'none')
+  assert.equal(declarations(rules(style, "[tabindex='-1']:focus")[0]).outline, 'none')
+  for (const scope of ['.home-page', '.blog-page', '.post-page']) {
+    assert.equal(rules(style, `${scope} [tabindex='-1']:focus`).length, 0)
+    assert.equal(declarations(rules(style, `${scope} [tabindex='-1']:focus-visible`)[0]).outline, '2px solid var(--accent-soft)')
+  }
 })
 
 function setup(descriptor, globals) {
@@ -152,8 +157,8 @@ test('panels expose named regions and weather announces changes without the tick
   assert.equal(declarations(rules(css(component('PageFooter')), '.footer')[0]).color, 'var(--text-dim)')
 })
 
-test('shared links, bookmark toggles, tags and feed controls retain names, 44px targets and focus rings', () => {
-  const social = component('SocialLinks'), nav = component('PageNav'), feeds = component('BlogFeedLinks')
+test('shared links, bookmark toggles and tags retain names, 44px targets and focus rings', () => {
+  const social = component('SocialLinks'), nav = component('PageNav')
   assert.match(social.template.content, /<nav class="socials" aria-label="社交链接">/)
   assert.match(social.template.content, /:aria-label="social.name"/)
   assert.match(social.template.content, /class="social-tooltip" aria-hidden="true"/)
@@ -163,9 +168,6 @@ test('shared links, bookmark toggles, tags and feed controls retain names, 44px 
   assert.match(nav.template.content, /:aria-label="link.label"/)
   assert.equal(Object.assign({}, ...rules(css(nav), '.shortcut').filter(rule => rule.parent.type === 'root').map(declarations))['min-width'], '44px')
   assert.ok(rules(css(nav), '.shortcut:focus-visible').length)
-  assert.match(feeds.template.content, /aria-label="博客订阅"/)
-  assert.match(feeds.template.content, /role="status" aria-live="polite"/)
-  ring(feeds, '.feed-links :is(a, button):focus-visible', 'var(--blog-accent-soft)')
   for (const [name, selector] of [['BlogBookmarkButton', '.bookmark-button'], ['BlogPostTags', '.post-tag']]) {
     const descriptor = component(name), values = declarations(rules(css(descriptor), selector)[0])
     assert.equal(values['min-width'], '44px')
@@ -175,21 +177,18 @@ test('shared links, bookmark toggles, tags and feed controls retain names, 44px 
   }
 })
 
-test('blog sidebar uses h2 sections, named navigation and explicit avatar dimensions', () => {
+test('blog compact shell keeps semantic headings and explicit avatar dimensions without a sidebar', () => {
   const template = blog.template.content
   const headings = [...template.matchAll(/<h([1-6])\b/g)].map(match => +match[1])
   assert.ok(headings.includes(1))
   assert.ok(!headings.slice(0, headings.indexOf(2)).includes(3))
   assert.doesNotMatch(template, /<h3[^>]*class="side-title"/)
-  assert.match(component('BlogFeedLinks').template.content, /<h2>订阅文章<\/h2>/)
   assert.match(template, /class="brand-avatar"[^>]*width="44"[^>]*height="44"[^>]*decoding="async"/)
   assert.match(template, /class="profile-avatar"[^>]*width="64"[^>]*height="64"[^>]*loading="lazy"[^>]*decoding="async"/)
-  assert.match(template, /<section class="side-section" aria-labelledby="blog-tags-title">/)
-  assert.match(template, /<h2 id="blog-tags-title"/)
-  assert.match(template, /<nav class="side-nav" aria-label="博客导航">/)
-  assert.match(template, /class="clear-btn filter-close"[^>]*@click="closeMobileFilters\(true\)"/)
-  assert.match(blog.scriptSetup.content, /if \(restoreFocus\) filterToggle\.value\?\.focus/)
-  for (const selector of ['.brand', '.side-link', '.tag-chip', '.clear-btn', '.btn.ghost', '.search']) ring(blog, `${selector}:focus-visible`)
+  assert.match(template, /class="post-list"/)
+  assert.match(template, /placeholder="搜索标题、摘要、标签或作者…"/)
+  assert.doesNotMatch(template, /side-section|side-nav|filter-toggle|BlogFeedLinks/)
+  for (const selector of ['.brand', '.tag-chip', '.clear-btn', '.btn.ghost', '.search']) ring(blog, `${selector}:focus-visible`)
 })
 
 test('Lightbox keeps its trap, IME/inert restoration contracts and compiled explicit white focus rings', () => {
@@ -227,7 +226,7 @@ test('BackTop transfers focus before hiding the button, respects reduced motion 
 })
 
 test('changed SFC templates and scoped styles compile without a production build', () => {
-  for (const descriptor of [app, blog, ...['BackTop', 'Lightbox', 'DevicePanel', 'TimePanel', 'ErrorBoundary', 'PageFooter', 'BlogFeedLinks', 'BlogPostTags'].map(component)]) {
+  for (const descriptor of [app, blog, ...['BackTop', 'Lightbox', 'DevicePanel', 'TimePanel', 'ErrorBoundary', 'PageFooter', 'BlogPostTags'].map(component)]) {
     const compiled = compileTemplate({ source: descriptor.template.content, filename: 'Stage5.vue', id: 'stage5' })
     assert.deepEqual(compiled.errors, [])
     for (const block of descriptor.styles) assert.deepEqual(compileStyle({ source: block.content, filename: 'Stage5.vue', id: 'data-v-stage5', scoped: block.scoped }).errors, [])

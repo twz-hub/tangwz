@@ -115,7 +115,7 @@ export function applyCatLocomotion(
   const phase = Number.isFinite(sample.gait) ? sample.gait : 0
   rig.forelegs.forEach((leg, index) => {
     const stride = Math.sin(phase + index * Math.PI) * walking
-    leg.position.z += standing * 0.075 + stride * 0.035 + stretching * 0.055
+    leg.position.z += standing * 0.075 + stride * 0.035 + stretching * 0.055 + lying * 0.18
     // Lift only the swing foot; the opposing diagonal remains planted.
     leg.position.y += Math.max(0, stride) * 0.045
     leg.rotation.x = -Math.max(0, stride) * 0.2 - jumping * 0.25 - lying * 0.5

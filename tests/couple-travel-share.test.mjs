@@ -52,7 +52,7 @@ test('TravelView exposes travel share card modal and copy flow', () => {
   assert.match(travelVue, /\.travel-linkage-banner\s*\{[^}]*background:\s*#fffbeb;/s)
 })
 
-test('YearbookView and YearbookStyles support print edition action and @media print rules', () => {
+test('YearbookView print edition retains its actions and @media print rules', () => {
   const yearbookVue = readFileSync(new URL('../src/views/YearbookView.vue', import.meta.url), 'utf8')
   const yearbookCss = readFileSync(new URL('../src/views/YearbookStyles.css', import.meta.url), 'utf8')
   assert.match(yearbookVue, /<style scoped src="\.\/YearbookStyles\.css"><\/style>/)
@@ -66,11 +66,3 @@ test('YearbookView and YearbookStyles support print edition action and @media pr
   assert.match(yearbookCss, /\.yearbook-page\s*\{\s*background:\s*#fff\s*!important;/)
   assert.match(yearbookCss, /\.yearbook-page\s+\.page-nav,[\s\S]*?display:\s*none\s*!important;/)
 })
-
-test('GuestbookView shows search bar when messages exist and matches replies via repliesFor', () => {
-  const guestbookVue = readFileSync(new URL('../src/views/GuestbookView.vue', import.meta.url), 'utf8')
-  assert.match(guestbookVue, /v-if="!loading && messages\.length > 0 && wallTab !== 'moderation'"\s+class="wall-search"/)
-  assert.match(guestbookVue, /placeholder="搜索留言、昵称或回复…"/)
-  assert.match(guestbookVue, /filterGuestbookThreads\(visibleThreads\.value\.topLevel,[\s\S]*?repliesFor,/)
-})
-

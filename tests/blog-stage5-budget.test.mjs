@@ -82,7 +82,7 @@ const routerSource = readFileSync(new URL('../src/router/index.ts', import.meta.
 const targets = {
   initial: { js: 76_500, css: 13_600 },
   BlogListView: {
-    js: Math.floor(ROUTE_BUDGETS.BlogListView.js * 0.85),
+    js: 74_500,
     css: Math.floor(ROUTE_BUDGETS.BlogListView.css * 0.85),
   },
   BlogPostView: {
@@ -95,7 +95,7 @@ function assertHeadroom(name, measured) {
   for (const type of ['js', 'css']) {
     assert.ok(
       measured[type] <= targets[name][type],
-      `${name} ${type}: ${measured[type]} gzip bytes must be <= ${targets[name][type]} for 15% headroom`,
+      `${name} ${type}: ${measured[type]} gzip bytes must be <= ${targets[name][type]}`,
     )
   }
 }
@@ -179,17 +179,17 @@ test('router keeps personal homes and portal lazy with intent preload support', 
   assert.match(routerSource, /name:\s*'lixq-home',\s*component:\s*lazyViews\['lixq-home'\]/)
 })
 
-test('stage-five headroom keeps unchanged ROUTE_BUDGETS with 15% margins', () => {
+test('stage-five route caps retain strict margins except the tighter BlogList cap', () => {
   assert.deepEqual(targets, {
     initial: { js: 76_500, css: 13_600 },
-    BlogListView: { js: 76_500, css: 12_750 },
+    BlogListView: { js: 74_500, css: 12_750 },
     BlogPostView: { js: 114_750, css: 12_750 },
   })
 })
 
 // npm test runs before building. Run post-build verification explicitly after `npm run build`:
 // BLOG_STAGE5_BUILD=1 node --test tests/blog-stage5-budget.test.mjs
-test('fresh build defers personal homes and entry-plus-route closures retain 15% headroom', {
+test('fresh build defers personal homes and entry-plus-route closures meet their gzip limits', {
   skip: process.env.BLOG_STAGE5_BUILD !== '1' && 'Run explicitly after building with BLOG_STAGE5_BUILD=1',
 }, async () => {
   const manifest = JSON.parse(await readFile(privateManifestPath, 'utf8'))

@@ -1,94 +1,97 @@
-import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import test from 'node:test'
+import vm from 'node:vm'
+import { compileScript, parse } from '@vue/compiler-sfc'
+import ts from 'typescript'
+import * as vue from 'vue'
+import { parseGuestbookStickers } from '../src/lib/guestbook-stickers.ts'
 
-const EXPANDED_THREADS_KEY = 'tangwz:guestbook-expanded-threads'
-
-function createMemoryStorage() {
-  const store = new Map()
-  return {
-    getItem(key) {
-      return store.has(key) ? store.get(key) : null
-    },
-    setItem(key, value) {
-      store.set(key, String(value))
-    },
-    removeItem(key) {
-      store.delete(key)
-    },
-  }
-}
-
-function loadExpandedThreadIds(storage) {
-  try {
-    const raw = storage.getItem(EXPANDED_THREADS_KEY)
-    if (!raw) return []
-    const parsed = JSON.parse(raw)
-    return Array.isArray(parsed) ? parsed.filter((id) => typeof id === 'number') : []
-  } catch {
-    return []
-  }
-}
-
-function saveExpandedThreadIds(storage, ids) {
-  storage.setItem(EXPANDED_THREADS_KEY, JSON.stringify(Array.from(ids)))
-}
-
-function toggleThreadExpanded(storage, currentSet, threadId) {
-  const next = new Set(currentSet)
-  if (next.has(threadId)) next.delete(threadId)
-  else next.add(threadId)
-  saveExpandedThreadIds(storage, next)
-  return next
-}
-
-function toggleAllThreadsExpanded(storage, currentSet, threadedRootIds) {
-  const allExpanded = threadedRootIds.length > 0 && threadedRootIds.every((id) => currentSet.has(id))
-  const next = new Set(currentSet)
-  if (allExpanded) {
-    for (const id of threadedRootIds) next.delete(id)
-  } else {
-    for (const id of threadedRootIds) next.add(id)
-  }
-  saveExpandedThreadIds(storage, next)
-  return next
-}
-
-test('GuestbookView and GuestbookThreadNode wire thread expand persistence', () => {
-  const viewSrc = readFileSync('src/views/GuestbookView.vue', 'utf8')
-  const nodeSrc = readFileSync('src/components/guestbook/GuestbookThreadNode.vue', 'utf8')
-  assert.match(viewSrc, /tangwz:guestbook-expanded-threads/)
-  assert.match(viewSrc, /全部展开/)
-  assert.match(viewSrc, /全部收起/)
-  assert.match(viewSrc, /@toggle-expand="toggleThreadExpanded\(message\.id\)"/)
-  assert.match(nodeSrc, /'toggle-expand': \[\]/)
-  assert.match(nodeSrc, /收起楼中楼/)
-  assert.match(nodeSrc, /展开楼中楼/)
+const source = readFileSync(new URL('../src/components/guestbook/GuestbookThreadNode.vue', import.meta.url), 'utf8')
+const descriptor = parse(source).descriptor
+const compiled = ts.transpileModule(compileScript(descriptor, { id: 'guestbook-thread', inlineTemplate: true }).content, {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
+}).outputText
+const componentModule = { exports: {} }
+vm.runInNewContext(compiled, {
+  module: componentModule,
+  exports: componentModule.exports,
+  require(id) {
+    if (id === 'vue') return vue
+    if (id === '@/lib/guestbook-stickers') return { parseGuestbookStickers }
+    assert.fail(`Unexpected dependency ${id}`)
+  },
 })
 
-test('individual thread expand/collapse persists immediately', () => {
-  const storage = createMemoryStorage()
-  let set = new Set(loadExpandedThreadIds(storage))
-  assert.equal(set.size, 0)
+function element(type, text = '') {
+  return { type, text, props: {}, children: [], parent: null, focus() {} }
+}
 
-  set = toggleThreadExpanded(storage, set, 101)
-  assert.deepEqual(loadExpandedThreadIds(storage), [101])
+function remove(node) {
+  if (node.parent) node.parent.children.splice(node.parent.children.indexOf(node), 1)
+  node.parent = null
+}
 
-  set = toggleThreadExpanded(storage, set, 202)
-  assert.deepEqual(loadExpandedThreadIds(storage), [101, 202])
-
-  set = toggleThreadExpanded(storage, set, 101)
-  assert.deepEqual(loadExpandedThreadIds(storage), [202])
+const renderer = vue.createRenderer({
+  createElement: type => element(type),
+  createText: text => element('#text', text),
+  createComment: text => element('#comment', text),
+  setText(node, text) { node.text = text },
+  setElementText(node, text) { node.text = text; node.children = [] },
+  patchProp(node, key, _previous, value) { node.props[key] = value },
+  parentNode: node => node.parent,
+  nextSibling: node => node.parent?.children[node.parent.children.indexOf(node) + 1] ?? null,
+  remove,
+  insertStaticContent(content, parent, anchor = null) {
+    const node = element('#static', content)
+    parent.children.splice(anchor ? parent.children.indexOf(anchor) : parent.children.length, 0, node)
+    node.parent = parent
+    return [node, node]
+  },
+  insert(node, parent, anchor = null) {
+    remove(node)
+    parent.children.splice(anchor ? parent.children.indexOf(anchor) : parent.children.length, 0, node)
+    node.parent = parent
+  },
 })
 
-test('bulk expand/collapse toggles all threaded roots and persists', () => {
-  const storage = createMemoryStorage()
-  const roots = [10, 20, 30]
-  let set = new Set([10])
+const text = node => node.text + node.children.map(text).join('')
+const all = (root, type) => [...(root.type === type ? [root] : []), ...root.children.flatMap(child => all(child, type))]
 
-  set = toggleAllThreadsExpanded(storage, set, roots)
-  assert.deepEqual(loadExpandedThreadIds(storage), [10, 20, 30])
+test('reply list displays author, absolute date, sticker content, nesting context, and reply action', t => {
+  const rootMessage = { id: 1, nickname: '主楼作者', content: '主楼', created_at: Date.UTC(2026, 11, 20), parent_id: null }
+  const firstReply = { id: 2, nickname: '访客甲', content: '先回一句', created_at: Date.UTC(2026, 11, 21), parent_id: 1 }
+  const nestedReply = { id: 3, nickname: '访客乙', content: '再回一句 [比心]', created_at: Date.UTC(2026, 11, 22), parent_id: 2 }
+  const events = []
+  const root = element('root')
+  const app = renderer.createApp({
+    render: () => vue.h(componentModule.exports.default, {
+      rootMessage,
+      replies: [nestedReply, firstReply],
+      formatDate: timestamp => `绝对日期 ${new Date(timestamp).getUTCDate()}`,
+      onReply: (message, isNested) => events.push({ id: message.id, isNested }),
+    }),
+  })
+  app.mount(root)
+  t.after(() => app.unmount())
 
-  set = toggleAllThreadsExpanded(storage, set, roots)
-  assert.deepEqual(loadExpandedThreadIds(storage), [])
+  const rendered = text(root)
+  assert.ok(all(root, 'section').some(node => node.props['aria-label'] === '留言回复'))
+  assert.match(rendered, /访客甲/)
+  assert.match(rendered, /访客乙/)
+  assert.match(rendered, /绝对日期 21/)
+  assert.match(rendered, /绝对日期 22/)
+  assert.match(rendered, /回复 @访客甲/)
+  assert.match(rendered, /比心/)
+
+  const rows = all(root, 'li')
+  assert.equal(rows.length, 2)
+  assert.deepEqual(all(root, 'strong').map(node => text(node)), ['访客甲', '访客乙'])
+  const date = all(root, 'time').find(node => node.props.datetime === new Date(nestedReply.created_at).toISOString())
+  assert.ok(date)
+
+  const replyButton = all(root, 'button').find(node => node.props['aria-label'] === '回复 访客乙')
+  assert.ok(replyButton)
+  replyButton.props.onClick()
+  assert.deepEqual(events, [{ id: 3, isNested: true }])
 })

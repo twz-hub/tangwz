@@ -5,10 +5,9 @@ import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
 import vm from 'node:vm'
 import * as vue from 'vue'
-import * as blogCollections from '../src/lib/blog-collections.ts'
+import * as blogCollections from '../src/lib/blog-collections-minimal.ts'
 import { suggestLoadedBlogFilters } from '../src/lib/blog-search-suggestions.ts'
 import { highlightSearchText } from '../src/lib/blog-search-highlight.ts'
-import * as blogArchive from '../src/lib/blog-archive.ts'
 
 const source = readFileSync(new URL('../src/views/BlogListView.vue', import.meta.url), 'utf8')
 const descriptor = parse(source).descriptor
@@ -43,11 +42,8 @@ function harness(posts, snapshot) {
       saveBlogBrowseSnapshot: value => { savedSnapshot = value },
     },
     '@/config': { blogConfig: { since: '2020-01-01' }, coupleConfig: { names: ['Tangwz', 'Lixq'] } },
-    '@/lib/blog-collections': blogCollections,
     '@/lib/blog-collections-minimal': blogCollections,
-    '@/lib/blog-collection-browser': blogCollections,
     '@/lib/blog-search-suggestions': { suggestLoadedBlogFilters },
-    '@/lib/blog-archive': { ...blogArchive, matchesBlogArchiveFilter: () => false },
     '@/lib/api': { fetchPosts: async (...args) => { calls.push(args); return { posts: [], hasMore: false } } },
     '@/lib/blog-search-highlight': { highlightSearchText },
     '@/lib/blog-article-search': { articleSearchQuery: value => typeof value === 'string' ? value : '' },
@@ -131,28 +127,25 @@ test('Greek sigma search matches case-equivalent text in results and highlights'
   } finally { h.close() }
 })
 
-test('Greek sigma empty-result suggestions recover the same loaded article as direct search', async () => {
+test('Greek sigma empty-result tag suggestions recover the same loaded article as direct search', async () => {
   for (const query of ['σ', 'ς', 'Σ']) {
-    for (const kind of ['tag', 'collection']) {
-      const h = harness([row('greek', 'lixq', 'ΟΣ,系列:ΟΣ')])
-      try {
-        const s = h.state
-        s.search.value = query
-        await vue.nextTick()
-        assert.deepEqual(Array.from(s.filteredPosts.value, post => post.slug), ['greek'])
-        s.activeTag.value = 'Missing'
-        await vue.nextTick()
-        assert.equal(s.filteredPosts.value.length, 0)
-        const suggestion = s.searchSuggestions.value.find(item => item.kind === kind)
-        assert.ok(suggestion, `${JSON.stringify(query)} must suggest the loaded ${kind}`)
-        s.selectSearchSuggestion(suggestion)
-        await vue.nextTick()
-        assert.deepEqual(Array.from(s.filteredPosts.value, post => post.slug), ['greek'])
-        assert.equal(s.search.value, query)
-        assert.equal(s.searchHistory.value.length, 0)
-        assert.equal(s.posts.value.length, 1)
-      } finally { h.close() }
-    }
+    const h = harness([row('greek', 'lixq', 'ΟΣ,系列:ΟΣ')])
+    try {
+      const s = h.state
+      s.search.value = query
+      await vue.nextTick()
+      assert.deepEqual(Array.from(s.filteredPosts.value, post => post.slug), ['greek'])
+      s.activeTag.value = 'Missing'
+      await vue.nextTick()
+      assert.equal(s.filteredPosts.value.length, 0)
+      const suggestion = s.searchSuggestions.value.find(item => item.kind === 'tag')
+      assert.ok(suggestion, `${JSON.stringify(query)} must suggest the loaded tag`)
+      s.selectSearchSuggestion(suggestion)
+      await vue.nextTick()
+      assert.deepEqual(Array.from(s.filteredPosts.value, post => post.slug), ['greek'])
+      assert.equal(s.search.value, query)
+      assert.equal(s.posts.value.length, 1)
+    } finally { h.close() }
   }
 })
 
@@ -216,32 +209,28 @@ test('search matches individual tag labels, not their storage separators, but ke
   } finally { h.close() }
 })
 
-for (const kind of ['collection', 'tag']) {
-  test(`choosing an empty-result ${kind} suggestion replaces the conflicting filter and keeps the query`, async () => {
+test('choosing an empty-result tag suggestion replaces the conflicting filter and keeps the query', async () => {
     const h = harness([row('trip', 'lixq', 'Road,系列:Road'), row('other', 'tangwz', 'Home,系列:Home')])
     try {
       const s = h.state
       s.search.value = ' road '
-      if (kind === 'collection') s.activeTag.value = 'Home'
-      else s.selectedCollection.value = '系列:Home'
+      s.selectedCollection.value = '系列:Home'
       await vue.nextTick()
       assert.equal(s.filteredPosts.value.length, 0)
-      const suggestion = s.searchSuggestions.value.find(item => item.kind === kind)
+      const suggestion = s.searchSuggestions.value.find(item => item.kind === 'tag')
       assert.ok(suggestion)
       s.selectSearchSuggestion(suggestion)
       await vue.nextTick()
       assert.deepEqual(Array.from(s.filteredPosts.value, post => post.slug), ['trip'])
-      assert.equal(s.activeTag.value, kind === 'tag' ? 'Road' : '')
-      assert.equal(s.selectedCollection.value, kind === 'collection' ? '系列:Road' : '')
+      assert.equal(s.activeTag.value, 'Road')
+      assert.equal(s.selectedCollection.value, '')
       assert.equal(s.search.value, ' road ')
-      assert.equal(s.searchHistory.value.length, 0)
       assert.equal(s.searchSuggestions.value.length, 0)
     } finally { h.close() }
-  })
-}
+})
 
 test('desktop suggestion selection restores search focus after the suggestion disappears', async () => {
-  for (const kind of ['tag', 'collection']) {
+  for (const kind of ['tag']) {
     const h = harness([row('trip', 'lixq', 'Road,系列:Road')])
     try {
       const s = h.state
@@ -257,51 +246,8 @@ test('desktop suggestion selection restores search focus after the suggestion di
       assert.equal(focused, 1, `${kind} selection must not leave focus on a removed button`)
       assert.equal(s.search.value, ' road ')
       assert.equal(s.filteredPosts.value[0].slug, 'trip')
-      assert.equal(s.searchHistory.value.length, 0)
     } finally { h.close() }
   }
-})
-
-test('queued suggestion focus does not leave the mobile filter toggle or outlive the search view', async () => {
-  for (const mobile of [false, true]) {
-    const h = harness([row('trip', 'lixq', 'Road')])
-    let inputFocus = 0, toggleFocus = 0
-    const s = h.state
-    s.searchInput.value = { focus() { inputFocus++ } }
-    s.filterToggle.value = { focus() { toggleFocus++ }, closest: () => null }
-    s.mobileLayout.value = mobile
-    s.filtersOpen.value = mobile
-    s.search.value = 'road'
-    s.activeTag.value = 'Missing'
-    await vue.nextTick()
-    s.selectSearchSuggestion(s.searchSuggestions.value[0])
-    h.close()
-    await vue.nextTick()
-    assert.equal(inputFocus, 0)
-    assert.equal(toggleFocus, mobile ? 1 : 0)
-    if (mobile) assert.equal(s.filtersOpen.value, false)
-  }
-})
-
-test('selecting a loaded tag suggestion clears the archive filter and retains the keyword', async () => {
-  const h = harness([row('trip', 'lixq', 'Road')])
-  try {
-    const s = h.state
-    s.search.value = 'road'
-    s.activeTag.value = 'Missing'
-    await vue.nextTick()
-    await s.openArchive()
-    s.archiveFilter.value = { year: 2025, month: null }
-    assert.equal(s.archiveFiltering.value, true)
-    assert.equal(s.search.value, 'road')
-    const suggestion = s.searchSuggestions.value.find(item => item.kind === 'tag' && item.value === 'Road')
-    assert.ok(suggestion)
-    s.selectSearchSuggestion(suggestion)
-    await vue.nextTick()
-    assert.equal(s.archiveFiltering.value, false)
-    assert.equal(s.search.value, 'road')
-    assert.equal(s.activeTag.value, 'Road')
-  } finally { h.close() }
 })
 
 test('returning before URL sync keeps the suggestion and does not revive the previous collection', async () => {

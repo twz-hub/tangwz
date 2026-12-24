@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
-import * as collections from '../src/lib/blog-collections.ts'
+import * as collections from '../src/lib/blog-collections-minimal.ts'
 import { suggestLoadedBlogFilters } from '../src/lib/blog-search-suggestions.ts'
 import vm from 'node:vm'
 import * as vue from 'vue'
@@ -21,11 +21,8 @@ function harness(initial) {
     vue: { ...vue, onMounted() {}, onUnmounted: fn => unmounted.push(fn) },
     'vue-router': { useRoute: () => route, useRouter: () => ({ replace() {}, resolve: () => ({ query: {} }) }), onBeforeRouteLeave() {} },
     '@/config': { blogConfig: {}, coupleConfig: { names: [] } },
-    '@/lib/blog-collections': collections,
     '@/lib/blog-collections-minimal': collections,
-    '@/lib/blog-collection-browser': collections,
     '@/lib/blog-search-suggestions': { suggestLoadedBlogFilters },
-    '@/lib/blog-archive': {},
     '@/lib/api': { fetchPosts: async () => ({ posts: [], hasMore: false }) },
     '@/composables/useSiteConfig': { useSiteConfig: () => ({}) },
     '@/composables/useProfileHome': { useProfileHome: () => ({ homePath: '/' }) },
@@ -46,7 +43,7 @@ function harness(initial) {
   return { state, close() { unmounted.forEach(fn => fn()); scope.stop() } }
 }
 
-test('no-result suggestions use only loaded tags and collections, deduplicate, and remain bounded', async () => {
+test('no-result suggestions use only loaded tags, deduplicate, and remain bounded', async () => {
   const h = harness([
     { slug: 'one', title: 'needle', summary: '', tags: 'Road,系列:Road Trip', created_at: 1000 },
     { slug: 'two', title: 'needle', summary: '', tags: 'road,专栏:Road Trip', created_at: 1000 },
@@ -58,10 +55,9 @@ test('no-result suggestions use only loaded tags and collections, deduplicate, a
     await vue.nextTick()
     assert.deepEqual(Array.from(h.state.searchSuggestions.value, item => ({ ...item })), [
       { kind: 'tag', label: 'Road', value: 'Road', count: 1 },
-      { kind: 'collection', label: '系列 · Road Trip', value: '系列:Road Trip', count: 1 },
-      { kind: 'collection', label: '专栏 · Road Trip', value: '专栏:Road Trip', count: 1 },
       { kind: 'tag', label: '系列:Road Trip', value: '系列:Road Trip', count: 1 },
       { kind: 'tag', label: '专栏:Road Trip', value: '专栏:Road Trip', count: 1 },
+      { kind: 'tag', label: 'Broad', value: 'Broad', count: 1 },
     ])
     h.state.search.value = 'needles'
     await vue.nextTick()
@@ -80,16 +76,15 @@ test('the actual BlogList template wires compact typed suggestions without expan
   assert.match(descriptor.template.content, /v-if="searchSuggestions\.length" class="search-suggestions" aria-label="已加载标签建议"/)
   assert.match(descriptor.template.content, /@click="selectSearchSuggestion\(suggestion\)"/)
   assert.match(source, /\.suggestion-chip[\s\S]*?min-height: 48px/)
-  assert.match(descriptor.template.content, /feedLinksComponent/)
+  assert.doesNotMatch(descriptor.template.content, /feedLinksComponent|BlogFeedLinks|RSS\/Atom 订阅入口/)
   assert.doesNotMatch(descriptor.template.content, /v-html/)
 })
 
-test('highlight component remains literal-text-only and budget-critical route functions move behind user intent', () => {
+test('highlight component remains literal-text-only and the compact list keeps only user-triggered paging', () => {
   const highlight = read('src/components/BlogSearchHighlight.vue')
   assert.match(highlight, /\{\{ part\.text \}\}/)
   assert.doesNotMatch(highlight, /v-html|innerHTML/)
-  assert.match(source, /import\('\@\/components\/BlogAnnualArchive\.vue'\)/)
-  assert.match(source, /import\('\@\/components\/BlogReadingYearReport\.vue'\)/)
+  assert.doesNotMatch(source, /BlogAnnualArchive|BlogReadingYearReport|openArchive|archiveFilter/)
   assert.match(source, /DISCOVERY_PAGE_LIMIT = 3/)
   assert.match(source, /requests\.abort\(\)/)
   assert.match(source, /collection: next\.collection \|\| undefined/)

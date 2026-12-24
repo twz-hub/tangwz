@@ -1,6 +1,5 @@
-import * as blogCollections from '../src/lib/blog-collections.ts'
+import * as blogCollections from '../src/lib/blog-collections-minimal.ts'
 import { suggestLoadedBlogFilters } from '../src/lib/blog-search-suggestions.ts'
-import * as blogArchive from '../src/lib/blog-archive.ts'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
@@ -54,11 +53,8 @@ function listHarness({ fetchPosts, initial = rows(0), restored = true, restoreOf
       takeBlogBrowseSnapshot: () => restored ? { listPath: '/blog', posts: initial, nextOffset: restoreOffset, hasMore: true } : undefined,
     },
     '@/config': { blogConfig: {}, coupleConfig: { names: ['A', 'B'] } },
-    '@/lib/blog-collections': blogCollections,
     '@/lib/blog-collections-minimal': blogCollections,
-    '@/lib/blog-collection-browser': blogCollections,
     '@/lib/blog-search-suggestions': { suggestLoadedBlogFilters },
-    '@/lib/blog-archive': blogArchive,
     '@/lib/api': { fetchPosts },
   }
   const module = { exports: {} }

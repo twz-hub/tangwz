@@ -234,7 +234,10 @@ test('management-only greeting and sorting compile with honest bounded scope whi
     assert.deepEqual(compileTemplate({ source: descriptor.template.content, filename: 'home-stage6.vue', id: 'home-stage6' }).errors, [])
   }
   assert.match(homeSource, /<HomeGreeting \/>\s*<h2>主页本机工具<\/h2>/)
-  assert.match(homeSource, /<label class="latest-sort">\s*<span>文章排序<\/span>\s*<select v-model="recommendationSort" aria-describedby="home-latest-scope">/)
+  const sortControl = homeSource.match(/<label class="latest-sort">\s*<span>文章排序<\/span>\s*(<select\b[^>]*>)/)?.[1]
+  assert.ok(sortControl, 'the sort select must be inside its visible label')
+  assert.match(sortControl, /\sv-model="recommendationSort"/)
+  assert.match(sortControl, /\saria-describedby="home-latest-scope"/)
   assert.match(homeSource, /<option value="latest">最新发布<\/option>/)
   assert.match(homeSource, /<option value="profile">当前主页作者优先<\/option>/)
   assert.match(homeSource, /id="home-latest-scope"[^>]*>仅排列本次读取的最新公开文章（最多 3 篇），不筛选或补取。/)

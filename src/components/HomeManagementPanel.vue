@@ -226,25 +226,25 @@ onUnmounted(() => {
       <p>原主页附加功能已迁入此处。外观、入口顺序、视图及小组件偏好仅影响当前浏览器，不是网站发布或跨设备设置。</p>
       <p v-if="viewHash" class="timeline-scope" role="status">此链接包含活动墙视图。打开「公开片段」后查看分享的筛选。<a href="#home-management-timeline" @click.prevent="timelineStage === 'idle' ? loadTimeline() : undefined">前往并加载时间线</a></p>
     </header>
-      <details class="appearance-menu">
+      <details class="appearance-menu glass-chip">
         <summary>本机外观与快捷入口顺序</summary>
         <div class="appearance-panel" aria-label="本机主页外观">
-          <label>氛围<select :value="atmosphere" @change="saveAppearance(siteOrder, ($event.target as HTMLSelectElement).value as HomeAtmosphere)">
+          <label>氛围<select class="glass-chip" :value="atmosphere" @change="saveAppearance(siteOrder, ($event.target as HTMLSelectElement).value as HomeAtmosphere)">
             <option v-for="(label, key) in homeAtmospheres" :key="key" :value="key">{{ label }}</option>
           </select></label>
           <p>仅改变本机主页装饰色调，不代表实时季节或天气。</p>
-          <div class="appearance-sites"><span>快捷入口顺序</span><ol><li v-for="(name, index) in siteOrder" :key="name">{{ name }}<button type="button" :disabled="index === 0" @click="moveSite(index, -1)">上移</button><button type="button" :disabled="index === siteOrder.length - 1" @click="moveSite(index, 1)">下移</button></li></ol></div>
-          <button type="button" @click="saveAppearance([...defaultSites], 'original')">恢复默认顺序与氛围</button>
+          <div class="appearance-sites"><span>快捷入口顺序</span><ol><li v-for="(name, index) in siteOrder" :key="name"><span class="shortcut-name">{{ name }}</span><button type="button" class="glass-chip" :disabled="index === 0" @click="moveSite(index, -1)">上移</button><button type="button" class="glass-chip" :disabled="index === siteOrder.length - 1" @click="moveSite(index, 1)">下移</button></li></ol></div>
+          <button type="button" class="appearance-reset glass-chip" @click="saveAppearance([...defaultSites], 'original')">恢复默认顺序与氛围</button>
           <p role="status">{{ appearanceNotice }}</p>
         </div>
       </details>
-          <section v-show="homeToolsActive" id="home-management-latest" class="home-latest enter" style="--d: 0.14s" aria-labelledby="home-latest-title">
+          <section v-show="homeToolsActive" id="home-management-latest" class="home-latest glass-chip enter" style="--d: 0.14s" aria-labelledby="home-latest-title">
             <header class="latest-header">
               <div>
                 <p class="latest-eyebrow">两人博客</p>
                 <h2 id="home-latest-title" ref="latestTitle" tabindex="-1">最近写下</h2>
               </div>
-              <RouterLink class="latest-more" to="/blog">
+              <RouterLink class="latest-more glass-chip" to="/blog">
                 全部文章
                 <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
                   <path d="m12 4-1.41 1.41L16.17 11H4v2h12.17l-5.58 5.59L12 20l8-8z" />
@@ -254,7 +254,7 @@ onUnmounted(() => {
             <div class="latest-preferences">
               <label class="latest-sort">
                 <span>文章排序</span>
-                <select v-model="recommendationSort" aria-describedby="home-latest-scope">
+                <select v-model="recommendationSort" class="glass-chip" aria-describedby="home-latest-scope">
                   <option value="latest">最新发布</option>
                   <option value="profile">当前主页作者优先</option>
                 </select>
@@ -290,10 +290,10 @@ onUnmounted(() => {
                   </RouterLink>
                 </li>
               </ol>
-              <button v-if="latestStatus === 'error' || latestRetrying" ref="latestRetryButton" type="button" class="timeline-load" :aria-disabled="latestStatus === 'loading'" @click="retryLatestPosts">{{ latestStatus === 'loading' ? '正在重试…' : '重试读取文章' }}</button>
+              <button v-if="latestStatus === 'error' || latestRetrying" ref="latestRetryButton" type="button" class="timeline-load glass-chip" :aria-disabled="latestStatus === 'loading'" @click="retryLatestPosts">{{ latestStatus === 'loading' ? '正在重试…' : '重试读取文章' }}</button>
             </div>
           </section>
-          <section v-if="homeToolsActive" id="home-management-timeline" class="home-timeline m-timeline" :aria-labelledby="`${timelineId}-title`">
+          <section v-if="homeToolsActive" id="home-management-timeline" class="home-timeline glass-chip m-timeline" :aria-labelledby="`${timelineId}-title`">
             <header class="latest-header">
               <div>
                 <p class="timeline-eyebrow">公开内容 · 有限时间线</p>
@@ -303,7 +303,7 @@ onUnmounted(() => {
                 v-if="timelineStage !== 'done'"
                 ref="timelineButton"
                 type="button"
-                class="timeline-load"
+                class="timeline-load glass-chip"
                 :aria-disabled="timelineStage === 'code' || timelineStage === 'loading'"
                 :aria-describedby="`${timelineId}-scope`"
                 @click="loadTimeline"
@@ -331,14 +331,14 @@ onUnmounted(() => {
               <template v-else>公开动态尚未读取，由你决定是否加载。</template>
             </p>
           </section>
-          <section v-if="homeToolsActive" id="home-management-tools" class="home-tools" aria-label="可选主页工具">
+          <section v-if="homeToolsActive" id="home-management-tools" class="home-tools glass-chip" aria-label="可选主页工具">
             <header class="latest-header tools-header"><div><p class="latest-eyebrow">按需使用 · 本机体验</p><h2 tabindex="-1">可选工具</h2></div></header>
-            <button type="button" class="timeline-load" :aria-expanded="optionalOpen" :aria-controls="optionalId" @click="optionalOpen ? closeOptionalTools() : openOptionalTools()">{{ optionalOpen ? '收起可选工具' : '打开可选工具与本机足迹' }}</button>
+            <button type="button" class="timeline-load glass-chip" :aria-expanded="optionalOpen" :aria-controls="optionalId" @click="optionalOpen ? closeOptionalTools() : openOptionalTools()">{{ optionalOpen ? '收起可选工具' : '打开可选工具与本机足迹' }}</button>
             <div v-if="optionalOpen" :id="optionalId" :aria-busy="optionalLoading">
               <p v-if="optionalLoading" class="timeline-state" role="status">正在打开工具入口，尚未读取媒体或足迹…</p>
               <div v-else-if="optionalError">
                 <p class="timeline-state" role="status">工具入口暂时无法打开，可重试；尚未读取媒体或足迹。</p>
-                <button type="button" class="timeline-load" @click="openOptionalTools">重试打开工具</button>
+                <button type="button" class="timeline-load glass-chip" @click="openOptionalTools">重试打开工具</button>
               </div>
               <component :is="optionalComponent" v-else-if="optionalComponent" :profile-key="profileKey" :active="homeToolsActive" :management-mode="true" />
             </div>
@@ -347,7 +347,7 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-.home-management { display: grid; gap: var(--home-space-5); min-width: 0; color: var(--home-ink); }
+.home-management { display: grid; gap: var(--home-space-3); min-width: 0; color: var(--home-ink); }
 .home-management[data-atmosphere='spring'] { --home-accent-soft: #f8c3dc; --home-mood: #b35281; --home-mood-end: #6f8662; }
 .home-management[data-atmosphere='summer'] { --home-accent-soft: #afe9f2; --home-mood: #278baf; --home-mood-end: #397d79; }
 .home-management[data-atmosphere='autumn'] { --home-accent-soft: #f7d2a6; --home-mood: #b16a38; --home-mood-end: #97666a; }
@@ -358,13 +358,23 @@ onUnmounted(() => {
 .management-intro { display: grid; gap: var(--home-space-2); }
 .management-intro h2 { color: var(--home-ink-strong); font-size: var(--home-size-title); }
 .management-intro p { overflow-wrap: anywhere; }
-.appearance-menu > summary { min-height: 44px; padding: 10px 0; cursor: pointer; }
-.appearance-panel { display: grid; gap: 10px; max-width: 520px; padding: 14px 0; }
-.appearance-panel label { display: grid; gap: 5px; }
-.appearance-panel select, .appearance-panel button { min-height: 44px; padding: 8px; border: 1px solid var(--home-ink-line); border-radius: 8px; background: #182339; color: inherit; font: inherit; }
-.appearance-panel button:disabled { opacity: .5; }
-.appearance-sites ol { display: grid; gap: 6px; margin: 6px 0 0; padding-inline-start: 22px; }
-.appearance-sites li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 5px; align-items: center; overflow-wrap: anywhere; }
+.appearance-menu { min-width: 0; padding: 0 16px; color: var(--home-ink); }
+.appearance-menu[open] { border-color: color-mix(in srgb, var(--home-accent-soft) 30%, var(--home-ink-line)); }
+.appearance-menu > summary { display: list-item; min-height: 48px; padding: 10px 0; color: var(--home-ink-strong); font-size: 0.95rem; font-weight: 600; cursor: pointer; }
+.appearance-menu > summary::marker { color: var(--home-accent-soft); }
+.appearance-panel { display: grid; gap: 12px; max-width: 660px; padding: 2px 0 16px; }
+.appearance-panel label { display: grid; gap: 5px; color: var(--home-ink-muted); font-size: var(--home-size-meta); }
+.appearance-panel select, .appearance-panel button { min-height: 44px; max-width: 100%; padding: 8px 12px; color: var(--home-ink); font: inherit; font-size: var(--home-size-meta); }
+.appearance-panel select { color-scheme: dark; cursor: pointer; }
+.appearance-panel select option { background: #151824; color: #fff; }
+.appearance-panel button { cursor: pointer; transition: border-color 180ms ease, background-color 180ms ease, color 180ms ease; }
+.appearance-panel button:disabled { opacity: .48; cursor: not-allowed; }
+.appearance-panel .appearance-reset { width: fit-content; border-color: rgba(196, 181, 253, 0.32); color: var(--home-ink-strong); }
+.appearance-sites > span { color: var(--home-ink-muted); font-size: var(--home-size-meta); }
+.appearance-sites ol { display: grid; gap: 7px; margin: 8px 0 0; padding-inline-start: 22px; }
+.appearance-sites li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 7px; align-items: center; overflow-wrap: anywhere; }
+.shortcut-name { min-width: 0; }
+.appearance-panel [role='status'] { min-height: 1.6em; color: var(--home-accent-soft); }
 .appearance-panel :focus-visible, .appearance-menu > summary:focus-visible { outline: 2px solid var(--home-accent-focus); outline-offset: 3px; }
 .appearance-panel p { margin: 0; color: var(--home-ink-muted); overflow-wrap: anywhere; }
 .home-latest,
@@ -372,10 +382,9 @@ onUnmounted(() => {
 .home-tools {
   contain: layout style;
   min-width: 0;
-  padding-top: var(--home-space-5);
-  border-top: 1px solid var(--home-ink-line);
+  padding: var(--home-space-4);
   color: var(--home-ink);
-  text-shadow: 0 2px 12px var(--home-ink-shadow);
+  text-shadow: 0 1px 8px var(--home-ink-shadow);
 }
 
 .home-page h2[tabindex='-1'] { scroll-margin-block-start: 24px; }
@@ -401,17 +410,21 @@ onUnmounted(() => {
 
 .timeline-eyebrow { margin-bottom: var(--home-space-2); color: var(--home-ink-muted); font-size: var(--home-size-meta); }
 .timeline-load {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   min-height: 44px;
   max-width: 100%;
   padding: 8px 14px;
-  border: 1px solid var(--home-ink-line);
-  border-radius: 6px;
-  background: transparent;
   color: var(--home-ink);
   font: inherit;
+  font-size: var(--home-size-meta);
+  overflow-wrap: anywhere;
   cursor: pointer;
+  transition: border-color 180ms ease, background-color 180ms ease, color 180ms ease;
 }
 .timeline-load[aria-disabled='true'] { cursor: default; }
+.timeline-load[aria-expanded='true'] { color: var(--home-accent-soft); border-color: color-mix(in srgb, var(--home-accent-soft) 45%, var(--home-ink-line)); }
 .timeline-scope,.timeline-state { color: var(--home-ink-muted); font-size: var(--home-size-meta); line-height: var(--home-leading-body); }
 .timeline-scope { margin-top: var(--home-space-3); }
 .timeline-state { margin-top: var(--home-space-2); }
@@ -419,17 +432,21 @@ onUnmounted(() => {
 .home-timeline :is(h2, button):focus-visible { outline: 2px solid var(--home-accent-focus); outline-offset: 4px; }
 .timeline-load:not([aria-disabled='true']):active { color: var(--home-accent-soft); }
 @media (hover: hover) and (pointer: fine) {
-  .timeline-load:not([aria-disabled='true']):hover { color: var(--home-accent-soft); }
+  .timeline-load:not([aria-disabled='true']):hover { color: var(--home-accent-soft); border-color: color-mix(in srgb, var(--home-accent-soft) 45%, var(--home-ink-line)); background-color: rgba(196, 181, 253, 0.06); }
 }
 
 .latest-more {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: var(--home-space-2);
   min-height: 44px;
+  max-width: 100%;
+  padding: 0 12px;
   font-size: var(--home-size-meta);
   color: var(--home-ink);
-  border-radius: 4px;
+  overflow-wrap: anywhere;
+  transition: border-color 180ms ease, background-color 180ms ease, color 180ms ease;
 }
 
 .latest-preferences {
@@ -455,9 +472,6 @@ onUnmounted(() => {
   max-width: 100%;
   min-height: 44px;
   padding: 6px 10px;
-  border: 1px solid var(--home-ink-line);
-  border-radius: 6px;
-  background: transparent;
   color: var(--home-ink);
   font: inherit;
   color-scheme: dark;
@@ -467,7 +481,7 @@ onUnmounted(() => {
 .latest-sort select option { background: #151824; color: #fff; }
 .latest-scope { flex: 1 1 250px; margin: 0; }
 
-.home-skeleton { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--home-space-4); padding: var(--home-space-4) 0; }
+.home-skeleton { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--home-space-3); padding: var(--home-space-3) 0; }
 .home-skeleton span { height: 72px; border-radius: 4px; background: linear-gradient(transparent 0 8px, var(--home-ink-line) 8px 22px, transparent 22px 36px, var(--home-ink-line) 36px 44px, transparent 44px 54px, var(--home-ink-line) 54px 62px, transparent 62px); }
 .home-tools :is(button, p),.latest-scope { min-width: 0; overflow-wrap: anywhere; }
 .home-tools button:focus-visible,.home-latest :is(button, h2):focus-visible { outline: 2px solid var(--home-accent-focus); outline-offset: 4px; }
@@ -596,6 +610,7 @@ onUnmounted(() => {
 
 @media (hover: hover) and (pointer: fine) {
   .latest-more:hover, .latest-article:hover h3 { color: var(--home-accent-soft); }
+  .latest-more:hover { border-color: color-mix(in srgb, var(--home-accent-soft) 45%, var(--home-ink-line)); }
   .latest-article:hover { border-color: color-mix(in srgb, var(--home-accent-soft) 45%, var(--home-ink-line)); }
 }
 @media (max-width: 1023px) {
@@ -604,8 +619,10 @@ onUnmounted(() => {
 }
 @media (max-width: 540px) {
   .appearance-sites li { grid-template-columns: minmax(0, 1fr) auto auto; }
+  .home-latest,.home-timeline,.home-tools { padding: 14px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .latest-article { transition: none; }
+  .timeline-load,.latest-more,.appearance-panel button { transition: none; }
 }
 </style>

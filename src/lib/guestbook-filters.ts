@@ -1,6 +1,3 @@
-export type GuestbookReplyFacet = 'all' | 'with-replies' | 'without-replies'
-export type GuestbookSearchScope = 'all' | 'author' | 'reply'
-
 export interface GuestbookFilterMessage {
   id: number
   nickname: string
@@ -9,7 +6,6 @@ export interface GuestbookFilterMessage {
   parent_id?: number | null
 }
 
-/** Filter a previously grouped list, never regroup a reply whose ancestor is hidden. */
 export function selectVisibleGuestbookThreads<T extends GuestbookFilterMessage>(
   grouped: { topLevel: readonly T[]; repliesByParent: Readonly<Record<number, readonly T[]>> },
   isVisible: (message: T) => boolean,
@@ -42,111 +38,4 @@ export function selectVisibleGuestbookThreads<T extends GuestbookFilterMessage>(
     messages.push(root, ...visibleReplies)
   }
   return { topLevel, repliesByParent, messages }
-}
-
-export interface GuestbookLocalDateRange {
-  valid: boolean
-  error: string
-  fromInclusive: number | null
-  toExclusive: number | null
-}
-
-export interface GuestbookThreadFilterOptions<T extends GuestbookFilterMessage> {
-  dateFrom?: string
-  dateTo?: string
-  replyFacet?: GuestbookReplyFacet
-  author?: string | null
-  query?: string
-  searchScope?: GuestbookSearchScope
-  repliesFor?: (rootId: number) => readonly T[]
-}
-
-function parseLocalDateParts(value: string): { year: number; month: number; day: number } | null {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value)
-  if (!match) return null
-  const year = Number(match[1])
-  const month = Number(match[2])
-  const day = Number(match[3])
-  if (year < 1 || month < 1 || month > 12 || day < 1 || day > 31) return null
-
-  const check = new Date(0)
-  check.setUTCFullYear(year, month - 1, day)
-  check.setUTCHours(0, 0, 0, 0)
-  if (check.getUTCFullYear() !== year || check.getUTCMonth() !== month - 1 || check.getUTCDate() !== day) return null
-  return { year, month, day }
-}
-
-function localCalendarDayStart(parts: { year: number; month: number; day: number }, dayOffset = 0): number {
-  const date = new Date(0)
-  date.setFullYear(parts.year, parts.month - 1, parts.day + dayOffset)
-  date.setHours(0, 0, 0, 0)
-  return date.getTime()
-}
-
-/** Inclusive local calendar dates, represented as a half-open timestamp interval. */
-export function resolveGuestbookLocalDateRange(dateFrom = '', dateTo = ''): GuestbookLocalDateRange {
-  const fromParts = dateFrom ? parseLocalDateParts(dateFrom) : null
-  const toParts = dateTo ? parseLocalDateParts(dateTo) : null
-  if ((dateFrom && !fromParts) || (dateTo && !toParts)) {
-    return {
-      valid: false,
-      error: '日期无效，请选择有效的本地日历日期。',
-      fromInclusive: null,
-      toExclusive: null,
-    }
-  }
-  if (dateFrom && dateTo && dateFrom > dateTo) {
-    return {
-      valid: false,
-      error: '起始日期不能晚于结束日期；请调整日期范围。',
-      fromInclusive: null,
-      toExclusive: null,
-    }
-  }
-  return {
-    valid: true,
-    error: '',
-    fromInclusive: fromParts ? localCalendarDayStart(fromParts) : null,
-    toExclusive: toParts ? localCalendarDayStart(toParts, 1) : null,
-  }
-}
-
-function matchesLocalDateRange(message: GuestbookFilterMessage, range: GuestbookLocalDateRange): boolean {
-  if (!range.valid) return false
-  if (range.fromInclusive !== null && message.created_at < range.fromInclusive) return false
-  if (range.toExclusive !== null && message.created_at >= range.toExclusive) return false
-  return true
-}
-
-/** Applies the page-level thread facets conjunctively; repliesFor must contain only displayable replies. */
-export function filterGuestbookThreads<T extends GuestbookFilterMessage>(
-  messages: readonly T[],
-  options: GuestbookThreadFilterOptions<T> = {},
-): T[] {
-  const range = resolveGuestbookLocalDateRange(options.dateFrom ?? '', options.dateTo ?? '')
-  if (!range.valid) return []
-
-  const author = options.author ?? null
-  const query = (options.query ?? '').trim().toLowerCase()
-  const searchScope = options.searchScope ?? 'all'
-  const replyFacet = options.replyFacet ?? 'all'
-  const repliesFor = options.repliesFor ?? (() => [])
-
-  return messages.filter((message) => {
-    if (!matchesLocalDateRange(message, range)) return false
-    if (author && (message.nickname.trim() || '匿名') !== author) return false
-
-    const replies = repliesFor(message.id)
-    if (replyFacet === 'with-replies' && replies.length === 0) return false
-    if (replyFacet === 'without-replies' && replies.length > 0) return false
-    if (!query) return true
-
-    const rootMatchesAuthor = (message.nickname.trim() || '匿名').toLowerCase().includes(query)
-    const rootMatchesContent = message.content.toLowerCase().includes(query)
-    const replyMatchesAuthor = replies.some((reply) => (reply.nickname.trim() || '匿名').toLowerCase().includes(query))
-    const replyMatchesContent = replies.some((reply) => reply.content.toLowerCase().includes(query))
-    if (searchScope === 'author') return rootMatchesAuthor || replyMatchesAuthor
-    if (searchScope === 'reply') return replyMatchesAuthor || replyMatchesContent
-    return rootMatchesAuthor || rootMatchesContent || replyMatchesAuthor || replyMatchesContent
-  })
 }

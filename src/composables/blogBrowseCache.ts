@@ -12,7 +12,6 @@ export interface BlogBrowseSnapshot {
   selectedCollection?: string
   // A card can open before the 180 ms URL debounce has completed.
   refinements?: { match: string; in: string; sort: string; where: string; saved: string }
-  filtersOpen: boolean
   loadMoreError: string
 }
 

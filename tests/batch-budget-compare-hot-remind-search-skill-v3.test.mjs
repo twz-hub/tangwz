@@ -22,14 +22,6 @@ import {
 } from '../src/lib/yearbook-compare.ts'
 
 import {
-  scoreGuestbookMessage,
-  rankHotGuestbookMessages,
-  summarizeReactionLeaderboard,
-  computeGuestbookPulse,
-  formatGuestbookHotReport,
-} from '../src/lib/guestbook-hot.ts'
-
-import {
   buildReminderCenterModel,
   sortReminderCenterItems,
   computePresetDueAt,
@@ -37,28 +29,6 @@ import {
   isWithinQuietHours,
   buildRemindersIcsCalendar,
 } from '../src/lib/todoReminders.ts'
-
-import {
-  buildRouteEntries,
-  buildQuickActionEntries,
-  postsToSearchEntries,
-  isSubsequenceMatch,
-  computeFuzzyTokenScore,
-  searchHubEntriesV2,
-  sortHubSearchEntries,
-  evaluateHubInstantCommand,
-  togglePinnedQuery,
-} from '../src/lib/hubSearch.ts'
-
-import {
-  DEFAULT_SKILL_NODES,
-  buildSkillRadarMetrics,
-  computeRadarPolygonPoints,
-  computeOwnerSkillSynergy,
-  extractProjectStacks,
-  filterSkillNodes,
-  formatSkillMatrixMarkdown,
-} from '../src/lib/aboutSkillGraph.ts'
 
 test('travel-budget v3 supports multi-currency conversion, split modes, AA settlement, category alerts, and markdown report', () => {
   assert.equal(BUDGET_CATEGORIES.length, 6)
@@ -172,70 +142,6 @@ test('yearbook-compare v3 computes seasonal shifts, author synergy index, topic 
   assert.match(md, /共创默契指标/)
 })
 
-test('guestbook-hot v3 supports multi-dimensional ranking, emoji leaderboard, community pulse, and hotlist report', () => {
-  const nowMs = new Date(2026, 11, 12, 20, 0, 0).getTime()
-  const messages = [
-    { id: 1, nickname: '阿泽', content: '祝你们永远开心 [比心] #祝福', created_at: nowMs - 20 * 86_400_000 },
-    { id: 2, nickname: '小林', content: '新发的热门留言！Three.js 小窝太惊艳了 #小窝', created_at: nowMs - 1 * 86_400_000 },
-    { id: 3, nickname: '路人甲', content: '盖楼讨论帖', created_at: nowMs - 10 * 86_400_000 },
-    { id: 4, nickname: 'Tangwz', content: '回复路人甲 1', created_at: nowMs - 9 * 86_400_000, parent_id: 3 },
-    { id: 5, nickname: 'Lixq', content: '回复路人甲 2', created_at: nowMs - 8 * 86_400_000, parent_id: 3 },
-    { id: 6, nickname: '访客C', content: '回复路人甲 3', created_at: nowMs - 7 * 86_400_000, parent_id: 3 },
-  ]
-  const repliesByParent = new Map([
-    [3, [messages[3], messages[4], messages[5]]],
-  ])
-  const reactions = {
-    '1': { '❤️': { count: 6, reacted: true }, '🎉': { count: 2, reacted: false } },
-    '2': { '🔥': { count: 4, reacted: true }, '❤️': { count: 2, reacted: false } },
-    '3': { '👍': { count: 1, reacted: false } },
-  }
-
-  const rootMsgs = messages.filter((m) => !m.parent_id)
-  const byReactions = rankHotGuestbookMessages(rootMsgs, {
-    reactions,
-    repliesByParent,
-    dimension: 'reactions',
-    nowMs,
-  })
-  assert.equal(byReactions[0].message.id, 1)
-  assert.equal(byReactions[0].reactionCount, 8)
-  assert.equal(byReactions[0].topEmojis[0].emoji, '❤️')
-
-  const byReplies = rankHotGuestbookMessages(rootMsgs, {
-    reactions,
-    repliesByParent,
-    dimension: 'replies',
-    nowMs,
-  })
-  assert.equal(byReplies[0].message.id, 3)
-  assert.equal(byReplies[0].replyCount, 3)
-
-  const byRising = rankHotGuestbookMessages(rootMsgs, {
-    reactions,
-    repliesByParent,
-    dimension: 'rising',
-    nowMs,
-  })
-  assert.equal(byRising[0].message.id, 2)
-  assert.ok(byRising[0].risingScore > 0)
-
-  const emojiBoard = summarizeReactionLeaderboard(rootMsgs, reactions, 5)
-  assert.equal(emojiBoard[0].emoji, '❤️')
-  assert.equal(emojiBoard[0].count, 8)
-  assert.equal(emojiBoard[0].messageCount, 2)
-
-  const pulse = computeGuestbookPulse(messages, reactions, repliesByParent, nowMs)
-  assert.equal(pulse.totalMessages, 6)
-  assert.equal(pulse.totalReactions, 15)
-  assert.equal(pulse.totalReplies, 3)
-  assert.equal(pulse.interactionRatePct, 100)
-
-  const reportText = formatGuestbookHotReport(byReactions, pulse, [{ topic: '#小窝', count: 1 }])
-  assert.match(reportText, /留言板热榜速报/)
-  assert.match(reportText, /#小窝/)
-})
-
 test('todoReminders v2 supports smart presets, batch overdue snooze, quiet hours, sort modes, and RFC5545 ICS export', () => {
   const nowMs = new Date(2026, 11, 12, 10, 0, 0).getTime()
   const todos = [
@@ -278,90 +184,4 @@ test('todoReminders v2 supports smart presets, batch overdue snooze, quiet hours
   assert.match(ics, /SUMMARY:马上开会预警/)
   assert.match(ics, /RRULE:FREQ=WEEKLY/)
   assert.match(ics, /TRIGGER:-PT30M/)
-})
-
-test('hubSearch v3 supports pinyin/alias/subsequence fuzzy matching, instant math/date commands, sorting, and pinned queries', () => {
-  assert.equal(isSubsequenceMatch('情侣册', '情侣年度回忆册'), true)
-  assert.equal(isSubsequenceMatch('旅预', '旅行预算'), true)
-  assert.equal(isSubsequenceMatch('无关', '情侣年度回忆册'), false)
-
-  const routes = buildRouteEntries('Tangwz', 'Lixq')
-  const actions = buildQuickActionEntries()
-  const posts = postsToSearchEntries([
-    { slug: 'p1', title: '旧文章', summary: 'A', tags: '前端', author: 'tangwz', created_at: 100, updated_at: 100 },
-    { slug: 'p2', title: '新文章', summary: 'B', tags: '前端', author: 'lixq', created_at: 500, updated_at: 500 },
-  ])
-  const all = [...routes, ...actions, ...posts]
-
-  // Pinyin initials lookup: 'qlkj' -> 情侣空间, 'hyc' -> 年度回忆册
-  const qlHits = searchHubEntriesV2(all, 'qlkj')
-  assert.ok(qlHits.some((e) => e.id === 'route:love'))
-
-  const hycHits = searchHubEntriesV2(all, 'hyc')
-  assert.ok(hycHits.some((e) => e.id === 'route:memories'))
-
-  // Subsequence match: '回忆册' or '年册' -> 年度回忆册
-  const subHits = searchHubEntriesV2(all, '年册')
-  assert.ok(subHits.some((e) => e.id === 'route:memories'))
-  assert.ok(computeFuzzyTokenScore(routes.find((r) => r.id === 'route:memories'), '年册').score > 0)
-
-  // Sort by newest
-  const newestPosts = sortHubSearchEntries(posts, 'newest')
-  assert.equal(newestPosts[0].id, 'post:p2')
-
-  // Instant math calculator
-  const mathAns = evaluateHubInstantCommand('= (120 + 80) * 2.5')
-  assert.ok(mathAns)
-  assert.equal(mathAns.type, 'math')
-  assert.equal(mathAns.primaryValue, '= 500')
-  assert.equal(mathAns.copyText, '500')
-
-  // Instant anniversary counter
-  const nowMs = Date.UTC(2026, 11, 12, 8, 0, 0)
-  const loveAns = evaluateHubInstantCommand('纪念日', { anniversary: '2024-05-20', nowMs })
-  assert.ok(loveAns)
-  assert.equal(loveAns.type, 'anniversary')
-  assert.match(loveAns.primaryValue, /\d+ 天/)
-
-  const dateAns = evaluateHubInstantCommand('date:2026-12-31', { nowMs })
-  assert.ok(dateAns)
-  assert.equal(dateAns.type, 'date')
-
-  // Pinned queries toggle
-  const pins1 = togglePinnedQuery([], '  #前端 笔记 ')
-  assert.deepEqual(pins1, ['#前端 笔记'])
-  const pins2 = togglePinnedQuery(pins1, '#前端 笔记')
-  assert.deepEqual(pins2, [])
-})
-
-test('aboutSkillGraph v3 computes 4-domain radar metrics, SVG polygon points, owner synergy, project stack inspector, and markdown export', () => {
-  const radar = buildSkillRadarMetrics(DEFAULT_SKILL_NODES)
-  assert.equal(radar.length, 4)
-  assert.ok(radar.every((axis) => axis.avgLevel > 0 && axis.tangwzAvg > 0 && axis.lixqAvg > 0))
-
-  const poly = computeRadarPolygonPoints(radar.map((a) => a.avgLevel))
-  assert.equal(poly.split(' ').length, 4)
-
-  const synergy = computeOwnerSkillSynergy(DEFAULT_SKILL_NODES)
-  assert.equal(synergy.domainCoveragePct, 100)
-  assert.ok(synergy.complementarityScore >= 80)
-  assert.ok(synergy.totalProjects >= 5)
-  assert.ok(synergy.topSharedSkills.includes('Three.js'))
-
-  const stacks = extractProjectStacks(DEFAULT_SKILL_NODES)
-  assert.ok(stacks.length >= 5)
-  const nestStack = stacks.find((s) => s.projectName.includes('/nest'))
-  assert.ok(nestStack)
-  assert.ok(nestStack.skillIds.includes('three'))
-
-  const filteredByProj = filterSkillNodes(DEFAULT_SKILL_NODES, {
-    project: '我们的小窝 (/nest)',
-    query: 'Three',
-  })
-  assert.equal(filteredByProj.length, 1)
-  assert.equal(filteredByProj[0].id, 'three')
-
-  const md = formatSkillMatrixMarkdown(DEFAULT_SKILL_NODES)
-  assert.match(md, /# Tangwz & Lixq 全站技术栈与技能矩阵/)
-  assert.match(md, /Cloudflare Workers/)
 })

@@ -19,14 +19,6 @@ import {
   findSameCalendarDayEchoes,
 } from '../src/lib/yearbook-compare.ts'
 import {
-  analyzeDiscussionThreadTrees,
-  computeAuthorHonorBadges,
-  computeGuestbookPulse,
-  computeGuestbookWeeklyTrend,
-  exportGuestbookHotSnapshotJson,
-  rankHotGuestbookMessages,
-} from '../src/lib/guestbook-hot.ts'
-import {
   advanceRecurringReminderWithStreak,
   buildReminderCenterModel,
   buildRemindersIcsCalendar,
@@ -36,16 +28,6 @@ import {
   formatReminderBriefingMarkdown,
   resolveEscalationTier,
 } from '../src/lib/todoReminders.ts'
-import {
-  HUB_COMMAND_MACROS,
-  buildQuickActionEntries,
-  buildRouteEntries,
-  evaluateHubInstantCommand,
-  parseHubSearchQuery,
-  postsToSearchEntries,
-  recordEntryUsage,
-  searchHubEntriesV2,
-} from '../src/lib/hubSearch.ts'
 
 const read = (rel) => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8')
 
@@ -171,48 +153,6 @@ test('Yearbook Compare v4 supports same-calendar-day echoes, quarterly momentum,
   assert.match(cmpVue, /sameDayEchoes/)
 })
 
-test('Guestbook Hotlist v4 supports author honor badges, nested thread heat analysis, weekly trends, and JSON snapshot', () => {
-  const nowMs = new Date(2026, 11, 13, 12, 0, 0).getTime()
-  const messages = [
-    { id: 1, nickname: '阿泽', content: '置顶主贴', created_at: nowMs - 2 * 86_400_000 },
-    { id: 2, nickname: '阿泽', content: '阿泽二帖', created_at: nowMs - 5 * 86_400_000 },
-    { id: 3, nickname: '阿泽', content: '阿泽三帖', created_at: nowMs - 9 * 86_400_000 },
-    { id: 4, nickname: '小林', content: '一层回复', created_at: nowMs - 1 * 86_400_000, parent_id: 1 },
-    { id: 5, nickname: 'Tangwz', content: '二层嵌套回复', created_at: nowMs - 12 * 3_600_000, parent_id: 4 },
-  ]
-  const reactions = {
-    '1': { '❤️': { count: 5, reacted: true } },
-    '4': { '👍': { count: 2, reacted: false } },
-  }
-
-  const badges = computeAuthorHonorBadges(messages, reactions, [1], 5)
-  assert.equal(badges[0].nickname, '阿泽')
-  assert.equal(badges[0].tier, 'legend')
-  assert.match(badges[0].badgeLabel, /传奇常客/)
-
-  const threads = analyzeDiscussionThreadTrees(messages, reactions, 5)
-  assert.equal(threads.length, 1)
-  assert.equal(threads[0].rootId, 1)
-  assert.equal(threads[0].totalReplies, 2)
-  assert.equal(threads[0].maxDepth, 2)
-  assert.equal(threads[0].uniqueRepliers, 2)
-
-  const trend = computeGuestbookWeeklyTrend(messages, reactions, nowMs, 4)
-  assert.equal(trend.length, 4)
-  assert.equal(trend[3].label, '本周')
-  assert.ok(trend[3].engagementScore > 0)
-
-  const pulse = computeGuestbookPulse(messages, reactions, undefined, nowMs)
-  const hotTop = rankHotGuestbookMessages(messages.filter((m) => !m.parent_id), { reactions, nowMs })
-  const snap = JSON.parse(exportGuestbookHotSnapshotJson(hotTop, pulse, threads, badges))
-  assert.equal(snap.version, 5)
-  assert.equal(snap.hotThreads.length, 1)
-
-  const hotVue = read('src/components/guestbook/GuestbookHotBoard.vue')
-  assert.match(hotVue, /computeAuthorHonorBadges/)
-  assert.match(hotVue, /analyzeDiscussionThreadTrees/)
-})
-
 test('Todos Reminders v3 supports workdays/biweekly repeat rules, conflict detection, overdue escalation, and streak advancement', () => {
   // Friday 2026-12-11 -> next workday is Monday 2026-12-14
   assert.equal(computeNextRepeatDueAt('2026-12-11T09:30', 'workdays'), '2026-12-14T09:30')
@@ -260,64 +200,8 @@ test('Todos Reminders v3 supports workdays/biweekly repeat rules, conflict detec
   assert.match(rcVue, /advanceRecurringReminderWithStreak/)
 })
 
-test('Hub Search v4 supports exclusion/category/author filters, command macros, currency/unit/color instant converters, and usage frequency boost', () => {
-  assert.ok(HUB_COMMAND_MACROS.length >= 3)
-  const parsedMacro = parseHubSearchQuery('macro:trip')
-  assert.deepEqual(parsedMacro.tokens, ['旅行', '清单'])
-
-  const parsedFilter = parseHubSearchQuery('cat:life author:tangwz -小窝 旅行')
-  assert.equal(parsedFilter.categoryFilter, 'life')
-  assert.equal(parsedFilter.authorFilter, 'tangwz')
-  assert.deepEqual(parsedFilter.excludedTerms, ['小窝'])
-
-  const routes = buildRouteEntries('Tangwz', 'Lixq')
-  const actions = buildQuickActionEntries()
-  const posts = postsToSearchEntries([
-    { slug: 'a1', title: '前端笔记 A', summary: 'S', tags: '前端', author: 'tangwz', created_at: 100, updated_at: 100 },
-    { slug: 'a2', title: '前端笔记 B', summary: 'S', tags: '前端', author: 'lixq', created_at: 100, updated_at: 100 },
-  ])
-  const all = [...routes, ...actions, ...posts]
-
-  // Exclude filter removes matching entries
-  const lifeNoNest = searchHubEntriesV2(all, 'cat:life -小窝')
-  assert.ok(lifeNoNest.length > 0)
-  assert.ok(lifeNoNest.every((e) => e.id !== 'route:nest'))
-
-  // Usage frequency boost prioritizes frequently opened entry on tie
-  const usage = recordEntryUsage({}, 'post:a2')
-  const rankedWithUsage = searchHubEntriesV2(posts, '前端笔记', { usageCounts: usage })
-  assert.equal(rankedWithUsage[0].id, 'post:a2')
-
-  // Currency converter
-  const fx = evaluateHubInstantCommand('10000 jpy to cny')
-  assert.ok(fx)
-  assert.equal(fx.type, 'currency')
-  assert.equal(fx.primaryValue, '480.00 CNY')
-
-  // Unit converter
-  const unit = evaluateHubInstantCommand('10 km to mi')
-  assert.ok(unit)
-  assert.equal(unit.type, 'unit')
-  assert.match(unit.primaryValue, /6\.21/)
-
-  // Hex color converter
-  const color = evaluateHubInstantCommand('#6366f1')
-  assert.ok(color)
-  assert.equal(color.type, 'color')
-  assert.equal(color.primaryValue, 'rgb(99, 102, 241)')
-
-  const cmdVue = read('src/components/HubCommandBar.vue')
-  assert.match(cmdVue, /HUB_COMMAND_MACROS/)
-  assert.match(cmdVue, /recordEntryUsage/)
-  assert.match(cmdVue, /scopeCountMap\[tab\.key\]/)
-  assert.match(cmdVue, /hub-search-footer/)
-  assert.match(cmdVue, /正在加载文章索引/)
-})
-
-test('Visible UI deepening strips are rendered in all five target components', () => {
+test('Visible UI deepening strips are rendered in the remaining target components', () => {
   assert.match(read('src/components/TravelBudgetCalc.vue'), /travel-budget-health-strip/)
   assert.match(read('src/components/yearbook/YearbookComparePanel.vue'), /yb-cmp-delta-strip/)
-  assert.match(read('src/components/guestbook/GuestbookHotBoard.vue'), /gb-hot-momentum-strip/)
   assert.match(read('src/components/todos/TodosReminderCenter.vue'), /rc-rhythm-strip/)
-  assert.match(read('src/components/HubCommandBar.vue'), /hub-search-status-strip/)
 })

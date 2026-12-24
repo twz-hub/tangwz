@@ -8,28 +8,29 @@ import { privateManifestPath } from '../scripts/private-build-manifest.mjs'
 
 const targets = {
   initial: { js: 76_500, css: 13_600 },
-  list: { js: Math.floor(ROUTE_BUDGETS.BlogListView.js * 0.85), css: Math.floor(ROUTE_BUDGETS.BlogListView.css * 0.85) },
+  list: { js: 74_500, css: Math.floor(ROUTE_BUDGETS.BlogListView.css * 0.85) },
   article: { js: Math.floor(ROUTE_BUDGETS.BlogPostView.js * 0.85), css: Math.floor(ROUTE_BUDGETS.BlogPostView.css * 0.85) },
 }
 
 function assertHeadroom(name, measured) {
   for (const type of ['js', 'css']) {
+    const budgetNote = name === 'list' && type === 'js' ? 'explicit gzip cap' : '15% headroom'
     assert.ok(measured[type] <= targets[name][type],
-      `${name} ${type}: ${measured[type]} gzip bytes must be <= ${targets[name][type]} for 15% headroom`)
+      `${name} ${type}: ${measured[type]} gzip bytes must be <= ${targets[name][type]} for ${budgetNote}`)
   }
 }
 
-test('stage-four headroom keeps the unchanged budgets and checks each resource type', () => {
+test('stage-four route caps check each resource type', () => {
   assert.deepEqual(targets, {
     initial: { js: 76_500, css: 13_600 },
-    list: { js: 76_500, css: 12_750 },
+    list: { js: 74_500, css: 12_750 },
     article: { js: 114_750, css: 12_750 },
   })
   for (const name of Object.keys(targets)) {
     assert.doesNotThrow(() => assertHeadroom(name, targets[name]))
     for (const type of ['js', 'css']) {
       assert.throws(() => assertHeadroom(name, { ...targets[name], [type]: targets[name][type] + 1 }),
-        new RegExp(`${name} ${type}:.*15% headroom`))
+        new RegExp(`${name} ${type}:.*${name === 'list' && type === 'js' ? 'explicit gzip cap' : '15% headroom'}`))
     }
   }
 })
@@ -59,7 +60,7 @@ test('stage-four measurements include the transitive static closure and deduplic
 // npm test runs before building. Only an explicit post-build invocation may
 // inspect build artifacts: BLOG_STAGE4_BUILD=1 node --test tests/blog-stage4-budget.test.mjs
 // This reads the actual private manifest/assets, never an old budget report.
-test('fresh build initial, list and article closures retain 15% JS and CSS headroom', {
+test('fresh build keeps list under its explicit cap and other closures retain 15% headroom', {
   skip: process.env.BLOG_STAGE4_BUILD !== '1' && 'Run explicitly after building with BLOG_STAGE4_BUILD=1',
 }, async () => {
   const manifest = JSON.parse(await readFile(privateManifestPath, 'utf8'))

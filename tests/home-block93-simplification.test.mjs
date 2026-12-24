@@ -70,9 +70,7 @@ test('visitor Home has only the six approved sections and no extra modules, requ
   assert.match(config, /socials:\s*\[[\s\S]*?name: '邮箱'[\s\S]*?subscriptionSite/)
   assert.match(config, /lixqConfig:[\s\S]*?socials:\s*\[\]/)
   assert.equal(sixSites.length, 6)
-  assert.match(read('src/views/HubView.vue'), /HubCommandBar/)
-  assert.match(read('src/components/HubCommandBar.vue'), /to: '\/trips'/)
-  assert.match(read('src/components/HubCommandBar.vue'), /to: '\/memories'/)
+  assert.doesNotMatch(read('src/views/HubView.vue'), /HubCommandBar|HubDataCards|HubWidgetsBar|全站数据概览|自定义小组件/)
 })
 
 test('profile name is the subtle keyboard-accessible /admin entry and keeps the original heading identity', () => {

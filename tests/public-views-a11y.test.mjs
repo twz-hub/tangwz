@@ -15,18 +15,21 @@ test('NotFoundView exposes accessible navigation, focus-visible ring, 44px touch
   assert.match(src, /@media\s*\(max-width:\s*480px\)/)
 })
 
-test('HubView exposes accessible quick links with 44px touch target and focus-visible rings', () => {
+test('HubView is a minimal portal with accessible profile cards and couple-space heart', () => {
   const src = readView('HubView.vue')
-  assert.match(src, /aria-label="公开入口"/)
-  assert.match(src, /\.quick-link\s*\{[^}]*min-height:\s*44px/)
+  assert.match(src, /aria-label="情侣空间"/)
   assert.match(src, /\.profile-card:focus-visible/)
+  assert.match(src, /\.heart:focus-visible/)
+  assert.doesNotMatch(src, /HubCommandBar|HubDataCards|HubWidgetsBar|全站数据概览|自定义小组件|快捷直达/)
 })
 
-test('AboutView exposes accessible directory navigation with 44px touch target and focus-visible rings', () => {
+test('AboutView retains accessible profile navigation with 44px touch targets and focus-visible rings', () => {
   const src = readView('AboutView.vue')
-  assert.match(src, /aria-label="站内漫游"/)
-  assert.match(src, /\.dir-item\s*\{[^}]*min-height:\s*44px/)
-  assert.match(src, /\.dir-item:focus-visible/)
+  assert.match(src, /v-for="profile in profiles"/)
+  assert.match(src, /:to="profile\.url"/)
+  assert.match(src, /\.us-card\s*\{[^}]*min-height:\s*44px/)
+  assert.match(src, /\.us-card:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--accent\)/)
+  assert.doesNotMatch(src, /aria-label="站内漫游"|\.dir-item/)
 })
 
 test('GuestbookView announces loading, empty, and error states with status and alert roles', () => {

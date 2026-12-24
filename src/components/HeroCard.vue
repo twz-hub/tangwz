@@ -98,7 +98,6 @@ onUnmounted(() => { disposed = true; quoteController.abort() })
         <div v-else class="avatar" aria-hidden="true">{{ siteConfig.name[0] }}</div>
       </div>
       <div class="identity-copy">
-        <p class="identity-caption">{{ siteConfig.title }}</p>
         <h1 class="name"><RouterLink class="management-name" :to="{ path: '/admin', query: { profile: profileKey, ...(props.managementHash ? { view: props.managementHash } : {}) } }" :aria-label="`${siteConfig.name} · 进入管理后台`" title="进入管理后台">{{ siteConfig.name }}</RouterLink></h1>
         <!-- 静态签名飘线：让落款安静地留在名字下，不持续闪动。 -->
         <svg class="name-flourish" viewBox="0 0 220 20" fill="none" aria-hidden="true">
@@ -225,17 +224,6 @@ onUnmounted(() => { disposed = true; quoteController.abort() })
   min-width: 0;
 }
 
-.identity-caption {
-  margin: 0 0 3px;
-  color: var(--home-ink);
-  font-size: var(--home-size-meta);
-  font-weight: 500;
-  line-height: var(--home-leading-body);
-  letter-spacing: 0.12em;
-  text-shadow: 0 2px 8px var(--home-ink-shadow);
-  overflow-wrap: anywhere;
-}
-
 /* A still, legible signature: no animated gradient or retained animation layer. */
 .name {
   margin: 0;
@@ -358,10 +346,6 @@ onUnmounted(() => { disposed = true; quoteController.abort() })
 
   .avatar {
     font-size: 32px;
-  }
-
-  .identity-caption {
-    letter-spacing: 0.08em;
   }
 
   .name {

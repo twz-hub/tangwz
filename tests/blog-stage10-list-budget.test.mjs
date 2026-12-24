@@ -3,23 +3,17 @@ import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { test } from 'node:test'
 import { gzipSync } from 'node:zlib'
-import { collectClosure } from '../scripts/check-performance-budget.mjs'
+import { collectClosure, ROUTE_BUDGETS } from '../scripts/check-performance-budget.mjs'
 import { privateManifestPath } from '../scripts/private-build-manifest.mjs'
 
-const index = 'index.html'
 const list = 'src/views/BlogListView.vue'
-const archive = 'src/components/BlogAnnualArchive.vue'
-const limit = 76_500
-const block69Target = 74_500
+const limit = 74_500
 // npm test runs before build; validate emitted artifacts only after a fresh build.
 const builtOnly = { skip: process.env.BLOG_STAGE10_BUILD !== '1' && 'Run after integration build with BLOG_STAGE10_BUILD=1' }
 
-test('annual archive has an explicit user-opened lazy boundary in list source', async () => {
+test('removed archive controls and their route-state bindings stay absent', async () => {
   const source = await readFile(new URL('../src/views/BlogListView.vue', import.meta.url), 'utf8')
-  assert.doesNotMatch(source, /^import\s+BlogAnnualArchive/m)
-  assert.match(source, /import\('@\/components\/BlogAnnualArchive\.vue'\)/)
-  assert.match(source, /<details[^>]+class="archive-disclosure"[^>]+@toggle="openArchive"/)
-  assert.match(source, /<component :is="archivePanel" v-if="archivePanel" v-model="archiveFilter" :posts="posts" :partial="hasMore"/)
+  assert.doesNotMatch(source, /BlogAnnualArchive|archivePanel|archiveFilter|openArchive|archive-disclosure/)
 })
 
 async function readManifest() {
@@ -35,31 +29,10 @@ async function measure(manifest, entry) {
   return { files, js }
 }
 
-test('archive chart stays outside the cold BlogList route closure and can load only as a dynamic chunk', builtOnly, async () => {
+test('BlogList cold closure stays within the explicit gzip cap', builtOnly, async () => {
+  assert.equal(ROUTE_BUDGETS.BlogListView.js, limit)
   const manifest = await readManifest()
   assert.equal(manifest[list]?.isDynamicEntry, true, 'BlogList remains an independent lazy route')
-  const coldFiles = new Set([...collectClosure(manifest, index), ...collectClosure(manifest, list)])
-  const archiveEntry = manifest[archive]
-  assert.ok(archiveEntry, 'the archive component is emitted and measurable')
-  assert.equal(coldFiles.has(archiveEntry.file), false, 'the archive chart is absent from the cold route closure')
-
-  const listAsset = await readFile(resolve('site-dist', manifest[list].file), 'utf8')
-  assert.match(listAsset, /import\(/, 'the route contains an explicit async import edge')
-  assert.doesNotMatch(listAsset, /年度归档 · 每月文章数/, 'chart interface is not embedded in the cold route chunk')
-
   const cold = await measure(manifest, list)
   assert.ok(cold.js <= limit, `BlogList cold JavaScript ${cold.js} gzip bytes exceeds ${limit}`)
-  assert.ok(cold.js <= block69Target, `Block69 BlogList cold JavaScript ${cold.js} gzip bytes must be <= ${block69Target} with at least 2 KB headroom`)
-})
-
-test('archive-open dependency closure is reported separately from the cold list closure', builtOnly, async () => {
-  const manifest = await readManifest()
-  const coldFiles = new Set([...collectClosure(manifest, index), ...collectClosure(manifest, list)])
-  const archive = manifest['src/components/BlogAnnualArchive.vue']
-  assert.ok(archive)
-  assert.equal(coldFiles.has(archive.file), false)
-  const opened = collectClosure(manifest, 'src/components/BlogAnnualArchive.vue')
-  assert.ok(opened.has(archive.file))
-  const bytes = await readFile(resolve('site-dist', archive.file))
-  assert.ok(gzipSync(bytes).byteLength > 0, 'archive chunk is sized from the real emitted artifact')
 })

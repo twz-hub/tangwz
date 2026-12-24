@@ -157,16 +157,16 @@ test('same-timestamp updates survive character-cap pruning in persistent and ses
 
     assert.equal(sessionOnly, mode !== 'persistent', mode)
     assert.equal(writes.length, mode === 'persistent' ? 1 : 0, mode)
-    const exported = store.exported()
-    const saved = exported.entries.map(({ slug, ratio, updatedAt }) => [slug, { ratio, updatedAt }])
+    const saved = entries.map(([slug]) => [slug, store.read(slug).record]).filter(([, record]) => record)
     assert.ok(JSON.stringify(saved).length <= MAX_READING_CHARACTERS, mode)
     assert.equal(saved.length, 59, `${mode}: the oldest other entry is pruned to meet the character cap`)
-    assert.equal(saved.at(-1)[0], 'target', `${mode}: the refreshed record is newest when timestamps tie`)
-    assert.deepEqual(saved.at(-1)[1], updatedRecord, mode)
+    assert.deepEqual(saved.find(([slug]) => slug === 'target')[1], updatedRecord, mode)
     assert.equal(store.read('target').record.ratio, updatedRecord.ratio, mode)
     assert.equal(saved.some(([slug]) => slug === `article-00-${longSlug(145)}`), false, mode)
     if (mode === 'persistent') {
-      assert.deepEqual(JSON.parse(raw), saved)
+      const bySlug = ([left], [right]) => left.localeCompare(right)
+      assert.deepEqual(JSON.parse(raw).toSorted(bySlug), saved.toSorted(bySlug))
+      assert.equal(JSON.parse(raw).at(-1)[0], 'target', 'the refreshed record is newest when timestamps tie')
       const reloaded = createReadingMemoryStore(() => storage, () => 5000)
       assert.deepEqual(reloaded.read('target').record, updatedRecord, 'a fresh store reads the saved update')
     } else {
@@ -314,31 +314,6 @@ test('storage read failure degrades to bounded session-only writes and never ove
   }
 })
 
-test('explicit imports use current storage without resurrecting a removed tab snapshot, including equal timestamps', async () => {
-  const { createReadingMemoryStore, encodeReadingMemoryExport } = await import('../src/lib/blog-reading-memory.ts')
-  let raw = memory('removed', .7)
-  let writes = 0
-  const storage = {
-    getItem: () => raw,
-    setItem(_key, value) { raw = value; writes++ },
-  }
-  const store = createReadingMemoryStore(() => storage, () => 5000)
-  assert.equal(store.read('removed').record.ratio, .7)
-  raw = memory('current', .5)
-  const bundle = encodeReadingMemoryExport([
-    { slug: 'current', ratio: .9, updatedAt: 1000 },
-    { slug: 'imported', ratio: .3, updatedAt: 2000 },
-  ])
-  assert.equal(store.importExport(bundle).applied, true)
-  assert.deepEqual(JSON.parse(raw).map(([slug]) => slug), ['current', 'imported'])
-  assert.equal(store.read('current').record.ratio, .5, 'equal import timestamp cannot replace the current stored position')
-  assert.equal(store.read('removed').record, null)
-  assert.equal(writes, 1)
-  const exported = store.exported()
-  exported.entries[0].ratio = .1
-  assert.equal(store.read('current').record.ratio, .5, 'export callers cannot mutate the store')
-})
-
 test('validated duplicate records cannot crowd out distinct articles, and read-only storage errors can recover', async () => {
   const { createReadingMemoryStore } = await import('../src/lib/blog-reading-memory.ts')
   let raw = JSON.stringify([
@@ -350,9 +325,8 @@ test('validated duplicate records cannot crowd out distinct articles, and read-o
     getItem() { if (deny) throw new Error('transient'); return raw },
     setItem(_key, value) { raw = value },
   }), () => 5000)
-  assert.equal(store.exported().entries.length, 2)
-  assert.equal(store.read('duplicate').record.ratio, .79)
   assert.equal(store.read('unique').record.ratio, .2)
+  assert.equal(store.read('duplicate').record.ratio, .79)
   deny = true
   assert.equal(store.read('unique').record.ratio, .2, 'a failed read keeps the last known usable snapshot')
   deny = false
@@ -411,7 +385,7 @@ test('late series lookup is aborted and cannot leak into replacement or unmounte
   } finally { h.stop() }
 })
 
-test('reading memory reports storage provenance without changing its persisted or exported shape', async () => {
+test('reading memory reports storage provenance without changing its persisted record shape', async () => {
   const { createReadingMemoryStore } = await import('../src/lib/blog-reading-memory.ts')
   let raw = memory('essay', .4)
   let denied = false
@@ -423,15 +397,13 @@ test('reading memory reports storage provenance without changing its persisted o
   const initial = store.read('essay')
   assert.equal(initial.source, 'storage')
   assert.deepEqual(Object.keys(JSON.parse(raw)[0][1]).sort(), ['ratio', 'updatedAt'])
-  assert.deepEqual(Object.keys(store.exported().entries[0]).sort(), ['ratio', 'slug', 'updatedAt'])
 
   denied = true
   assert.equal(store.read('essay').source, 'unavailable', 'an old persisted record is not claimed as a current session fallback')
   assert.equal(store.write('session-only', .7, { observedAt: 2000 }), true, 'quota fallback keeps the new local sample usable')
   assert.equal(store.read('session-only').source, 'session')
   assert.equal(store.read('essay').source, 'unavailable', 'another article fallback must not bless the stale cached snapshot')
-  const exported = store.exported()
-  assert.ok(exported.entries.some(item => item.slug === 'essay'), 'the older entry remains available for explicit export, not silently deleted')
+  assert.equal(store.read('essay').record.ratio, .4, 'the older entry remains cached but cannot be restored from unavailable storage')
   const decision = store.read('essay')
   assert.equal(helpers.decideReadingRestoreRecord({ record: initial.record, source: 'session' }, decision).kind, 'unavailable')
   assert.equal(raw, memory('essay', .4), 'session-only writes never replace unreadable storage')
@@ -605,14 +577,15 @@ test('explicit session retention never opens storage and remains validated, orde
   }
   store.retainSessionOnly('essay', .7, { observedAt: 2000 })
   store.retainSessionOnly('essay', .1, { observedAt: 1000 })
-  const exported = store.exported()
   assert.equal(accessCount, 0, 'neither retention nor later reads retry a recovered storage getter')
   assert.equal(store.read('essay').source, 'session')
   assert.equal(store.read('essay').record.ratio, .7, 'late local work cannot replace a newer sample')
-  assert.ok(exported.entries.length <= MAX_READING_RECORDS)
-  assert.ok(JSON.stringify(exported.entries.map(({ slug, ...record }) => [slug, record])).length <= MAX_READING_CHARACTERS)
-  assert.equal(exported.entries.at(-1).slug, 'essay')
-  assert.deepEqual(Object.keys(exported.entries.at(-1)).sort(), ['ratio', 'slug', 'updatedAt'])
+  const slugs = ['essay', ...Array.from({ length: 80 }, (_, index) => `article-${index}-${'x'.repeat(180)}`)]
+  const retained = slugs.map(slug => [slug, store.read(slug).record]).filter(([, record]) => record)
+  assert.ok(retained.length <= MAX_READING_RECORDS)
+  assert.ok(JSON.stringify(retained).length <= MAX_READING_CHARACTERS)
+  assert.deepEqual(Object.keys(retained.find(([slug]) => slug === 'essay')[1]).sort(), ['ratio', 'updatedAt'])
+  assert.equal(retained.find(([slug]) => slug === 'essay')[1].ratio, .7)
 })
 
 test('explicit continuation stays available for a legitimate session-only position', async () => {

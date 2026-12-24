@@ -44,7 +44,7 @@ const hotspotCode = compile('../src/components/NestHotspots.vue')
 const viewCode = compile('../src/components/NestExperience.vue')
 // Keep lazy dependencies explicit: an unregistered future import must still fail.
 const lazyViewComponents = [
-  'NestHotspots', 'NestAudioControls', 'NestJournal', 'NestReadingBook', 'NestObjectAtlas',
+  'NestHotspots', 'NestAudioControls', 'NestJournal', 'NestReadingBook', 'NestRecordBook', 'NestObjectAtlas',
   'NestCatDiary', 'NestPhotoMode', 'NestVisitorWall', 'NestVisitorPhotos', 'NestCatGames',
   'NestCatOutfits', 'NestRoomFestivals', 'NestAchievements', 'NestCatStatus',
   'NestVoiceBubbles', 'NestFurnitureEditor', 'NestVisitorLeaderboard', 'NestCatGrowth', 'NestCatCollection', 'NestVisitorBoard',
@@ -333,7 +333,7 @@ test('NestView async component loaders resolve only explicitly registered fixtur
     assert.ok(lazyViewComponents.includes(name), `Unregistered lazy component ${name}`)
     assert.equal((await component.__asyncLoader()).name, name)
   }
-  for (const name of ['NestCatOutfits', 'NestRoomFestivals', 'NestCatDiaryLane13', 'NestDecorationPlanner']) {
+  for (const name of ['NestCatOutfits', 'NestRoomFestivals', 'NestCatDiaryLane13', 'NestDecorationPlanner', 'NestRecordBook']) {
     assert.ok(loaders.some(([binding]) => binding === name), `${name} must stay lazy`)
   }
 })

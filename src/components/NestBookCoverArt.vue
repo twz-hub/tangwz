@@ -3,14 +3,14 @@ import { computed } from 'vue'
 import { SHELF_BOOKS } from '@/nest/bookshelf-catalog'
 
 const props = withDefaults(defineProps<{
-  kind: 'story' | 'poetry' | 'essay' | 'diary' | 'daily' | 'album'
+  kind: 'record' | 'poetry' | 'essay' | 'diary' | 'daily' | 'album'
   title: string
   subtitle?: string
   compact?: boolean
 }>(), { subtitle: '', compact: false })
 
 const collection = computed(() => ({
-  story: { label: '睡前故事', edition: 'STORIES' },
+  record: { label: '站内记录', edition: 'RECORDS' },
   poetry: { label: '四季诗笺', edition: 'POEMS' },
   essay: { label: '四季随笔', edition: 'TWELVE MONTHS' },
   diary: { label: '我们的记录', edition: 'JOURNAL' },
@@ -29,46 +29,7 @@ const artwork = computed(() => SHELF_BOOKS.find((book) => book.title === props.t
     </component>
     <span class="identity-art" :data-cover-art="artwork" aria-hidden="true">
       <svg viewBox="0 0 240 132" focusable="false">
-        <template v-if="artwork === 'rain-house'">
-          <path class="art-wash" d="M30 22h180v110H30Z" />
-          <path class="art-solid" d="M72 16h96v100H72Z" />
-          <path class="art-paper" d="M81 25h78v81H81Z" />
-          <path class="art-line" d="M120 25v81M81 66h78M93 33l-7 14m24-10-7 14m39-16-7 14m17 29-7 14M51 116h138" />
-          <path class="art-solid" d="M91 88h16v18H91Zm43-11h14v29h-14Z" />
-        </template>
-        <template v-else-if="artwork === 'night-train'">
-          <circle class="art-wash" cx="175" cy="37" r="22" />
-          <path class="art-solid" d="M24 48h148c23 0 39 23 44 48H24Z" />
-          <path class="art-paper" d="M36 59h29v21H36Zm40 0h29v21H76Zm40 0h29v21h-29Zm40 0h14c11 0 20 10 25 21h-39Z" />
-          <path class="art-line" d="M20 108h201M27 117h188M54 100v17m36-17v17m36-17v17m36-17v17m36-17v17" />
-        </template>
-        <template v-else-if="artwork === 'sea-letter'">
-          <circle class="art-wash" cx="176" cy="32" r="20" />
-          <path class="art-solid" d="M0 83c36-16 62 15 98 0s61-14 91-1 41 1 51-2v52H0Z" />
-          <path class="art-paper" d="M61 31h98v61H61Z" />
-          <path class="art-line" d="m61 31 49 35 49-35M61 92l34-34m64 34-34-34M12 107c27-10 45 8 73 0m49 6c30-13 54 9 88-3" />
-        </template>
-        <template v-else-if="artwork === 'garden-lamp'">
-          <circle class="art-wash" cx="131" cy="40" r="33" />
-          <path class="art-solid" d="M111 18h40v42h-40Zm17 42h6v52h-6ZM22 119c8-22 25-35 44-36-3 21-17 36-44 36Zm159 0c-7-25 3-41 20-52 6 23-2 41-20 52Z" />
-          <path class="art-paper" d="M117 25h28v27h-28Z" />
-          <path class="art-line" d="M14 120h212M99 113h63M47 120l7-51m0 22C37 88 29 78 29 66c15 0 24 9 25 25m1-12c3-15 13-22 26-22-2 14-10 22-26 22" />
-        </template>
-        <template v-else-if="artwork === 'cloud-tailor'">
-          <path class="art-wash" d="M17 100c54-37 123-25 206-4v36H17Z" />
-          <path class="art-solid" d="M53 64a23 23 0 1 1 1-46 31 31 0 0 1 57 6 22 22 0 1 1 4 43H53Z" />
-          <path class="art-line" d="M91 66c-27 39 34 51 44 20s-4-43 7-44M180 26l-21 76m18-73 4-12 3 1-4 12M155 114h31" />
-          <path class="art-solid" d="M171 85h25v27h-25Z" />
-          <path class="art-paper" d="M178 85h11v27h-11Z" />
-        </template>
-        <template v-else-if="kind === 'story'">
-          <path class="art-wash" d="M0 95C49 70 91 109 143 80s70-36 97-20v72H0Z" />
-          <path class="art-solid" d="M67 111V52a38 38 0 0 1 76 0v59Z" />
-          <path class="art-paper" d="M81 111V52a24 24 0 0 1 48 0v59Z" />
-          <circle class="art-solid" cx="172" cy="35" r="15" />
-          <path class="art-line" d="M37 112h154M98 111l15-31M113 80l4-25" />
-        </template>
-        <template v-else-if="artwork === 'spring-notes'">
+        <template v-if="artwork === 'spring-notes'">
           <circle class="art-wash" cx="158" cy="53" r="34" />
           <path class="art-solid" d="M93 91c-29 0-43-18-41-40 26 1 40 15 41 40Zm7-25c1-24 17-40 41-40-1 24-16 40-41 40Zm-1 42c2-24 19-37 42-34-4 23-20 35-42 34Z" />
           <path class="art-line" d="M92 118c-2-30 1-56 14-87M40 120h157m-39-14h20" />
@@ -163,6 +124,7 @@ const artwork = computed(() => SHELF_BOOKS.find((book) => book.title === props.t
 .identity-art-caption > span { font: 8px/1.3 'Songti SC', SimSun, serif; letter-spacing: .15em; }
 .identity-subtitle { display: block; max-width: 25em; color: var(--identity-muted); font: 12px/1.9 'Noto Serif SC', 'Songti SC', SimSun, serif; overflow-wrap: anywhere; text-wrap: pretty; }
 .identity-poetry { --identity-pigment: var(--book-accent, #a3b49a); }
+.identity-record { --identity-pigment: var(--book-accent, #8e9a9a); }
 .identity-daily { --identity-pigment: #bb8b7d; }
 .identity-album { --identity-pigment: #8c9e9c; }
 

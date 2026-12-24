@@ -4,27 +4,11 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   coupleListMomentsPaged,
   fetchCoupleDates,
-  fetchCoupleWishes,
   type CoupleDate,
   type CoupleMoment,
-  type CoupleWish,
 } from '@/lib/api'
-import {
-  calendarDay,
-  computeYearMonthDayBreakdown,
-  computeMilestoneInfo,
-  computeNextAnniversary,
-  buildDateDisplays,
-  formatChineseDate,
-} from '@/lib/coupleCountdown'
-import {
-  collectAlbumPhotos,
-  filterAlbumPhotos,
-  formatAlbumDate,
-  type AlbumAuthorFilter,
-  type AlbumPhoto,
-} from '@/lib/coupleAlbum'
-import Lightbox, { type LightboxCaption } from '@/components/Lightbox.vue'
+import { calendarDay, buildDateDisplays, formatChineseDate } from '@/lib/coupleCountdown'
+import Lightbox from '@/components/Lightbox.vue'
 import { coupleConfig } from '@/config'
 import { useCoupleProfile } from '@/composables/useCoupleProfile'
 import { useSiteSettings } from '@/composables/useSiteSettings'
@@ -32,7 +16,6 @@ import { usePausableInterval } from '@/composables/usePausableInterval'
 import BackTop from '@/components/BackTop.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import PageNav from '@/components/PageNav.vue'
-import { safeStorage } from '@/utils'
 
 const HEART_PATH =
   'M12 20.25C9.75 18 3 14.25 3 9c0-3.38 2.63-5.63 5.44-5.63 1.69 0 3 0.94 3.56 2.25 0.56-1.31 1.88-2.25 3.56-2.25C18.37 3.37 21 5.62 21 9c0 5.25-6.75 9-9 11.25Z'
@@ -82,92 +65,13 @@ const anniversaryText = computed(() => formatChineseDate(anniversary.value))
 
 const todayDay = computed(() => calendarDay(now.value))
 const daysTogether = computed(() => Math.max(1, todayDay.value - calendarDay(anniversary.value) + 1))
-const ymdBreakdown = computed(() => computeYearMonthDayBreakdown(anniversary.value, now.value))
-const nextAnniversary = computed(() => computeNextAnniversary(anniversary.value, now.value))
-const milestone = computed(() => computeMilestoneInfo(anniversary.value, daysTogether.value))
-const REMINDER_STORAGE_KEY = 'tangwz:couple-anniversary-reminder'
-const anniversaryReminderEnabled = ref(safeStorage.get(REMINDER_STORAGE_KEY) === '1')
-const anniversaryReminderActive = computed(
-  () => anniversaryReminderEnabled.value && nextAnniversary.value.daysRemaining <= 30,
-)
-
-function toggleAnniversaryReminder(): void {
-  anniversaryReminderEnabled.value = !anniversaryReminderEnabled.value
-  safeStorage.set(REMINDER_STORAGE_KEY, anniversaryReminderEnabled.value ? '1' : '0')
-}
-
-const hundredDayCycle = computed(() => {
-  const total = Math.max(1, daysTogether.value)
-  const cycleIndex = Math.floor((total - 1) / 100) + 1
-  const daysInCycle = ((total - 1) % 100) + 1
-  const nextMilestone = cycleIndex * 100
-  const daysRemaining = nextMilestone - total
-  const progressPct = Math.min(100, Math.max(0, Math.round((daysInCycle / 100) * 100)))
-  return {
-    cycleIndex,
-    daysInCycle,
-    nextMilestone,
-    daysRemaining,
-    progressPct,
-  }
+const nextMilestone = computed(() => (Math.floor((daysTogether.value - 1) / 100) + 1) * 100)
+const milestoneDate = computed(() => {
+  const date = new Date(anniversary.value.getTime())
+  date.setDate(date.getDate() + nextMilestone.value - 1)
+  return formatChineseDate(date)
 })
-
-const selectedCountdownKey = ref<string>('anniversary')
-
-interface LinkedCountdownItem {
-  key: string
-  title: string
-  daysRemaining: number
-  statusLabel: string
-  isCelebratory: boolean
-}
-
-const linkedCountdowns = computed<LinkedCountdownItem[]>(() => {
-  const items: LinkedCountdownItem[] = [
-    {
-      key: 'anniversary',
-      title: `第 ${nextAnniversary.value.yearsCount} 周年`,
-      daysRemaining: nextAnniversary.value.daysRemaining,
-      statusLabel: nextAnniversary.value.daysRemaining === 0
-        ? `今天是第 ${nextAnniversary.value.yearsCount} 周年！`
-        : nextAnniversary.value.daysRemaining <= 7
-          ? `周年庆倒计时 · 还有 ${nextAnniversary.value.daysRemaining} 天`
-          : `相伴周年蓄力中 · 还有 ${nextAnniversary.value.daysRemaining} 天`,
-      isCelebratory: nextAnniversary.value.daysRemaining <= 7,
-    },
-    {
-      key: 'hundred-day',
-      title: `第 ${hundredDayCycle.value.nextMilestone} 天`,
-      daysRemaining: hundredDayCycle.value.daysRemaining,
-      statusLabel: hundredDayCycle.value.daysRemaining === 0
-        ? `今天达成第 ${hundredDayCycle.value.nextMilestone} 天里程碑！`
-        : hundredDayCycle.value.daysRemaining <= 7
-          ? `百日里程碑将至 · 还有 ${hundredDayCycle.value.daysRemaining} 天`
-          : `第 ${hundredDayCycle.value.cycleIndex} 个百日周期 · 还有 ${hundredDayCycle.value.daysRemaining} 天`,
-      isCelebratory: hundredDayCycle.value.daysRemaining <= 7,
-    },
-  ]
-  for (const d of dateDisplays.value) {
-    if (d.status !== 'past') {
-      items.push({
-        key: `date:${d.title}:${d.date}`,
-        title: d.title,
-        daysRemaining: d.daysRemaining,
-        statusLabel: d.daysRemaining === 0
-          ? `就是今天 · ${d.title}快乐！`
-          : d.daysRemaining <= 7
-            ? `即将到来 · ${d.label}`
-            : `期待倒数 · ${d.label}`,
-        isCelebratory: d.daysRemaining <= 7,
-      })
-    }
-  }
-  return items
-})
-
-const activeLinkedCountdown = computed<LinkedCountdownItem>(() => {
-  return linkedCountdowns.value.find((item) => item.key === selectedCountdownKey.value) ?? linkedCountdowns.value[0]!
-})
+const daysToMilestone = computed(() => nextMilestone.value - daysTogether.value)
 
 /** 天数进场从当前值数到目标：缓出曲线 1.1s；值变化时重新计数，冻结时自愈 */
 const animatedDays = ref(0)
@@ -241,11 +145,24 @@ const photosOnly = ref(false)
 const authorFilter = ref<'all' | 'tangwz' | 'lixq'>('all')
 const momentList = ref<HTMLUListElement>()
 const momentFilter = ref<HTMLElement>()
-const visibleMoments = computed(() => moments.value.filter((moment) => {
+const matchesMomentFilter = (moment: CoupleMoment): boolean => {
   if (photosOnly.value && !moment.images?.length) return false
   if (authorFilter.value !== 'all' && moment.author.toLowerCase() !== authorFilter.value) return false
   return true
-}))
+}
+const visibleMoments = computed(() => moments.value.filter(matchesMomentFilter))
+const momentEmptyText = computed(() => {
+  const authorName = authorFilter.value === 'tangwz'
+    ? names.value[0] || 'Tangwz'
+    : authorFilter.value === 'lixq' ? names.value[1] || 'Lixq' : ''
+  if (!photosOnly.value && !authorName) return '没有符合当前筛选的动态。'
+  if (photosOnly.value && !authorName) {
+    return hasMore.value ? '已加载的动态里还没有照片。' : '还没有带照片的动态。'
+  }
+  const prefix = hasMore.value ? '已加载的动态里还没有' : '还没有'
+  const subject = photosOnly.value ? `${authorName}发布的照片动态` : `${authorName}的动态`
+  return `${prefix}${subject}。`
+})
 const loadFailed = ref(false)
 const momentsLoading = ref(true)
 const momentPageError = ref(false)
@@ -289,7 +206,7 @@ async function loadMoreMoments(event: MouseEvent): Promise<void> {
     moments.value.push(...uniqueOlder)
     hasMore.value = older.length === PAGE_SIZE && uniqueOlder.length > 0
     if (restoreFocus) {
-      const first = uniqueOlder.find(moment => !photosOnly.value || moment.images?.length)
+      const first = uniqueOlder.find(matchesMomentFilter)
       await nextTick()
       if (disposed || (document.activeElement !== trigger && document.activeElement !== document.body)) return
       const row = first && momentList.value?.querySelector<HTMLElement>(`[data-moment-id="${first.id}"]`)
@@ -303,16 +220,11 @@ async function loadMoreMoments(event: MouseEvent): Promise<void> {
   }
 }
 
-// ---------- 纪念日与心愿 ----------
+// ---------- 纪念日 ----------
 const dates = ref<CoupleDate[]>([])
-const wishes = ref<CoupleWish[]>([])
 const datesLoading = ref(true)
 const datesFailed = ref(false)
-const wishesLoading = ref(true)
-const wishesFailed = ref(false)
-const wishesLoaded = ref(false)
 let datesRequestActive = false
-let wishesRequestActive = false
 
 async function loadDates(): Promise<void> {
   if (disposed || datesRequestActive) return
@@ -330,29 +242,9 @@ async function loadDates(): Promise<void> {
   }
 }
 
-async function loadWishes(): Promise<void> {
-  if (disposed || wishesRequestActive) return
-  wishesRequestActive = true
-  wishesLoading.value = true
-  wishesFailed.value = false
-  try {
-    const result = await fetchCoupleWishes()
-    if (!disposed) {
-      wishes.value = result
-      wishesLoaded.value = true
-    }
-  } catch {
-    if (!disposed) wishesFailed.value = true
-  } finally {
-    wishesRequestActive = false
-    if (!disposed) wishesLoading.value = false
-  }
-}
-
 onMounted(() => {
   void loadMoments()
   void loadDates()
-  void loadWishes()
 })
 
 onBeforeUnmount(() => {
@@ -362,141 +254,11 @@ onBeforeUnmount(() => {
 /** 倒计时：repeat 的取今年/明年的月日，固定日期可显示"已过去" */
 const dateDisplays = computed(() => buildDateDisplays(anniversary.value, dates.value, now.value))
 
-const pendingWishes = computed(() => wishes.value.filter((w) => !w.done))
-const doneWishCount = computed(() => wishes.value.filter((w) => w.done).length)
-
-// ---------- Couple 相册（聚合动态中的照片）----------
-const albumAuthorFilter = ref<AlbumAuthorFilter>('all')
-
-const allAlbumPhotos = computed<AlbumPhoto[]>(() => collectAlbumPhotos(moments.value))
-
-const visibleAlbumPhotos = computed<AlbumPhoto[]>(() =>
-  filterAlbumPhotos(allAlbumPhotos.value, albumAuthorFilter.value),
-)
-
-interface StoryFrame {
-  id: string
-  title: string
-  date: string
-  caption: string
-  src?: string
-}
-
-const storyFrames = computed<StoryFrame[]>(() => {
-  const photos = visibleAlbumPhotos.value
-  if (photos.length > 0) {
-    return photos.map((p, idx) => ({
-      id: `${p.momentId}-${idx}`,
-      title: `${p.author} 的瞬间 #${idx + 1}`,
-      date: formatAlbumDate(p.createdAt),
-      caption: p.content || '记录下这一刻的温柔风景',
-      src: p.src,
-    }))
-  }
-  return [
-    {
-      id: 'story-anniversary',
-      title: '故事的起点',
-      date: anniversaryText.value,
-      caption: `从 ${anniversaryText.value} 开始，一起走过 ${daysTogether.value} 天`,
-    },
-    {
-      id: 'story-cycle',
-      title: `第 ${hundredDayCycle.value.cycleIndex} 个百日周期`,
-      date: `第 ${hundredDayCycle.value.daysInCycle} / 100 天`,
-      caption: `距离第 ${hundredDayCycle.value.nextMilestone} 天还有 ${hundredDayCycle.value.daysRemaining} 天`,
-    },
-    {
-      id: 'story-next',
-      title: `下一个里程碑 · 第 ${milestone.value.next} 天`,
-      date: milestone.value.dateText,
-      caption: `还有 ${milestone.value.daysRemaining} 天，继续收集我们的日常`,
-    },
-  ]
-})
-
-const storyIndex = ref(0)
-const activeMilestoneIndex = ref(0)
-const storyAutoPlay = ref(false)
-const prefersReducedMotion =
-  typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-    ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    : false
-
-const currentStoryFrame = computed<StoryFrame>(
-  () => storyFrames.value[storyIndex.value % Math.max(1, storyFrames.value.length)] ?? storyFrames.value[0]!,
-)
-
-function prevStoryFrame(): void {
-  const len = storyFrames.value.length
-  if (len <= 0) return
-  storyIndex.value = (storyIndex.value - 1 + len) % len
-}
-
-function nextStoryFrame(): void {
-  const len = storyFrames.value.length
-  if (len <= 0) return
-  storyIndex.value = (storyIndex.value + 1) % len
-}
-
-function toggleStoryAutoPlay(): void {
-  if (prefersReducedMotion) {
-    storyAutoPlay.value = false
-    return
-  }
-  storyAutoPlay.value = !storyAutoPlay.value
-}
-
-usePausableInterval(() => {
-  if (storyAutoPlay.value && !prefersReducedMotion && storyFrames.value.length > 1) {
-    nextStoryFrame()
-  }
-}, 4500)
-
-const storyMilestones = computed(() => [
-  { id: 'ms-start', label: '相遇纪念日', date: anniversaryText.value, countdownKey: 'anniversary' },
-  { id: 'ms-hundred', label: `第 ${hundredDayCycle.value.nextMilestone} 天`, date: `还有 ${hundredDayCycle.value.daysRemaining} 天`, countdownKey: 'hundred' },
-  { id: 'ms-milestone', label: `第 ${milestone.value.next} 天里程碑`, date: milestone.value.dateText, countdownKey: 'anniversary' },
-])
-
-function selectMilestoneNode(index: number, countdownKey?: string): void {
-  activeMilestoneIndex.value = index
-  const len = storyFrames.value.length
-  if (len > 0) {
-    storyIndex.value = index % len
-  }
-  if (countdownKey && linkedCountdowns.value.some((item) => item.key === countdownKey)) {
-    selectedCountdownKey.value = countdownKey
-  }
-}
-
-function openAlbumLightbox(index: number): void {
-  const photos = visibleAlbumPhotos.value
-  if (!photos.length) return
-  const images = photos.map((p) => p.src)
-  const captions: LightboxCaption[] = photos.map((p) => ({
-    text: p.content,
-    author: p.author,
-    date: formatAlbumDate(p.createdAt),
-  }))
-  openLightbox(images, index, captions, true)
-}
-
 // ---------- 图片查看器 ----------
-const lightbox = ref<{
-  images: string[]
-  index: number
-  captions?: LightboxCaption[]
-  thumbnails?: boolean
-} | null>(null)
+const lightbox = ref<{ images: string[]; index: number } | null>(null)
 
-function openLightbox(
-  images: string[],
-  index: number,
-  captions?: LightboxCaption[],
-  thumbnails = false,
-): void {
-  lightbox.value = { images, index, captions, thumbnails }
+function openLightbox(images: string[], index: number): void {
+  lightbox.value = { images, index }
 }
 
 function timeAgo(ts: number): string {
@@ -556,76 +318,12 @@ function timeAgo(ts: number): string {
           <span class="days-unit">天</span>
         </p>
 
-        <p class="together-breakdown enter-blur" style="--d: 0.58s">
-          <span>{{ ymdBreakdown.text }}</span>
-          <span class="breakdown-sep" aria-hidden="true">·</span>
-          <span>
-            <template v-if="nextAnniversary.daysRemaining === 0">今天是第 {{ nextAnniversary.yearsCount }} 周年！</template>
-            <template v-else>距第 {{ nextAnniversary.yearsCount }} 周年还有 {{ nextAnniversary.daysRemaining }} 天</template>
-          </span>
-          <button
-            type="button"
-            class="glass-chip couple-reminder-toggle"
-            :aria-pressed="anniversaryReminderEnabled"
-            @click="toggleAnniversaryReminder"
-          >
-            {{ anniversaryReminderEnabled ? '已开启周年提醒' : '开启周年提醒' }}
-          </button>
-          <span v-if="anniversaryReminderActive" class="couple-reminder-badge" role="status">
-            周年倒计时提醒（30天内）
-          </span>
+        <p class="milestone enter-blur" style="--d: 0.62s">
+          自 {{ anniversaryText }} 相遇 · 第 {{ nextMilestone }} 天在 {{ milestoneDate }}
+          <span class="milestone-gap">（还有 {{ daysToMilestone }} 天）</span>
         </p>
-
-        <div class="milestone-box enter-blur" style="--d: 0.62s">
-          <p class="milestone">
-            <span>自 {{ anniversaryText }} 相遇 · 第 {{ milestone.next }} 天在 {{ milestone.dateText }}</span>
-            <span class="milestone-gap">（还有 {{ milestone.daysRemaining }} 天）</span>
-            <RouterLink to="/love/album" class="glass-chip couple-album-link">查看对应相册回忆</RouterLink>
-          </p>
-          <div class="milestone-bar" role="progressbar" :aria-valuenow="milestone.progressPct" aria-valuemin="0" aria-valuemax="100" :aria-label="`距离第 ${milestone.next} 天里程碑进度 ${milestone.progressPct}%`">
-            <div class="milestone-fill" :style="{ width: `${milestone.progressPct}%` }"></div>
-          </div>
-          <div class="hundred-cycle-box">
-            <div class="hundred-cycle-head">
-              <span>第 {{ hundredDayCycle.cycleIndex }} 个百日周期</span>
-              <span>已走过 {{ hundredDayCycle.daysInCycle }} / 100 天（{{ hundredDayCycle.progressPct }}%）</span>
-              <span>距第 {{ hundredDayCycle.nextMilestone }} 天还有 {{ hundredDayCycle.daysRemaining }} 天</span>
-            </div>
-            <div
-              class="milestone-bar hundred-cycle-bar"
-              role="progressbar"
-              :aria-valuenow="hundredDayCycle.progressPct"
-              aria-valuemin="0"
-              aria-valuemax="100"
-              :aria-label="`第 ${hundredDayCycle.cycleIndex} 个百日周期进度 ${hundredDayCycle.progressPct}%`"
-            >
-              <div class="milestone-fill hundred-cycle-fill" :style="{ width: `${hundredDayCycle.progressPct}%` }"></div>
-            </div>
-          </div>
-        </div>
 
         <p v-if="todayQuote" class="quote enter-blur" style="--d: 0.7s">「{{ todayQuote }}」</p>
-      </section>
-
-      <!-- 心愿清单 -->
-      <section v-reveal class="wishes glass liquid-glass">
-        <header class="moments-header">
-          <h2 class="moments-title">心愿清单</h2>
-          <span v-if="wishesLoaded" class="wish-done">已实现 {{ doneWishCount }} 个</span>
-        </header>
-        <p v-if="wishesLoading" class="empty" role="status">心愿加载中…</p>
-        <p v-else-if="wishesFailed" class="empty" role="alert">
-          心愿加载失败。
-          <button class="btn ghost" type="button" @click="loadWishes">重试</button>
-        </p>
-        <p v-else-if="wishes.length === 0" class="empty">还没有心愿，去管理台立一条吧。</p>
-        <p v-else-if="pendingWishes.length === 0" class="empty">心愿都实现啦，去立新的吧。</p>
-        <ul v-else class="wish-list">
-          <li v-for="wish in pendingWishes" :key="wish.id" class="wish-item spotlight">
-            <span class="wish-marker" aria-hidden="true"></span>
-            <span class="wish-content">{{ wish.content }}</span>
-          </li>
-        </ul>
       </section>
 
       <nav class="together-links" aria-label="两个人的生活">
@@ -638,26 +336,6 @@ function timeAgo(ts: number): string {
           <!-- 纪念日倒数：恋爱纪念日与"在一起天数"同源自动倒数，其余为手动添加 -->
           <section v-reveal class="dates glass liquid-glass">
             <h2 class="moments-title">纪念日</h2>
-            <div class="countdown-linkage" role="region" aria-label="纪念日联动倒数">
-              <div class="linkage-tabs" role="tablist" aria-label="选择联动倒数目标">
-                <button
-                  v-for="item in linkedCountdowns.slice(0, 4)"
-                  :key="item.key"
-                  type="button"
-                  role="tab"
-                  class="linkage-tab"
-                  :class="{ 'is-active': activeLinkedCountdown.key === item.key }"
-                  :aria-selected="activeLinkedCountdown.key === item.key"
-                  @click="selectedCountdownKey = item.key"
-                >
-                  {{ item.title }}
-                </button>
-              </div>
-              <div class="linkage-banner" :class="{ 'is-celebratory': activeLinkedCountdown.isCelebratory }">
-                <span class="linkage-days">{{ activeLinkedCountdown.daysRemaining === 0 ? 'TODAY' : `${activeLinkedCountdown.daysRemaining} 天` }}</span>
-                <span class="linkage-status">{{ activeLinkedCountdown.statusLabel }}</span>
-              </div>
-            </div>
             <p v-if="datesLoading" class="empty" role="status">其他纪念日加载中…</p>
             <p v-else-if="datesFailed" class="empty" role="alert">
               其他纪念日加载失败。
@@ -685,13 +363,6 @@ function timeAgo(ts: number): string {
                   }"
                 >
                   {{ item.label }}
-                </span>
-                <span
-                  v-if="item.status !== 'past'"
-                  class="date-progress"
-                  aria-hidden="true"
-                >
-                  <span class="date-progress-fill" :style="{ width: `${Math.round(item.progress * 100)}%` }"></span>
                 </span>
               </li>
             </ul>
@@ -726,7 +397,7 @@ function timeAgo(ts: number): string {
         <p v-else-if="momentsLoading" class="empty" role="status">动态加载中…</p>
         <EmptyState v-else-if="moments.length === 0" text="还没有动态，去管理台记一笔吧" />
         <p v-else-if="!visibleMoments.length" class="empty" role="status">
-          {{ hasMore ? '已加载的动态里还没有照片。' : '还没有带照片的动态。' }}
+          {{ momentEmptyText }}
         </p>
         <ul v-else ref="momentList" class="moment-list">
           <li v-for="moment in visibleMoments" :key="moment.id" :data-moment-id="moment.id" tabindex="-1" class="moment spotlight">
@@ -759,106 +430,10 @@ function timeAgo(ts: number): string {
         </div>
       </div>
 
-      <section v-reveal class="album glass liquid-glass" aria-labelledby="couple-album-title">
-        <header class="feed-heading">
-          <div class="album-heading-main">
-            <h2 id="couple-album-title" class="moments-title">Couple 相册</h2>
-            <span v-if="allAlbumPhotos.length" class="album-count">
-              {{ visibleAlbumPhotos.length }} / {{ allAlbumPhotos.length }} 张
-            </span>
-          </div>
-          <div v-if="allAlbumPhotos.length" class="moment-filter" role="group" aria-label="相册筛选">
-            <button type="button" :aria-pressed="albumAuthorFilter === 'all'" @click="albumAuthorFilter = 'all'">
-              全部
-            </button>
-            <button
-              type="button"
-              :aria-pressed="albumAuthorFilter === 'tangwz'"
-              @click="albumAuthorFilter = albumAuthorFilter === 'tangwz' ? 'all' : 'tangwz'"
-            >
-              {{ names[0] }}
-            </button>
-            <button
-              type="button"
-              :aria-pressed="albumAuthorFilter === 'lixq'"
-              @click="albumAuthorFilter = albumAuthorFilter === 'lixq' ? 'all' : 'lixq'"
-            >
-              {{ names[1] }}
-            </button>
-          </div>
-        </header>
-
-        <div class="story-mode-panel" aria-label="相册故事模式与里程碑时间线">
-          <div class="story-mode-head">
-            <div>
-              <h3 class="story-mode-title">{{ currentStoryFrame.title }}</h3>
-              <p class="story-mode-date">{{ currentStoryFrame.date }}</p>
-            </div>
-            <div class="story-mode-controls">
-              <button type="button" class="story-btn" aria-label="上一张故事帧" @click="prevStoryFrame">
-                上一张
-              </button>
-              <button
-                type="button"
-                class="story-btn"
-                :aria-pressed="storyAutoPlay"
-                :disabled="prefersReducedMotion"
-                @click="toggleStoryAutoPlay"
-              >
-                {{ storyAutoPlay ? '暂停自动轮播' : '开启自动轮播' }}
-              </button>
-              <button type="button" class="story-btn" aria-label="下一张故事帧" @click="nextStoryFrame">
-                下一张
-              </button>
-            </div>
-          </div>
-          <p class="story-mode-caption">{{ currentStoryFrame.caption }}</p>
-          <ol class="story-timeline" aria-label="里程碑时间线">
-            <li v-for="(node, idx) in storyMilestones" :key="node.id">
-              <button
-                type="button"
-                class="story-timeline-node"
-                :class="{ active: activeMilestoneIndex === idx }"
-                :aria-current="activeMilestoneIndex === idx ? 'step' : undefined"
-                @click="selectMilestoneNode(idx, node.countdownKey)"
-              >
-                <span class="story-timeline-label">{{ node.label }}</span>
-                <span class="story-timeline-date">{{ node.date }}</span>
-              </button>
-            </li>
-          </ol>
-        </div>
-
-        <p v-if="momentsLoading" class="empty" role="status">相册加载中…</p>
-        <EmptyState v-else-if="allAlbumPhotos.length === 0" text="还没有照片，去管理台发一条带图动态吧" />
-        <p v-else-if="visibleAlbumPhotos.length === 0" class="empty" role="status">
-          {{ hasMore ? '已加载的动态里还没有 TA 的照片。' : '还没有 TA 的照片。' }}
-        </p>
-        <div v-else class="album-grid">
-          <button
-            v-for="(photo, i) in visibleAlbumPhotos"
-            :key="`${photo.momentId}-${i}`"
-            type="button"
-            class="album-tile"
-            :aria-label="`查看${photo.author}的照片，第 ${i + 1} 张，共 ${visibleAlbumPhotos.length} 张`"
-            aria-haspopup="dialog"
-            @click="openAlbumLightbox(i)"
-          >
-            <img :src="photo.src" :alt="photo.content || `${photo.author}的照片`" loading="lazy" />
-            <span class="album-meta">
-              <span class="album-author">{{ photo.author }}</span>
-              <span class="album-time">{{ timeAgo(photo.createdAt) }}</span>
-            </span>
-          </button>
-        </div>
-      </section>
-
       <Lightbox
         v-if="lightbox"
         :images="lightbox.images"
         :index="lightbox.index"
-        :captions="lightbox.captions"
-        :thumbnails="lightbox.thumbnails"
         @close="lightbox = null"
       />
 
@@ -882,69 +457,6 @@ function timeAgo(ts: number): string {
   background: rgba(18, 22, 36, 0.52);
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.24);
 }
-.hundred-cycle-box {
-  width: min(360px, 100%);
-  display: grid;
-  gap: 6px;
-  margin-top: 6px;
-}
-.hundred-cycle-head {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 4px 10px;
-  font-size: 12px;
-  color: var(--text-dim);
-}
-.hundred-cycle-fill {
-  background: linear-gradient(90deg, #818cf8, #e879f9, #f472b6);
-}
-.countdown-linkage {
-  display: grid;
-  gap: 10px;
-  padding: 12px;
-  border-radius: 14px;
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-}
-.linkage-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.linkage-tab {
-  min-height: 32px;
-  padding: 0 10px;
-  border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(255, 255, 255, 0.04);
-  color: var(--text-normal);
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
-}
-.linkage-tab.is-active {
-  background: rgba(244, 114, 182, 0.2);
-  border-color: rgba(244, 114, 182, 0.55);
-  color: #fff;
-  font-weight: 600;
-}
-.linkage-banner {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  font-size: 13px;
-  color: var(--text-normal);
-}
-.linkage-banner.is-celebratory .linkage-days {
-  color: #f472b6;
-}
-.linkage-days {
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  color: var(--text-strong);
-}
 .love-page {
   min-height: 100vh;
   min-height: 100dvh;
@@ -956,16 +468,11 @@ function timeAgo(ts: number): string {
 .love-layout,
 .love-left,
 .love-right,
-.milestone-box,
 .moments,
 .dates,
-.wishes,
-.album,
 .moment-list,
 .date-list,
-.wish-list,
-.moment-images,
-.album-grid {
+.moment-images {
   display: grid;
 }
 .container {
@@ -974,21 +481,14 @@ function timeAgo(ts: number): string {
   gap: 16px;
 }
 .love-layout {
-  grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: start;
-  gap: 20px;
+  gap: 16px;
 }
 .love-left,
 .love-right {
   min-width: 0;
   gap: 16px;
-  min-height: 760px;
-}
-.love-left {
-  grid-template-rows: auto minmax(160px, 1fr) auto;
-}
-.love-right {
-  grid-template-rows: minmax(248px, auto) minmax(496px, 1fr);
 }
 .love-card {
   padding: 42px 32px 36px;
@@ -996,8 +496,7 @@ function timeAgo(ts: number): string {
 }
 .avatars,
 .names,
-.days,
-.together-breakdown {
+.days {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1049,44 +548,15 @@ function timeAgo(ts: number): string {
   filter: drop-shadow(0 2px 16px rgba(167, 139, 250, 0.45));
 }
 .days-unit { font-size: 20px; color: var(--text-normal); }
-.together-breakdown {
-  margin-top: 10px;
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding: 4px 12px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  font-size: 12.5px;
-  color: var(--text-normal);
-}
-.breakdown-sep,
 .milestone,
 .moments-title,
 .empty,
 .moment-time,
-.date-info,
-.wish-done,
-.album-count {
+.date-info {
   color: var(--text-dim);
 }
-.milestone-box { margin-top: 16px; gap: 8px; justify-items: center; }
-.milestone { font-size: 13px; }
+.milestone { margin-top: 18px; font-size: 13px; }
 .milestone-gap { color: rgba(244, 114, 182, 0.75); }
-.milestone-bar {
-  width: min(320px, 100%);
-  height: 5px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.08);
-  overflow: hidden;
-}
-.milestone-fill,
-.date-progress-fill {
-  display: block;
-  height: 100%;
-  background: linear-gradient(90deg, var(--accent), #f472b6);
-}
 .quote {
   margin-top: 26px;
   padding-top: 22px;
@@ -1095,16 +565,13 @@ function timeAgo(ts: number): string {
   color: var(--text-normal);
 }
 .moments,
-.dates,
-.wishes,
-.album {
+.dates {
   padding: 24px 28px;
   align-content: start;
   gap: 14px;
 }
 .moments-title { font-size: 14px; font-weight: 600; letter-spacing: 0.08em; }
-.feed-heading,
-.moments-header {
+.feed-heading {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1143,8 +610,7 @@ function timeAgo(ts: number): string {
 .moment-filter svg { width: 15px; height: 15px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; }
 .empty { font-size: 13.5px; }
 .moment-list,
-.date-list,
-.wish-list {
+.date-list {
   list-style: none;
   gap: 10px;
 }
@@ -1156,14 +622,13 @@ function timeAgo(ts: number): string {
   border: 1px solid rgba(255, 255, 255, 0.08);
 }
 .moment-head,
-.date-main,
-.album-heading-main {
+.date-main {
   display: flex;
   align-items: center;
   gap: 10px;
 }
 .moment-author { font-size: 13.5px; font-weight: 600; color: var(--accent); }
-.moment-time, .date-info, .wish-done, .album-count { font-size: 12px; }
+.moment-time, .date-info { font-size: 12px; }
 .moment-time, .date-main { flex: 1; min-width: 0; }
 .moment-content {
   margin-top: 8px;
@@ -1174,8 +639,7 @@ function timeAgo(ts: number): string {
   word-break: break-word;
 }
 .moment-images { margin-top: 10px; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
-.moment-images button,
-.album-tile {
+.moment-images button {
   position: relative;
   padding: 0;
   border: 1px solid rgba(255, 255, 255, 0.12);
@@ -1187,8 +651,7 @@ function timeAgo(ts: number): string {
 .moment-images button { aspect-ratio: 4 / 3; min-width: 0; }
 .moment-images[data-count='1'] button { grid-column: span 2; aspect-ratio: 16 / 9; }
 .moment-images[data-count='3'] button:first-child { grid-row: span 2; aspect-ratio: auto; }
-.moment-images img,
-.album-tile img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.moment-images img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .moment-images img { position: absolute; inset: 0; }
 .load-more { display: flex; justify-content: center; }
 .btn.ghost {
@@ -1202,136 +665,21 @@ function timeAgo(ts: number): string {
 .date-row { position: relative; display: flex; align-items: center; gap: 12px; overflow: hidden; }
 .date-row.is-highlight { border-color: rgba(244, 114, 182, 0.28); background: rgba(244, 114, 182, 0.06); }
 .date-row.is-past { opacity: 0.78; }
-.date-title, .album-author { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.date-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .date-title { font-size: 14px; color: var(--text-strong); }
 .date-badge { font-size: 11px; padding: 1px 7px; border-radius: 999px; background: rgba(255, 255, 255, 0.07); color: var(--text-dim); }
 .date-count { font-size: 12.5px; color: var(--accent); font-variant-numeric: tabular-nums; }
 .date-count.is-today, .date-count.is-soon, .date-count.is-tomorrow { color: #f472b6; font-weight: 600; }
 .date-count.is-past { color: var(--text-dim); }
-.date-progress { position: absolute; inset: auto 0 0; height: 2px; background: rgba(255, 255, 255, 0.04); }
-.wish-item { display: flex; align-items: baseline; gap: 10px; font-size: 14.5px; color: var(--text-normal); }
-.wish-marker { width: 6px; height: 6px; border-radius: 50%; background: #f472b6; transform: translateY(-2px); }
-.album-grid { grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); gap: 12px; }
-.album-tile { aspect-ratio: 1; }
-.album-meta {
-  position: absolute;
-  inset: auto 0 0;
-  padding: 20px 10px 8px;
-  display: flex;
-  justify-content: space-between;
-  gap: 6px;
-  font-size: 11px;
-  color: rgba(255, 255, 255, 0.92);
-  background: linear-gradient(to top, rgba(10, 12, 20, 0.72), transparent);
-  opacity: 0;
-  pointer-events: none;
-}
-.album-tile:hover .album-meta, .album-tile:focus-visible .album-meta { opacity: 1; }
 @media (max-width: 900px) {
   .love-layout { grid-template-columns: minmax(0, 1fr); }
-  .love-left, .love-right { min-height: 0; grid-template-rows: auto; }
 }
 @media (max-width: 560px) {
-  .love-card, .moments, .dates, .wishes, .album { padding-inline: 18px; }
+  .love-card, .moments, .dates { padding-inline: 18px; }
   .avatars { gap: 18px; }
   .avatar { width: 78px; height: 78px; }
   .days-number { font-size: 54px; }
   .date-row { flex-wrap: wrap; }
   .date-count { width: 100%; }
-  .album-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-}
-.story-mode-panel {
-  margin-bottom: 16px;
-  padding: 14px 16px;
-  border-radius: 14px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  background: rgba(255, 255, 255, 0.04);
-  display: grid;
-  gap: 10px;
-}
-
-.story-mode-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.story-mode-title {
-  margin: 0;
-  font-size: 15px;
-  color: var(--text-strong);
-}
-
-.story-mode-date,
-.story-mode-caption {
-  margin: 2px 0 0;
-  font-size: 13px;
-  color: rgba(255, 255, 255, 0.74);
-}
-
-.story-mode-controls {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.story-btn {
-  min-height: 32px;
-  padding: 0 12px;
-  border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  background: rgba(255, 255, 255, 0.06);
-  color: var(--text-strong);
-  font-size: 12.5px;
-  cursor: pointer;
-}
-
-.story-btn[aria-pressed='true'] {
-  border-color: rgba(244, 114, 182, 0.55);
-  background: rgba(244, 114, 182, 0.18);
-}
-
-.story-timeline {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  list-style: none;
-  padding: 0;
-  margin: 0;
-}
-
-.story-timeline > li {
-  flex: 1 1 140px;
-  min-width: 0;
-}
-
-.story-timeline-node {
-  width: 100%;
-  padding: 8px 12px;
-  border-radius: 10px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  background: rgba(255, 255, 255, 0.03);
-  color: var(--text-strong);
-  text-align: left;
-  display: grid;
-  gap: 2px;
-  cursor: pointer;
-}
-
-.story-timeline-node.active {
-  border-color: rgba(244, 114, 182, 0.65);
-  background: rgba(244, 114, 182, 0.14);
-}
-
-.story-timeline-label {
-  font-size: 12.5px;
-  font-weight: 600;
-}
-
-.story-timeline-date {
-  font-size: 11.5px;
-  opacity: 0.72;
 }
 </style>

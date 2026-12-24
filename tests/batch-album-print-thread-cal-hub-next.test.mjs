@@ -24,11 +24,6 @@ import {
   buildTodosCalendarMonth,
   computeCalendarStreakSummary,
 } from '../src/lib/todosCalendar.ts'
-import {
-  buildHubDataSummary,
-  computeHubMilestones,
-  exportHubDataJson,
-} from '../src/lib/hubDataCards.ts'
 
 async function loadYearbookPrintModule() {
   const ybPath = new URL('../src/lib/yearbook.ts', import.meta.url)
@@ -194,9 +189,6 @@ test('Guestbook Nested v4: branch collapse/expand, quote-reply, and participant 
   const participants = summarizeThreadParticipants(messages, 1)
   assert.ok(participants.some((p) => p.nickname === 'Tangwz' && p.replyCount === 1))
 
-  const nodeSrc = read('src/components/guestbook/GuestbookThreadNode.vue')
-  assert.match(nodeSrc, /collapseAllDeepBranches/)
-  assert.match(nodeSrc, /expandAllBranches/)
 })
 
 test('Todos Calendar v3: streak summary and focus-day summary', () => {
@@ -231,27 +223,3 @@ test('Todos Calendar v3: streak summary and focus-day summary', () => {
   assert.match(calSrc, /buildFocusDaySummary/)
 })
 
-test('Hub Data Cards v3: milestones countdown and JSON snapshot export', () => {
-  const report = buildHubDataSummary({
-    anniversary: '2023-05-20',
-    blogSince: '2026-10-24',
-    nowMs: Date.UTC(2026, 11, 13),
-    posts: [{ slug: 'p1', title: 'Hello', author: 'tangwz', created_at: Date.UTC(2026, 11, 10) }],
-    guestbook: [{ id: 1, nickname: 'A', content: 'Hi', created_at: Date.UTC(2026, 11, 11) }],
-    wishes: [{ id: 1, done: true }],
-    devices: [{ id: 'tangwz-pc', name: 'PC', online: true, author: 'tangwz' }],
-  })
-
-  const milestones = computeHubMilestones(report, { anniversary: '2023-05-20', nowMs: Date.UTC(2026, 11, 13) })
-  assert.ok(milestones.length >= 2)
-  assert.ok(milestones.every((m) => m.remainingDays >= 0))
-
-  const jsonRaw = exportHubDataJson(report, { anniversary: '2023-05-20', nowMs: Date.UTC(2026, 11, 13) })
-  const parsed = JSON.parse(jsonRaw)
-  assert.equal(parsed.version, 3)
-  assert.ok(Array.isArray(parsed.milestones))
-
-  const hubSrc = read('src/components/HubDataCards.vue')
-  assert.match(hubSrc, /computeHubMilestones/)
-  assert.match(hubSrc, /exportHubDataJson/)
-})

@@ -3,10 +3,8 @@ export const MAX_READING_RECORDS = 60
 export const MAX_READING_CHARACTERS = 20_000
 export const READING_WRITE_DELAY = 1000
 export interface ReadingRecord { ratio: number; updatedAt: number }
-export interface ReadingMemoryExport { slug: string; ratio: number; updatedAt: number }
-export const READING_MEMORY_EXPORT_FORMAT = 'tangwz-reading-progress'
 
-/** An ephemeral observation, never persisted or included in an export. */
+/** An ephemeral observation, never persisted. */
 export interface ReadingMemoryCheckpoint {
   readonly raw: string | null
   readonly record: ReadingRecord | null
@@ -19,7 +17,7 @@ export interface ReadingMemoryResult {
   record: ReadingRecord | null
   sessionOnly: boolean
   checkpoint: ReadingMemoryCheckpoint
-  /** Ephemeral read provenance, never written into records or exports. */
+  /** Ephemeral read provenance, never written into records. */
   source: 'storage' | 'session' | 'unavailable'
 }
 
@@ -168,31 +166,6 @@ function storedRecords(raw: string | null, now: number): RecordEntries {
   return boundedEntries(entries).entries
 }
 
-export function decodeReadingMemoryExport(raw: string, now = Date.now()): ReadingMemoryExport[] {
-  if (raw.length > MAX_READING_CHARACTERS * 2) throw new Error('size')
-  let value: unknown
-  try { value = JSON.parse(raw) } catch { throw new Error('format') }
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('format')
-  const bundle = value as Record<string, unknown>
-  if (bundle.format !== READING_MEMORY_EXPORT_FORMAT || bundle.version !== 1 || !Array.isArray(bundle.entries)
-    || bundle.entries.length > MAX_READING_RECORDS) throw new Error('format')
-  const seen = new Set<string>()
-  const entries: ReadingMemoryExport[] = []
-  for (const entry of bundle.entries) {
-    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) throw new Error('entry')
-    const item = entry as Record<string, unknown>
-    if (!validSlug(item.slug) || item.slug === '.' || item.slug === '..' || seen.has(item.slug)
-      || !validRatio(item.ratio) || !validTime(item.updatedAt, now)) throw new Error('entry')
-    seen.add(item.slug)
-    entries.push({ slug: item.slug, ratio: item.ratio, updatedAt: item.updatedAt })
-  }
-  return entries.sort((a, b) => a.updatedAt - b.updatedAt)
-}
-
-export function encodeReadingMemoryExport(entries: readonly ReadingMemoryExport[]): string {
-  return JSON.stringify({ format: READING_MEMORY_EXPORT_FORMAT, version: 1, entries: entries.slice(-MAX_READING_RECORDS) })
-}
-
 /**
  * A store represents one tab's bounded fallback, not a second authoritative database.
  * Every healthy read/write re-reads storage. Never union a stale tab Map into it:
@@ -263,16 +236,6 @@ export function createReadingMemoryStore(getStorage: () => ReadingStorage, clock
     }
   }
 
-  function snapshot(): { records: ReadingRecord[]; sessionOnly: boolean } {
-    refresh()
-    return { records: Array.from(records.values(), copyRecord), sessionOnly }
-  }
-
-  function exported(): { entries: ReadingMemoryExport[]; sessionOnly: boolean } {
-    refresh()
-    return { entries: Array.from(records, ([slug, record]) => ({ slug, ...copyRecord(record) })), sessionOnly }
-  }
-
   function retainSession(slug: string, ratio: number, observedAt: number): void {
     // Once this sample is safely in the bounded in-memory store, its provenance
     // is session-only and may be resumed even while persistent storage is down.
@@ -297,7 +260,7 @@ export function createReadingMemoryStore(getStorage: () => ReadingStorage, clock
     if (!validSlug(slug) || !validRatio(ratio) || !validTime(observedAt, clock())) return sessionOnly
     // The caller may already have observed a clear followed by an unreadable key.
     // Even a successful second read cannot authorize replaying that old sample.
-    // Preserve cached entries for explicit export, without blessing their source.
+    // Preserve cached entries without blessing their source as resumable.
     loaded = true
     if (!sessionOnly) {
       for (const cachedSlug of records.keys()) unverifiedSessionRecords.add(cachedSlug)
@@ -367,58 +330,13 @@ export function createReadingMemoryStore(getStorage: () => ReadingStorage, clock
     return sessionOnly
   }
 
-  function importExport(raw: string, now = clock()): { imported: number; recordCount: number; sessionOnly: boolean; applied: boolean } {
-    load()
-    const incoming = decodeReadingMemoryExport(raw, now)
-    const unapplied = () => ({ imported: 0, recordCount: records.size, sessionOnly, applied: false })
-    if (sessionOnly) return unapplied()
-    let latest: StorageSnapshot
-    try { latest = inspect() }
-    catch { return unapplied() }
-    // An explicit import may restore its own entries, but may not resurrect other
-    // records merely because this tab happened to read them before their removal.
-    const merged = new Map(latest.entries)
-    for (const item of incoming) {
-      const previous = merged.get(item.slug)
-      if (!previous || item.updatedAt > previous.updatedAt) merged.set(item.slug, copyRecord(item))
-    }
-    const bounded = boundedEntries(merged)
-    try {
-      if (bounded.raw !== latest.raw) latest.storage.setItem(READING_MEMORY_KEY, bounded.raw)
-    } catch {
-      // Import is transactional in this tab: quota failure does not partially
-      // replace its existing in-memory data or declare a successful merge.
-      return unapplied()
-    }
-    adopt(bounded.entries, bounded.raw)
-    return { imported: incoming.length, recordCount: records.size, sessionOnly, applied: true }
-  }
-
-  return { read, snapshot, exported, write, retainSessionOnly, importExport }
+  return { read, write, retainSessionOnly }
 }
 
 const readingMemory = createReadingMemoryStore(() => window.localStorage)
 
 export function readReadingMemory(slug: string): ReadingMemoryResult {
   return readingMemory.read(slug)
-}
-
-/** A copied snapshot for the explicitly opened local report; no article IDs. */
-export function readReadingMemorySnapshot(): { records: ReadingRecord[]; sessionOnly: boolean } {
-  return readingMemory.snapshot()
-}
-
-export function readReadingMemoryExport(): { entries: ReadingMemoryExport[]; sessionOnly: boolean } {
-  return readingMemory.exported()
-}
-
-/** Refreshes from current storage, never from a potentially delayed event payload. */
-export function refreshReadingMemoryExport(): { entries: ReadingMemoryExport[]; sessionOnly: boolean } {
-  return readingMemory.exported()
-}
-
-export function importReadingMemoryExport(raw: string, now = Date.now()): { imported: number; recordCount: number; sessionOnly: boolean; applied: boolean } {
-  return readingMemory.importExport(raw, now)
 }
 
 export function writeReadingMemory(slug: string, ratio: number, context?: ReadingMemoryWrite): boolean {
