@@ -119,47 +119,6 @@ export function buildRouteStopNodes(
 }
 
 /**
- * 从行程 `Trip` 提取路线站点（若无每日安排则回退为起止节点）。
- */
-export function buildTripRouteStops(trip: Trip | null | undefined): RouteAnimationStop[] {
-  if (!trip) return []
-  if (Array.isArray(trip.itinerary) && trip.itinerary.length > 0) {
-    return buildRouteStopNodes(trip.itinerary, 'itinerary')
-  }
-  const dest = trip.destination.trim() || trip.title.trim() || '目的地'
-  if (trip.start_date && trip.end_date && trip.start_date !== trip.end_date) {
-    const startCoords = computeStopCoords(0, 2, `trip-${trip.id}-start`)
-    const endCoords = computeStopCoords(1, 2, `trip-${trip.id}-end`)
-    return [
-      {
-        id: `trip-${trip.id}-start`,
-        label: `出发 · ${dest}`,
-        subLabel: trip.title,
-        date: trip.start_date,
-        ...startCoords,
-      },
-      {
-        id: `trip-${trip.id}-end`,
-        label: `返程 · ${dest}`,
-        subLabel: trip.title,
-        date: trip.end_date,
-        ...endCoords,
-      },
-    ]
-  }
-  const singleCoords = computeStopCoords(0, 1, `trip-${trip.id}`)
-  return [
-    {
-      id: `trip-${trip.id}-single`,
-      label: dest,
-      subLabel: trip.title,
-      date: trip.start_date || trip.end_date || '',
-      ...singleCoords,
-    },
-  ]
-}
-
-/**
  * 生成平滑三次贝塞尔曲线 SVG path `d` 字符串。
  */
 export function buildRouteSvgPath(stops: RouteAnimationStop[]): string {

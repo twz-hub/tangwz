@@ -1,4 +1,4 @@
-import type { YarnPushBoardId } from './yarn-push.ts'
+
 import type { YarnPushReplay } from './yarn-push-replay.ts'
 
 /** Replay-view preferences are deliberately separate from game records and scores. */
@@ -185,6 +185,3 @@ export function yarnPushReplayMemoryStatus(status: YarnPushReplayMemoryLookupSta
   }
 }
 
-export function isYarnPushReplayBoardId(value: unknown): value is YarnPushBoardId {
-  return typeof value === 'string' && isBoardId(value)
-}

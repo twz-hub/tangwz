@@ -318,6 +318,7 @@ function clearScheduleFor(todoId: number): void {
               :aria-label="`${row.todo.content}：${row.startDate} 至 ${row.endDate}，共 ${row.durationDays} 天（${statusLabel(row.status)}）`"
               @click="toggleExpandRow(row)"
               @keydown.enter.prevent="toggleExpandRow(row)"
+              @keydown.space.prevent="toggleExpandRow(row)"
             >
               <div class="gantt-grid-bg" aria-hidden="true">
                 <span

@@ -182,8 +182,17 @@ test('oversized JSON streams are cancelled before their remaining chunks are rea
   }), env, { waitUntil() {} })
   assert.equal(response.status, 413)
   assert.equal(cancelled, true)
-  assert.equal(reads, 5)
+  // 留言是未登录写入口，body 上限 16KB：第一个 1MB chunk 就超限并取消流
+  assert.equal(reads, 1)
   assert.equal(sqlite.prepare('SELECT count(*) AS n FROM guestbook').get().n, 0)
+})
+
+test('guestbook rejects bodies above its small unauthenticated limit but accepts normal messages', async (t) => {
+  const { request, sqlite } = fixture(t)
+  const oversized = { content: 'Message', padding: 'x'.repeat(20_000) }
+  assert.equal((await request('/api/guestbook', { method: 'POST', body: oversized })).status, 413)
+  assert.equal(sqlite.prepare('SELECT count(*) AS n FROM guestbook').get().n, 0)
+  assert.equal((await request('/api/guestbook', { method: 'POST', body: { nickname: '访客', content: '你好'.repeat(250) } })).status, 200)
 })
 
 test('bounded JSON reads preserve multibyte text split across stream chunks', async (t) => {
@@ -217,6 +226,9 @@ test('heartbeat keeps the optional-body contract and validates supplied battery 
   assert.equal((await request('/api/heartbeat', {
     method: 'POST', token: 'test-device', body: { battery: '100' },
   })).status, 400)
+  assert.equal((await request('/api/heartbeat', {
+    method: 'POST', token: 'test-device', body: { battery: 50, padding: 'x'.repeat(5000) },
+  })).status, 413)
 })
 
 test('ip geo returns null coordinates when edge data is missing', async (t) => {
@@ -264,7 +276,8 @@ test('draft content stays private on both article routes', async (t) => {
   seedPost(sqlite, 'private', 'lixq', 'draft')
   assert.equal((await request('/api/posts/private')).status, 404)
   assert.equal((await request('/api/posts/private', { token: 'test-tangwz' })).status, 404)
-  assert.equal((await request('/api/admin/posts/private', { token: 'test-tangwz' })).status, 403)
+  // 后台路由同样不泄露对方草稿存在性
+  assert.equal((await request('/api/admin/posts/private', { token: 'test-tangwz' })).status, 404)
   for (const token of ['test-lixq', 'test-admin']) {
     const response = await request('/api/posts/private', { token })
     assert.equal(response.status, 200)
@@ -297,7 +310,8 @@ test('admin listing filters every author at the server while retaining the admin
 test('existing delete ownership rule and admin override remain intact', async (t) => {
   const { request, sqlite } = fixture(t)
   seedPost(sqlite, 'owned-by-lixq', 'lixq')
-  assert.equal((await request('/api/admin/posts/owned-by-lixq', { method: 'DELETE', token: 'test-tangwz' })).status, 403)
+  // 对方文章与不存在统一 404，不泄露存在性；文章本身不被删除
+  assert.equal((await request('/api/admin/posts/owned-by-lixq', { method: 'DELETE', token: 'test-tangwz' })).status, 404)
   assert.equal(sqlite.prepare('SELECT count(*) AS n FROM posts').get().n, 1)
   assert.equal((await request('/api/admin/posts/owned-by-lixq', { method: 'DELETE', token: 'test-admin' })).status, 200)
   assert.equal(sqlite.prepare('SELECT count(*) AS n FROM posts').get().n, 0)
@@ -418,8 +432,9 @@ test('JSON and upload byte limits include requests exactly at their respective m
   const writtenSizes = []
   env.IMAGES = { async head() { return null }, async put(_key, body) { writtenSizes.push(body.byteLength) } }
   const prefix = '{"content":"Message","padding":"'
-  const jsonBody = new TextEncoder().encode(`${prefix}${' '.repeat(4_500_000 - prefix.length - 2)}"}`)
-  assert.equal(jsonBody.byteLength, 4_500_000)
+  // 留言未登录写入口的 body 上限为 16KB（其余 JSON 接口仍为 4.5MB）
+  const jsonBody = new TextEncoder().encode(`${prefix}${' '.repeat(16_384 - prefix.length - 2)}"}`)
+  assert.equal(jsonBody.byteLength, 16_384)
   for (const [path, contentType, bytes] of [
     ['/api/guestbook', 'application/json', jsonBody],
     ['/api/upload', 'image/png', new Uint8Array(4_000_000)],

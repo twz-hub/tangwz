@@ -117,3 +117,30 @@ test('aggregateTravelMap groups trips and places by destination and region', () 
   assert.equal(result.regions[0].count, 3)
   assert.deepEqual(result.regions[0].destinations, ['上海', '杭州'])
 })
+
+test('keyboard-focusable SVG map markers and route stops show a visible focus state', () => {
+  const aggregation = readFileSync(new URL('../src/components/travel/TravelMapAggregation.vue', import.meta.url), 'utf8')
+  assert.match(aggregation, /class="tma-marker"[\s\S]*?tabindex="0"/)
+  assert.match(aggregation, /\.tma-marker:focus-visible \.tma-dot[^{]*\{[^}]*stroke: #fff/)
+  const animator = readFileSync(new URL('../src/components/travel/TravelRouteAnimator.vue', import.meta.url), 'utf8')
+  assert.match(animator, /class="tra-stop"[\s\S]*?tabindex="0"/)
+  assert.match(animator, /\.tra-stop:focus-visible \.tra-dot \{[^}]*stroke: #fff/)
+})
+
+test('gantt track button responds to both Enter and Space like other role=button controls', () => {
+  const gantt = readFileSync(new URL('../src/components/todos/TodosGanttChart.vue', import.meta.url), 'utf8')
+  assert.match(gantt, /class="gantt-track-col"[\s\S]*?role="button"[\s\S]*?@keydown\.enter\.prevent="toggleExpandRow\(row\)"[\s\S]*?@keydown\.space\.prevent="toggleExpandRow\(row\)"/)
+})
+
+test('travel filter controls and yearbook preset input keep a visible keyboard focus state', () => {
+  const aggregation = readFileSync(new URL('../src/components/travel/TravelMapAggregation.vue', import.meta.url), 'utf8')
+  assert.match(aggregation, /\.tma-select:focus-visible, \.tma-search:focus-visible \{[^}]*box-shadow:/)
+  const searchBar = readFileSync(new URL('../src/components/yearbook/YearbookSearchBar.vue', import.meta.url), 'utf8')
+  assert.match(searchBar, /\.yb-sb-save-input:focus-visible \{[^}]*box-shadow:/)
+})
+
+test('couple empty-moments copy does not mention the hidden admin surface to visitors', () => {
+  const couple = readFileSync(new URL('../src/views/CoupleView.vue', import.meta.url), 'utf8')
+  assert.match(couple, /<EmptyState v-else-if="moments\.length === 0" text="还没有动态" \/>/)
+  assert.doesNotMatch(couple, /去管理台/)
+})

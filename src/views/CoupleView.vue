@@ -395,7 +395,7 @@ function timeAgo(ts: number): string {
           <button class="btn ghost" type="button" @click="loadMoments">重试</button>
         </p>
         <p v-else-if="momentsLoading" class="empty" role="status">动态加载中…</p>
-        <EmptyState v-else-if="moments.length === 0" text="还没有动态，去管理台记一笔吧" />
+        <EmptyState v-else-if="moments.length === 0" text="还没有动态" />
         <p v-else-if="!visibleMoments.length" class="empty" role="status">
           {{ momentEmptyText }}
         </p>

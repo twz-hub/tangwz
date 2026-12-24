@@ -98,7 +98,7 @@ onUnmounted(() => { disposed = true; quoteController.abort() })
         <div v-else class="avatar" aria-hidden="true">{{ siteConfig.name[0] }}</div>
       </div>
       <div class="identity-copy">
-        <h1 class="name"><RouterLink class="management-name" :to="{ path: '/admin', query: { profile: profileKey, ...(props.managementHash ? { view: props.managementHash } : {}) } }" :aria-label="`${siteConfig.name} · 进入管理后台`" title="进入管理后台">{{ siteConfig.name }}</RouterLink></h1>
+        <h1 class="name"><RouterLink class="management-name" :to="{ path: '/admin', query: { profile: profileKey, ...(props.managementHash ? { view: props.managementHash } : {}) } }" :aria-label="`${siteConfig.name} · 进入管理后台`">{{ siteConfig.name }}</RouterLink></h1>
         <!-- 静态签名飘线：让落款安静地留在名字下，不持续闪动。 -->
         <svg class="name-flourish" viewBox="0 0 220 20" fill="none" aria-hidden="true">
           <defs>

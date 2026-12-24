@@ -15,7 +15,7 @@
     "db:migrate:travel:local": "wrangler d1 execute tangwz --local --config worker/wrangler.jsonc --file worker/migrations/0007_couple_travel.sql",
     "test": "node --test --test-concurrency=1 tests/*.test.mjs",
     "typecheck:api": "tsc --noEmit -p worker/tsconfig.json && tsc --noEmit -p functions/tsconfig.json",
-    "check": "npm run test && npm run typecheck:api && npm run build && node scripts/check-site-dist.mjs && node scripts/check-performance-budget.mjs",
+    "check": "npm run test && npm run typecheck:api && npm run build && node scripts/check-site-dist.mjs && node scripts/check-performance-budget.mjs && BLOG_STAGE10_BUILD=1 BLOG_STAGE4_BUILD=1 BLOG_STAGE5_BUILD=1 BLOG_STAGE6_BUILD=1 HOME_STAGE10_BUILD=1 node --test --test-concurrency=1 tests/blog-stage10-list-budget.test.mjs tests/blog-stage10-post-budget.test.mjs tests/blog-stage4-budget.test.mjs tests/blog-stage5-budget.test.mjs tests/blog-stage6-budget.test.mjs tests/home-stage10-budget.test.mjs",
     "build": "node scripts/clean-dist.mjs && vue-tsc --noEmit && vite build && node scripts/private-build-manifest.mjs",
     "preview": "vite preview",
     "deploy": "npm run build && wrangler pages deploy site-dist --project-name tangwz --force --commit-dirty=true",

@@ -407,6 +407,8 @@ onBeforeUnmount(() => {
 .tra-stop.is-current .tra-dot { fill: #fff; stroke: #8be0c4; stroke-width: 2.4; }
 .tra-label { fill: rgba(238, 245, 240, 0.78); font-size: 11px; pointer-events: none; }
 .tra-stop.is-current .tra-label { fill: #fff; font-weight: 600; }
+.tra-stop:focus-visible .tra-dot { stroke: #fff; stroke-width: 3; }
+.tra-stop:focus-visible .tra-label { fill: #fff; font-weight: 600; }
 .tra-btn {
   padding: 5px 12px;
   border-radius: 999px;

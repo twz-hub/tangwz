@@ -31,6 +31,14 @@ function fixture(t, beforeFirst) {
           metrics.rowChanges += sqlite.prepare('SELECT total_changes() AS n').get().n - before
           return result
         },
+        async run() {
+          assert.match(sql, /rate_limit/, 'the unknown API path must not access business tables')
+          metrics.queries++
+          const before = sqlite.prepare('SELECT total_changes() AS n').get().n
+          sqlite.prepare(sql).run(parameters)
+          metrics.rowChanges += sqlite.prepare('SELECT total_changes() AS n').get().n - before
+          return { meta: { changes: sqlite.prepare('SELECT changes() AS n').get().n } }
+        },
       }
     },
   }
@@ -48,14 +56,14 @@ test('saturated auth buckets stop at thirty row changes and denied retries avoid
   for (let index = 0; index < 80; index++) statuses.push((await request()).status)
   assert.equal(statuses.filter((status) => status === 404).length, 30)
   assert.equal(statuses.filter((status) => status === 429).length, 50)
-  assert.equal(metrics.queries, 31, 'the first denied request discovers saturation; subsequent retries use its cache')
+  assert.equal(metrics.queries, 32, 'one retention cleanup plus the first denied request discovering saturation; subsequent retries use its cache')
   assert.equal(metrics.rowChanges, 30)
   assert.equal(sqlite.prepare('SELECT count FROM rate_limit').get().count, 30)
   const denied = await request()
   assert.equal(denied.status, 429)
   assert.equal(denied.headers.get('Cache-Control'), 'no-store')
   assert.equal(denied.headers.get('Retry-After'), '60')
-  assert.equal(metrics.queries, 31)
+  assert.equal(metrics.queries, 32)
 })
 
 test('parallel auth requests share the atomic database cap before the local denial cache fills', async (t) => {
@@ -66,7 +74,7 @@ test('parallel auth requests share the atomic database cap before the local deni
   assert.equal(responses.filter((response) => response.status === 429).length, 50)
   assert.equal(metrics.rowChanges, 30)
   assert.equal(sqlite.prepare('SELECT count FROM rate_limit').get().count, 30)
-  assert.ok(metrics.queries <= 80)
+  assert.ok(metrics.queries <= 81, 'one retention cleanup plus at most one admission query per request')
   const queriesAfterRace = metrics.queries
   assert.equal((await request()).status, 429)
   assert.equal(metrics.queries, queriesAfterRace)
@@ -77,13 +85,13 @@ test('a cached rejection is isolated by database binding and client IP rather th
   const first = fixture(t)
   const second = fixture(t)
   for (let index = 0; index < 31; index++) await first.request()
-  assert.equal(first.metrics.queries, 31)
-  assert.equal((await first.request('192.0.2.40', 'a-different-invalid-token')).status, 429)
-  assert.equal(first.metrics.queries, 31, 'rotating an invalid token cannot escape the cached IP rejection')
-  assert.equal((await first.request('192.0.2.41')).status, 404)
   assert.equal(first.metrics.queries, 32)
+  assert.equal((await first.request('192.0.2.40', 'a-different-invalid-token')).status, 429)
+  assert.equal(first.metrics.queries, 32, 'rotating an invalid token cannot escape the cached IP rejection')
+  assert.equal((await first.request('192.0.2.41')).status, 404)
+  assert.equal(first.metrics.queries, 33)
   assert.equal((await second.request()).status, 404)
-  assert.equal(second.metrics.queries, 1)
+  assert.equal(second.metrics.queries, 2)
   assert.equal(second.sqlite.prepare('SELECT count FROM rate_limit').get().count, 1)
 })
 
@@ -92,10 +100,10 @@ test('a new minute invalidates local rejection and resets the saturated row atom
   const { sqlite, request, metrics } = fixture(t)
   for (let index = 0; index < 31; index++) await request()
   const oldBucket = sqlite.prepare('SELECT bucket FROM rate_limit').get().bucket
-  assert.equal(metrics.queries, 31)
+  assert.equal(metrics.queries, 32)
   advance(60_000)
   assert.equal((await request()).status, 404)
-  assert.equal(metrics.queries, 32)
+  assert.equal(metrics.queries, 34, 'bucket roll runs one retention cleanup plus the admission query')
   assert.equal(metrics.rowChanges, 31)
   const row = sqlite.prepare('SELECT bucket, count FROM rate_limit').get()
   assert.equal(row.bucket, oldBucket + 1)
@@ -112,7 +120,7 @@ test('an empty rate-limit RETURNING result fails closed even without a cached re
   sqlite.prepare('INSERT INTO rate_limit(key,bucket,count) VALUES (?,?,?)').run('auth:192.0.2.40', bucket, 30)
   const response = await request()
   assert.equal(response.status, 429)
-  assert.equal(metrics.queries, 1)
+  assert.equal(metrics.queries, 2, 'one retention cleanup plus the admission query')
   assert.equal(metrics.rowChanges, 0)
   assert.equal(sqlite.prepare('SELECT count FROM rate_limit').get().count, 30)
 })
@@ -121,12 +129,12 @@ test('missing D1 rate-limit rows never default to an allowed request', async (t)
   minuteClock(t)
   const { env, request } = fixture(t)
   let queries = 0
-  env.DB = { prepare() { return { bind() { return this }, async first() { queries++; return undefined } } } }
+  env.DB = { prepare() { return { bind() { return this }, async first() { queries++; return undefined }, async run() { queries++ } } } }
   const response = await request()
   assert.equal(response.status, 429)
-  assert.equal(queries, 1)
+  assert.equal(queries, 2, 'one retention cleanup plus the admission query')
   assert.equal((await request()).status, 429)
-  assert.equal(queries, 1)
+  assert.equal(queries, 2)
 })
 
 test('telemetry saturates at ten writes without consuming the separate auth bucket', async (t) => {
@@ -144,11 +152,11 @@ test('telemetry saturates at ten writes without consuming the separate auth buck
   }
   assert.equal(statuses.filter((status) => status === 204).length, 10)
   assert.equal(statuses.filter((status) => status === 429).length, 25)
-  assert.equal(metrics.queries, 11)
+  assert.equal(metrics.queries, 12, 'one retention cleanup plus eleven admission queries')
   assert.equal(metrics.rowChanges, 10)
   assert.equal(sqlite.prepare("SELECT count FROM rate_limit WHERE key='tel:192.0.2.40'").get().count, 10)
   assert.equal((await request()).status, 404)
-  assert.equal(metrics.queries, 12)
+  assert.equal(metrics.queries, 13)
   assert.equal(sqlite.prepare("SELECT count FROM rate_limit WHERE key='auth:192.0.2.40'").get().count, 1)
 })
 
@@ -186,12 +194,26 @@ test('the local rejection cache evicts old keys at its fixed capacity without re
   const ips = Array.from({ length: 2049 }, (_, index) => `2001:db8::${(index + 1).toString(16)}`)
   for (const ip of ips) insert.run(`auth:${ip}`, bucket)
   for (const ip of ips) assert.equal((await request(ip)).status, 429)
-  assert.equal(metrics.queries, 2049)
+  assert.equal(metrics.queries, 2050, 'one retention cleanup plus one admission query per key')
   assert.equal(metrics.rowChanges, 0)
   assert.equal((await request(ips.at(-1))).status, 429)
-  assert.equal(metrics.queries, 2049, 'the newest cached rejection should avoid D1')
+  assert.equal(metrics.queries, 2050, 'the newest cached rejection should avoid D1')
   assert.equal((await request(ips[0])).status, 429)
-  assert.equal(metrics.queries, 2050, 'the evicted oldest key must recheck the atomic database cap')
+  assert.equal(metrics.queries, 2051, 'the evicted oldest key must recheck the atomic database cap')
   assert.equal(metrics.rowChanges, 0)
   assert.equal(sqlite.prepare('SELECT max(count) AS n FROM rate_limit').get().n, 30)
+})
+
+test('stale rate-limit rows are cleaned on bucket roll while current and previous buckets stay', async (t) => {
+  minuteClock(t)
+  const { sqlite, request } = fixture(t)
+  const bucket = Math.floor(Date.now() / 60_000)
+  const insert = sqlite.prepare('INSERT INTO rate_limit(key,bucket,count) VALUES (?,?,1)')
+  insert.run('auth:192.0.2.1', bucket - 5)
+  insert.run('tel:192.0.2.2', bucket - 2)
+  insert.run('auth:192.0.2.3', bucket - 1)
+  insert.run('auth:192.0.2.4', bucket)
+  assert.equal((await request()).status, 404)
+  const keys = sqlite.prepare('SELECT key FROM rate_limit ORDER BY key').all().map((row) => row.key)
+  assert.deepEqual(keys, ['auth:192.0.2.3', 'auth:192.0.2.4', 'auth:192.0.2.40'])
 })
