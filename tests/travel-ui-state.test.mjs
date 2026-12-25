@@ -55,6 +55,109 @@ const trip = (id) => ({
   status: 'completed', itinerary: [], checklist: [], author: 'tangwz', journal_id: null, version: 1,
 })
 
+for (const action of ['import', 'archive']) {
+  const isArchive = action === 'archive'
+  const apiMethod = isArchive ? 'archiveTripJournal' : 'importTripTodo'
+  const invoke = state => isArchive ? state.archiveTrip() : state.importTodo('packing')
+  const source = { ...trip(1), checklist: [{ id: 'packing', content: 'Pack a bag', done: false }] }
+  const saved = { ...source, version: 2, journal_id: isArchive ? 18 : null,
+    checklist: [{ ...source.checklist[0], todo_id: isArchive ? null : 51 }] }
+  const response = alreadyDone => ({ trip: saved, [isArchive ? 'alreadyArchived' : 'alreadyImported']: alreadyDone })
+
+  for (const alreadyDone of [false, true]) {
+    test(`${action} applies its current-session ${alreadyDone ? 'idempotent' : 'new'} acknowledgement`, async () => {
+      const requests = []
+      const { state } = fixture({
+        listTrips: async () => ({ trips: [source], hasMore: false }),
+        [apiMethod]: async (...args) => { requests.push(args); return response(alreadyDone) },
+      })
+      await state.login('tangwz')
+      if (isArchive) {
+        state.archiveOpen.value = true
+        state.archiveContent.value = 'Keep this travel memory'
+        state.archivePhotos.value = [{ id: 'photo-1', dataUrl: 'synthetic-photo', caption: 'Riverside' }]
+      }
+
+      await invoke(state)
+
+      assert.equal(requests.length, 1)
+      assert.equal(requests[0][0], 'tangwz')
+      assert.equal(requests[0][1], 1)
+      if (isArchive) {
+        assert.equal(requests[0][2].version, 1)
+        assert.equal(requests[0][2].content, 'Keep this travel memory')
+        assert.equal(requests[0][2].photos[0].caption, 'Riverside')
+        assert.equal(state.selectedTrip.value.journal_id, 18)
+        assert.equal(state.archiveOpen.value, false)
+        assert.equal(state.archiveContent.value, '')
+        assert.equal(state.archivePhotos.value.length, 0)
+      } else {
+        assert.equal(requests[0][2], 'packing')
+        assert.equal(requests[0][3], 1)
+        assert.equal(state.selectedTrip.value.checklist[0].todo_id, 51)
+      }
+      assert.equal(state.selectedTrip.value.version, 2)
+      assert.equal(state.notice.value, isArchive
+        ? alreadyDone ? '这个行程已经存入书架' : '旅行回忆已存入书架'
+        : alreadyDone ? '这项已经加入想做的事' : '已加入你的想做的事')
+      assert.equal(state.busy.value, false)
+    })
+  }
+
+  for (const reauthenticate of [false, true]) {
+    test(`${action} ignores an old acknowledgement after ${reauthenticate ? 'reauthentication' : 'authentication expiry'}`, async () => {
+      let finishAction, reads = 0
+      const pendingResponse = new Promise(resolve => { finishAction = resolve })
+      const refreshed = { ...source, title: 'Current session trip', version: 10 }
+      const { state } = fixture({
+        listTrips: async () => ({ trips: [++reads === 1 ? source : refreshed], hasMore: false }),
+        [apiMethod]: () => pendingResponse,
+      })
+      await state.login('tangwz')
+      if (isArchive) {
+        state.archiveOpen.value = true
+        state.archiveContent.value = 'Keep the unacknowledged draft'
+      }
+      const pending = invoke(state)
+      state.handleError(new HttpError(401))
+      if (reauthenticate) await state.login('tangwz')
+      const before = JSON.stringify({ trips: state.trips.value, content: state.archiveContent.value, open: state.archiveOpen.value })
+
+      finishAction(response(false))
+      await pending
+
+      assert.equal(JSON.stringify({ trips: state.trips.value, content: state.archiveContent.value, open: state.archiveOpen.value }), before)
+      assert.equal(state.author.value, reauthenticate ? 'tangwz' : null)
+      assert.equal(state.notice.value, '')
+      assert.equal(state.busy.value, false)
+    })
+  }
+
+  test(`${action} retains its current trip and archive draft when the write fails`, async () => {
+    const { state } = fixture({
+      listTrips: async () => ({ trips: [source], hasMore: false }),
+      [apiMethod]: async () => { throw new Error('Synthetic travel write failed') },
+    })
+    await state.login('tangwz')
+    if (isArchive) {
+      state.archiveOpen.value = true
+      state.archiveContent.value = 'Retain this failed archive'
+    }
+
+    await invoke(state)
+
+    assert.equal(state.selectedTrip.value.version, 1)
+    assert.equal(state.selectedTrip.value.journal_id, null)
+    if (isArchive) {
+      assert.equal(state.archiveContent.value, 'Retain this failed archive')
+      assert.equal(state.archiveOpen.value, true)
+    }
+    assert.match(state.error.value, /Synthetic travel write failed/)
+    assert.equal(state.notice.value, '')
+    assert.equal(state.busy.value, false)
+  })
+}
+
 test('locked Trips view constrains the shell and aligns the Memories shortcut with its lock card', () => {
   const template = descriptor.template.content
   const style = `${descriptor.styles.map((item) => item.content).join('\n')}\n${readFileSync(new URL('../src/views/TravelView.css', import.meta.url), 'utf8')}`
