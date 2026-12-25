@@ -58,8 +58,9 @@ npx wrangler d1 execute tangwz --remote --config worker/wrangler.jsonc --file wo
 - 管理员可查看、编辑、删除所有文章（与删除同权，编辑保留原作者归属）；情侣口令的后台列表和草稿正文按作者隔离，仅能管理自己的文章。删除不存在的资源（文章/留言）返回 404。
 - 新稿按登录身份自动暂存，存储被禁用时不阻断编辑。`Ctrl+S` 保存新稿或草稿时保持草稿状态，只有明确点击“发布”才首次发布。保存期间阻止重复提交，图片处理中禁止发布。
 - `POST /api/admin/posts`：后台对新稿或改用新地址的文章发送 `intent: "create"`，地址已占用返回 409，不覆盖原文；编辑原地址发送 `intent: "update"` 并携带读取到的 `expected_updated_at`，文章不存在或无权编辑统一返回 404，陈旧版本返回 409。旧客户端未传 `intent` 时仍按 slug 判断，但更新同样必须带文章版本。省略 `status` 时新稿默认私有，编辑保留原状态。上线需先更新 Worker，再更新后台页面。
+- `DELETE /api/admin/posts/:slug`：后台删除必须携带读取到的 `expected_updated_at`；文章不存在或无权编辑返回 404，陈旧版本返回 409，成功才返回 200。上线需先更新 Worker，再更新后台页面。
 - JSON 写入校验对象和字段类型，日期必须真实有效。正文上限为 1,500,000 个 UTF-8 字节；非法输入返回 400，新增文章地址并发冲突返回 409。
-- `PUT /api/site/settings`、`PUT /api/couple/profile` 为原子部分更新：缺省或越权字段保留，空字符串清空，`null` 不接受。设置未成功加载前禁止保存，避免默认值覆盖已有内容。头像字段（含镜像列）必须是位图 data URL 或本站图床 URL，越权字段的格式问题不拦整个请求。
+- `PUT /api/site/settings`、`PUT /api/couple/profile` 为带字段版本的原子部分更新：提交字段必须在 `expected` 对象中携带读取到的旧值；旧值不一致返回 409 且整包不写。缺省或越权字段保留，空字符串清空，`null` 不接受。部署时需先更新 Worker 再更新后台页面；旧后台缺少 `expected` 会被拒绝。设置未成功加载前禁止保存，避免默认值覆盖已有内容。头像字段（含镜像列）必须是位图 data URL 或本站图床 URL，越权字段的格式问题不拦整个请求。
 - 动态最多 4 张图片，接受位图 data URL（每张不超过 400,000 字符）或配置的 `PUBLIC_IMG_BASE` 下 `/img/` 地址；列表默认 50 条/页（上限 100），后台全量遍历用小页翻页取完。`POST /api/upload` 需要 `IMAGES` 和有效 HTTPS 图床地址；未配置时返回 503，前端才降级为内嵌图片。Worker JSON 请求体上限为实际 UTF-8 字节 4,500,000；即使 `Content-Length` 缺失或偏小也会计数，超限返回 413。
 - 心愿、待办状态在数据库内原子翻转；`POST /api/couple/todos` 对去除首尾空白后超过 100 字符的内容返回 400，不截断。成功返回的新条目 `id` 用于绑定本机排期和重复周期。留言 60 秒/IP 限制原子执行，超限返回 429 和 `Retry-After: 60`。发布成功后的列表刷新失败单独提示，不误报发布失败。
 - `POST /api/guestbook` 仅接受 `Content-Type: application/json`（可带 `charset`），其他媒体类型返回 415，避免外站用浏览器简单请求借访客 IP 静默发留言；正常匿名 JSON 留言保持开放。

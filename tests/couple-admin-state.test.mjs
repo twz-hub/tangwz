@@ -30,7 +30,15 @@ function deferred() {
 
 function setup(api, utilities = {}, settings = vue.ref(null), refreshCoupleProfile = async () => true, loadSiteSettings = async () => true) {
   const module = { exports: {} }
+  const events = new Map()
+  const window = {
+    confirm: () => true,
+    addEventListener: (name, handler) => events.set(name, handler),
+    removeEventListener: (name, handler) => { if (events.get(name) === handler) events.delete(name) },
+  }
+  let mount, unmount, leave = () => true
   const imports = {
+    'vue-router': { onBeforeRouteLeave: callback => { leave = callback } },
     '@/lib/api': { coupleCheckAuth: async () => 'tangwz', fetchCoupleDates: async () => [], fetchCoupleWishes: async () => [], ...api },
     '@/config': { coupleConfig: { names: ['Default', 'Partner'], avatars: ['', ''], anniversary: '2024-01-01', quotes: ['Default quote'] } },
     '@/composables/useSiteSettings': {
@@ -41,15 +49,16 @@ function setup(api, utilities = {}, settings = vue.ref(null), refreshCoupleProfi
     '@/utils': { safeStorage: { get: () => null, set: noop, remove: noop }, ...utilities },
   }
   vm.runInNewContext(script, {
-    module, exports: module.exports, Date, Error, console, window: { confirm: () => true },
+    module, exports: module.exports, Date, Error, console, window,
     require(id) {
-      if (id === 'vue') return { ...vue, onMounted: noop, onUnmounted: noop }
+      if (id === 'vue') return { ...vue, onMounted: callback => { mount = callback }, onUnmounted: callback => { unmount = callback } }
       if (id.endsWith('.vue')) return {}
       assert.ok(Object.hasOwn(imports, id), `Missing dependency: ${id}`)
       return imports[id]
     },
   })
-  return module.exports.default.setup({}, { expose: noop })
+  const state = module.exports.default.setup({}, { expose: noop })
+  return Object.assign(state, { lifecycle: { window, events, mount, unmount, leave } })
 }
 
 function renderControl(state, matches) {
@@ -71,6 +80,91 @@ function renderControl(state, matches) {
   }
   return visit(tree)
 }
+
+test('failed publication protects text and photos on logout, route leave and browser close until discarded', async () => {
+  const state = setup({
+    fetchCoupleProfile: async () => profile, coupleListAllMoments: async () => [],
+    coupleCreateMoment: async () => { throw new Error('offline') },
+  })
+  const { mount, unmount, leave, window, events } = state.lifecycle
+  let confirmations = 0
+  window.confirm = () => { confirmations++; return false }
+  await mount()
+  await state.login('test-token-xxx')
+  state.composerContent.value = 'Unpublished'
+  state.composerImages.value = ['/local.webp']
+  await state.post()
+  assert.equal(state.composerError.value, 'offline')
+  state.logout()
+  assert.equal(state.loggedIn.value, true)
+  assert.equal(state.composerContent.value, 'Unpublished')
+  assert.equal(state.composerImages.value[0], '/local.webp')
+  state.composerContent.value = ''
+  assert.equal(leave(), false)
+  assert.equal(confirmations, 2)
+  let prevented = false
+  events.get('beforeunload')({ preventDefault: () => { prevented = true } })
+  assert.equal(prevented, true)
+  assert.equal(confirmations, 2)
+  state.composerImages.value = []
+  state.composerContent.value = 'Text only'
+  assert.equal(leave(), false)
+  window.confirm = () => true
+  state.logout()
+  assert.equal(state.loggedIn.value, false)
+  assert.equal(state.composerContent.value, '')
+  unmount()
+  assert.equal(events.has('beforeunload'), false)
+})
+
+test('prefilled defaults and saved values do not prompt; profile edits made during save still do', async () => {
+  const pending = deferred()
+  const state = setup({
+    fetchCoupleProfile: async () => null, coupleListAllMoments: async () => [],
+    adminSaveCoupleProfile: () => pending.promise,
+  })
+  const { leave, window } = state.lifecycle
+  window.confirm = () => false
+  await state.login('test-token-xxx')
+  assert.equal(leave(), true)
+  state.profileForm.value.quotes = 'One'
+  assert.equal(leave(), false)
+  const saving = state.saveProfile()
+  state.profileForm.value.quotes = 'Two'
+  pending.resolve()
+  await saving
+  state.logout()
+  assert.equal(state.profileForm.value.quotes, 'Two')
+  assert.equal(leave(), false)
+  state.profileForm.value.quotes = 'One'
+  assert.equal(leave(), true)
+})
+
+test('unfinished dates and wishes block accidental exits, not retained date options after a successful add', async () => {
+  const state = setup({
+    fetchCoupleProfile: async () => profile, coupleListAllMoments: async () => [],
+    coupleCreateDate: async () => {}, coupleCreateWish: async () => {},
+  })
+  const { leave, window } = state.lifecycle
+  window.confirm = () => false
+  await state.login('test-token-xxx')
+  state.dateForm.value.date = '2026-12-15'
+  assert.equal(leave(), false)
+  state.dateForm.value.title = 'Birthday'
+  state.dateForm.value.repeat = true
+  state.logout()
+  assert.equal(state.dateForm.value.title, 'Birthday')
+  await state.addDate()
+  assert.equal(leave(), true)
+  state.wishForm.value = 'Picnic'
+  assert.equal(leave(), false)
+  state.logout()
+  assert.equal(state.wishForm.value, 'Picnic')
+  await state.addWish()
+  assert.equal(leave(), true)
+  state.logout()
+  assert.equal(state.loggedIn.value, false)
+})
 
 test('moment shortcut ignores IME confirmation, repeat and plain Enter, then publishes trimmed text once', async () => {
   const writes = []
@@ -188,8 +282,9 @@ test('saving one profile field never replays stale shared fields or the other au
     const state = setup({
       coupleCheckAuth: async () => author,
       fetchCoupleProfile: async () => ({ ...server }), coupleListAllMoments: async () => [],
-      adminSaveCoupleProfile: async (_token, patch) => {
+      adminSaveCoupleProfile: async (_token, patch, expected) => {
         writes.push({ ...patch })
+        if (Object.keys(patch).some(field => server[field] !== expected[field])) throw new Error('空间设置已变更')
         Object.assign(server, patch)
       },
     })
@@ -208,13 +303,56 @@ test('saving one profile field never replays stale shared fields or the other au
   assert.match(second.profileMessage.value, /没有改动/)
   second.profileForm.value.quotes = 'Updated quote'
   await second.saveProfile()
+  assert.match(second.profileMessage.value, /已变更/)
+  assert.equal(second.profileForm.value.quotes, 'Updated quote')
+  second.lifecycle.window.confirm = () => false
+  assert.equal(second.lifecycle.leave(), false)
+  await second.saveProfile()
+  assert.match(second.profileMessage.value, /已变更/)
   first.profileForm.value.anniversary = profile.anniversary
   await first.saveProfile()
   assert.deepEqual(writes, [
     { quotes: 'New quote', anniversary: '2026-01-01' }, { name2: 'New name' },
-    { quotes: 'Updated quote' }, { anniversary: profile.anniversary },
+    { quotes: 'Updated quote' }, { quotes: 'Updated quote' }, { anniversary: profile.anniversary },
   ])
-  assert.equal(server.quotes, 'Updated quote')
+  assert.equal(server.quotes, 'New quote')
+  assert.equal(server.anniversary, profile.anniversary)
+})
+
+test('profile route leave prompts while an update is in flight even after fields return to the old value', async () => {
+  const acknowledgement = deferred()
+  const state = setup({
+    fetchCoupleProfile: async () => ({ ...profile }), coupleListAllMoments: async () => [],
+    adminSaveCoupleProfile: () => acknowledgement.promise,
+  })
+  await state.login('test-token')
+  state.profileForm.value.quotes = 'Pending quote'
+  const saving = state.saveProfile()
+  state.profileForm.value.quotes = profile.quotes
+  state.lifecycle.window.confirm = () => false
+  assert.equal(state.lifecycle.leave(), false)
+  acknowledgement.resolve()
+  await saving
+  state.profileForm.value.quotes = 'Pending quote'
+  assert.equal(state.lifecycle.leave(), true)
+})
+
+test('profile checks compare raw server values rather than defaults, then only advance acknowledged fields', async () => {
+  const expectations = []
+  const state = setup({
+    fetchCoupleProfile: async () => ({ ...profile, quotes: '', avatar1: '' }),
+    coupleListAllMoments: async () => [],
+    adminSaveCoupleProfile: async (_token, _payload, expected) => { expectations.push({ ...expected }) },
+  }, {}, vue.ref({ tangwz_avatar: '/site.webp' }))
+  await state.login('test-token-xxx')
+  assert.equal(state.profileForm.value.quotes, 'Default quote')
+  assert.equal(state.profileForm.value.avatar1, '/site.webp')
+  state.profileForm.value.quotes = '  New quote  '
+  await state.saveProfile()
+  state.profileForm.value.quotes = 'Next'
+  state.profileForm.value.avatar1 = '/new.webp'
+  await state.saveProfile()
+  assert.deepEqual(expectations, [{ quotes: '' }, { quotes: 'New quote', avatar1: '' }])
 })
 
 test('an initial list containing a new moment before its POST response cannot duplicate that moment', async () => {
@@ -320,11 +458,11 @@ test('a failed profile can be retried without losing edits made before or during
 })
 
 test('an explicit null profile permits saving the configured defaults', async () => {
-  let saved
+  let saved, previous
   const state = setup({
     fetchCoupleProfile: async () => null,
     coupleListAllMoments: async () => [],
-    adminSaveCoupleProfile: async (_token, payload) => { saved = payload },
+    adminSaveCoupleProfile: async (_token, payload, expected) => { saved = payload; previous = { ...expected } },
   })
   await state.login('test-token')
   assert.equal(state.profileReady.value, true)
@@ -332,6 +470,7 @@ test('an explicit null profile permits saving the configured defaults', async ()
   await state.saveProfile()
   assert.equal(saved.name1, 'Default')
   assert.equal(saved.quotes, 'Default quote')
+  assert.deepEqual(previous, { name1: '', quotes: '', anniversary: '' })
 })
 
 test('logout clears profile readiness and rejects a previous sessions late profile response', async () => {

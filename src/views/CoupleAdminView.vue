@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { onBeforeRouteLeave } from 'vue-router'
 
 import {
   coupleCheckAuth,
@@ -155,6 +156,8 @@ let profileLoadBaseline: CoupleProfile | null = null
 const avatarRequestIds = { 1: 0, 2: 0 }
 /** 预填基线：头像没被用户改过就不提交，防预填兜底值意外覆盖镜像/被服务端白名单拒绝 */
 let profileBaselineFields: CoupleProfile = { ...profileForm.value }
+let displayedProfile = profileBaselineFields
+let serverProfile: Partial<CoupleProfile> = {}
 
 /** 用当前生效值预填表单：后端 profile 优先，头像回落系统设置镜像（防止保存空值把另一表头像顶掉），最后 config 默认 */
 async function loadProfileForm(currentSession: number): Promise<void> {
@@ -182,6 +185,8 @@ async function loadProfileForm(currentSession: number): Promise<void> {
         profileForm.value[field] = loadedProfile[field]
       }
     }
+    serverProfile = { ...p }
+    displayedProfile = loadedProfile
     profileBaselineFields = p ? loadedProfile : { ...loadedProfile, name1: '', name2: '', anniversary: '', quotes: '' }
     profileLoadBaseline = null
     profileReady.value = true
@@ -214,9 +219,12 @@ async function saveProfile(): Promise<void> {
   // 按登录身份提交：名字/头像只能改自己的，纪念日/情话共同维护。
   // 头像只在改过时提交（预填兜底值原样提交会被白名单拒绝或顶掉镜像）
   const payload: Partial<CoupleProfile> = {}
+  const expected: Partial<CoupleProfile> = {}
   const fields: (keyof CoupleProfile)[] = ['anniversary', 'quotes', isTangwz ? 'name1' : 'name2', isTangwz ? 'avatar1' : 'avatar2']
   for (const field of fields) {
-    if (profileForm.value[field] !== profileBaselineFields[field]) payload[field] = profileForm.value[field]
+    if (profileForm.value[field] === profileBaselineFields[field]) continue
+    payload[field] = profileForm.value[field]
+    expected[field] = serverProfile[field] ?? ''
   }
   if (Object.keys(payload).length === 0) {
     profileMessage.value = '空间设置没有改动'
@@ -224,9 +232,14 @@ async function saveProfile(): Promise<void> {
   }
   profileSaving.value = true
   try {
-    await adminSaveCoupleProfile(token.value, payload)
+    await adminSaveCoupleProfile(token.value, payload, expected)
     if (currentSession !== sessionId) return
+    for (const field of fields) {
+      const submitted = payload[field]
+      if (submitted !== undefined) serverProfile[field] = submitted.trim()
+    }
     profileBaselineFields = { ...profileBaselineFields, ...payload }
+    displayedProfile = { ...displayedProfile, ...payload }
     // 服务端已把头像镜像进系统设置，同步本地共享副本（Hub/个人主页即时生效）
     const savedAvatar = isTangwz ? payload.avatar1 : payload.avatar2
     let settingsSynced = true
@@ -270,6 +283,7 @@ async function onAvatarPick(slot: 1 | 2, event: Event): Promise<void> {
 const dates = ref<CoupleDate[]>([])
 const wishes = ref<CoupleWish[]>([])
 const dateForm = ref({ title: '', date: '', repeat: false })
+let savedDateOptions = { date: '', repeat: false }
 const wishForm = ref('')
 const dateError = ref('')
 const wishError = ref('')
@@ -334,6 +348,7 @@ async function addDate(): Promise<void> {
   try {
     await coupleCreateDate(token.value, submitted.title, submitted.date, submitted.repeat)
     if (currentSession !== sessionId) return
+    savedDateOptions = { date: submitted.date, repeat: submitted.repeat }
     if (dateForm.value.title === submitted.title) dateForm.value.title = ''
     try {
       await loadDatesWishes(currentSession)
@@ -430,12 +445,37 @@ async function removeWish(id: number): Promise<void> {
   }
 }
 
+function hasUnsavedChanges(): boolean {
+  if (!loggedIn.value) return false
+  const { title, date, repeat } = dateForm.value
+  return posting.value || imageBusy.value || profileSaving.value || dateAdding.value || wishAdding.value
+    || composerImages.value.length > 0 || !!composerContent.value.trim()
+    || !!wishForm.value.trim() || !!title.trim()
+    || (!!date && date !== savedDateOptions.date) || repeat !== savedDateOptions.repeat
+    || (Object.keys(displayedProfile) as Array<keyof CoupleProfile>).some(field => profileForm.value[field] !== displayedProfile[field])
+}
+
+function confirmLeave(): boolean {
+  return !hasUnsavedChanges() || window.confirm('有未保存的内容，确定放弃并离开吗？')
+}
+
+function beforeUnload(event: BeforeUnloadEvent): void {
+  if (!hasUnsavedChanges()) return
+  event.preventDefault()
+  event.returnValue = ''
+}
+
+onBeforeRouteLeave(confirmLeave)
 onMounted(async () => {
+  window.addEventListener('beforeunload', beforeUnload)
   if (token.value) {
     await login(token.value)
   }
 })
-onUnmounted(() => { sessionId++ })
+onUnmounted(() => {
+  sessionId++
+  window.removeEventListener('beforeunload', beforeUnload)
+})
 
 async function login(preset?: string): Promise<void> {
   if (authenticating.value) return
@@ -453,6 +493,8 @@ async function login(preset?: string): Promise<void> {
   profileLoadBaseline = null
   profileForm.value = { name1: '', name2: '', avatar1: '', avatar2: '', anniversary: '', quotes: '' }
   profileBaselineFields = { ...profileForm.value }
+  displayedProfile = profileBaselineFields
+  serverProfile = {}
   authError.value = ''
   try {
     const who = await coupleCheckAuth(candidate)
@@ -493,6 +535,7 @@ async function login(preset?: string): Promise<void> {
 }
 
 function logout(): void {
+  if (!confirmLeave()) return
   sessionId++
   authenticating.value = false
   posting.value = false
@@ -519,6 +562,7 @@ function logout(): void {
   dates.value = []
   wishes.value = []
   dateForm.value = { title: '', date: '', repeat: false }
+  savedDateOptions = { date: '', repeat: false }
   wishForm.value = ''
   tokenInput.value = ''
   composerContent.value = ''
@@ -532,6 +576,8 @@ function logout(): void {
   profileMessage.value = ''
   profileForm.value = { name1: '', name2: '', avatar1: '', avatar2: '', anniversary: '', quotes: '' }
   profileBaselineFields = { ...profileForm.value }
+  displayedProfile = profileBaselineFields
+  serverProfile = {}
 }
 
 async function post(): Promise<void> {

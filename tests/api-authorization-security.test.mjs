@@ -138,7 +138,10 @@ test('post writes preserve ownership and reject cross-author modification and de
     const previousContent = sqlite.prepare('SELECT content_md FROM posts WHERE slug=?').get(`${other}-draft`).content_md
     // 撞对方 slug 与普通 slug 占用同为 409，删对方文章与不存在同为 404：不泄露草稿存在性
     assert.equal((await request('/api/admin/posts', { method: 'POST', token, body: postInput({ slug: `${other}-draft`, author }) })).status, 409)
-    assert.equal((await request(`/api/admin/posts/${other}-draft`, { method: 'DELETE', token })).status, 404)
+    assert.equal((await request(`/api/admin/posts/${other}-draft`, {
+      method: 'DELETE', token,
+      body: { expected_updated_at: sqlite.prepare('SELECT updated_at FROM posts WHERE slug=?').get(`${other}-draft`).updated_at },
+    })).status, 404)
     assert.equal(sqlite.prepare('SELECT content_md FROM posts WHERE slug=?').get(`${other}-draft`).content_md, previousContent)
     assert.equal((await request('/api/admin/posts', { method: 'POST', token, body: postInput({ slug: `${author}-new`, author: other }) })).status, 200)
     assert.equal(sqlite.prepare('SELECT author FROM posts WHERE slug=?').get(`${author}-new`).author, author)
@@ -188,6 +191,7 @@ test('profile and system-settings partial updates preserve the other author and 
   sqlite.exec("INSERT INTO site_settings(id,tangwz_avatar,lixq_avatar,tangwz_city,lixq_city) VALUES(1,'/one.png','/two.png','City One','City Two')")
   assert.equal((await request('/api/couple/profile', { method: 'PUT', token: tokenFor('tangwz'), body: {
     name1: 'New One', name2: 'Unwanted', avatar1: '/new-one.png', avatar2: 'javascript:unwanted', quotes: 'Shared quote',
+    expected: { name1: 'Name One', avatar1: '/one.png', quotes: '' },
   } })).status, 200)
   const profile = sqlite.prepare('SELECT * FROM couple_profile').get()
   assert.equal(profile.name1, 'New One')
@@ -197,6 +201,7 @@ test('profile and system-settings partial updates preserve the other author and 
   assert.equal(sqlite.prepare('SELECT tangwz_avatar FROM site_settings').get().tangwz_avatar, '/new-one.png')
   assert.equal((await request('/api/site/settings', { method: 'PUT', token: tokenFor('lixq'), body: {
     tangwz_avatar: 'javascript:unwanted', lixq_avatar: '/new-two.png', tangwz_city: 'Unwanted', lixq_city: 'New City Two', notice: 'Shared notice',
+    expected: { lixq_avatar: '/two.png', lixq_city: 'City Two', notice: '' },
   } })).status, 200)
   const settings = sqlite.prepare('SELECT * FROM site_settings').get()
   assert.equal(settings.tangwz_avatar, '/new-one.png')
@@ -204,7 +209,7 @@ test('profile and system-settings partial updates preserve the other author and 
   assert.equal(settings.lixq_city, 'New City Two')
   assert.equal(settings.notice, 'Shared notice')
   assert.equal(sqlite.prepare('SELECT avatar2 FROM couple_profile').get().avatar2, '/new-two.png')
-  assert.equal((await request('/api/site/settings', { method: 'PUT', token: tokenFor('lixq'), body: { lixq_avatar: 'javascript:unwanted' } })).status, 400)
+  assert.equal((await request('/api/site/settings', { method: 'PUT', token: tokenFor('lixq'), body: { lixq_avatar: 'javascript:unwanted', expected: { lixq_avatar: '/new-two.png' } } })).status, 400)
 })
 
 test('journal and travel reject cross-author destructive writes, stale versions, and route suffix tricks', async (t) => {

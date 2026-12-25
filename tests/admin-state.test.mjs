@@ -58,7 +58,7 @@ function fixture(api = {}, utils = {}, refreshCoupleProfile = async () => true, 
     '@/lib/markdown-image-size': { markdownImageSizeTitle: (width, height) => `tangwz-image-size:${width}x${height}` },
   }
   vm.runInNewContext(script, {
-    module, exports: module.exports, console, Date, setTimeout: callback => { queueMicrotask(callback); return 1 },
+    module, exports: module.exports, console, Date, Error, setTimeout: callback => { queueMicrotask(callback); return 1 },
     window: {
       sessionStorage: { removeItem: key => session.delete(key) }, setTimeout: () => 1, clearTimeout: noop,
       confirm: message => { confirmations++; return confirm(message) },
@@ -668,7 +668,55 @@ test('a stale article save keeps the local edit and reports the server conflict'
   state.editing.value.content_md = 'Local edit that must remain'
   await state.save('published')
   assert.equal(state.editing.value.content_md, 'Local edit that must remain')
-  assert.match(state.message.value, /保存失败/)
+  assert.match(state.message.value, /已有新的修改/)
+})
+
+test('article deletion sends the loaded revision and keeps the editor on a stale conflict', async () => {
+  let expected
+  const { state } = fixture({
+    adminGetPost: async () => post('stale-delete'),
+    adminDeletePost: async (_token, _slug, revision) => {
+      expected = revision
+      const error = new ApiError(409)
+      error.message = '文章已有新的修改，请保留当前内容并重新打开文章后再删除'
+      throw error
+    },
+  })
+  await state.login('first')
+  await state.loadEditor('stale-delete')
+  state.editing.value.content_md = 'Keep this edit'
+  await state.remove('stale-delete')
+  assert.equal(expected, 1)
+  assert.equal(state.editing.value.content_md, 'Keep this edit')
+  assert.match(state.message.value, /已有新的修改/)
+})
+
+test('unsaved settings block route leave, logout and browser unload', async () => {
+  const { state, mount, leave, windowEvents, confirmations } = fixture({}, {}, async () => true, () => false)
+  await state.login('first')
+  mount()
+  state.settingsForm.value.notice = '未保存公告'
+  assert.equal(leave(), false)
+  state.logout()
+  assert.equal(state.loggedIn.value, true)
+  const event = { preventDefault() { this.prevented = true }, returnValue: undefined }
+  windowEvents.get('beforeunload')(event)
+  assert.equal(event.prevented, true)
+  assert.equal(confirmations(), 2)
+})
+
+test('settings route leave prompts while a save is still in flight', async () => {
+  const acknowledgement = deferred()
+  const { state, mount, leave } = fixture({ saveSiteSettings: () => acknowledgement.promise }, {}, async () => true, () => false)
+  await state.login('first')
+  mount()
+  state.settingsForm.value.notice = 'Pending notice'
+  const saving = state.saveSettings()
+  await turn()
+  assert.equal(leave(), false)
+  acknowledgement.resolve()
+  await saving
+  assert.equal(leave(), true)
 })
 
 test('deleting a server post does not discard a new draft with the same typed slug', async () => {

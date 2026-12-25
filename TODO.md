@@ -9,7 +9,8 @@ Shared project backlog. Agents should update this file when an item is completed
 - [x] 真实复现后台文章跨标签覆盖：A、B 同时读取旧版本，A 保存后 B 带旧正文更新仍覆盖并返回成功。文章更新现在按 D1 `updated_at` 原子比较，陈旧版本返回 409、不可见目标仍为 404，成功版本单调递增并回传；无版本的旧更新请求拒绝，创建和旧表结构保持兼容。无需迁移。
 - [x] 真实复现后台丢稿：新稿暂存失败后登出清除唯一正文；离开后台路由没有可取消守卫，失败提示只在卸载后写入；编辑已保存文章后切换文章／点新建／登出也会清除未保存修改。暂存失败会阻止登出和路由离开；已保存文章编辑基线跟踪、切换／重置／登出有明确放弃确认、浏览器离页有原生离开警告；更新冲突保留当前内容。删除当前有编辑的文章用一次确认说明会放弃修改。
 - [x] 定向 Worker/API 与后台回归 **100/100**，0 失败／取消／跳过／todo；最终串行 `npm run check` 退出 0：Node **2,977 总／2,971 通过／6 个既有 build-gated skip／0 失败／0 取消／0 todo**；构建后门禁 **23/23**，0 失败／取消／跳过／todo。Worker／Functions／Vue 类型、生产构建、资源完整性和既有性能预算通过。完整日志 `output/r7-audit-20261225/check-final.log`。
-- [x] 仅改 `README.md`、`worker/src/index.ts`、`src/lib/api.ts`、`src/views/AdminView.vue` 与三份相邻回归；无迁移、部署或生产数据／配置操作。
+- [x] 第二轮复查发现并修复同类后台覆盖：情侣空间与系统设置按实际提交字段携带 `expected` 旧值，字段级原子 CAS 在陈旧写入时返回 409 且镜像表不半写；文章删除携带 `expected_updated_at`，陈旧删除返回 409。新增未保存设置的路由／登出／浏览器离开保护，删除确认只执行一次并保留临时草稿。定向回归 **143/143**；最终完整检查 Node **2,989 总／2,983 通过／6 个既有 build-gated skip／0 失败／0 取消／0 todo**，构建后门禁 **23/23**，0 失败／取消／跳过／todo；类型、构建、资源完整性与预算通过。证据 `output/r7-audit-20261225/targeted-review-final.log`、`output/r7-audit-20261225/check-review-final2.log`。
+- [x] 仅改 `README.md`、`TODO.md`、`worker/src/index.ts`、`src/lib/api.ts`、两个后台视图与四份相邻回归；无迁移、部署或生产数据／配置操作。
 
 ## 第 6 轮审计（本地，基于 4c6d8a0）
 
