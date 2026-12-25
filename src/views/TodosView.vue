@@ -685,6 +685,7 @@ async function copyWeeklyMarkdown(): Promise<void> {
     }, 2000)
   } catch {
     weeklyCopied.value = false
+    actionError.value = '周报复制失败，请检查剪贴板权限'
   }
 }
 

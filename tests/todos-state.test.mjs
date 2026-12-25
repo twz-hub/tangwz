@@ -21,7 +21,7 @@ function deferred() {
   return { promise, resolve }
 }
 
-function setup(api = {}, { Notification, storage } = {}) {
+function setup(api = {}, { Notification, storage, navigator: browserNavigator } = {}) {
   const module = { exports: {} }
   const imports = {
     '@/lib/api': { coupleCheckAuth: async () => 'tangwz', fetchCoupleTodos: async () => [{ ...todo }], ...api },
@@ -50,7 +50,9 @@ function setup(api = {}, { Notification, storage } = {}) {
     '@/utils': { safeStorage: storage ?? { get: () => null, set: () => true, remove: noop } },
   }
   vm.runInNewContext(script, {
-    module, exports: module.exports, console, Notification, window: { confirm: () => true, ...(Notification ? { Notification } : {}) },
+    module, exports: module.exports, console, Notification,
+    navigator: browserNavigator ?? { clipboard: { writeText: async () => {} } },
+    window: { confirm: () => true, ...(Notification ? { Notification } : {}) },
     require(id) {
       if (id === 'vue') return { ...vue, onMounted: noop, onUnmounted: noop }
       if (id.endsWith('.vue')) return {}
@@ -311,6 +313,16 @@ test('local storage failure is reported for reminders, repeat rules and quiet ho
   assert.match(state.actionError.value, /重复周期未能保存/)
   state.toggleQuietHours()
   assert.match(state.actionError.value, /免打扰设置未能保存/)
+})
+
+test('weekly report clipboard failures are surfaced instead of failing silently', async () => {
+  const state = setup({}, {
+    navigator: { clipboard: { writeText: async () => { throw new Error('clipboard blocked') } } },
+  })
+  await state.login('token')
+  await state.copyWeeklyMarkdown()
+  assert.match(state.actionError.value, /周报复制失败.*剪贴板权限/)
+  assert.equal(state.weeklyCopied.value, false)
 })
 
 test('locking during todo creation releases the next session and ignores the previous completion', async () => {
