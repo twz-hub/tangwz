@@ -4,6 +4,13 @@ Status checked: 2026-12-25 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
+## 第 6 轮审计（本地，基于 4c6d8a0）
+
+- [x] 修复旅行足迹与年度回忆册的两条实际死链：`/yearbook`→`/memories`、`/travel`→`/trips`；路由回归同时验证真实 Router resolve、地点／日期 query 保留及两页现有高亮消费者。
+- [x] 修复旅行导入待办、旅行归档在当前会话成功回包时被反向 generation 守卫丢弃的问题；过期会话回包仍被忽略，失败仍保留当前记录与归档草稿。
+- [x] 修复动态／纪念日／心愿／待办六路 PUT/DELETE 在读后被并发删除时检查 D1 `meta.changes`，零行统一返回 404，不再误报 `ok:true`；删除 SQL 同时保留作者条件。旧表兼容、权限边界和待决策项未改。
+- [x] 聚焦回归：跨页联动 4/4、旅行状态 20/20、Worker API 54/54。串行 `npm run check` 退出 0：Node 2966 项，2960 通过、6 项既有构建门控跳过、0 失败／取消／todo；Worker／Functions／Vue 类型、生产构建、资源完整性、性能预算及构建后门控 23/23 通过。未部署、未执行迁移或生产写入。
+
 ## 第 4 轮审计（本地，基于 c8cbb2b）
 
 - [x] 旧库缺 `guestbook.parent_id` 时普通留言照常读取、发布和频控，回复明确返回 503 并保留草稿。内存 SQLite 验证补列前后行为；未新增或执行生产迁移。审核筛选去除不可见选中项，跨标签合并标记，存储失败不报成功。

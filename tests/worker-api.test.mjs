@@ -681,6 +681,59 @@ for (const resource of ['wishes', 'todos']) {
   })
 }
 
+for (const [resource, method] of [
+  ['moments', 'DELETE'], ['dates', 'DELETE'], ['wishes', 'DELETE'],
+  ['todos', 'DELETE'], ['wishes', 'PUT'], ['todos', 'PUT'],
+]) {
+  test(`${resource} ${method} reports a competing deletion instead of a successful zero-row write`, async (t) => {
+    const { request, sqlite, env } = fixture(t)
+    const table = `couple_${resource}`
+    sqlite.exec(resource === 'dates'
+      ? `INSERT INTO ${table} (title, date, author, created_at) VALUES ('Item', '2026-12-25', 'tangwz', 1)`
+      : `INSERT INTO ${table} (content, author, created_at) VALUES ('Item', 'tangwz', 1)`)
+    const path = `/api/couple/${resource}/1`
+    assert.equal((await request(path, { method })).status, 401)
+    assert.equal((await request(path, { method, token: 'test-lixq' })).status, 403)
+    assert.equal(sqlite.prepare(`SELECT count(*) AS total FROM ${table}`).get().total, 1)
+
+    let signalSnapshot
+    const snapshotRead = new Promise((resolve) => { signalSnapshot = resolve })
+    let releaseSnapshot
+    const snapshotGate = new Promise((resolve) => { releaseSnapshot = resolve })
+    t.after(() => releaseSnapshot())
+    const prepare = env.DB.prepare.bind(env.DB)
+    const snapshotSql = `SELECT ${method === 'PUT' ? 'done, author' : 'author'} FROM ${table} WHERE id = ?1`
+    let holdNextRead = true
+    t.mock.method(env.DB, 'prepare', (sql) => {
+      const statement = prepare(sql)
+      if (holdNextRead && sql === snapshotSql) {
+        holdNextRead = false
+        const first = statement.first.bind(statement)
+        statement.first = async () => {
+          const snapshot = await first()
+          signalSnapshot()
+          await snapshotGate
+          return snapshot
+        }
+      }
+      return statement
+    })
+
+    const delayedRequest = request(path, { method, token: 'test-tangwz' })
+    await snapshotRead
+    const deleted = await request(path, { method: 'DELETE', token: 'test-tangwz' })
+    assert.equal(deleted.status, 200)
+    assert.deepEqual(await deleted.json(), { ok: true })
+    assert.equal(sqlite.prepare(`SELECT count(*) AS total FROM ${table}`).get().total, 0)
+    releaseSnapshot()
+
+    const delayed = await delayedRequest
+    assert.equal(delayed.status, 404)
+    assert.deepEqual(await delayed.json(), { error: 'not found' })
+    assert.equal(sqlite.prepare(`SELECT count(*) AS total FROM ${table}`).get().total, 0)
+  })
+}
+
 test('guestbook replies survive Worker writes, reload and grouping under the original message', async (t) => {
   const { request } = fixture(t)
   const post = (visitor, body) => request('/api/guestbook', {

@@ -1225,7 +1225,7 @@ onBeforeUnmount(() => {
               <p class="yearbook-memory-meta"><span class="yb-mem-idx">{{ String(index + 1).padStart(2, '0') }}</span><time>{{ entry.date }}</time><span class="yb-mem-src">{{ yearbookSourceLabels[entry.source] }}</span><span>{{ entry.author }}</span></p>
               <h3>{{ entry.title }}</h3><p v-if="entry.content" class="yearbook-memory-content">{{ entry.content }}</p>
               <div class="yb-memory-links">
-                <RouterLink class="yb-cross-link" :to="{ path: '/travel', query: { view: 'places', place: entry.title, date: entry.date } }">查看同地足迹</RouterLink>
+                <RouterLink class="yb-cross-link" :to="{ path: '/trips', query: { view: 'places', place: entry.title, date: entry.date } }">查看同地足迹</RouterLink>
                 <RouterLink class="yb-cross-link" :to="{ path: '/guestbook', query: { date: entry.date, highlight: entry.title } }">查看同日留言</RouterLink>
               </div>
               <div v-if="entry.inlinePhotos.length" class="yearbook-memory-photos" :class="{ single: entry.inlinePhotos.length === 1 }"><figure v-for="(photo, pIdx) in entry.inlinePhotos" :key="pIdx"><img :src="photo.dataUrl" :alt="photo.caption || '这一刻'" loading="lazy" /><figcaption v-if="photo.caption">{{ photo.caption }}</figcaption></figure></div>

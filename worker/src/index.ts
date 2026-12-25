@@ -990,9 +990,10 @@ export default {
         .first<{ author: string }>()
       if (!row) return json({ error: 'not found' }, env, request, 404)
       if (row.author !== author) return json({ error: '只能管理自己的内容' }, env, request, 403)
-      await env.DB.prepare('DELETE FROM couple_moments WHERE id = ?1')
-        .bind(Number(momentIdMatch[1]))
+      const deleted = await env.DB.prepare('DELETE FROM couple_moments WHERE id = ?1 AND author = ?2')
+        .bind(Number(momentIdMatch[1]), author)
         .run()
+      if (deleted.meta.changes === 0) return json({ error: 'not found' }, env, request, 404)
       return json({ ok: true }, env, request)
     }
 
@@ -1033,7 +1034,10 @@ export default {
         .first<{ author: string }>()
       if (!row) return json({ error: 'not found' }, env, request, 404)
       if (row.author !== author) return json({ error: '只能管理自己的内容' }, env, request, 403)
-      await env.DB.prepare('DELETE FROM couple_dates WHERE id = ?1').bind(Number(dateIdMatch[1])).run()
+      const deleted = await env.DB.prepare('DELETE FROM couple_dates WHERE id = ?1 AND author = ?2')
+        .bind(Number(dateIdMatch[1]), author)
+        .run()
+      if (deleted.meta.changes === 0) return json({ error: 'not found' }, env, request, 404)
       return json({ ok: true }, env, request)
     }
 
@@ -1074,9 +1078,10 @@ export default {
         .first<CoupleWishRow>()
       if (!row) return json({ error: 'not found' }, env, request, 404)
       if (row.author !== author) return json({ error: '只能管理自己的内容' }, env, request, 403)
-      await env.DB.prepare('UPDATE couple_wishes SET done = CASE WHEN done = 1 THEN 0 ELSE 1 END WHERE id = ?1 AND author = ?2')
+      const updated = await env.DB.prepare('UPDATE couple_wishes SET done = CASE WHEN done = 1 THEN 0 ELSE 1 END WHERE id = ?1 AND author = ?2')
         .bind(id, author)
         .run()
+      if (updated.meta.changes === 0) return json({ error: 'not found' }, env, request, 404)
       return json({ ok: true }, env, request)
     }
 
@@ -1088,7 +1093,10 @@ export default {
         .first<CoupleWishRow>()
       if (!row) return json({ error: 'not found' }, env, request, 404)
       if (row.author !== author) return json({ error: '只能管理自己的内容' }, env, request, 403)
-      await env.DB.prepare('DELETE FROM couple_wishes WHERE id = ?1').bind(Number(wishIdMatch[1])).run()
+      const deleted = await env.DB.prepare('DELETE FROM couple_wishes WHERE id = ?1 AND author = ?2')
+        .bind(Number(wishIdMatch[1]), author)
+        .run()
+      if (deleted.meta.changes === 0) return json({ error: 'not found' }, env, request, 404)
       return json({ ok: true }, env, request)
     }
 
@@ -1131,9 +1139,10 @@ export default {
         .first<CoupleTodoRow>()
       if (!row) return json({ error: 'not found' }, env, request, 404)
       if (row.author !== author) return json({ error: '只能管理自己的内容' }, env, request, 403)
-      await env.DB.prepare('UPDATE couple_todos SET done = CASE WHEN done = 1 THEN 0 ELSE 1 END WHERE id = ?1 AND author = ?2')
+      const updated = await env.DB.prepare('UPDATE couple_todos SET done = CASE WHEN done = 1 THEN 0 ELSE 1 END WHERE id = ?1 AND author = ?2')
         .bind(id, author)
         .run()
+      if (updated.meta.changes === 0) return json({ error: 'not found' }, env, request, 404)
       return json({ ok: true }, env, request)
     }
 
@@ -1145,7 +1154,10 @@ export default {
         .first<CoupleTodoRow>()
       if (!row) return json({ error: 'not found' }, env, request, 404)
       if (row.author !== author) return json({ error: '只能管理自己的内容' }, env, request, 403)
-      await env.DB.prepare('DELETE FROM couple_todos WHERE id = ?1').bind(Number(todoIdMatch[1])).run()
+      const deleted = await env.DB.prepare('DELETE FROM couple_todos WHERE id = ?1 AND author = ?2')
+        .bind(Number(todoIdMatch[1]), author)
+        .run()
+      if (deleted.meta.changes === 0) return json({ error: 'not found' }, env, request, 404)
       return json({ ok: true }, env, request)
     }
 
