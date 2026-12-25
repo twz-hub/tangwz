@@ -49,6 +49,9 @@ const props = withDefaults(
     habits?: Array<{ id: string; name: string; dates: string[] }>
     nowMs?: number
     authorName: (author: string) => string
+    canEditTodo: (id: number) => boolean
+    quickAdd: (content: string, dateKey: string) => Promise<boolean>
+    adding: boolean
   }>(),
   {
     habits: () => [],
@@ -59,7 +62,6 @@ const props = withDefaults(
 const emit = defineEmits<{
   toggle: [id: number]
   'update-due': [id: number, dueAt: string, priority: 'high' | 'medium' | 'normal']
-  'quick-add': [content: string, dateKey: string]
 }>()
 
 const WEEKDAY_HEADERS = ['一', '二', '三', '四', '五', '六', '日'] as const
@@ -84,6 +86,10 @@ const draftPriority = ref<TodoPriority>('normal')
 const quickAddTitle = ref('')
 const selectedUnscheduledId = ref<string>('')
 const searchQuery = ref('')
+
+function canEditTodo(id: number): boolean {
+  return props.canEditTodo(id)
+}
 
 const monthModel = computed(() =>
   buildTodosCalendarMonth({
@@ -253,6 +259,14 @@ const selectedDayItems = computed(() => {
   })
 })
 
+const editableSelectedDayItems = computed(() =>
+  selectedDayCell.value?.items.filter((item) => !item.done && props.canEditTodo(item.id)) ?? [],
+)
+
+const editableOverdueTodosInMonth = computed(() =>
+  overdueTodosInMonth.value.filter((item) => props.canEditTodo(item.id)),
+)
+
 const unscheduledTodos = computed(() => {
   return props.todos.filter((todo) => {
     if (todo.done) return false
@@ -328,6 +342,7 @@ function onCellKeydown(event: KeyboardEvent, index: number): void {
 }
 
 function openDueEditor(item: CalendarTodoItem): void {
+  if (!props.canEditTodo(item.id)) return
   if (editingTodoId.value === item.id) {
     editingTodoId.value = null
     return
@@ -338,6 +353,7 @@ function openDueEditor(item: CalendarTodoItem): void {
 }
 
 function saveDueEditor(item: CalendarTodoItem): void {
+  if (!props.canEditTodo(item.id)) return
   const time = /^\d{2}:\d{2}$/.test(draftTime.value.trim()) ? draftTime.value.trim() : '18:00'
   const dueAt = `${item.dateKey}T${time}`
   emit('update-due', item.id, dueAt, draftPriority.value)
@@ -345,6 +361,7 @@ function saveDueEditor(item: CalendarTodoItem): void {
 }
 
 function quickRescheduleItem(item: CalendarTodoItem, deltaDays: number): void {
+  if (!props.canEditTodo(item.id)) return
   const dueAt = computeRescheduledDueAt(item.dateKey, item.timeLabel, deltaDays)
   emit('update-due', item.id, dueAt, item.priority)
 }
@@ -387,7 +404,7 @@ function postponeDayToNextFreeDay(): void {
   const targetKey = nextFreeDateKey.value
   if (!day || !targetKey) return
   for (const item of day.items) {
-    if (item.done) continue
+    if (item.done || !props.canEditTodo(item.id)) continue
     const time = item.timeLabel ?? '18:00'
     emit('update-due', item.id, `${targetKey}T${time}`, item.priority)
   }
@@ -396,7 +413,7 @@ function postponeDayToNextFreeDay(): void {
 function rescueOverdueToToday(): void {
   const targetKey = todayKey.value
   if (!targetKey) return
-  for (const item of overdueTodosInMonth.value) {
+  for (const item of editableOverdueTodosInMonth.value) {
     const time = item.timeLabel ?? '18:00'
     emit('update-due', item.id, `${targetKey}T${time}`, item.priority)
   }
@@ -408,17 +425,19 @@ function scheduleTodoToSelectedDay(todoId?: number): void {
   if (!day) return
   const id = typeof todoId === 'number' ? todoId : Number(selectedUnscheduledId.value)
   if (!Number.isInteger(id) || id <= 0) return
+  if (!props.canEditTodo(id)) return
   const existingPriority = props.reminders[String(id)]?.priority ?? 'normal'
   emit('update-due', id, `${day.dateKey}T18:00`, existingPriority)
   if (!todoId) selectedUnscheduledId.value = ''
 }
 
-function submitQuickAdd(): void {
+async function submitQuickAdd(): Promise<void> {
   const content = quickAddTitle.value.trim()
   const day = selectedDayCell.value
-  if (!content || !day) return
-  emit('quick-add', content, day.dateKey)
-  quickAddTitle.value = ''
+  if (!content || !day || props.adding) return
+  const draft = quickAddTitle.value
+  const succeeded = await props.quickAdd(content, day.dateKey)
+  if (succeeded && quickAddTitle.value === draft) quickAddTitle.value = ''
 }
 
 function priorityLabel(p: TodoPriority): string {
@@ -662,6 +681,7 @@ function priorityLabel(p: TodoPriority): string {
         type="button"
         class="cal-pill is-mini"
         title="将本月所有逾期未完成待办顺延至今天"
+        :disabled="editableOverdueTodosInMonth.length === 0"
         @click="rescueOverdueToToday"
       >
         逾期移至今日
@@ -945,10 +965,10 @@ function priorityLabel(p: TodoPriority): string {
         <!-- 当日批量顺延快捷栏 -->
         <div v-if="selectedDayCell.pendingCount > 0" class="cal-pill-group">
           <span class="cal-sub-label">当日待办快捷调期：</span>
-          <button type="button" class="cal-pill is-mini" @click="batchPostponeDayPending(1)">
+          <button type="button" class="cal-pill is-mini" :disabled="editableSelectedDayItems.length === 0" @click="batchPostponeDayPending(1)">
             全部顺延 +1天
           </button>
-          <button type="button" class="cal-pill is-mini" @click="batchPostponeDayPending(7)">
+          <button type="button" class="cal-pill is-mini" :disabled="editableSelectedDayItems.length === 0" @click="batchPostponeDayPending(7)">
             顺延至下周
           </button>
           <button
@@ -956,6 +976,7 @@ function priorityLabel(p: TodoPriority): string {
             type="button"
             class="cal-pill is-mini"
             :title="`移至本月下一个空闲日 ${nextFreeDateKey}`"
+            :disabled="editableSelectedDayItems.length === 0"
             @click="postponeDayToNextFreeDay"
           >
             移至空闲日 ({{ nextFreeDateKey.slice(5) }})
@@ -988,6 +1009,7 @@ function priorityLabel(p: TodoPriority): string {
               <button
                 type="button"
                 class="cal-check"
+                :disabled="!canEditTodo(item.id)"
                 :aria-label="`${item.done ? '恢复未完成' : '标记完成'}：${item.content}`"
                 @click="emit('toggle', item.id)"
               >
@@ -1014,6 +1036,7 @@ function priorityLabel(p: TodoPriority): string {
                 type="button"
                 class="cal-pill is-mini"
                 title="顺延到明天"
+                :disabled="!canEditTodo(item.id)"
                 @click="quickRescheduleItem(item, 1)"
               >
                 +1d
@@ -1023,6 +1046,7 @@ function priorityLabel(p: TodoPriority): string {
                 type="button"
                 class="cal-pill is-mini"
                 :aria-expanded="editingTodoId === item.id"
+                :disabled="!canEditTodo(item.id)"
                 @click="openDueEditor(item)"
               >
                 {{ editingTodoId === item.id ? '收起' : '排期' }}
@@ -1083,9 +1107,10 @@ function priorityLabel(p: TodoPriority): string {
               class="field"
               :placeholder="`在 ${selectedDayCell.dateKey} 新建并排期事项…`"
               :aria-label="`在 ${selectedDayCell.dateKey} 新建待办事项`"
+              :disabled="adding"
             />
-            <button type="submit" class="cal-pill is-primary" :disabled="!quickAddTitle.trim()">
-              新建排期
+            <button type="submit" class="cal-pill is-primary" :disabled="adding || !quickAddTitle.trim()">
+              {{ adding ? '添加中…' : '新建排期' }}
             </button>
           </form>
 
@@ -1105,7 +1130,7 @@ function priorityLabel(p: TodoPriority): string {
               <button
                 type="button"
                 class="cal-pill is-primary"
-                :disabled="!selectedUnscheduledId"
+                :disabled="!selectedUnscheduledId || !canEditTodo(Number(selectedUnscheduledId))"
                 @click="scheduleTodoToSelectedDay()"
               >
                 排入该日

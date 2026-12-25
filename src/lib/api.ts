@@ -357,8 +357,9 @@ export async function fetchCoupleTodos(token: string): Promise<CoupleTodo[]> {
   return data.todos
 }
 
-export async function coupleCreateTodo(token: string, content: string): Promise<void> {
-  await requestJson('/api/couple/todos', { method: 'POST', token, body: { content } })
+export async function coupleCreateTodo(token: string, content: string): Promise<number | undefined> {
+  const result = await requestJson<{ id?: unknown }>('/api/couple/todos', { method: 'POST', token, body: { content } })
+  return typeof result.id === 'number' && Number.isInteger(result.id) ? result.id : undefined
 }
 
 export async function coupleToggleTodo(token: string, id: number): Promise<void> {

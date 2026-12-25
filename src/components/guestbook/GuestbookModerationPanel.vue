@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { fetchGuestbook, type GuestbookMessage } from '@/lib/api'
 import {
   MODERATION_HIDE_WALL_STORAGE_KEY,
@@ -8,7 +8,6 @@ import {
   parseModerationMap,
   type MessageAuditResult,
   type ModerationFilterStatus,
-  type ModerationStateMap,
   type ModerationStatus,
 } from '@/lib/guestbook-moderation'
 import { safeStorage } from '@/utils'
@@ -35,8 +34,6 @@ async function loadMessages(): Promise<void> {
     const result = await fetchGuestbook()
     if (disposed || requestId !== loadId) return
     messages.value = result
-    const valid = new Set(result.map(message => message.id))
-    selectedIds.value = selectedIds.value.filter(id => valid.has(id))
   } catch {
     if (!disposed && requestId === loadId) errorMessage.value = '读取留言失败，请刷新重试'
   }
@@ -45,14 +42,24 @@ async function loadMessages(): Promise<void> {
 onMounted(loadMessages)
 onBeforeUnmount(() => { disposed = true })
 
-function updateModerationMap(next: ModerationStateMap): void {
+function savePreference(key: string, value: string): boolean {
+  const saved = safeStorage.set(key, value)
+  statusMessage.value = ''
+  errorMessage.value = saved ? '' : '本机存储不可用，审核设置未保存'
+  return saved
+}
+
+function updateModerationMap(ids: readonly number[], status: ModerationStatus): boolean {
+  const next = parseModerationMap(safeStorage.get(MODERATION_STATE_STORAGE_KEY))
+  for (const id of ids) next[String(id)] = status
+  if (!savePreference(MODERATION_STATE_STORAGE_KEY, JSON.stringify(next))) return false
   moderationMap.value = next
-  safeStorage.set(MODERATION_STATE_STORAGE_KEY, JSON.stringify(next))
+  return true
 }
 
 function toggleHideFlagged(): void {
-  hideFlaggedOnWall.value = !hideFlaggedOnWall.value
-  safeStorage.set(MODERATION_HIDE_WALL_STORAGE_KEY, hideFlaggedOnWall.value ? '1' : '0')
+  const next = !hideFlaggedOnWall.value
+  if (savePreference(MODERATION_HIDE_WALL_STORAGE_KEY, next ? '1' : '0')) hideFlaggedOnWall.value = next
 }
 
 const auditReport = computed(() =>
@@ -111,11 +118,15 @@ const filteredItems = computed<AuditedItem[]>(() => {
   return list
 })
 
-const allVisibleSelected = computed(() => {
-  if (filteredItems.value.length === 0) return false
-  const selectedSet = new Set(selectedIds.value)
-  return filteredItems.value.every((item) => selectedSet.has(item.message.id))
-})
+watch(filteredItems, items => {
+  if (!selectedIds.value.length) return
+  const visible = new Set(items.map(item => item.message.id))
+  selectedIds.value = selectedIds.value.filter(id => visible.has(id))
+}, { flush: 'sync' })
+
+const allVisibleSelected = computed(() =>
+  filteredItems.value.length > 0 && selectedIds.value.length === filteredItems.value.length,
+)
 
 function isSelected(id: number): boolean {
   return selectedIds.value.includes(id)
@@ -124,40 +135,24 @@ function isSelected(id: number): boolean {
 function toggleSelect(id: number): void {
   if (isSelected(id)) {
     selectedIds.value = selectedIds.value.filter((item) => item !== id)
-  } else {
+  } else if (filteredItems.value.some(item => item.message.id === id)) {
     selectedIds.value = [...selectedIds.value, id]
   }
 }
 
 function toggleSelectAllVisible(): void {
-  if (allVisibleSelected.value) {
-    const visibleSet = new Set(filteredItems.value.map((i) => i.message.id))
-    selectedIds.value = selectedIds.value.filter((id) => !visibleSet.has(id))
-  } else {
-    const merged = new Set([...selectedIds.value, ...filteredItems.value.map((i) => i.message.id)])
-    selectedIds.value = Array.from(merged)
-  }
+  selectedIds.value = allVisibleSelected.value ? [] : filteredItems.value.map(item => item.message.id)
 }
 
 function setSingleStatus(id: number, status: ModerationStatus): void {
-  const next: ModerationStateMap = {
-    ...moderationMap.value,
-    [String(id)]: status,
-  }
-  updateModerationMap(next)
+  if (!updateModerationMap([id], status)) return
   statusMessage.value = `留言 #${id} 已标记为「${statusLabel(status)}」`
-  errorMessage.value = ''
 }
 
 function applyBatchStatus(status: ModerationStatus): void {
-  if (selectedIds.value.length === 0) return
-  const next: ModerationStateMap = { ...moderationMap.value }
-  for (const id of selectedIds.value) {
-    next[String(id)] = status
-  }
-  updateModerationMap(next)
-  statusMessage.value = `已将 ${selectedIds.value.length} 条留言批量设为「${statusLabel(status)}」`
-  errorMessage.value = ''
+  const ids = selectedIds.value
+  if (!ids.length || !updateModerationMap(ids, status)) return
+  statusMessage.value = `已将 ${ids.length} 条留言批量设为「${statusLabel(status)}」`
   selectedIds.value = []
 }
 
@@ -180,7 +175,6 @@ async function deleteFromCloud(targets: number[]): Promise<void> {
       await props.deleteMessage(id)
       if (disposed) return
       messages.value = messages.value.filter(message => message.id !== id)
-      selectedIds.value = selectedIds.value.filter(selected => selected !== id)
     }
     statusMessage.value = targets.length === 1 ? `已从云端删除留言 #${targets[0]}` : `已从云端批量删除 ${targets.length} 条留言`
   } catch (err) {

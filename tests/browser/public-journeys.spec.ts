@@ -1,5 +1,33 @@
 import { test, expect } from '@playwright/test'
 
+test('oversized pastes and unavailable guestbook replies keep the whole draft and the original target', async ({ page }) => {
+  const messages = [{ id: 1, nickname: '小鱼', content: '主楼', created_at: 1, parent_id: null }]
+  const submitted: unknown[] = []
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.route('**/api/guestbook', route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: { messages } })
+    if (route.request().method() !== 'POST') return route.abort()
+    submitted.push(route.request().postDataJSON())
+    return route.fulfill({ status: 503, json: { error: '留言回复暂不可用，请稍后再试或取消回复' } })
+  })
+  await page.goto('/guestbook')
+  await page.getByRole('button', { name: '回复 小鱼' }).press('Enter')
+  const input = page.getByLabel('留言内容', { exact: true })
+  const publish = page.getByRole('button', { name: '发布留言' })
+  const draft = '文'.repeat(499) + '🐾'
+  await input.fill(draft)
+  await publish.click()
+  await expect(page.getByRole('alert')).toContainText('500')
+  await expect(input).toHaveValue(draft)
+  expect(submitted).toEqual([])
+  await input.fill(draft.slice(1))
+  await input.press('Control+Enter')
+  await expect(page.getByRole('alert')).toContainText('回复暂不可用')
+  await expect(input).toHaveValue(draft.slice(1))
+  await expect(page.getByRole('button', { name: '取消回复' })).toBeVisible()
+  expect(submitted).toEqual([{ nickname: '', content: draft.slice(1), parent_id: 1 }])
+})
+
 test('replying to a guestbook reply sends its direct parent and does not rewrite a full draft', async ({ page }) => {
   const messages = [
     { id: 2, nickname: '访客甲', content: '第一条回复', parent_id: 1, created_at: 2 },
@@ -28,6 +56,26 @@ test('replying to a guestbook reply sends its direct parent and does not rewrite
   expect(submitted).toEqual([{ nickname: '', content: draft, parent_id: 2 }])
 })
 
+test('a long local note is kept intact until the reader shortens it', async ({ page }) => {
+  const post = { slug: 'qa-note', title: '笔记测试', content_md: '正文', status: 'published', author: 'tangwz', tags: '', created_at: 1, updated_at: 1 }
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.route('**/api/posts/qa-note', route => route.fulfill({ json: { post, previous: null, next: null } }))
+  await page.goto('/blog/qa-note')
+  await page.getByText('更多阅读工具与本机笔记', { exact: true }).click()
+  await page.getByRole('button', { name: '打开阅读反馈与本地笔记' }).click()
+  const input = page.getByLabel('记下一句阅读笔记（仅本机可见）')
+  const draft = '文'.repeat(239) + '🐾'
+  await input.fill(draft)
+  await input.press('Control+Enter')
+  await expect(input).toHaveValue(draft)
+  await expect(input).toHaveAccessibleDescription(/241 \/ 240.*不能超过 240/)
+  await expect(page.locator('.note-item')).toHaveCount(0)
+  await input.fill(draft.slice(1))
+  await input.press('Control+Enter')
+  await expect(page.locator('.note-item')).toContainText(draft.slice(1))
+  await expect(input).toHaveValue('')
+})
+
 test('readers can retry an article and reopen its Chinese section link', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' })
   const title = '冬日札记'
@@ -52,7 +100,9 @@ test('readers can retry an article and reopen its Chinese section link', async (
   const otherHeading = page.getByRole('heading', { name: '大雪', exact: true })
   const ink = () => otherHeading.evaluate(el => getComputedStyle(el).color)
   await expect(heading).toBeFocused()
-  await expect(sectionLink).toHaveAttribute('aria-current', 'location')
+  const narrow = await page.evaluate(() => window.matchMedia('(max-width: 720px)').matches)
+  await expect(page.locator('.post-outline')).toHaveJSProperty('open', !narrow)
+  await expect(page.locator('.post-outline a[aria-current="location"]')).toHaveText('冬至')
   await expect(heading).not.toHaveCSS('color', await ink())
   const link = new URL(page.url())
   expect(link.searchParams.get('source')).toBe('feed')

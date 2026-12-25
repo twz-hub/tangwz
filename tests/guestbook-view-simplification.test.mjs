@@ -148,6 +148,32 @@ test('changing nested reply targets preserves the draft and submits only the cho
   await view.unmount()
 })
 
+test('a pasted nickname or message is rejected intact, and holding the shortcut never submits a draft', async () => {
+  const view = loadView()
+  await view.mount()
+  const { state } = view
+  const nickname = '名'.repeat(18) + '🐾'
+  const content = '文'.repeat(498) + '🐾'
+  for (const [name, text, limit] of [['超' + nickname, content, 20], [nickname, '超' + content, 500]]) {
+    state.nickname.value = name
+    state.content.value = text
+    await state.submit()
+    assert.equal(state.nickname.value, name)
+    assert.equal(state.content.value, text)
+    assert.match(state.composerError.value, new RegExp(String(limit)))
+  }
+  assert.doesNotMatch(await view.render(), /<(?:input|textarea)\b[^>]*maxlength/)
+  state.content.value = content
+  for (const options of [{ repeat: true }, { isComposing: true }, { keyCode: 229 }]) {
+    state.onComposerKeydown({ key: 'Enter', metaKey: true, preventDefault() {}, ...options })
+  }
+  assert.equal(view.calls.posts.length, 0)
+  state.onComposerKeydown({ key: 'Enter', ctrlKey: true, preventDefault() {} })
+  await flush()
+  assert.deepEqual(view.calls.posts, [{ nickname, content, parentId: null }])
+  await view.unmount()
+})
+
 test('sticker insertion enforces the 500-character boundary without opening extra UI', async () => {
   const view = loadView()
   const { state } = view

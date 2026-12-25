@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { nextTick, ref, useId } from 'vue'
-import { MAX_NOTES_PER_POST, NOTE_MAX_LENGTH, useBlogInteractions } from '@/composables/useBlogInteractions'
+import { NOTE_MAX_LENGTH, useBlogInteractions } from '@/composables/useBlogInteractions'
 
 const props = defineProps<{ slug: string; title: string }>()
 const noteInputId = `blog-note-${useId()}`
@@ -30,10 +30,6 @@ function submitNote(): void {
     validationError.value = '笔记不能包含控制字符。'
     return
   }
-  if (notes.value.length >= MAX_NOTES_PER_POST) {
-    validationError.value = `每篇文章最多保存 ${MAX_NOTES_PER_POST} 条本地笔记，请先删除一条。`
-    return
-  }
   if (addNote(noteDraft.value)) noteDraft.value = ''
   else validationError.value = notice.value
 }
@@ -41,13 +37,15 @@ function submitNote(): void {
 function onNoteKeydown(event: KeyboardEvent): void {
   if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && !event.isComposing && event.keyCode !== 229) {
     event.preventDefault()
-    submitNote()
+    if (!event.repeat) submitNote()
   }
 }
 
 async function deleteNote(id: string): Promise<void> {
   const index = notes.value.findIndex(note => note.id === id)
-  if (!removeNote(id)) return
+  if (index < 0) return
+  validationError.value = ''
+  if (!removeNote(id)) notice.value = '这条笔记已在其他标签页删除。'
   await nextTick()
   const next = Math.min(index, notes.value.length - 1)
   if (next >= 0) deleteButtons.value[next]?.focus()
@@ -90,14 +88,13 @@ function formatTimestamp(timestamp: number): string {
           :id="noteInputId"
           ref="noteInput"
           v-model="noteDraft"
-          maxlength="240"
           rows="3"
           :aria-invalid="Boolean(validationError)"
-          :aria-describedby="`${noteInputId}-count ${noteInputId}-error`"
+          :aria-describedby="validationError ? `${noteInputId}-count ${noteInputId}-error` : `${noteInputId}-count`"
           @input="validationError = ''"
           @keydown="onNoteKeydown"
         ></textarea>
-        <p :id="`${noteInputId}-count`" class="char-count">{{ noteDraft.length }} / 240</p>
+        <p :id="`${noteInputId}-count`" class="char-count">{{ noteDraft.length }} / {{ NOTE_MAX_LENGTH }}</p>
         <p v-if="validationError" :id="`${noteInputId}-error`" class="validation-error" role="alert">{{ validationError }}</p>
         <button class="submit-note" type="submit">保存本地笔记</button>
       </form>

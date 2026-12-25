@@ -1,8 +1,6 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { safeStorage } from '@/utils'
+import { computed, onUnmounted, ref, toRef } from 'vue'
 import {
-  QUIET_HOURS_STORAGE_KEY,
   SMART_REMINDER_PRESETS,
   advanceRecurringReminderWithStreak,
   batchSnoozeOverdueReminders,
@@ -47,12 +45,15 @@ const props = defineProps<{
   nowMs: number
   notificationSupported: boolean
   notificationPermission: NotificationPermission
+  quietHours: QuietHoursConfig
   authorName: (author: string) => string
+  canEditTodo: (id: number) => boolean
 }>()
 
 const emit = defineEmits<{
   updateReminder: [id: number, config: TodoReminderConfig | null]
   requestPermission: []
+  toggleQuietHours: []
   toggleTodo: [id: number]
 }>()
 
@@ -72,32 +73,24 @@ const draftCategory = ref('')
 const testNoticeMessage = ref('')
 let testNoticeTimer: ReturnType<typeof setTimeout> | null = null
 
-function loadQuietHours(): QuietHoursConfig {
-  try {
-    const raw = safeStorage.get(QUIET_HOURS_STORAGE_KEY)
-    if (!raw) return { enabled: false, startHour: 23, endHour: 8 }
-    const parsed = JSON.parse(raw)
-    if (!parsed || typeof parsed !== 'object') {
-      return { enabled: false, startHour: 23, endHour: 8 }
-    }
-    return {
-      enabled: Boolean(parsed.enabled),
-      startHour: typeof parsed.startHour === 'number' ? parsed.startHour : 23,
-      endHour: typeof parsed.endHour === 'number' ? parsed.endHour : 8,
-    }
-  } catch {
-    return { enabled: false, startHour: 23, endHour: 8 }
-  }
+onUnmounted(() => {
+  if (testNoticeTimer) clearTimeout(testNoticeTimer)
+})
+
+const quietHours = toRef(props, 'quietHours')
+
+function canEditTodo(id: number): boolean {
+  return props.canEditTodo(id)
 }
 
-const quietHours = ref<QuietHoursConfig>(loadQuietHours())
+function updateReminder(id: number, config: TodoReminderConfig | null): boolean {
+  if (!props.canEditTodo(id)) return false
+  emit('updateReminder', id, config)
+  return true
+}
 
-function toggleQuietHours(): void {
-  quietHours.value = {
-    ...quietHours.value,
-    enabled: !quietHours.value.enabled,
-  }
-  safeStorage.set(QUIET_HOURS_STORAGE_KEY, JSON.stringify(quietHours.value))
+function toggleTodo(id: number): void {
+  if (props.canEditTodo(id)) emit('toggleTodo', id)
 }
 
 const quietActiveNow = computed(() => isWithinQuietHours(props.nowMs, quietHours.value))
@@ -121,7 +114,7 @@ const snoozeLimitAlerts = computed(() =>
 const quietDeferPreview = computed(() =>
   deferQuietHoursReminders(
     props.reminders,
-    allPendingScheduledModel.value.items,
+    editableScheduledItems.value,
     quietHours.value,
     15,
     false,
@@ -203,6 +196,14 @@ const scheduleConflicts = computed(() =>
   detectReminderScheduleConflicts(allPendingScheduledModel.value.items, 30),
 )
 
+const editableScheduledItems = computed(() =>
+  allPendingScheduledModel.value.items.filter(item => item.dueAt && props.canEditTodo(item.id)),
+)
+const editableOverdueIds = computed(() =>
+  editableScheduledItems.value.filter(item => item.bucket === 'overdue').map(item => item.id),
+)
+const editableConflicts = computed(() => detectReminderScheduleConflicts(editableScheduledItems.value, 30))
+
 const overdueEscalations = computed(() =>
   evaluateOverdueEscalations(allPendingScheduledModel.value.items, props.nowMs),
 )
@@ -259,6 +260,7 @@ function showFeedback(msg: string): void {
 }
 
 function openEditor(item: EnrichedTodoReminderItem): void {
+  if (!props.canEditTodo(item.id)) return
   if (editingId.value === item.id) {
     editingId.value = null
     return
@@ -274,6 +276,7 @@ function openEditor(item: EnrichedTodoReminderItem): void {
 }
 
 function applySmartPreset(presetId: string): void {
+  if (editingId.value === null || !props.canEditTodo(editingId.value)) return
   const preset = SMART_REMINDER_PRESETS.find((p) => p.id === presetId)
   draftDueAt.value = computePresetDueAt(presetId, props.nowMs)
   if (preset && draftPriority.value === 'normal' && preset.priority !== 'normal') {
@@ -282,18 +285,23 @@ function applySmartPreset(presetId: string): void {
 }
 
 function saveEditor(id: number): void {
+  if (!props.canEditTodo(id)) return
   const existing = props.reminders[String(id)]
   const dueAt = draftDueAt.value.trim()
   const priority = draftPriority.value
   const repeat = draftRepeat.value
   const leadMinutes = draftLeadMinutes.value
-  const note = draftNote.value.trim().slice(0, 120)
+  const note = draftNote.value.trim()
+  if (note.length > 120) {
+    showFeedback('备注不能超过 120 字符')
+    return
+  }
   const category = draftCategory.value.trim()
 
   if (!dueAt && priority === 'normal' && repeat === 'none' && !leadMinutes && !note && !category) {
-    emit('updateReminder', id, null)
+    updateReminder(id, null)
   } else {
-    emit('updateReminder', id, {
+    updateReminder(id, {
       ...(dueAt ? { dueAt } : {}),
       ...(priority !== 'normal' ? { priority } : {}),
       ...(repeat !== 'none' ? { repeat } : {}),
@@ -308,7 +316,7 @@ function saveEditor(id: number): void {
 }
 
 function clearReminder(id: number): void {
-  emit('updateReminder', id, null)
+  if (!updateReminder(id, null)) return
   if (editingId.value === id) editingId.value = null
 }
 
@@ -319,7 +327,7 @@ function snoozeItem(
   const existing = props.reminders[String(item.id)]
   const nextDue = computeSnoozedDueAt(props.nowMs, preset)
   const nextCount = (existing?.snoozeCount ?? 0) + 1
-  emit('updateReminder', item.id, {
+  updateReminder(item.id, {
     ...existing,
     dueAt: nextDue,
     snoozedUntil: undefined,
@@ -329,21 +337,19 @@ function snoozeItem(
 }
 
 function batchSnoozeOverdue(preset: '1h' | '3h' | 'tomorrow9am'): void {
-  const overdueItems = allPendingScheduledModel.value.items.filter((i) => i.bucket === 'overdue')
-  if (overdueItems.length === 0) return
-  const overdueIds = overdueItems.map((i) => i.id)
+  const overdueIds = editableOverdueIds.value
+  if (overdueIds.length === 0) return
   const updatedMap = batchSnoozeOverdueReminders(props.reminders, overdueIds, preset, props.nowMs)
   for (const id of overdueIds) {
     const cfg = updatedMap[String(id)]
-    if (cfg) emit('updateReminder', id, cfg)
+    if (cfg) updateReminder(id, cfg)
   }
   showFeedback(`已顺延 ${overdueIds.length} 项逾期提醒`)
 }
 
 function batchSpreadOverdue(): void {
-  const overdueItems = allPendingScheduledModel.value.items.filter((i) => i.bucket === 'overdue')
-  if (overdueItems.length === 0) return
-  const overdueIds = overdueItems.map((i) => i.id)
+  const overdueIds = editableOverdueIds.value
+  if (overdueIds.length === 0) return
   const updatedMap = rescheduleOverdueWithSpacing(
     props.reminders,
     overdueIds,
@@ -353,51 +359,48 @@ function batchSpreadOverdue(): void {
   )
   for (const id of overdueIds) {
     const cfg = updatedMap[String(id)]
-    if (cfg) emit('updateReminder', id, cfg)
+    if (cfg) updateReminder(id, cfg)
   }
   showFeedback(`已智能错峰顺延 ${overdueIds.length} 项逾期提醒`)
 }
 
 function applyFocusWindow(): void {
-  const plan = buildFocusWindowPlan(allPendingScheduledModel.value, props.nowMs, 60, 3)
-  if (plan.deferredIds.length === 0) {
-    showFeedback(plan.summaryText)
-    return
-  }
+  const plan = buildFocusWindowPlan({ ...allPendingScheduledModel.value, items: editableScheduledItems.value }, props.nowMs, 60, 3)
+  if (plan.deferredIds.length === 0) return
   const updatedMap = deferRemindersForFocusWindow(props.reminders, plan.deferredIds, plan.focusEndMs, 15)
   for (const id of plan.deferredIds) {
     const cfg = updatedMap[String(id)]
-    if (cfg) emit('updateReminder', id, cfg)
+    if (cfg) updateReminder(id, cfg)
   }
   showFeedback(plan.summaryText)
 }
 
 function resolveConflicts(): void {
-  if (scheduleConflicts.value.length === 0) return
+  if (editableConflicts.value.length === 0) return
   const updatedMap = resolveScheduleConflictsWithSpacing(
     props.reminders,
-    allPendingScheduledModel.value.items,
+    editableScheduledItems.value,
     props.nowMs,
     30,
   )
-  for (const pair of scheduleConflicts.value) {
-    const cfgA = updatedMap[String(pair.itemAId)]
-    const cfgB = updatedMap[String(pair.itemBId)]
-    if (cfgA) emit('updateReminder', pair.itemAId, cfgA)
-    if (cfgB) emit('updateReminder', pair.itemBId, cfgB)
+  let adjusted = 0
+  for (const item of editableScheduledItems.value) {
+    const config = updatedMap[String(item.id)]
+    if (config && config !== props.reminders[String(item.id)] && updateReminder(item.id, config)) adjusted++
   }
-  showFeedback(`已消解 ${scheduleConflicts.value.length} 处时段冲突`)
+  if (adjusted) showFeedback(`已调整 ${adjusted} 项冲突提醒`)
 }
 
 function advanceRepeatCycle(item: EnrichedTodoReminderItem): void {
+  if (!props.canEditTodo(item.id)) return
   if (item.repeat === 'none') {
-    emit('toggleTodo', item.id)
+    toggleTodo(item.id)
     return
   }
   const existing = props.reminders[String(item.id)]
   const baseDue = item.dueAt ?? computeSnoozedDueAt(props.nowMs, 'tomorrow9')
   const updated = advanceRecurringReminderWithStreak(existing, baseDue, props.nowMs)
-  emit('updateReminder', item.id, updated)
+  updateReminder(item.id, updated)
   showFeedback(`已推进下一周期 · 连续完成 ${updated.streakCount ?? 1} 次`)
 }
 
@@ -439,16 +442,15 @@ function sendTestNotification(): void {
     showFeedback('夜间免打扰生效中，已静默拦截桌面通知')
     return
   }
-  if (props.notificationSupported && props.notificationPermission === 'granted') {
-    try {
-      new Notification('想做的事 · 智能提醒中心', {
-        body: `当前共 ${centerModel.value.summary.totalScheduled} 项提醒，今日到期 ${centerModel.value.summary.todayCount} 项`,
-      })
-    } catch {
-      // 受限环境静默降级
-    }
+  if (!props.notificationSupported || props.notificationPermission !== 'granted') return
+  try {
+    new Notification('想做的事 · 智能提醒中心', {
+      body: `当前共 ${centerModel.value.summary.totalScheduled} 项提醒，今日到期 ${centerModel.value.summary.todayCount} 项`,
+    })
+    showFeedback('已请求发送测试提醒')
+  } catch {
+    showFeedback('测试提醒发送失败，请检查浏览器通知设置')
   }
-  showFeedback('已发送提醒检测')
 }
 
 function applyQuietHoursDefer(): void {
@@ -459,7 +461,7 @@ function applyQuietHoursDefer(): void {
   }
   for (const id of result.deferredIds) {
     const cfg = result.updatedReminders[String(id)]
-    if (cfg) emit('updateReminder', id, cfg)
+    if (cfg) updateReminder(id, cfg)
   }
   showFeedback(`已顺延 ${result.deferredIds.length} 项免打扰时段提醒`)
 }
@@ -557,7 +559,7 @@ async function copyV9BatchPlan(): Promise<void> {
           :class="{ primary: quietHours.enabled }"
           :aria-pressed="quietHours.enabled"
           :title="nextActiveWindow.label"
-          @click="toggleQuietHours"
+          @click="emit('toggleQuietHours')"
         >
           {{ quietHours.enabled ? (quietActiveNow ? '🌙 免打扰生效中' : '🌙 免打扰已开启') : '夜间免打扰 (23:00-08:00)' }}
         </button>
@@ -578,7 +580,7 @@ async function copyV9BatchPlan(): Promise<void> {
         <button type="button" class="rc-btn" @click="exportIcsFile">导出日历 (.ics)</button>
         <button type="button" class="rc-btn" @click="copyScheduleSummary">复制日程</button>
         <button
-          v-if="notificationSupported && notificationPermission !== 'granted'"
+          v-if="notificationSupported && notificationPermission === 'default'"
           type="button"
           class="rc-btn primary"
           @click="emit('requestPermission')"
@@ -589,9 +591,10 @@ async function copyV9BatchPlan(): Promise<void> {
           v-else
           type="button"
           class="rc-btn"
+          :disabled="!notificationSupported || notificationPermission !== 'granted'"
           @click="sendTestNotification"
         >
-          发送测试提醒
+          {{ !notificationSupported ? '不支持浏览器提醒' : notificationPermission === 'denied' ? '浏览器提醒已禁用' : '发送测试提醒' }}
         </button>
       </div>
     </header>
@@ -641,14 +644,14 @@ async function copyV9BatchPlan(): Promise<void> {
 
       <div v-if="centerModel.summary.overdueCount > 0 || scheduleConflicts.length > 0 || allPendingScheduledModel.summary.totalScheduled > 3" class="rc-batch-bar">
         <template v-if="centerModel.summary.overdueCount > 0">
-          <span class="rc-batch-label">一键顺延全部逾期：</span>
-          <button type="button" class="rc-snooze is-batch" @click="batchSnoozeOverdue('1h')">
+          <span class="rc-batch-label">一键顺延我的逾期：</span>
+          <button type="button" class="rc-snooze is-batch" :disabled="!editableOverdueIds.length" @click="batchSnoozeOverdue('1h')">
             全部 +1h
           </button>
-          <button type="button" class="rc-snooze is-batch" @click="batchSnoozeOverdue('tomorrow9am')">
+          <button type="button" class="rc-snooze is-batch" :disabled="!editableOverdueIds.length" @click="batchSnoozeOverdue('tomorrow9am')">
             全部顺延至明早 09:00
           </button>
-          <button type="button" class="rc-snooze is-batch" @click="batchSpreadOverdue">
+          <button type="button" class="rc-snooze is-batch" :disabled="!editableOverdueIds.length" @click="batchSpreadOverdue">
             智能错峰顺延
           </button>
         </template>
@@ -656,6 +659,7 @@ async function copyV9BatchPlan(): Promise<void> {
           v-if="scheduleConflicts.length > 0"
           type="button"
           class="rc-snooze is-batch"
+          :disabled="!editableConflicts.length"
           @click="resolveConflicts"
         >
           一键消解冲突
@@ -664,6 +668,7 @@ async function copyV9BatchPlan(): Promise<void> {
           v-if="allPendingScheduledModel.summary.totalScheduled > 3"
           type="button"
           class="rc-snooze is-batch"
+          :disabled="editableScheduledItems.length <= 3"
           @click="applyFocusWindow"
         >
           专注 1h (顺延其余)
@@ -749,7 +754,8 @@ async function copyV9BatchPlan(): Promise<void> {
             type="button"
             class="rc-check"
             :aria-label="`标记完成：${item.content}`"
-            @click="emit('toggleTodo', item.id)"
+            :disabled="!canEditTodo(item.id)"
+            @click="toggleTodo(item.id)"
           >
             <span class="rc-check-dot" />
           </button>
@@ -790,18 +796,20 @@ async function copyV9BatchPlan(): Promise<void> {
               <button
                 type="button"
                 class="rc-snooze is-complete"
-                @click="emit('toggleTodo', item.id)"
+                :disabled="!canEditTodo(item.id)"
+                @click="toggleTodo(item.id)"
               >
                 快速完成
               </button>
-              <button type="button" class="rc-snooze" @click="snoozeItem(item, '1h')">延后 1h</button>
-              <button type="button" class="rc-snooze" @click="snoozeItem(item, '3h')">延后 3h</button>
-              <button type="button" class="rc-snooze" @click="snoozeItem(item, 'tomorrow9')">明早 9:00</button>
-              <button type="button" class="rc-snooze" @click="snoozeItem(item, 'nextMon9')">下周一</button>
+              <button type="button" class="rc-snooze" :disabled="!canEditTodo(item.id)" @click="snoozeItem(item, '1h')">延后 1h</button>
+              <button type="button" class="rc-snooze" :disabled="!canEditTodo(item.id)" @click="snoozeItem(item, '3h')">延后 3h</button>
+              <button type="button" class="rc-snooze" :disabled="!canEditTodo(item.id)" @click="snoozeItem(item, 'tomorrow9')">明早 9:00</button>
+              <button type="button" class="rc-snooze" :disabled="!canEditTodo(item.id)" @click="snoozeItem(item, 'nextMon9')">下周一</button>
               <button
                 v-if="item.repeat !== 'none'"
                 type="button"
                 class="rc-snooze is-repeat-advance"
+                :disabled="!canEditTodo(item.id)"
                 @click="advanceRepeatCycle(item)"
               >
                 完成并顺延下一周期
@@ -809,7 +817,8 @@ async function copyV9BatchPlan(): Promise<void> {
               <button
                 type="button"
                 class="rc-snooze"
-                :aria-expanded="editingId === item.id"
+                :aria-expanded="editingId === item.id && canEditTodo(item.id)"
+                :disabled="!canEditTodo(item.id)"
                 @click="openEditor(item)"
               >
                 {{ editingId === item.id ? '收起设置' : '调整提醒' }}
@@ -818,6 +827,7 @@ async function copyV9BatchPlan(): Promise<void> {
                 v-if="item.dueAt || item.priority !== 'normal' || item.repeat !== 'none' || item.note || item.category"
                 type="button"
                 class="rc-snooze is-clear"
+                :disabled="!canEditTodo(item.id)"
                 @click="clearReminder(item.id)"
               >
                 清除
@@ -826,7 +836,7 @@ async function copyV9BatchPlan(): Promise<void> {
           </div>
         </div>
 
-        <form v-if="editingId === item.id" class="rc-editor" @submit.prevent="saveEditor(item.id)">
+        <form v-if="editingId === item.id && canEditTodo(item.id)" class="rc-editor" @submit.prevent="saveEditor(item.id)">
           <div class="rc-presets-row">
             <span class="rc-preset-label">快捷预设：</span>
             <button
@@ -871,7 +881,6 @@ async function copyV9BatchPlan(): Promise<void> {
             <input
               v-model="draftNote"
               type="text"
-              maxlength="120"
               class="field rc-note-input"
               placeholder="备注说明（选填，如：提前准备好证件）"
               :aria-label="`备注说明：${item.content}`"

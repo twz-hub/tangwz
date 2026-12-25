@@ -72,7 +72,7 @@ function cancelReply(): void {
 }
 
 function onComposerKeydown(event: KeyboardEvent): void {
-  if (event.isComposing || event.keyCode === 229) return
+  if (event.isComposing || event.keyCode === 229 || event.repeat) return
   if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
     event.preventDefault()
     void submit()
@@ -113,10 +113,18 @@ async function submit(): Promise<void> {
     composerError.value = '写点什么再发布吧'
     return
   }
+  const submittedNickname = nickname.value.trim()
+  if (submittedNickname.length > 20) {
+    composerError.value = '昵称不能超过 20 字符'
+    return
+  }
+  if (content.value.trim().length > MESSAGE_LIMIT) {
+    composerError.value = `留言不能超过 ${MESSAGE_LIMIT} 字符`
+    return
+  }
   posting.value = true
   composerError.value = ''
   const submittedContent = content.value
-  const submittedNickname = nickname.value.trim()
   const submittedTarget = replyTarget.value
   const submittedParentId = submittedTarget?.id ?? null
   const publishedLabel = submittedParentId ? '回复' : '留言'
@@ -169,7 +177,6 @@ function formatDate(timestamp: number): string {
           v-model="content"
           class="field"
           rows="4"
-          :maxlength="MESSAGE_LIMIT"
           placeholder="写点什么…"
           aria-describedby="guestbook-count"
           @keydown="onComposerKeydown"
@@ -197,7 +204,6 @@ function formatDate(timestamp: number): string {
             class="field"
             type="text"
             autocomplete="nickname"
-            maxlength="20"
             placeholder="昵称（可匿名）"
             aria-label="昵称"
           />

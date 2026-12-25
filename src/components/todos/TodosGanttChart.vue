@@ -15,11 +15,10 @@ const props = withDefaults(
     reminders: Record<string, { dueAt?: string; priority?: TodoGanttPriority }>
     assignees: Record<string, 'tangwz' | 'lixq' | 'shared'>
     nowMs?: number
-    currentAuthor?: string | null
+    canEditTodo: (id: number) => boolean
   }>(),
   {
     nowMs: undefined,
-    currentAuthor: null,
   },
 )
 
@@ -107,8 +106,7 @@ const filteredRows = computed(() => {
 })
 
 function canToggle(todo: CoupleTodo): boolean {
-  if (!props.currentAuthor) return true
-  return todo.author === props.currentAuthor
+  return props.canEditTodo(todo.id)
 }
 
 function setWindowDays(days: 7 | 14 | 30): void {
@@ -124,6 +122,7 @@ function resetToToday(): void {
 }
 
 function toggleExpandRow(row: TodoGanttRow): void {
+  if (!props.canEditTodo(row.todo.id)) return
   if (expandedId.value === row.todo.id) {
     expandedId.value = null
     return
@@ -134,6 +133,7 @@ function toggleExpandRow(row: TodoGanttRow): void {
 }
 
 function applyScheduleFor(todoId: number): void {
+  if (!props.canEditTodo(todoId)) return
   const key = String(todoId)
   const s = draftStart.value.trim()
   const e = draftEnd.value.trim()
@@ -155,6 +155,7 @@ function applyScheduleFor(todoId: number): void {
 }
 
 function clearScheduleFor(todoId: number): void {
+  if (!props.canEditTodo(todoId)) return
   const key = String(todoId)
   const next = { ...schedules.value }
   delete next[key]
@@ -299,6 +300,7 @@ function clearScheduleFor(todoId: number): void {
               <button
                 type="button"
                 class="gantt-task-btn"
+                :disabled="!canToggle(row.todo)"
                 :aria-expanded="expandedId === row.todo.id"
                 :title="`点击调整排期：${row.todo.content}`"
                 @click="toggleExpandRow(row)"
@@ -314,7 +316,8 @@ function clearScheduleFor(todoId: number): void {
             <div
               class="gantt-track-col"
               role="button"
-              tabindex="0"
+              :tabindex="canToggle(row.todo) ? 0 : -1"
+              :aria-disabled="!canToggle(row.todo)"
               :aria-label="`${row.todo.content}：${row.startDate} 至 ${row.endDate}，共 ${row.durationDays} 天（${statusLabel(row.status)}）`"
               @click="toggleExpandRow(row)"
               @keydown.enter.prevent="toggleExpandRow(row)"

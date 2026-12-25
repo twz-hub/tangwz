@@ -4,6 +4,14 @@ Status checked: 2026-12-25 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
+## 第 4 轮审计（本地，基于 c8cbb2b）
+
+- [x] 旧库缺 `guestbook.parent_id` 时普通留言照常读取、发布和频控，回复明确返回 503 并保留草稿。内存 SQLite 验证补列前后行为；未新增或执行生产迁移。审核筛选去除不可见选中项，跨标签合并标记，存储失败不报成功。
+- [x] 留言和本地笔记不再静默截断粘贴内容。阅读反馈按用户看到的状态切换，笔记按最新容量判断，跨标签删除后恢复焦点。后台新稿按快照保护写入和清理；修正设置保存期间回填覆盖、情侣设置重放旧字段、输入法组合误触保存。
+- [x] 待办跨视图按创建者限制写入，普通和日历新增校验长度，按响应 ID 绑定排期及重复周期，区分提交失败和刷新失败。改期保留其他提醒设置；默认规则、提前通知和免打扰接入真实路径，存储和通知失败有反馈。重复日期、持久化与批量操作回归改测实际组件，含月末、同名及换会话案例。
+- [x] 本地沙箱 Chromium、模拟 API，桌面及手机聚焦 32/32（`output/tangwz-r4-browser-final.log`），含根页双卡完整入屏、公开文章与动态、登录前门控及键盘操作。修正移动端目录收起后的当前链接断言和 SPA 返回主页的 robots 断言。非全量 Playwright 或生产比对。未改访客布局、密度和容器宽度，未清理测试留言或处理待决策项。
+- [x] 待办浏览器补验一轮遇到本地 `route.fetch` 连接重置，完整重跑 14/14 通过（`output/tangwz-r4-browser-todos-final.log`）；五个浏览器 spec 单独类型检查通过。预构建待办闭包超限 317 B，改用按需加载后 gzip JS 为 78,496 / 85,000 B，未放宽预算。最终串行 `npm run check` 退出 0：Node 2,947 项，2,941 通过、6 项待构建、0 失败或取消；构建后 23/23（含上述 6 项），Worker／Functions／Vue 类型、构建、200 项资源（114 文件，缺失／孤儿 0）及原预算通过。仍有本机 `%VITE_API_BASE%` 未设置提示，见 `output/tangwz-r4-check-final.log`。
+
 ## 第 3 轮审计（本地，基于 a7f2016）
 
 - [x] 留言的直接回复关系由 Worker 校验、原子写入并读回，不再仅凭前端模拟响应验收。切换回复保留草稿；贴纸放不下时禁用；超长昵称或正文明确拒绝，不截断。列表保留最近 200 条窗口和孤儿独立显示规则。

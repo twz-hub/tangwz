@@ -189,12 +189,12 @@ function loadSettingsForm(): void {
 
 // 直开 /admin 时站点设置可能晚于本组件加载，到达后重预填
 watch(siteSettings, () => {
-  if (JSON.stringify(settingsForm.value) === settingsBaseline) loadSettingsForm()
+  if (!settingsSaving.value && JSON.stringify(settingsForm.value) === settingsBaseline) loadSettingsForm()
 })
 // 头像兜底链的第二环（情侣槽位镜像）同样可能晚到，晚到且表单未改动时重预填，
 // 否则保存公告会把预填的 config 默认头像当真实值提交，顶掉库里现值
 watch(coupleProfile, () => {
-  if (JSON.stringify(settingsForm.value) === settingsBaseline) loadSettingsForm()
+  if (!settingsSaving.value && JSON.stringify(settingsForm.value) === settingsBaseline) loadSettingsForm()
 })
 
 async function prepareSettings(): Promise<void> {
@@ -341,6 +341,7 @@ function logout(): void {
   settingsSaving.value = false
   posts.value = []
   myAuthor.value = 'unknown'
+  draftSnapshot = null
   tokenInput.value = ''
   editing.value = { title: '', summary: '', tags: '', content_md: '', status: 'draft' }
   savedSlug.value = ''
@@ -359,14 +360,25 @@ function resetEditor(): void {
   editing.value = { title: '', summary: '', tags: '', content_md: '', status: 'draft' }
   message.value = ''
   window.clearTimeout(draftTimer)
-  if (leavingExisting) restoreDraft()
-  else if (myAuthor.value !== 'unknown') safeStorage.remove(draftKey.value)
+  if (leavingExisting || !storeDraft(null)) restoreDraft()
 }
 
 // ---------- 写作辅助：Ctrl+S 保存 + 未发布草稿自动暂存（防误关丢稿） ----------
 const DRAFT_KEY = 'tangwz:post-draft'
 const draftKey = computed(() => `${DRAFT_KEY}:${myAuthor.value}`)
 let draftTimer: number | undefined
+let draftSnapshot: string | null = null
+
+function storeDraft(raw: string | null): boolean {
+  if (myAuthor.value === 'unknown') return false
+  const key = draftKey.value
+  if (safeStorage.get(key) !== draftSnapshot) return false
+  if (raw === draftSnapshot) return true
+  if (raw === null) safeStorage.remove(key)
+  else if (!safeStorage.set(key, raw)) return false
+  draftSnapshot = raw
+  return true
+}
 
 function hasDraftText(fields: Record<string, unknown>): boolean {
   return [fields.title, fields.content_md, fields.summary, fields.tags, fields.slug]
@@ -378,11 +390,13 @@ function persistDraft(): boolean {
   const value = editing.value
   if (!loggedIn.value || editingExisting.value) return true
   if (!hasDraftText(value)) {
-    if (myAuthor.value !== 'unknown') safeStorage.remove(draftKey.value)
+    storeDraft(null)
     return true
   }
-  if (myAuthor.value === 'unknown' || !safeStorage.set(draftKey.value, JSON.stringify(value))) {
-    message.value = '无法暂存当前新稿，请先保存到服务器再切换文章'
+  if (!storeDraft(JSON.stringify(value))) {
+    message.value = myAuthor.value !== 'unknown' && safeStorage.get(draftKey.value) !== draftSnapshot
+      ? '其他标签页已更改草稿，本页未暂存，请先保存到服务器再切换文章'
+      : '无法暂存当前新稿，请先保存到服务器再切换文章'
     return false
   }
   return true
@@ -401,8 +415,8 @@ watch(
 /** 进页面时若上次有没发出去的草稿，静默恢复 */
 function restoreDraft(): void {
   if (myAuthor.value === 'unknown') return
-  const raw = safeStorage.get(draftKey.value) ??
-    (myAuthor.value === 'all' ? safeStorage.get(DRAFT_KEY) : null)
+  draftSnapshot = safeStorage.get(draftKey.value)
+  const raw = draftSnapshot ?? (myAuthor.value === 'all' ? safeStorage.get(DRAFT_KEY) : null)
   if (!raw) return
   try {
     const draft: unknown = JSON.parse(raw)
@@ -419,18 +433,19 @@ function restoreDraft(): void {
       }
       savedSlug.value = ''
       message.value = '已恢复上次未发布的草稿'
-      if (safeStorage.set(draftKey.value, JSON.stringify(editing.value)) && myAuthor.value === 'all') {
+      if (draftSnapshot === null && storeDraft(JSON.stringify(editing.value)) && safeStorage.get(DRAFT_KEY) === raw) {
         safeStorage.remove(DRAFT_KEY)
       }
     }
   } catch {
-    safeStorage.remove(draftKey.value)
+    storeDraft(null)
   }
 }
 
 function onKeyDown(event: KeyboardEvent): void {
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
     if (!loggedIn.value) return
+    if (event.isComposing || event.keyCode === 229) return
     event.preventDefault()
     if (event.repeat || editorBusy.value || editorLoading.value) return
     if (editing.value.title?.trim() && editing.value.content_md?.trim()) {
@@ -492,7 +507,6 @@ async function save(status: 'published' | 'draft'): Promise<void> {
   saving.value = true
   editorRequestId++
   const currentSession = sessionId
-  const savedDraftKey = draftKey.value
   const savingNewDraft = !editingExisting.value
   message.value = ''
   try {
@@ -509,8 +523,10 @@ async function save(status: 'published' | 'draft'): Promise<void> {
     savedSlug.value = result.slug
     editing.value = { ...editing.value, slug: result.slug, status }
     window.clearTimeout(draftTimer)
-    if (savingNewDraft) safeStorage.remove(savedDraftKey)
     message.value = `已保存（${status === 'draft' ? '草稿' : '已发布'}）`
+    if (savingNewDraft && myAuthor.value !== 'unknown' && !storeDraft(null) && safeStorage.get(draftKey.value) !== null) {
+      message.value += '，检测到其他标签页草稿，已保留'
+    }
     try {
       const refreshed = await adminListPosts(token.value)
       if (currentSession === sessionId) posts.value = refreshed

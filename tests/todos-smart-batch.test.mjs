@@ -27,17 +27,3 @@ test('TodosStatsPanel contains weekly report copy and export', () => {
   assert.match(statsPanelSource, /exportWeeklyReport/)
   assert.match(statsPanelSource, /todos-weekly-report\.md/)
 })
-
-test('batch selection, recurrence rule, and weekly report formatting logic', () => {
-  const todos = [
-    { id: 1, content: 'A', done: false, author: 'tangwz' },
-    { id: 2, content: 'B', done: false, author: 'tangwz' },
-    { id: 3, content: 'C', done: true, author: 'lixq' },
-  ]
-  const selected = new Set([1, 2])
-  const completed = todos.map((t) => (selected.has(t.id) ? { ...t, done: true } : t))
-  assert.equal(completed.filter((t) => t.done).length, 3)
-
-  const afterDelete = todos.filter((t) => !selected.has(t.id))
-  assert.deepEqual(afterDelete.map((t) => t.id), [3])
-})

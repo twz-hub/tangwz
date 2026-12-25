@@ -182,7 +182,7 @@ async function loadProfileForm(currentSession: number): Promise<void> {
         profileForm.value[field] = loadedProfile[field]
       }
     }
-    profileBaselineFields = loadedProfile
+    profileBaselineFields = p ? loadedProfile : { ...loadedProfile, name1: '', name2: '', anniversary: '', quotes: '' }
     profileLoadBaseline = null
     profileReady.value = true
   } catch (error) {
@@ -213,20 +213,14 @@ async function saveProfile(): Promise<void> {
   }
   // 按登录身份提交：名字/头像只能改自己的，纪念日/情话共同维护。
   // 头像只在改过时提交（预填兜底值原样提交会被白名单拒绝或顶掉镜像）
-  const payload: Partial<CoupleProfile> = {
-    anniversary: profileForm.value.anniversary,
-    quotes: profileForm.value.quotes,
+  const payload: Partial<CoupleProfile> = {}
+  const fields: (keyof CoupleProfile)[] = ['anniversary', 'quotes', isTangwz ? 'name1' : 'name2', isTangwz ? 'avatar1' : 'avatar2']
+  for (const field of fields) {
+    if (profileForm.value[field] !== profileBaselineFields[field]) payload[field] = profileForm.value[field]
   }
-  if (isTangwz) {
-    payload.name1 = profileForm.value.name1
-    if (profileForm.value.avatar1 !== profileBaselineFields.avatar1) {
-      payload.avatar1 = profileForm.value.avatar1
-    }
-  } else {
-    payload.name2 = profileForm.value.name2
-    if (profileForm.value.avatar2 !== profileBaselineFields.avatar2) {
-      payload.avatar2 = profileForm.value.avatar2
-    }
+  if (Object.keys(payload).length === 0) {
+    profileMessage.value = '空间设置没有改动'
+    return
   }
   profileSaving.value = true
   try {
