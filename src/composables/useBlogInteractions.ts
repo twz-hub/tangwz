@@ -112,9 +112,9 @@ export function useBlogInteractions(slugSource: () => string) {
 
   function toggleReaction(key: ReactionKey): boolean {
     if (!slug.value || !['like', 'insight', 'revisit'].includes(key)) return false
+    const enabled = !reactions.value[key]
     refreshRecords()
     const record = active.value
-    const enabled = !record.reactions[key]
     const evicted = save(slug.value, { ...record, reactions: { ...record.reactions, [key]: enabled } })
     notice.value = (enabled ? '已标记阅读反馈（仅本机）。' : '已取消阅读反馈。') + (evicted ? '容量已满，已移除较早文章的本地反馈和笔记。' : '')
     return true

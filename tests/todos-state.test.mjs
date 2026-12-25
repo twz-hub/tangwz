@@ -5,6 +5,7 @@ import vm from 'node:vm'
 import { compileScript, parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
 import * as vue from 'vue'
+import * as reminderTools from '../src/lib/todoReminders.ts'
 import { replaceOwnedTodoMetadata } from '../src/lib/todo-management-queue.ts'
 
 const source = readFileSync(new URL('../src/views/TodosView.vue', import.meta.url), 'utf8')
@@ -20,10 +21,11 @@ function deferred() {
   return { promise, resolve }
 }
 
-function setup(api = {}) {
+function setup(api = {}, { Notification, storage } = {}) {
   const module = { exports: {} }
   const imports = {
     '@/lib/api': { coupleCheckAuth: async () => 'tangwz', fetchCoupleTodos: async () => [{ ...todo }], ...api },
+    '@/lib/todoReminders': reminderTools,
     '@/lib/todoQuadrants': {
       QUADRANT_META: [],
       classifyTodoQuadrant: () => 'q4',
@@ -45,10 +47,10 @@ function setup(api = {}) {
       sanitizeTodoComments: (v) => v || {},
       sanitizeTodoActivityLog: (v) => Array.isArray(v) ? v : [],
     },
-    '@/utils': { safeStorage: { get: () => null, set: noop, remove: noop } },
+    '@/utils': { safeStorage: storage ?? { get: () => null, set: () => true, remove: noop } },
   }
   vm.runInNewContext(script, {
-    module, exports: module.exports, console, window: { confirm: () => true },
+    module, exports: module.exports, console, Notification, window: { confirm: () => true, ...(Notification ? { Notification } : {}) },
     require(id) {
       if (id === 'vue') return { ...vue, onMounted: noop, onUnmounted: noop }
       if (id.endsWith('.vue')) return {}
@@ -121,6 +123,196 @@ test('locking clears every queue filter before unlocking as a different author',
   assert.deepEqual(Array.from(state.filteredTodos.value, (item) => item.id), [1, 2])
 })
 
+test('the todo composer keeps invalid drafts intact and accepts exactly 100 characters including an emoji', async () => {
+  const writes = []
+  const state = setup({ coupleCreateTodo: async (_token, content) => writes.push(content) })
+  await state.login('token')
+  const valid = '文'.repeat(98) + '🐾'
+  for (const text of ['   ', '前' + valid]) {
+    state.content.value = text
+    await state.add()
+    assert.equal(state.content.value, text)
+    assert.match(state.composerError.value, text.trim() ? /100/ : /填|写|空/)
+  }
+  assert.deepEqual(writes, [])
+  assert.doesNotMatch(source.match(/<input\s+v-model="content"[^>]*>/)[0], /maxlength/)
+  state.content.value = valid
+  state.onComposerEnter({ repeat: true })
+  state.onComposerEnter({ isComposing: true })
+  state.onComposerEnter({ keyCode: 229 })
+  assert.deepEqual(writes, [])
+  await state.add()
+  assert.deepEqual(writes, [valid])
+  assert.equal(state.content.value, '')
+  assert.equal(state.composerError.value, '')
+})
+
+test('recurrence and calendar scheduling use the returned ID, never the latest matching title', async () => {
+  const items = [{ ...todo }]
+  const state = setup({
+    fetchCoupleTodos: async () => items.slice(),
+    coupleCreateTodo: async () => {
+      const id = items.length + 1
+      items.push({ ...todo, id }, { ...todo, id: id + 1 })
+      return id
+    },
+  })
+  await state.login('token')
+  state.content.value = todo.content
+  state.newTodoRecurrence.value = 'weekly'
+  await state.add()
+  assert.deepEqual({ ...state.todoRecurrences.value }, { 2: 'weekly' })
+  state.content.value = '尚未提交的新草稿'
+  state.newTodoRecurrence.value = 'daily'
+  assert.equal(await state.createTodo(todo.content, '2026-12-27'), true)
+  assert.deepEqual(Object.keys(state.reminders.value), ['4'])
+  assert.equal(state.reminders.value[4].dueAt, '2026-12-27T18:00')
+  assert.equal(state.content.value, '尚未提交的新草稿')
+  assert.equal(state.newTodoRecurrence.value, 'daily')
+  state.lock()
+  assert.equal(state.newTodoRecurrence.value, 'none')
+})
+
+test('recurrence rules persist through the actual view storage adapter and reload', async () => {
+  const storage = new Map()
+  const api = { fetchCoupleTodos: async () => [1, 2, 3].map(id => ({ ...todo, id })) }
+  const state = setup(api, { storage })
+  await state.login('token')
+  state.setTodoRecurrence(1, 'daily')
+  state.setTodoRecurrence(2, 'weekly')
+  state.setTodoRecurrence(3, 'monthly')
+  assert.deepEqual(JSON.parse(storage.get('tangwz:todo-recurrence')), { 1: 'daily', 2: 'weekly', 3: 'monthly' })
+  const restored = setup(api, { storage })
+  await restored.login('token')
+  assert.deepEqual([1, 2, 3].map(id => restored.getTodoRecurrence(id)), ['daily', 'weekly', 'monthly'])
+})
+
+test('the view advances local scheduled dates without losing the time or skipping a short month', () => {
+  const { computeNextDueDate } = setup()
+  assert.equal(computeNextDueDate('2026-12-14', 'daily'), '2026-12-15')
+  assert.equal(computeNextDueDate('2026-12-14', 'weekly'), '2026-12-21')
+  assert.equal(computeNextDueDate('2026-12-14', 'monthly'), '2027-01-14')
+  assert.equal(computeNextDueDate(null, 'daily', new Date(2026, 11, 31)), '2027-01-01')
+  assert.equal(computeNextDueDate('2026-01-31T18:30', 'monthly'), '2026-02-28T18:30')
+  assert.equal(computeNextDueDate('2028-01-31T18:30', 'monthly'), '2028-02-29T18:30')
+})
+
+test('default lead time and repeat rule take effect, survive rescheduling and reset on lock', async () => {
+  const items = []
+  const state = setup({
+    fetchCoupleTodos: async () => items.slice(),
+    coupleCreateTodo: async () => items.push({ ...todo, id: items.length + 1 }),
+    coupleToggleTodo: async () => {},
+  })
+  await state.login('token')
+  state.quickRecurrenceRule.value = 'weekly'
+  state.quickAdvanceMinutes.value = 30
+  state.applyQuickRuleAsDefault()
+  state.content.value = todo.content
+  await state.add()
+  assert.equal(state.newTodoRecurrence.value, 'weekly')
+  assert.equal(state.getReminder(1).leadMinutes, 30)
+  state.openReminderEditor(1)
+  state.draftDueAt.value = '2026-12-27T18:00'
+  state.saveReminderFor(1)
+  assert.equal(state.getReminder(1).leadMinutes, 30)
+  assert.equal(state.getReminder(1).dueAt, '2026-12-27T18:00')
+  await state.toggle(1)
+  assert.equal(state.getReminder(1).dueAt, '2027-01-03T18:00')
+  assert.equal(state.getReminder(1).leadMinutes, 30)
+  assert.match(state.recurrenceNotice.value, /已完成重复任务/)
+  await state.createTodo(todo.content, '2026-12-28')
+  assert.equal(state.getReminder(2).leadMinutes, 30)
+  assert.equal(state.getTodoRecurrence(2), 'weekly')
+  state.lock()
+  assert.equal(state.recurrenceNotice.value, '')
+  assert.equal(state.defaultAdvanceMinutes.value, 0)
+  assert.equal(state.defaultRecurrence.value, 'none')
+})
+
+test('failed reload or missing created ID never invites a duplicate POST or overwrites a namesake', async () => {
+  let reads = 0
+  const state = setup({
+    fetchCoupleTodos: async () => {
+      if (++reads === 3) throw new Error('offline')
+      return [todo]
+    },
+    coupleCreateTodo: async () => undefined,
+  })
+  await state.login('token')
+  assert.equal(await state.createTodo(todo.content, '2026-12-27'), true)
+  assert.match(state.actionError.value, /已添加.*无法定位/)
+  assert.equal(await state.createTodo(todo.content, '2026-12-27'), true)
+  assert.match(state.actionError.value, /已添加.*刷新失败/)
+  assert.deepEqual(Object.keys(state.reminders.value), [])
+})
+
+test('a late calendar reload cannot schedule or display errors in the next session', async () => {
+  const started = deferred()
+  const refresh = deferred()
+  let reads = 0
+  const state = setup({
+    fetchCoupleTodos: async () => {
+      if (++reads !== 2) return [todo]
+      started.resolve()
+      return refresh.promise
+    },
+    coupleCreateTodo: async () => todo.id,
+  })
+  await state.login('token')
+  const pending = state.createTodo(todo.content, '2026-12-27')
+  await started.promise
+  assert.equal(reads, 2)
+  state.lock()
+  await state.login('next-token')
+  refresh.resolve([todo])
+  assert.equal(await pending, false)
+  assert.deepEqual(Object.keys(state.reminders.value), [])
+  assert.equal(state.composerError.value, '')
+  assert.equal(state.actionError.value, '')
+})
+
+test('notification dispatch honors the reminder controls and does not acknowledge a failed notification', async () => {
+  const sent = []
+  let blocked = true
+  class Notification {
+    static permission = 'granted'
+    constructor(_title, { body }) {
+      if (blocked) throw new Error('blocked')
+      sent.push(body)
+    }
+  }
+  const storage = {
+    get: key => key === 'tangwz:todo-quiet-hours' ? JSON.stringify({ enabled: true, startHour: 0, endHour: 0 }) : null,
+    set: () => true, remove: noop,
+  }
+  const state = setup({}, { Notification, storage })
+  await state.login('token')
+  state.updateReminderConfig(todo.id, { dueAt: new Date(Date.now() + 300_000).toISOString(), leadMinutes: 15, notified: false })
+  await state.checkDueNotifications()
+  assert.equal(state.actionError.value, '')
+  state.toggleQuietHours()
+  await state.checkDueNotifications()
+  assert.match(state.actionError.value, /提醒发送失败/)
+  assert.equal(state.getReminder(todo.id).notified, false)
+  blocked = false
+  await state.checkDueNotifications()
+  await state.checkDueNotifications()
+  assert.deepEqual(sent, [todo.content])
+  assert.equal(state.getReminder(todo.id).notified, true)
+})
+
+test('local storage failure is reported for reminders, repeat rules and quiet hours', async () => {
+  const state = setup({}, { storage: { get: () => null, set: () => false, remove: noop } })
+  await state.login('token')
+  state.updateReminderConfig(todo.id, { dueAt: '2026-12-27T10:00' })
+  assert.match(state.actionError.value, /提醒设置未能保存/)
+  state.setTodoRecurrence(todo.id, 'daily')
+  assert.match(state.actionError.value, /重复周期未能保存/)
+  state.toggleQuietHours()
+  assert.match(state.actionError.value, /免打扰设置未能保存/)
+})
+
 test('locking during todo creation releases the next session and ignores the previous completion', async () => {
   const first = deferred(), second = deferred()
   let writes = 0
@@ -167,6 +359,28 @@ for (const [action, api, busy] of [['toggle', 'coupleToggleTodo', 'toggling'], [
     if (action === 'toggle') assert.equal(state.todos.value[0].done, true)
   })
 }
+
+test('batch actions use the real filtered selection and keep the other author’s items unchanged', async () => {
+  for (const action of ['batchCompleteTodos', 'batchDeleteTodos']) {
+    const written = []
+    const state = setup({
+      fetchCoupleTodos: async () => [todo, { ...todo, id: 2 }, { ...todo, id: 3, author: 'lixq' }, { ...todo, id: 4, done: true }],
+      coupleToggleTodo: async (_token, id) => written.push(['toggle', id]),
+      coupleDeleteTodo: async (_token, id) => written.push(['delete', id]),
+    })
+    await state.login('token')
+    state.toggleBatchMode()
+    state.selectAllVisibleTodos()
+    assert.deepEqual(Array.from(state.selectedTodoIds.value), [1, 2])
+    state.applyQuickRuleToSelected()
+    assert.deepEqual({ ...state.todoRecurrences.value }, { 1: 'weekly', 2: 'weekly' })
+    await state[action]()
+    const operation = action === 'batchCompleteTodos' ? 'toggle' : 'delete'
+    assert.deepEqual(written, [[operation, 1], [operation, 2]])
+    assert.deepEqual(Array.from(state.visiblePending.value, item => item.id), [3])
+    assert.deepEqual(Array.from(state.visibleDone.value, item => item.id), operation === 'toggle' ? [1, 2, 4] : [4])
+  }
+})
 
 test('batch completion continues after an item fails and retains only the failed selection', async () => {
   const twoTodos = [

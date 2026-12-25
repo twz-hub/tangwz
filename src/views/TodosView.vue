@@ -57,6 +57,7 @@ const TOKEN_KEY = 'tangwz:couple-token'
 const AUTHOR_KEY = 'tangwz:couple-author'
 const ORDER_KEY = 'tangwz:todos-order'
 const REMINDERS_KEY = 'tangwz:todo-reminders'
+const QUIET_HOURS_STORAGE_KEY = 'tangwz:todo-quiet-hours'
 const QUADRANTS_KEY = 'tangwz:todo-quadrants'
 const VIEW_MODE_KEY = 'tangwz:todos-view-mode'
 const HABITS_KEY = 'tangwz:habit-checkins'
@@ -95,7 +96,9 @@ function loadTodoRecurrences(): Record<number, TodoRecurrenceRule> {
 }
 
 function saveTodoRecurrences(map: Record<number, TodoRecurrenceRule>): void {
-  safeStorage.set(RECURRENCE_KEY, JSON.stringify(map))
+  if (!safeStorage.set(RECURRENCE_KEY, JSON.stringify(map))) {
+    actionError.value = '重复周期未能保存，仅在当前页面生效'
+  }
 }
 
 function computeNextDueDate(
@@ -104,10 +107,13 @@ function computeNextDueDate(
   now = new Date(),
 ): string {
   let base = new Date(now.getFullYear(), now.getMonth(), now.getDate())
-  if (typeof baseDateStr === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(baseDateStr)) {
-    const [y, m, d] = baseDateStr.split('-').map(Number)
-    if (y && m && d) {
-      base = new Date(y, m - 1, d)
+  let time = ''
+  if (baseDateStr) {
+    const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(baseDateStr)
+    const due = new Date(dateOnly ? `${baseDateStr}T00:00` : baseDateStr)
+    if (Number.isFinite(due.getTime())) {
+      base = due
+      if (!dateOnly) time = `T${String(due.getHours()).padStart(2, '0')}:${String(due.getMinutes()).padStart(2, '0')}`
     }
   }
   if (rule === 'daily') {
@@ -115,9 +121,10 @@ function computeNextDueDate(
   } else if (rule === 'weekly') {
     base.setDate(base.getDate() + 7)
   } else if (rule === 'monthly') {
-    base.setMonth(base.getMonth() + 1)
+    const lastDay = new Date(base.getFullYear(), base.getMonth() + 2, 0).getDate()
+    base.setMonth(base.getMonth() + 1, Math.min(base.getDate(), lastDay))
   }
-  return formatLocalDateKey(base)
+  return formatLocalDateKey(base) + time
 }
 
 interface HabitItem {
@@ -278,6 +285,7 @@ function removeHabit(id: string): void {
 }
 
 import {
+  type QuietHoursConfig,
   type TodoPriority,
   type TodoReminderConfig as TodoReminder,
 } from '@/lib/todoReminders'
@@ -506,6 +514,7 @@ const showRulePanel = ref(false)
 const quickRecurrenceRule = ref<TodoRecurrenceRule>('weekly')
 const quickAdvanceMinutes = ref<number>(15)
 const defaultAdvanceMinutes = ref<number>(0)
+const defaultRecurrence = ref<TodoRecurrenceRule>('none')
 
 function toggleBatchMode(): void {
   if (!loggedIn.value || batchBusy.value) return
@@ -644,6 +653,7 @@ function applyQuickRuleToSelected(): void {
 
 function applyQuickRuleAsDefault(): void {
   if (!loggedIn.value) return
+  defaultRecurrence.value = quickRecurrenceRule.value
   newTodoRecurrence.value = quickRecurrenceRule.value
   defaultAdvanceMinutes.value = quickAdvanceMinutes.value
   recurrenceNotice.value = `已设为新建默认规则：${RECURRENCE_LABELS[quickRecurrenceRule.value]}，提前 ${quickAdvanceMinutes.value} 分钟提醒`
@@ -955,8 +965,35 @@ const notificationPermission = ref<NotificationPermission>(
 )
 let reminderTimer: number | undefined
 
+function loadQuietHours(): QuietHoursConfig {
+  const defaults = { enabled: false, startHour: 23, endHour: 8 }
+  try {
+    const parsed = JSON.parse(safeStorage.get(QUIET_HOURS_STORAGE_KEY) ?? 'null')
+    if (!parsed || typeof parsed !== 'object') return defaults
+    return {
+      enabled: Boolean(parsed.enabled),
+      startHour: typeof parsed.startHour === 'number' ? parsed.startHour : defaults.startHour,
+      endHour: typeof parsed.endHour === 'number' ? parsed.endHour : defaults.endHour,
+    }
+  } catch {
+    return defaults
+  }
+}
+
+const quietHours = ref(loadQuietHours())
+
+function toggleQuietHours(): void {
+  if (!loggedIn.value) return
+  quietHours.value = { ...quietHours.value, enabled: !quietHours.value.enabled }
+  if (!safeStorage.set(QUIET_HOURS_STORAGE_KEY, JSON.stringify(quietHours.value))) {
+    actionError.value = '免打扰设置未能保存，仅在当前页面生效'
+  }
+}
+
 function saveReminders(): void {
-  safeStorage.set(REMINDERS_KEY, JSON.stringify(reminders.value))
+  if (!safeStorage.set(REMINDERS_KEY, JSON.stringify(reminders.value))) {
+    actionError.value = '提醒设置未能保存，仅在当前页面生效'
+  }
 }
 
 function getReminder(id: number): TodoReminder | undefined {
@@ -977,28 +1014,9 @@ function openReminderEditor(id: number): void {
 }
 
 function saveReminderFor(id: number): void {
-  const todo = todos.value.find((item) => item.id === id)
-  if (!loggedIn.value || !todo || !isMine(todo)) return
-  const key = String(id)
-  const dueAt = draftDueAt.value.trim()
-  const priority = draftPriority.value
-  if (!dueAt && priority === 'normal') {
-    const next = { ...reminders.value }
-    delete next[key]
-    reminders.value = next
-  } else {
-    reminders.value = {
-      ...reminders.value,
-      [key]: {
-        ...(dueAt ? { dueAt } : {}),
-        ...(priority !== 'normal' ? { priority } : {}),
-        notified: false,
-      },
-    }
-  }
-  saveReminders()
+  if (!canEditTodo(id)) return
+  rescheduleReminder(id, draftDueAt.value.trim(), draftPriority.value)
   editingReminderId.value = null
-  checkDueNotifications()
 }
 
 function clearReminderFor(id: number): void {
@@ -1027,6 +1045,24 @@ function updateReminderConfig(id: number, config: TodoReminder | null): void {
   }
   saveReminders()
   checkDueNotifications()
+}
+
+function rescheduleReminder(id: number, dueAt: string, priority: TodoPriority): void {
+  const previous = getReminder(id)
+  const keep = dueAt || priority !== 'normal' || previous?.note || previous?.category || previous?.leadMinutes || previous?.repeat
+  updateReminderConfig(id, keep ? {
+    ...previous,
+    dueAt: dueAt || undefined,
+    priority,
+    snoozedUntil: undefined,
+    notified: false,
+  } : null)
+}
+
+const ownedTodoIds = computed(() => new Set(todos.value.filter(isMine).map(todo => todo.id)))
+
+function canEditTodo(id: number): boolean {
+  return loggedIn.value && ownedTodoIds.value.has(id)
 }
 
 function getDueBadge(todo: CoupleTodo): { label: string; tone: 'overdue' | 'today' | 'soon' | 'scheduled' } | null {
@@ -1072,26 +1108,31 @@ async function requestNotificationPermission(): Promise<void> {
   }
 }
 
-function checkDueNotifications(): void {
+async function checkDueNotifications(): Promise<void> {
   nowMs.value = Date.now()
   if (!notificationSupported || notificationPermission.value !== 'granted' || !loggedIn.value) return
+  const currentSession = sessionId
+  const tools = await import('@/lib/todoReminders').catch(() => null)
+  if (currentSession !== sessionId) return
+  if (!tools) {
+    actionError.value = '提醒加载失败，稍后将自动重试'
+    return
+  }
   let changed = false
   const next = { ...reminders.value }
-  for (const todo of todos.value) {
-    if (todo.done) continue
+  const model = tools.buildReminderCenterModel(todos.value, next, nowMs.value)
+  for (const todo of model.items) {
     const key = String(todo.id)
     const rem = next[key]
-    if (!rem?.dueAt || rem.notified) continue
-    const dueMs = new Date(rem.dueAt).getTime()
-    if (!Number.isNaN(dueMs) && dueMs <= nowMs.value) {
-      try {
-        new Notification('想做的事 · 到期提醒', { body: todo.content })
-      } catch {
-        // 忽略受限环境下的通知异常
-      }
-      next[key] = { ...rem, notified: true }
-      changed = true
+    if (!rem || !tools.shouldTriggerReminderNotification(todo, Boolean(rem.notified), nowMs.value, quietHours.value).shouldNotify) continue
+    try {
+      new Notification('想做的事 · 到期提醒', { body: todo.content })
+    } catch {
+      actionError.value = '到期提醒发送失败，请检查浏览器通知设置'
+      break
     }
+    next[key] = { ...rem, notified: true }
+    changed = true
   }
   if (changed) {
     reminders.value = next
@@ -1236,6 +1277,10 @@ function lock(): void {
   draftTag.value = ''
   tokenInput.value = ''
   content.value = ''
+  newTodoRecurrence.value = 'none'
+  defaultRecurrence.value = 'none'
+  defaultAdvanceMinutes.value = 0
+  recurrenceNotice.value = ''
   composerError.value = ''
   selectedTag.value = 'all'
   actionError.value = ''
@@ -1254,32 +1299,52 @@ async function refreshTodos(currentSession: number): Promise<void> {
 }
 
 async function add(): Promise<void> {
-  if (!loggedIn.value || adding.value || !content.value.trim()) return
+  await createTodo(content.value)
+}
+
+async function createTodo(rawContent: string, dateKey?: string): Promise<boolean> {
+  if (!loggedIn.value || adding.value) return false
+  const submitted = rawContent.trim()
+  if (!submitted || submitted.length > 100) {
+    composerError.value = submitted ? '待办不能超过 100 字符' : '先写下想做的事再添加'
+    return false
+  }
   const currentSession = sessionId
-  const submitted = content.value
+  const recurrence = dateKey ? defaultRecurrence.value : newTodoRecurrence.value
+  const leadMinutes = defaultAdvanceMinutes.value
+  const hasRule = dateKey || recurrence !== 'none' || leadMinutes > 0
   adding.value = true
   composerError.value = ''
+  actionError.value = ''
   try {
-    const pendingRecurrence = newTodoRecurrence.value
-    await coupleCreateTodo(token.value, submitted)
-    if (currentSession !== sessionId) return
-    if (content.value === submitted) content.value = ''
-    newTodoRecurrence.value = 'none'
+    const createdId = await coupleCreateTodo(token.value, submitted)
+    if (currentSession !== sessionId) return false
+    if (!dateKey && content.value === rawContent) {
+      content.value = ''
+      if (newTodoRecurrence.value === recurrence) newTodoRecurrence.value = defaultRecurrence.value
+    }
     try {
       await refreshTodos(currentSession)
-      if (pendingRecurrence !== 'none') {
-        const created = [...todos.value]
-          .filter((item) => item.content === submitted.trim())
-          .sort((a, b) => b.id - a.id)[0]
-        if (created) {
-          setTodoRecurrence(created.id, pendingRecurrence)
+    } catch {
+      if (currentSession !== sessionId) return false
+      actionError.value = '已添加，列表刷新失败，请重新解锁后查看' + (hasRule ? '并手动设置提醒或重复周期' : '')
+      return true
+    }
+    if (currentSession !== sessionId) return false
+    if (hasRule) {
+      if (createdId === undefined || !canEditTodo(createdId)) {
+        actionError.value = '已添加，但无法定位新事项，请手动设置提醒或重复周期'
+      } else {
+        if (recurrence !== 'none') setTodoRecurrence(createdId, recurrence)
+        if (dateKey || leadMinutes) {
+          updateReminderConfig(createdId, { dueAt: dateKey ? `${dateKey}T18:00` : undefined, leadMinutes, notified: false })
         }
       }
-    } catch {
-      if (currentSession === sessionId) actionError.value = '已添加，列表刷新失败，请重新解锁后查看'
     }
+    return true
   } catch (error) {
     if (currentSession === sessionId) composerError.value = error instanceof Error ? error.message : '添加失败'
+    return false
   } finally {
     if (currentSession === sessionId) adding.value = false
   }
@@ -1287,7 +1352,7 @@ async function add(): Promise<void> {
 
 /** 中文输入法按 Enter 上屏候选词时 keydown 带 isComposing（旧引擎是 229 码），不能当成提交 */
 function onComposerEnter(event: KeyboardEvent): void {
-  if (event.isComposing || event.keyCode === 229) return
+  if (event.isComposing || event.keyCode === 229 || event.repeat) return
   add()
 }
 
@@ -1317,11 +1382,14 @@ async function toggle(id: number, preserveSelectionOnFailure = false): Promise<b
       reminders.value = {
         ...reminders.value,
         [id]: {
+          ...existing,
           dueAt: nextDue,
           priority: existing?.priority ?? 'medium',
+          notified: false,
+          snoozedUntil: undefined,
         },
       }
-      safeStorage.set(REMINDERS_KEY, JSON.stringify(reminders.value))
+      saveReminders()
       recurrenceNotice.value = `已完成重复任务「${todo.content}」（${RECURRENCE_LABELS[rule]}），下次到期：${nextDue}`
     }
     return true
@@ -1743,7 +1811,6 @@ function authorName(key: string): string {
             <input
               v-model="content"
               class="field"
-              maxlength="100"
               aria-label="想做的事"
               placeholder="想去做什么？比如：一起去看一次极光"
               @keydown.enter="onComposerEnter"
@@ -1920,6 +1987,7 @@ function authorName(key: string): string {
                       v-if="getStoredTodoTags(todo.id).includes(tag)"
                       type="button"
                       class="todo-tag-remove"
+                      :disabled="!isMine(todo)"
                       :aria-label="`移除标签 #${tag}`"
                       @click="removeTodoTag(todo.id, tag)"
                     >
@@ -1944,8 +2012,9 @@ function authorName(key: string): string {
                 <button
                   type="button"
                   class="todo-assignee-btn"
+                  :disabled="!isMine(todo)"
                   :data-assignee="getTodoAssignee(todo)"
-                  :title="`负责人：${assigneeLabel(getTodoAssignee(todo))}（点击切换认领/指派）`"
+                  :title="isMine(todo) ? `负责人：${assigneeLabel(getTodoAssignee(todo))}（点击切换认领/指派）` : '仅待办作者可切换负责人'"
                   :aria-label="`切换负责人，当前 ${assigneeLabel(getTodoAssignee(todo))}`"
                   @click="cycleAssignee(todo)"
                 >
@@ -1954,6 +2023,7 @@ function authorName(key: string): string {
                 <button
                   class="mini"
                   type="button"
+                  :disabled="!isMine(todo)"
                   :aria-expanded="editingTagId === todo.id"
                   :aria-label="`管理标签：${todo.content}`"
                   @click="openTagEditor(todo.id)"
@@ -1963,6 +2033,7 @@ function authorName(key: string): string {
                 <button
                   class="mini"
                   type="button"
+                  :disabled="!isMine(todo)"
                   :aria-expanded="editingReminderId === todo.id"
                   :aria-label="`设置提醒与优先级：${todo.content}`"
                   @click="openReminderEditor(todo.id)"
@@ -1986,6 +2057,7 @@ function authorName(key: string): string {
                 </span>
                 <select
                   :value="getTodoRecurrence(todo.id)"
+                  :disabled="!isMine(todo)"
                   class="mini recurrence-inline"
                   aria-label="修改重复周期"
                   @change="setTodoRecurrence(todo.id, ($event.target as HTMLSelectElement).value as TodoRecurrenceRule)"
@@ -2064,6 +2136,7 @@ function authorName(key: string): string {
                     <button
                       class="mini"
                       type="button"
+                      :disabled="!isMine(todo)"
                       :aria-label="`删除评论：${c.text}`"
                       @click="removeTodoComment(todo, c.id)"
                     >
@@ -2075,6 +2148,7 @@ function authorName(key: string): string {
                 <form class="form-row" @submit.prevent="submitTodoComment(todo)">
                   <select
                     :value="commentAuthors[todo.id] ?? (author === 'lixq' ? 'lixq' : 'tangwz')"
+                    :disabled="!isMine(todo)"
                     class="field is-compact"
                     aria-label="评论作者"
                     @change="commentAuthors = { ...commentAuthors, [todo.id]: ($event.target as HTMLSelectElement).value as TodoCollabActor }"
@@ -2085,13 +2159,14 @@ function authorName(key: string): string {
                   </select>
                   <input
                     :value="commentDrafts[todo.id] ?? ''"
+                    :disabled="!isMine(todo)"
                     class="field is-compact"
                     type="text"
                     placeholder="添加协作评论..."
                     :aria-label="`添加评论：${todo.content}`"
                     @input="commentDrafts = { ...commentDrafts, [todo.id]: ($event.target as HTMLInputElement).value }"
                   />
-                  <button class="btn primary" type="submit">发送</button>
+                  <button class="btn primary" type="submit" :disabled="!isMine(todo)">发送</button>
                 </form>
               </div>
             </li>
@@ -2135,7 +2210,7 @@ function authorName(key: string): string {
           :reminders="reminders"
           :assignees="todoAssignees"
           :now-ms="nowMs"
-          :current-author="author"
+          :can-edit-todo="canEditTodo"
           @toggle="toggle"
         />
 
@@ -2149,7 +2224,10 @@ function authorName(key: string): string {
           :now-ms="nowMs"
           :notification-supported="notificationSupported"
           :notification-permission="notificationPermission"
+          :quiet-hours="quietHours"
+          @toggle-quiet-hours="toggleQuietHours"
           :author-name="authorName"
+          :can-edit-todo="canEditTodo"
           @update-reminder="updateReminderConfig"
           @request-permission="requestNotificationPermission"
           @toggle-todo="toggle"
@@ -2165,9 +2243,11 @@ function authorName(key: string): string {
           :habits="habits"
           :now-ms="nowMs"
           :author-name="authorName"
+          :can-edit-todo="canEditTodo"
+          :quick-add="createTodo"
+          :adding="adding"
           @toggle="toggle"
-          @update-due="(id, dueAt, priority) => updateReminderConfig(id, dueAt || priority !== 'normal' ? { ...(dueAt ? { dueAt } : {}), ...(priority !== 'normal' ? { priority } : {}), notified: false } : null)"
-          @quick-add="(text) => { content = text; add() }"
+          @update-due="rescheduleReminder"
         />
 
         <!-- 统计面板视图 -->
@@ -2189,6 +2269,7 @@ function authorName(key: string): string {
           :assignees="todoAssignees"
           :collab-map="collabMap"
           :author-name="authorName"
+          :can-edit-todo="canEditTodo"
           @update:assignees="updateAssignees"
           @update:collab-map="updateCollabMap"
           @toggle-todo="toggle"
@@ -2218,8 +2299,9 @@ function authorName(key: string): string {
                 :key="todo.id"
                 class="quadrant-item"
                 :class="{ 'is-done': todo.done, 'is-dragging': quadrantDraggingId === todo.id }"
-                draggable="true"
-                @dragstart="onQuadrantDragStart(todo.id)"
+                :draggable="isMine(todo)"
+                :style="{ cursor: isMine(todo) ? undefined : 'auto' }"
+                @dragstart="isMine(todo) && onQuadrantDragStart(todo.id)"
                 @dragend="onQuadrantDragEnd"
               >
                 <div class="quadrant-item-main">
@@ -2257,6 +2339,7 @@ function authorName(key: string): string {
                       v-if="getStoredTodoTags(todo.id).includes(tag)"
                       type="button"
                       class="todo-tag-remove"
+                      :disabled="!isMine(todo)"
                       :aria-label="`移除标签 #${tag}`"
                       @click="removeTodoTag(todo.id, tag)"
                     >
@@ -2276,8 +2359,9 @@ function authorName(key: string): string {
                   <button
                   type="button"
                   class="todo-assignee-btn"
+                  :disabled="!isMine(todo)"
                   :data-assignee="getTodoAssignee(todo)"
-                  :title="`负责人：${assigneeLabel(getTodoAssignee(todo))}（点击切换认领/指派）`"
+                  :title="isMine(todo) ? `负责人：${assigneeLabel(getTodoAssignee(todo))}（点击切换认领/指派）` : '仅待办作者可切换负责人'"
                   :aria-label="`切换负责人，当前 ${assigneeLabel(getTodoAssignee(todo))}`"
                   @click="cycleAssignee(todo)"
                 >
@@ -2285,6 +2369,7 @@ function authorName(key: string): string {
                 </button>
                   <select
                     class="quadrant-select"
+                    :disabled="!isMine(todo)"
                     :value="getTodoQuadrant(todo)"
                     :aria-label="`调整象限：${todo.content}`"
                     @change="onQuadrantSelectChange(todo.id, $event)"

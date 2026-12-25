@@ -122,6 +122,68 @@ test('writes re-read cross-tab storage and preserve unrelated and same-article r
   }
 })
 
+test('cross-tab reaction writes preserve the visible click intent after refresh', () => {
+  const sharedStorage = new Map()
+  const first = harness({ sharedStorage })
+  const second = harness({ sharedStorage })
+  try {
+    assert.equal(first.state.toggleReaction('like'), true)
+    assert.equal(second.state.reactions.value.like, false, 'second tab has not observed the first tab yet')
+    assert.equal(second.state.toggleReaction('like'), true)
+    assert.equal(second.state.reactions.value.like, true)
+    assert.equal(JSON.parse(sharedStorage.get(key)).essay.reactions.like, true)
+
+    assert.equal(first.state.toggleReaction('like'), true)
+    assert.equal(JSON.parse(sharedStorage.get(key)).essay.reactions.like, false)
+  } finally {
+    first.scope.stop()
+    second.scope.stop()
+  }
+})
+
+test('stale note-cap UI refreshes before adding after another tab removes a note', () => {
+  const first = harness()
+  for (let index = 0; index < 10; index++) assert.equal(first.state.addNote(`原有笔记 ${index}`), true)
+  const second = harness({ sharedStorage: first.storage })
+  try {
+    const props = vue.reactive({ slug: 'essay', title: '测试文章' })
+    const form = second.scope.run(() => second.component().setup(props, { expose() {} }))
+    const removedId = first.state.notes.value[0].id
+    assert.equal(first.state.removeNote(removedId), true)
+    form.noteDraft.value = '跨标签新增笔记'
+    form.submitNote()
+    assert.equal(form.noteDraft.value, '')
+    assert.deepEqual(JSON.parse(first.storage.get(key)).essay.notes.map(note => note.text).slice(-1), ['跨标签新增笔记'])
+  } finally {
+    first.scope.stop()
+    second.scope.stop()
+  }
+})
+
+test('stale note deletion restores focus and clears obsolete form status', async () => {
+  const first = harness()
+  assert.equal(first.state.addNote('第一条笔记'), true)
+  assert.equal(first.state.addNote('第二条笔记'), true)
+  const second = harness({ sharedStorage: first.storage })
+  try {
+    const props = vue.reactive({ slug: 'essay', title: '测试文章' })
+    const form = second.scope.run(() => second.component().setup(props, { expose() {} }))
+    const removedId = first.state.notes.value[0].id
+    assert.equal(first.state.removeNote(removedId), true)
+    const focus = []
+    form.deleteButtons.value = [{ focus() { focus.push('next') } }]
+    form.noteInput.value = { focus() { focus.push('input') } }
+    form.validationError.value = '旧的满额提示'
+    await form.deleteNote(removedId)
+    assert.deepEqual(focus, ['next'])
+    assert.equal(form.validationError.value, '')
+    assert.match(form.notice.value, /其他标签页/)
+  } finally {
+    first.scope.stop()
+    second.scope.stop()
+  }
+})
+
 test('notes reject empty, overlong and control input, enforce ten notes, and safely remove exact IDs', () => {
   withHarness({}, h => {
     assert.equal(h.helpers.NOTE_MAX_LENGTH, 240)
@@ -224,6 +286,8 @@ test('compiled note form guards IME, submits Ctrl/Cmd+Enter, validates errors an
     state.noteDraft.value = 'x'.repeat(241)
     state.submitNote()
     assert.match(state.validationError.value, /240/)
+    assert.equal(state.noteDraft.value, 'x'.repeat(241))
+    assert.equal(state.notes.value.length, 0)
     state.noteDraft.value = 'bad\u0001'
     state.submitNote()
     assert.match(state.validationError.value, /控制/)
@@ -238,6 +302,9 @@ test('compiled note form guards IME, submits Ctrl/Cmd+Enter, validates errors an
     assert.equal(prevented, 1)
     assert.equal(state.noteDraft.value, '')
     state.noteDraft.value = '第二条'
+    state.onNoteKeydown({ ...event, repeat: true })
+    assert.equal(state.noteDraft.value, '第二条')
+    assert.equal(state.notes.value.length, 1)
     state.onNoteKeydown({ ...event, ctrlKey: false, metaKey: true })
     const focus = []
     state.deleteButtons.value = [{ focus() { focus.push('next') } }]
@@ -265,7 +332,8 @@ test('compiled component renders honest local-only notice, accessible controls, 
     assert.match(html, /aria-pressed="true"/)
     assert.match(html, /<h2[^>]*>阅读反馈与本地笔记<\/h2>/)
     assert.match(html, /<label for="blog-note-[^"]+">记下一句阅读笔记（仅本机可见）/)
-    assert.match(html, /maxlength="240"/)
+    assert.doesNotMatch(html, /<textarea[^>]*maxlength/)
+    assert.match(html, /class="char-count"[^>]*>0 \/ 240</)
     assert.match(html, /role="status" aria-live="polite"/)
     assert.match(html, /&lt;img src=x onerror=alert\(1\)&gt;/)
     assert.doesNotMatch(html, /<img src=x/)

@@ -26,6 +26,14 @@ for (const route of ['/', '/tangwz', '/lixq', '/blog', '/love', '/guestbook', '/
     await page.goto(route)
     await waitForPageReady(page, route)
     await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', `https://www.tangwz.cn${route}`)
+    if (route === '/') {
+      const cards = page.locator('.hub-page .profile-card')
+      await expect(cards).toHaveCount(2)
+      for (const profile of ['tangwz', 'lixq']) {
+        await expect(cards.and(page.locator(`[href="/${profile}"]`))).toBeInViewport({ ratio: 1 })
+      }
+      await expect(page.locator('.hub-page [href^="/admin"]')).toHaveCount(0)
+    }
     const violations = (await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()).violations
     expect(violations.map(({ id, impact, nodes }) => ({ id, impact, selectors: nodes.map((node) => node.target) }))).toEqual([])
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true)
@@ -59,7 +67,7 @@ test('article metadata and not-found state survive SPA navigation', async ({ pag
   await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content', 'noindex, nofollow')
   await page.getByRole('link', { name: '共同主页', exact: true }).click()
   await waitForPageReady(page, '/')
-  await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content', 'index, follow')
+  await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content', 'index, follow, max-image-preview:large')
 })
 
 test('nest renders a nonblank canvas with accessible controls', async ({ page }) => {

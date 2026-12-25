@@ -23,6 +23,7 @@ import {
   toggleTodoSubtask,
   upsertTodoSubtask,
   type CollabHandoffState,
+  type CollabHandoffNudge,
   type TodoAssignee,
   type TodoBlockerState,
   type TodoCollabMap,
@@ -40,6 +41,7 @@ const props = defineProps<{
   assignees: Record<string, TodoAssignee>
   collabMap: TodoCollabMap
   authorName: (key: string) => string
+  canEditTodo: (id: number) => boolean
 }>()
 
 const emit = defineEmits<{
@@ -86,6 +88,12 @@ const recommendation = computed(() =>
   }),
 )
 
+const canRebalance = computed(() => {
+  const ids = recommendation.value.candidateTodoIds
+  return ids.length > 0 && ids.every(props.canEditTodo)
+})
+const canBatchAssign = computed(() => selectedIds.value.length > 0 && selectedIds.value.every(props.canEditTodo))
+
 const workloadSummary = computed(() =>
   computePartnerWorkloadSummary(props.todos, {
     assignees: props.assignees,
@@ -128,20 +136,22 @@ const filteredActivityFeed = computed(() =>
   }),
 )
 
-function resolveNudge(todoId: number, blocker: TodoBlockerState, handoff: CollabHandoffState): void {
-  if (blocker !== 'clear') {
-    updateMeta(todoId, (prev) => setTodoCollabBlocker(prev, 'clear', ''))
+function resolveNudge(nudge: CollabHandoffNudge): void {
+  if (nudge.priority === 'normal') {
+    handoffFilter.value = 'all'
+    expandedTodoId.value = nudge.todoId
     return
   }
-  if (handoff === 'needs-review' || handoff === 'waiting-partner') {
-    updateMeta(todoId, (prev) => ({
+  if (!props.canEditTodo(nudge.todoId)) return
+  if (nudge.blocker !== 'clear') {
+    updateMeta(nudge.todoId, (prev) => setTodoCollabBlocker(prev, 'clear', ''))
+  } else if (nudge.handoff === 'needs-review' || nudge.handoff === 'waiting-partner') {
+    updateMeta(nudge.todoId, (prev) => ({
       ...prev,
       handoff: 'none',
       updatedAt: Date.now(),
     }))
-    return
   }
-  expandedTodoId.value = todoId
 }
 
 const lanesConfig = computed<Array<{ key: TodoAssignee; label: string }>>(() => [
@@ -160,6 +170,7 @@ function filterLaneItems(key: TodoAssignee) {
 }
 
 function updateMeta(todoId: number, updater: (prev: TodoCollabMeta | undefined) => TodoCollabMeta): void {
+  if (!props.canEditTodo(todoId)) return
   const key = String(todoId)
   const nextMeta = updater(props.collabMap[key])
   emit('update:collabMap', {
@@ -169,6 +180,7 @@ function updateMeta(todoId: number, updater: (prev: TodoCollabMeta | undefined) 
 }
 
 function setAssignee(todoId: number, target: TodoAssignee): void {
+  if (!props.canEditTodo(todoId)) return
   const key = String(todoId)
   emit('update:assignees', {
     ...props.assignees,
@@ -243,13 +255,14 @@ function addCheckin(todoId: number): void {
 }
 
 function runAutoRebalance(): void {
-  if (!recommendation.value.candidateTodoIds.length) return
+  if (!canRebalance.value) return
   const res = applyWorkloadRebalance(props.assignees, props.collabMap, recommendation.value, 'shared')
   emit('update:assignees', res.assignees)
   emit('update:collabMap', res.collabMap)
 }
 
 function toggleSelect(todoId: number): void {
+  if (!props.canEditTodo(todoId)) return
   const idx = selectedIds.value.indexOf(todoId)
   if (idx >= 0) {
     selectedIds.value = selectedIds.value.filter((id) => id !== todoId)
@@ -259,7 +272,7 @@ function toggleSelect(todoId: number): void {
 }
 
 function runBatchAssign(target: TodoAssignee): void {
-  if (selectedIds.value.length === 0) return
+  if (!canBatchAssign.value) return
   const nextAssignees = batchAssignTodos(props.assignees, selectedIds.value, target)
   emit('update:assignees', nextAssignees)
   const nextCollab: TodoCollabMap = { ...props.collabMap }
@@ -390,7 +403,8 @@ async function copyBoardJson(): Promise<void> {
         v-if="recommendation.candidateTodoIds.length > 0"
         type="button"
         class="cp-mini-btn cp-rebalance-btn"
-        :title="`将 ${recommendation.candidateTodoIds.length} 项待办转为共同协作以均衡负载`"
+        :disabled="!canRebalance"
+        :title="canRebalance ? `将 ${recommendation.candidateTodoIds.length} 项待办转为共同协作以均衡负载` : '建议包含他人创建的待办，无法一键调整'"
         @click="runAutoRebalance"
       >
         智能均衡 ({{ recommendation.candidateTodoIds.length }})
@@ -407,8 +421,8 @@ async function copyBoardJson(): Promise<void> {
       <ul class="cp-nudge-list">
         <li v-for="nudge in nudges.slice(0, 3)" :key="nudge.todoId" class="cp-nudge-item" :data-priority="nudge.priority">
           <span class="cp-nudge-text">{{ nudge.content }} · <em>{{ nudge.reason }}</em></span>
-          <button type="button" class="cp-mini-btn" @click="resolveNudge(nudge.todoId, nudge.blocker, nudge.handoff)">
-            {{ nudge.blocker !== 'clear' ? '解除阻塞' : nudge.handoff !== 'none' ? '确认接力' : '查看' }}
+          <button type="button" class="cp-mini-btn" :disabled="nudge.priority !== 'normal' && !canEditTodo(nudge.todoId)" @click="resolveNudge(nudge)">
+            {{ nudge.priority === 'normal' ? '查看' : nudge.blocker !== 'clear' ? '解除阻塞' : '确认接力' }}
           </button>
         </li>
       </ul>
@@ -441,7 +455,7 @@ async function copyBoardJson(): Promise<void> {
 
     <div v-if="recommendation.candidateTodoIds.length > 0" class="cp-rebalance glass-chip" role="status">
       <span class="cp-rebalance-text">智能减负调度建议：{{ recommendation.summaryText }}</span>
-      <button type="button" class="cp-mini-btn cp-rebalance-btn" @click="runAutoRebalance">
+      <button type="button" class="cp-mini-btn cp-rebalance-btn" :disabled="!canRebalance" @click="runAutoRebalance">
         一键均衡负载
       </button>
     </div>
@@ -467,9 +481,9 @@ async function copyBoardJson(): Promise<void> {
 
       <div v-if="selectedIds.length > 0" class="cp-batch">
         <span class="cp-batch-label">已选 {{ selectedIds.length }} 项：</span>
-        <button type="button" class="cp-mini-btn" @click="runBatchAssign('tangwz')">指派 {{ authorName('tangwz') }}</button>
-        <button type="button" class="cp-mini-btn" @click="runBatchAssign('shared')">设为共同</button>
-        <button type="button" class="cp-mini-btn" @click="runBatchAssign('lixq')">指派 {{ authorName('lixq') }}</button>
+        <button type="button" class="cp-mini-btn" :disabled="!canBatchAssign" @click="runBatchAssign('tangwz')">指派 {{ authorName('tangwz') }}</button>
+        <button type="button" class="cp-mini-btn" :disabled="!canBatchAssign" @click="runBatchAssign('shared')">设为共同</button>
+        <button type="button" class="cp-mini-btn" :disabled="!canBatchAssign" @click="runBatchAssign('lixq')">指派 {{ authorName('lixq') }}</button>
         <button type="button" class="cp-mini-btn is-muted" @click="selectedIds = []">取消</button>
       </div>
     </div>
@@ -487,9 +501,9 @@ async function copyBoardJson(): Promise<void> {
           <li v-for="item in filterLaneItems(lane.key)" :key="item.id" class="cp-card" :class="{ 'is-done': item.done }">
             <div class="cp-card-top">
               <label class="cp-select">
-                <input type="checkbox" :aria-label="`选择待办：${item.content}`" :checked="selectedIds.includes(item.id)" @change="toggleSelect(item.id)" />
+                <input type="checkbox" :disabled="!canEditTodo(item.id)" :aria-label="`选择待办：${item.content}`" :checked="selectedIds.includes(item.id)" @change="toggleSelect(item.id)" />
               </label>
-              <button type="button" class="cp-done-toggle" :aria-label="item.done ? '标为未完成' : '标为已完成'" @click="emit('toggle-todo', item.id)">
+              <button type="button" class="cp-done-toggle" :disabled="!canEditTodo(item.id)" :aria-label="item.done ? '标为未完成' : '标为已完成'" @click="emit('toggle-todo', item.id)">
                 {{ item.done ? '✓' : '○' }}
               </button>
               <span class="cp-card-text" @click="expandedTodoId = expandedTodoId === item.id ? null : item.id">{{ item.content }}</span>
@@ -497,16 +511,16 @@ async function copyBoardJson(): Promise<void> {
             </div>
 
             <div class="cp-card-meta">
-              <button type="button" class="cp-badge" :data-handoff="item.handoff" title="点击切换交接状态" @click="cycleHandoff(item.id, item.handoff)">
+              <button type="button" class="cp-badge" :disabled="!canEditTodo(item.id)" :data-handoff="item.handoff" :title="canEditTodo(item.id) ? '点击切换交接状态' : '仅待办作者可切换交接状态'" @click="cycleHandoff(item.id, item.handoff)">
                 {{ HANDOFF_LABELS[item.handoff] }}
               </button>
               <span v-if="item.blocker !== 'clear'" class="cp-badge cp-blocker-tag" :data-blocker="item.blocker">
                 {{ BLOCKER_LABELS[item.blocker] }}
               </span>
               <div class="cp-assign-switch">
-                <button type="button" :class="{ on: lane.key === 'tangwz' }" @click="setAssignee(item.id, 'tangwz')">T</button>
-                <button type="button" :class="{ on: lane.key === 'shared' }" @click="setAssignee(item.id, 'shared')">共</button>
-                <button type="button" :class="{ on: lane.key === 'lixq' }" @click="setAssignee(item.id, 'lixq')">L</button>
+                <button type="button" :disabled="!canEditTodo(item.id)" :class="{ on: lane.key === 'tangwz' }" @click="setAssignee(item.id, 'tangwz')">T</button>
+                <button type="button" :disabled="!canEditTodo(item.id)" :class="{ on: lane.key === 'shared' }" @click="setAssignee(item.id, 'shared')">共</button>
+                <button type="button" :disabled="!canEditTodo(item.id)" :class="{ on: lane.key === 'lixq' }" @click="setAssignee(item.id, 'lixq')">L</button>
               </div>
               <button
                 type="button"
@@ -528,6 +542,7 @@ async function copyBoardJson(): Promise<void> {
                     v-for="pt in EFFORT_OPTIONS"
                     :key="pt"
                     type="button"
+                    :disabled="!canEditTodo(item.id)"
                     :class="{ on: (collabMap[String(item.id)]?.effortPoints ?? 1) === pt }"
                     @click="onSetEffort(item.id, pt)"
                   >
@@ -540,6 +555,7 @@ async function copyBoardJson(): Promise<void> {
                     v-for="st in BLOCKER_OPTIONS"
                     :key="st"
                     type="button"
+                    :disabled="!canEditTodo(item.id)"
                     :class="{ on: (collabMap[String(item.id)]?.blocker ?? 'clear') === st }"
                     @click="onSetBlocker(item.id, st)"
                   >
@@ -549,6 +565,7 @@ async function copyBoardJson(): Promise<void> {
 
                 <select
                   class="field cp-tpl-select"
+                  :disabled="!canEditTodo(item.id)"
                   aria-label="套用协作模板"
                   value=""
                   @change="onApplyTemplate(item.id, ($event.target as HTMLSelectElement).value); ($event.target as HTMLSelectElement).value = ''"
@@ -564,6 +581,7 @@ async function copyBoardJson(): Promise<void> {
                 v-if="(collabMap[String(item.id)]?.blocker ?? 'clear') !== 'clear'"
                 type="text"
                 class="field cp-note-input"
+                :disabled="!canEditTodo(item.id)"
                 :value="collabMap[String(item.id)]?.blockerReason ?? ''"
                 placeholder="填写受阻/等待原因（如：等周末天气预报确认）..."
                 maxlength="100"
@@ -573,6 +591,7 @@ async function copyBoardJson(): Promise<void> {
               <input
                 type="text"
                 class="field cp-note-input"
+                :disabled="!canEditTodo(item.id)"
                 :value="collabMap[String(item.id)]?.note ?? ''"
                 placeholder="添加交接备注（如：已买好门票，等你选座位）..."
                 maxlength="160"
@@ -581,18 +600,19 @@ async function copyBoardJson(): Promise<void> {
 
               <ul v-if="(collabMap[String(item.id)]?.subtasks ?? []).length > 0" class="cp-subtasks">
                 <li v-for="sub in collabMap[String(item.id)]?.subtasks" :key="sub.id" class="cp-sub-item" :class="{ done: sub.done }">
-                  <button type="button" class="cp-sub-check" @click="onToggleSubtask(item.id, sub.id)">
+                  <button type="button" class="cp-sub-check" :disabled="!canEditTodo(item.id)" @click="onToggleSubtask(item.id, sub.id)">
                     {{ sub.done ? '☑' : '☐' }}
                   </button>
                   <span class="cp-sub-title">{{ sub.title }}</span>
                   <span class="cp-sub-who">{{ sub.assignee === 'shared' ? '共同' : authorName(sub.assignee) }}</span>
-                  <button type="button" class="cp-sub-del" aria-label="删除子步骤" @click="onRemoveSubtask(item.id, sub.id)">×</button>
+                  <button type="button" class="cp-sub-del" :disabled="!canEditTodo(item.id)" aria-label="删除子步骤" @click="onRemoveSubtask(item.id, sub.id)">×</button>
                 </li>
               </ul>
 
               <div class="cp-sub-form">
                 <select
                   class="field cp-sub-select"
+                  :disabled="!canEditTodo(item.id)"
                   :value="subtaskAssignees[item.id] ?? 'shared'"
                   @change="subtaskAssignees = { ...subtaskAssignees, [item.id]: ($event.target as HTMLSelectElement).value as TodoAssignee }"
                 >
@@ -603,13 +623,14 @@ async function copyBoardJson(): Promise<void> {
                 <input
                   type="text"
                   class="field cp-sub-input"
+                  :disabled="!canEditTodo(item.id)"
                   :value="subtaskDrafts[item.id] ?? ''"
                   placeholder="拆解子步骤..."
                   maxlength="60"
                   @input="subtaskDrafts = { ...subtaskDrafts, [item.id]: ($event.target as HTMLInputElement).value }"
                   @keydown.enter.prevent="addSubtask(item.id)"
                 />
-                <button type="button" class="cp-mini-btn" @click="addSubtask(item.id)">添加</button>
+                <button type="button" class="cp-mini-btn" :disabled="!canEditTodo(item.id)" @click="addSubtask(item.id)">添加</button>
               </div>
 
               <div class="cp-checkins">
@@ -623,6 +644,7 @@ async function copyBoardJson(): Promise<void> {
                 <div class="cp-sub-form">
                   <select
                     class="field cp-sub-select"
+                    :disabled="!canEditTodo(item.id)"
                     :value="checkinAuthors[item.id] ?? 'shared'"
                     @change="checkinAuthors = { ...checkinAuthors, [item.id]: ($event.target as HTMLSelectElement).value as TodoAssignee }"
                   >
@@ -633,13 +655,14 @@ async function copyBoardJson(): Promise<void> {
                   <input
                     type="text"
                     class="field cp-sub-input"
+                    :disabled="!canEditTodo(item.id)"
                     :value="checkinDrafts[item.id] ?? ''"
                     placeholder="记录接力进展打卡..."
                     maxlength="140"
                     @input="checkinDrafts = { ...checkinDrafts, [item.id]: ($event.target as HTMLInputElement).value }"
                     @keydown.enter.prevent="addCheckin(item.id)"
                   />
-                  <button type="button" class="cp-mini-btn" @click="addCheckin(item.id)">打卡</button>
+                  <button type="button" class="cp-mini-btn" :disabled="!canEditTodo(item.id)" @click="addCheckin(item.id)">打卡</button>
                 </div>
               </div>
             </div>

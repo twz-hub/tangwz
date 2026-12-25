@@ -406,7 +406,7 @@ test('simultaneous automatic slugs create separate posts and never overwrite', a
   assert.deepEqual(new Set(posts.map((post) => post.content_md)), new Set(['first body', 'second body']))
 })
 
-for (const [resource, field, limit] of [['moments', 'content', 500], ['dates', 'title', 30], ['wishes', 'content', 100]]) {
+for (const [resource, field, limit] of [['moments', 'content', 500], ['dates', 'title', 30], ['wishes', 'content', 100], ['todos', 'content', 100]]) {
   test(`${resource} rejects oversized text instead of silently publishing a truncated value`, async (t) => {
     const { request } = fixture(t)
     const path = `/api/couple/${resource}`
@@ -418,7 +418,7 @@ for (const [resource, field, limit] of [['moments', 'content', 500], ['dates', '
     assert.equal(rejected.status, 400)
     assert.match((await rejected.json()).error, new RegExp(String(limit)))
     assert.equal((await post(`  ${text}  `)).status, 200)
-    const result = await (await request(path)).json()
+    const result = await (await request(path, resource === 'todos' ? { token: 'test-tangwz' } : {})).json()
     assert.deepEqual(result[resource].map(row => row[field]), [text])
   })
 }
@@ -706,6 +706,33 @@ test('invalid and missing reply targets never create stray top-level messages or
   assert.equal((await post(123)).status, 404)
   assert.equal(sqlite.prepare('SELECT count(*) AS n FROM guestbook').get().n, 0)
   assert.equal((await post(null)).status, 200)
+})
+
+test('before 0008, the guestbook still lists and rate-limits roots without turning a reply into a new thread', async (t) => {
+  const { sqlite, request } = fixture(t)
+  sqlite.exec(`ALTER TABLE guestbook DROP COLUMN parent_id;
+    INSERT INTO guestbook(nickname, content, ip, created_at) VALUES ('Visitor', 'Original', '192.0.2.1', 1)`)
+  const path = '/api/guestbook'
+  const response = await request(path)
+  assert.equal(response.status, 200)
+  assert.deepEqual((await response.json()).messages, [
+    { id: 1, nickname: 'Visitor', content: 'Original', created_at: 1, parent_id: null },
+  ])
+  const reply = () => request(path, {
+    method: 'POST', body: { content: 'Reply', parent_id: 1 }, headers: { 'CF-Connecting-IP': '192.0.2.2' },
+  })
+  const rejected = await reply()
+  assert.equal(rejected.status, 503)
+  assert.match((await rejected.json()).error, /回复.*暂不可用/)
+  assert.equal(sqlite.prepare('SELECT count(*) AS n FROM guestbook').get().n, 1)
+  const post = () => request(path, { method: 'POST', body: { content: 'Another root' } })
+  const results = await Promise.all([post(), post()])
+  assert.deepEqual(results.map(result => result.status).sort(), [200, 429])
+  assert.equal(results.find(result => result.status === 429).headers.get('Retry-After'), '60')
+  sqlite.exec(readFileSync(new URL('../worker/migrations/0008_guestbook_replies.sql', import.meta.url), 'utf8'))
+  assert.equal((await reply()).status, 200)
+  const { messages } = await (await request(path)).json()
+  assert.deepEqual(messages.map(row => [row.content, row.parent_id]), [['Reply', 1], ['Another root', null], ['Original', null]])
 })
 
 test('guestbook reply migration preserves existing messages as roots and accepts new replies', (t) => {

@@ -467,6 +467,90 @@ test('late settings acknowledgement preserves newer edits and the next save incl
   assert.equal(writes[1].notice, 'Newer unsaved notice')
 })
 
+test('an old empty editor cannot erase another tab’s draft or block loading a server post', async () => {
+  const key = 'tangwz:post-draft:tangwz'
+  const newerRaw = JSON.stringify(post('new-tab'))
+  for (const action of ['logout', 'unmount', 'load']) {
+    const { state, storage, unmount } = fixture({ adminGetPost: async () => post('server') })
+    await state.login('first')
+    storage.set(key, newerRaw)
+    if (action === 'logout') state.logout()
+    if (action === 'unmount') unmount()
+    if (action === 'load') {
+      await state.loadEditor('server')
+      assert.equal(state.editing.value.slug, 'server')
+    }
+    assert.equal(storage.get(key), newerRaw)
+  }
+})
+
+test('a restored draft cannot overwrite a newer or deleted version from another tab', async () => {
+  const key = 'tangwz:post-draft:tangwz'
+  for (const newerRaw of [JSON.stringify(post('new-tab')), undefined]) {
+    const { state, storage } = fixture({ adminGetPost: async () => post('server') })
+    storage.set(key, JSON.stringify(post('old-tab')))
+    await state.login('first')
+    state.editing.value.title = 'Unsaved local edit'
+    if (newerRaw) storage.set(key, newerRaw)
+    else storage.delete(key)
+    await state.loadEditor('server')
+    assert.equal(state.editing.value.title, 'Unsaved local edit')
+    assert.match(state.message.value, /其他标签页/)
+    assert.equal(storage.get(key), newerRaw)
+    state.resetEditor()
+    assert.equal(storage.get(key), newerRaw)
+    assert.equal(state.editing.value.title, newerRaw ? 'new-tab' : '')
+  }
+})
+
+test('a successful server save clears only the local draft it still owns', async () => {
+  const key = 'tangwz:post-draft:tangwz'
+  for (const newerRaw of [JSON.stringify(post('new-tab')), undefined]) {
+    const acknowledgement = deferred()
+    const { state, storage } = fixture({ adminSavePost: () => acknowledgement.promise })
+    await state.login('first')
+    state.editing.value = post('old-tab')
+    assert.ok(state.persistDraft())
+    assert.ok(storage.has(key))
+    const saving = state.save('draft')
+    if (newerRaw) storage.set(key, newerRaw)
+    acknowledgement.resolve({ slug: 'saved' })
+    await saving
+    assert.equal(state.savedSlug.value, 'saved')
+    assert.equal(storage.get(key), newerRaw)
+    if (newerRaw) assert.match(state.message.value, /其他标签页.*保留/)
+  }
+})
+
+test('settings reverted while saving are not refilled with the submitted values', async () => {
+  const acknowledgement = deferred()
+  const { state } = fixture({ saveSiteSettings: async () => acknowledgement.promise })
+  await state.login('first')
+  const baseline = { ...state.settingsForm.value }
+  state.settingsForm.value.tangwz_avatar = '/submitted.webp'
+  const pending = state.saveSettings()
+  state.settingsForm.value.tangwz_avatar = baseline.tangwz_avatar
+  acknowledgement.resolve()
+  await pending
+  await vue.nextTick()
+  assert.equal(state.settingsForm.value.tangwz_avatar, baseline.tangwz_avatar)
+})
+
+test('Ctrl+S ignores IME composition and legacy keyCode 229', async () => {
+  let writes = 0
+  const { state } = fixture({ adminSavePost: async () => { writes++; return { slug: 'generated' } } })
+  await state.login('first')
+  state.editing.value = { title: 'Title', content_md: 'Body', status: 'draft' }
+  for (const event of [{ isComposing: true }, { keyCode: 229 }]) {
+    state.onKeyDown({ ctrlKey: true, key: 's', preventDefault: assert.fail, ...event })
+    await turn()
+  }
+  assert.equal(writes, 0)
+  state.onKeyDown({ metaKey: true, key: 's', preventDefault: noop })
+  await turn()
+  assert.equal(writes, 1)
+})
+
 test('only the loaded or successfully saved slug is an update target', async () => {
   const writes = []
   const { state, storage } = fixture({

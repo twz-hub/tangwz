@@ -1110,7 +1110,8 @@ export default {
       const author = await resolveCoupleAuthor(request, env)
       if (!author) return json({ error: 'unauthorized' }, env, request, 401)
       const body = await readJsonBody(request, ['content'])
-      const content = (body.content ?? '').trim().slice(0, 100)
+      const content = (body.content ?? '').trim()
+      if (content.length > 100) return json({ error: '待办不能超过 100 字符' }, env, request, 400)
       if (!content) return json({ error: 'content 必填' }, env, request, 400)
       const result = await env.DB.prepare(
         'INSERT INTO couple_todos (content, done, author, created_at) VALUES (?1, 0, ?2, ?3)',
@@ -1150,9 +1151,16 @@ export default {
 
     // ---------- 留言板：读公开，写有频率限制，删除需管理令牌 ----------
     if (path === '/api/guestbook' && request.method === 'GET') {
-      const { results } = await env.DB.prepare(
-        'SELECT id, parent_id, nickname, content, created_at FROM guestbook ORDER BY created_at DESC, id DESC LIMIT 200',
+      const list = (parent: 'parent_id' | 'NULL AS parent_id') => env.DB.prepare(
+        `SELECT id, ${parent}, nickname, content, created_at FROM guestbook ORDER BY created_at DESC, id DESC LIMIT 200`,
       ).all<GuestbookRow>()
+      let results: GuestbookRow[]
+      try {
+        results = (await list('parent_id')).results
+      } catch (error) {
+        if (!(error instanceof Error && /no such column: parent_id\b/i.test(error.message))) throw error
+        results = (await list('NULL AS parent_id')).results
+      }
       return json({ messages: results ?? [] }, env, request)
     }
 
@@ -1178,14 +1186,26 @@ export default {
       const ip = request.headers.get('CF-Connecting-IP') ?? 'local'
       const now = Date.now()
       // 检查与写入放在同一条语句，防止两个并发请求同时通过频控。
-      const inserted = await env.DB.prepare(
-        `INSERT INTO guestbook (nickname, content, ip, created_at, parent_id)
-         SELECT ?1, ?2, ?3, ?4, ?5
-         WHERE (?5 IS NULL OR EXISTS (SELECT 1 FROM guestbook WHERE id = ?5))
-           AND NOT EXISTS (SELECT 1 FROM guestbook WHERE ip = ?3 AND created_at > ?6)`,
-      )
-        .bind(nickname, content, ip, now, parentId, now - 60_000)
-        .run()
+      let inserted: D1Result
+      if (parentId === null) {
+        inserted = await env.DB.prepare(
+          `INSERT INTO guestbook (nickname, content, ip, created_at)
+           SELECT ?1, ?2, ?3, ?4
+           WHERE NOT EXISTS (SELECT 1 FROM guestbook WHERE ip = ?3 AND created_at > ?5)`,
+        ).bind(nickname, content, ip, now, now - 60_000).run()
+      } else {
+        try {
+          inserted = await env.DB.prepare(
+            `INSERT INTO guestbook (nickname, content, ip, created_at, parent_id)
+             SELECT ?1, ?2, ?3, ?4, ?5
+             WHERE EXISTS (SELECT 1 FROM guestbook WHERE id = ?5)
+               AND NOT EXISTS (SELECT 1 FROM guestbook WHERE ip = ?3 AND created_at > ?6)`,
+          ).bind(nickname, content, ip, now, parentId, now - 60_000).run()
+        } catch (error) {
+          if (!(error instanceof Error && /table guestbook has no column named parent_id\b/i.test(error.message))) throw error
+          return json({ error: '留言回复暂不可用，请稍后再试或取消回复' }, env, request, 503)
+        }
+      }
       if (inserted.meta.changes === 0) {
         if (parentId !== null && !await env.DB.prepare('SELECT 1 FROM guestbook WHERE id = ?1').bind(parentId).first()) {
           return json({ error: '要回复的留言已不存在，请刷新或取消回复' }, env, request, 404)

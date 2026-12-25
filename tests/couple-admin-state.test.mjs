@@ -178,7 +178,43 @@ test('late profile loading preserves edited fields while filling untouched field
   await state.saveProfile()
   assert.equal(saved.name1, 'Typed name')
   assert.equal(saved.avatar1, '/chosen-avatar.webp')
-  assert.equal(saved.quotes, profile.quotes)
+  assert.deepEqual(Object.keys(saved).sort(), ['avatar1', 'name1'])
+})
+
+test('saving one profile field never replays stale shared fields or the other author’s later edits', async () => {
+  const server = { ...profile }
+  const writes = []
+  const open = async author => {
+    const state = setup({
+      coupleCheckAuth: async () => author,
+      fetchCoupleProfile: async () => ({ ...server }), coupleListAllMoments: async () => [],
+      adminSaveCoupleProfile: async (_token, patch) => {
+        writes.push({ ...patch })
+        Object.assign(server, patch)
+      },
+    })
+    await state.login('test-token')
+    return state
+  }
+  const first = await open('tangwz')
+  const second = await open('lixq')
+  first.profileForm.value.quotes = 'New quote'
+  first.profileForm.value.anniversary = '2026-01-01'
+  await first.saveProfile()
+  second.profileForm.value.name2 = 'New name'
+  await second.saveProfile()
+  assert.deepEqual(server, { ...profile, name2: 'New name', quotes: 'New quote', anniversary: '2026-01-01' })
+  await second.saveProfile()
+  assert.match(second.profileMessage.value, /没有改动/)
+  second.profileForm.value.quotes = 'Updated quote'
+  await second.saveProfile()
+  first.profileForm.value.anniversary = profile.anniversary
+  await first.saveProfile()
+  assert.deepEqual(writes, [
+    { quotes: 'New quote', anniversary: '2026-01-01' }, { name2: 'New name' },
+    { quotes: 'Updated quote' }, { anniversary: profile.anniversary },
+  ])
+  assert.equal(server.quotes, 'Updated quote')
 })
 
 test('an initial list containing a new moment before its POST response cannot duplicate that moment', async () => {

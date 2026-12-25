@@ -98,7 +98,6 @@ export interface ReminderCenterModel {
 }
 
 export const REMINDERS_STORAGE_KEY = 'tangwz:todo-reminders'
-export const QUIET_HOURS_STORAGE_KEY = 'tangwz:todo-quiet-hours'
 
 export function loadTodoReminders(rawInput?: string | null): Record<string, TodoReminderMeta> {
   try {
