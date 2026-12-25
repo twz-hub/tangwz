@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buildDateDisplays } from '../src/lib/coupleCountdown.ts'
+import { buildDateDisplays, calendarDateToLocalDate } from '../src/lib/coupleCountdown.ts'
 
 test('date displays preserve anniversary, repeating dates, and past one-off dates without progress data', () => {
   const items = buildDateDisplays(
@@ -31,4 +31,23 @@ test('repeating February 29 dates fall on February 28 in non-leap years', () => 
 
   assert.equal(items[1].date, '2月29日')
   assert.equal(items[1].label, '就是明天')
+})
+
+test('calendar dates in years 0001 through 0099 keep their literal year', () => {
+  const makeDate = (year, month, day) => {
+    const date = new Date(0)
+    date.setFullYear(year, month - 1, day)
+    date.setHours(0, 0, 0, 0)
+    return date
+  }
+  const now = new Date(2026, 0, 1)
+  const anniversary = makeDate(1, 1, 2)
+  const oneTime = buildDateDisplays(anniversary, [
+    { title: 'One time', date: '0001-01-02', repeat: false },
+  ], now)
+
+  const expected = Math.floor((anniversary.getTime() - new Date(2026, 0, 1).getTime()) / 86_400_000)
+  assert.equal(oneTime[1].daysRemaining, expected)
+  assert.equal(calendarDateToLocalDate('0001-01-02').getFullYear(), 1)
+  assert.equal(calendarDateToLocalDate('0099-12-31').getFullYear(), 99)
 })

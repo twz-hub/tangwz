@@ -4,6 +4,7 @@ import { computed } from 'vue'
 import { lixqConfig, tangwzConfig, coupleConfig } from '@/config'
 import { useSiteSettings } from '@/composables/useSiteSettings'
 import { useCoupleProfile } from '@/composables/useCoupleProfile'
+import { calendarDateToLocalDate, calendarDay } from '@/lib/coupleCountdown'
 
 const HEART_PATH =
   'M12 20.25C9.75 18 3 14.25 3 9c0-3.38 2.63-5.63 5.44-5.63 1.69 0 3 0.94 3.56 2.25 0.56-1.31 1.88-2.25 3.56-2.25C18.37 3.37 21 5.62 21 9c0 5.25-6.75 9-9 11.25Z'
@@ -12,11 +13,8 @@ const coupleProfile = useCoupleProfile()
 
 const daysTogether = computed(() => {
   const raw = coupleProfile.value?.anniversary || coupleConfig.anniversary
-  const [y, m, d] = raw.split('-').map(Number)
   const now = new Date()
-  const todayUtc = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())
-  const sinceUtc = Date.UTC(y ?? 1970, (m ?? 1) - 1, d ?? 1)
-  return Math.max(1, Math.floor((todayUtc - sinceUtc) / 86_400_000) + 1)
+  return Math.max(1, calendarDay(now) - calendarDay(calendarDateToLocalDate(raw)) + 1)
 })
 const profiles = computed(() => [
   {

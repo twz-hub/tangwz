@@ -7,7 +7,7 @@ import {
   type CoupleDate,
   type CoupleMoment,
 } from '@/lib/api'
-import { calendarDay, buildDateDisplays, formatChineseDate } from '@/lib/coupleCountdown'
+import { calendarDay, calendarDateToLocalDate, buildDateDisplays, formatChineseDate } from '@/lib/coupleCountdown'
 import Lightbox from '@/components/Lightbox.vue'
 import { coupleConfig } from '@/config'
 import { useCoupleProfile } from '@/composables/useCoupleProfile'
@@ -51,8 +51,7 @@ const avatars = computed<[string, string]>(() => {
 
 const anniversary = computed<Date>(() => {
   const raw = profile.value?.anniversary || coupleConfig.anniversary
-  const [y, m, d] = raw.split('-').map(Number)
-  return new Date(y ?? 1970, (m ?? 1) - 1, d ?? 1)
+  return calendarDateToLocalDate(raw)
 })
 
 const quotes = computed<string[]>(() => {
