@@ -17,8 +17,8 @@
  *   GET  /api/posts                已发布文章列表（分页）
  *   GET  /api/posts/:slug          单篇文章
  *   GET  /api/admin/posts          自己的文章（含草稿；管理令牌可读全部）
- *   POST /api/admin/posts          新建/更新文章（旧客户端按 slug 判定）
- *   DELETE /api/admin/posts/:slug
+ *   POST /api/admin/posts          新建/更新文章（旧客户端按 slug 判定，更新仍需版本）
+ *   DELETE /api/admin/posts/:slug  按文章版本删除
  *   GET  /api/couple/check         情侣口令校验（返回登录身份）
  *   GET  /api/couple/profile       空间设置（公开读）
  *   PUT  /api/couple/profile       空间设置（双人令牌均可写）
@@ -450,6 +450,17 @@ async function manageAuthor(request: Request, env: Env): Promise<CoupleAuthor | 
   return null
 }
 
+function isPostRevision(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+}
+
+async function hasManageablePost(env: Env, slug: string, author: CoupleAuthor | null): Promise<boolean> {
+  const post = await env.DB.prepare('SELECT 1 FROM posts WHERE slug = ?1 AND (?2 IS NULL OR author = ?2)')
+    .bind(slug, author)
+    .first()
+  return post !== null
+}
+
 /** 情侣双人令牌 → 作者身份；无效返回 null */
 async function resolveCoupleAuthor(request: Request, env: Env): Promise<CoupleAuthor | null> {
   const token = bearer(request)
@@ -776,6 +787,7 @@ export default {
       const summary = body.summary?.trim() ?? ''
       const tags = body.tags?.trim() ?? ''
       const now = Date.now()
+      let updatedAt = now
 
       const existing = body.intent === undefined && wantedSlug
         ? await env.DB.prepare('SELECT author FROM posts WHERE slug = ?1').bind(slug).first<{ author: string }>()
@@ -785,13 +797,22 @@ export default {
         if (existing && !isAdmin && existing.author !== author) {
           return json({ error: '文章地址已被占用，请换一个 slug 后重试' }, env, request, 409)
         }
+        const expectedUpdatedAt = body.expected_updated_at
+        if (!isPostRevision(expectedUpdatedAt)) {
+          return json({ error: '缺少有效的文章版本，请重新打开文章后再保存' }, env, request, 400)
+        }
         const updated = await env.DB.prepare(
-          `UPDATE posts SET title = ?1, summary = ?2, content_md = ?3, tags = ?4, status = COALESCE(?5, status), updated_at = ?6
-           WHERE slug = ?7 AND (?8 IS NULL OR author = ?8)`,
+          `UPDATE posts SET title = ?1, summary = ?2, content_md = ?3, tags = ?4, status = COALESCE(?5, status), updated_at = MAX(?6, updated_at + 1)
+           WHERE slug = ?7 AND (?8 IS NULL OR author = ?8) AND updated_at = ?9 RETURNING updated_at`,
         )
-          .bind(body.title.trim(), summary, body.content_md, tags, body.status ?? null, now, slug, isAdmin ? null : author)
-          .run()
-        if (updated.meta.changes === 0) return json({ error: 'not found' }, env, request, 404)
+          .bind(body.title.trim(), summary, body.content_md, tags, body.status ?? null, now, slug, isAdmin ? null : author, expectedUpdatedAt)
+          .first<{ updated_at: number }>()
+        if (!updated) {
+          return await hasManageablePost(env, slug, isAdmin ? null : author)
+            ? json({ error: '文章已有新的修改，请保留当前内容并重新打开文章后再保存' }, env, request, 409)
+            : json({ error: 'not found' }, env, request, 404)
+        }
+        updatedAt = updated.updated_at
       } else {
         const baseSlug = slug.slice(0, 190)
         let inserted = false
@@ -812,7 +833,7 @@ export default {
         if (!inserted) return json({ error: '文章地址已被占用，请换一个 slug 后重试' }, env, request, 409)
       }
       invalidateSitemap(request, ctx)
-      return json({ ok: true, slug }, env, request)
+      return json({ ok: true, slug, updated_at: updatedAt }, env, request)
     }
 
     const adminSlugMatch = path.match(/^\/api\/admin\/posts\/([^/]+)$/)
@@ -844,22 +865,20 @@ export default {
       const slug = decodePathSegment(adminSlugMatch[1])
       if (slug === null) return json({ error: 'not found' }, env, request, 404)
 
-      if (!isAdmin) {
-        const post = await env.DB.prepare('SELECT author FROM posts WHERE slug = ?1')
-          .bind(slug)
-          .first<{ author: string }>()
-        if (!post) return json({ error: 'not found' }, env, request, 404)
-        // 对方文章（尤其草稿）与不存在统一 404，不泄露存在性
-        if (post.author !== author) return json({ error: 'not found' }, env, request, 404)
+      const body = request.body ? await readJsonBody(request, [], 4096) : null
+      const expectedUpdatedAt = body?.expected_updated_at
+      if (!isPostRevision(expectedUpdatedAt)) {
+        return json({ error: '缺少有效的文章版本，请重新打开文章后再删除' }, env, request, 400)
       }
-
-      const deleted = isAdmin
-        ? await env.DB.prepare('DELETE FROM posts WHERE slug = ?1').bind(slug).run()
-        : await env.DB.prepare('DELETE FROM posts WHERE slug = ?1 AND author = ?2')
-            .bind(slug, author)
-            .run()
-      // 删不存在（或已删除）的 slug 返回 404，别让调用方以为删成功
-      if (deleted.meta.changes === 0) return json({ error: 'not found' }, env, request, 404)
+      const requiredAuthor = isAdmin ? null : author
+      const deleted = await env.DB.prepare('DELETE FROM posts WHERE slug = ?1 AND (?2 IS NULL OR author = ?2) AND updated_at = ?3')
+        .bind(slug, requiredAuthor, expectedUpdatedAt)
+        .run()
+      if (deleted.meta.changes === 0) {
+        return await hasManageablePost(env, slug, requiredAuthor)
+          ? json({ error: '文章已有新的修改，请重新打开文章后再删除' }, env, request, 409)
+          : json({ error: 'not found' }, env, request, 404)
+      }
       invalidateSitemap(request, ctx)
       return json({ ok: true }, env, request)
     }
@@ -893,6 +912,18 @@ export default {
       if ((body.name1?.length ?? 0) > 50 || (body.name2?.length ?? 0) > 50 || (body.quotes?.length ?? 0) > 20_000) {
         return json({ error: '名字或情话过长' }, env, request, 400)
       }
+      const expected = body.expected
+      if (expected !== undefined && (!expected || typeof expected !== 'object' || Array.isArray(expected))) {
+        return json({ error: 'expected 必须是对象' }, env, request, 400)
+      }
+      const expectedRecord = expected as Record<string, unknown> | undefined
+      const ownedFields = [
+        ...(author === 'tangwz' ? ['name1', 'avatar1'] : ['name2', 'avatar2']),
+        'anniversary', 'quotes',
+      ]
+      if (ownedFields.some(field => body[field] !== undefined && typeof expectedRecord?.[field] !== 'string')) {
+        return json({ error: '缺少字段版本，请刷新后重试' }, env, request, 400)
+      }
       // 字段级归属：名字/头像各自只能写自己的（槽位 1=Tangwz，2=Lixq），纪念日/情话共同维护
       // null 表示不更新；SQL 直接保留当前值，避免两人同时保存互相覆盖。
       // 头像双写镜像：情侣空间槽位（槽1=Tangwz、槽2=Lixq）与系统设置头像互为同一真相，
@@ -903,7 +934,13 @@ export default {
       const statements = [
         env.DB.prepare(
           `INSERT INTO couple_profile (id, name1, name2, avatar1, avatar2, anniversary, quotes)
-           VALUES (1, COALESCE(?1, ''), COALESCE(?2, ''), COALESCE(?3, ''), COALESCE(?4, ''), COALESCE(?5, ''), COALESCE(?6, ''))
+           SELECT 1, COALESCE(?1, ''), COALESCE(?2, ''), COALESCE(?3, ''), COALESCE(?4, ''), COALESCE(?5, ''), COALESCE(?6, '')
+           WHERE (?1 IS NULL OR COALESCE((SELECT name1 FROM couple_profile WHERE id = 1), '') = ?7)
+             AND (?2 IS NULL OR COALESCE((SELECT name2 FROM couple_profile WHERE id = 1), '') = ?8)
+             AND (?3 IS NULL OR COALESCE((SELECT avatar1 FROM couple_profile WHERE id = 1), '') = ?9)
+             AND (?4 IS NULL OR COALESCE((SELECT avatar2 FROM couple_profile WHERE id = 1), '') = ?10)
+             AND (?5 IS NULL OR COALESCE((SELECT anniversary FROM couple_profile WHERE id = 1), '') = ?11)
+             AND (?6 IS NULL OR COALESCE((SELECT quotes FROM couple_profile WHERE id = 1), '') = ?12)
            ON CONFLICT(id) DO UPDATE SET
              name1 = COALESCE(?1, name1), name2 = COALESCE(?2, name2),
              avatar1 = COALESCE(?3, avatar1), avatar2 = COALESCE(?4, avatar2),
@@ -916,12 +953,19 @@ export default {
             author === 'lixq' ? avatar2 : null,
             body.anniversary?.trim() ?? null,
             body.quotes?.trim() ?? null,
+            expectedRecord?.name1 ?? null,
+            expectedRecord?.name2 ?? null,
+            expectedRecord?.avatar1 ?? null,
+            expectedRecord?.avatar2 ?? null,
+            expectedRecord?.anniversary ?? null,
+            expectedRecord?.quotes ?? null,
           ),
       ]
       if (mirrorTangwz || mirrorLixq) {
         statements.push(
           env.DB.prepare(
-            `INSERT INTO site_settings (id, tangwz_avatar, lixq_avatar) VALUES (1, COALESCE(?1, ''), COALESCE(?2, ''))
+            `INSERT INTO site_settings (id, tangwz_avatar, lixq_avatar)
+             SELECT 1, COALESCE(?1, ''), COALESCE(?2, '') WHERE changes() > 0
              ON CONFLICT(id) DO UPDATE SET
                tangwz_avatar = COALESCE(?1, tangwz_avatar), lixq_avatar = COALESCE(?2, lixq_avatar)`,
           )
@@ -931,7 +975,10 @@ export default {
             ),
         )
       }
-      await env.DB.batch(statements)
+      const results = await env.DB.batch(statements)
+      if (!results[0]?.meta?.changes) {
+        return json({ error: '内容已有新的修改，请刷新后重试' }, env, request, 409)
+      }
       return json({ ok: true }, env, request)
     }
 
@@ -1274,6 +1321,19 @@ export default {
       if ((body.notice?.length ?? 0) > 5000 || (body.now_text?.length ?? 0) > 5000) {
         return json({ error: '公告或此刻内容过长' }, env, request, 400)
       }
+      const expected = body.expected
+      if (expected !== undefined && (!expected || typeof expected !== 'object' || Array.isArray(expected))) {
+        return json({ error: 'expected 必须是对象' }, env, request, 400)
+      }
+      const expectedRecord = expected as Record<string, unknown> | undefined
+      const writableFields = [
+        ...(canTangwz ? ['tangwz_avatar', 'tangwz_city'] : []),
+        ...(canLixq ? ['lixq_avatar', 'lixq_city'] : []),
+        'notice', 'now_text',
+      ]
+      if (writableFields.some(field => body[field] !== undefined && typeof expectedRecord?.[field] !== 'string')) {
+        return json({ error: '缺少字段版本，请刷新后重试' }, env, request, 400)
+      }
       // 部分更新：只写有权限且已提交的字段，其余保留库中现值。
       // 头像双写镜像：系统设置头像与情侣空间槽位保持一致（仅镜像实际提交的字段）。
       // 两表写入走 batch（隐式事务），镜像失败不留半边不一致
@@ -1282,7 +1342,13 @@ export default {
       const statements = [
         env.DB.prepare(
           `INSERT INTO site_settings (id, tangwz_avatar, lixq_avatar, tangwz_city, lixq_city, notice, now_text)
-           VALUES (1, COALESCE(?1, ''), COALESCE(?2, ''), COALESCE(?3, ''), COALESCE(?4, ''), COALESCE(?5, ''), COALESCE(?6, ''))
+           SELECT 1, COALESCE(?1, ''), COALESCE(?2, ''), COALESCE(?3, ''), COALESCE(?4, ''), COALESCE(?5, ''), COALESCE(?6, '')
+           WHERE (?1 IS NULL OR COALESCE((SELECT tangwz_avatar FROM site_settings WHERE id = 1), '') = ?7)
+             AND (?2 IS NULL OR COALESCE((SELECT lixq_avatar FROM site_settings WHERE id = 1), '') = ?8)
+             AND (?3 IS NULL OR COALESCE((SELECT tangwz_city FROM site_settings WHERE id = 1), '') = ?9)
+             AND (?4 IS NULL OR COALESCE((SELECT lixq_city FROM site_settings WHERE id = 1), '') = ?10)
+             AND (?5 IS NULL OR COALESCE((SELECT notice FROM site_settings WHERE id = 1), '') = ?11)
+             AND (?6 IS NULL OR COALESCE((SELECT now_text FROM site_settings WHERE id = 1), '') = ?12)
            ON CONFLICT(id) DO UPDATE SET
              tangwz_avatar = COALESCE(?1, tangwz_avatar), lixq_avatar = COALESCE(?2, lixq_avatar),
              tangwz_city = COALESCE(?3, tangwz_city), lixq_city = COALESCE(?4, lixq_city),
@@ -1295,12 +1361,19 @@ export default {
             canLixq ? body.lixq_city?.trim() ?? null : null,
             body.notice?.trim() ?? null,
             body.now_text?.trim() ?? null,
+            expectedRecord?.tangwz_avatar ?? null,
+            expectedRecord?.lixq_avatar ?? null,
+            expectedRecord?.tangwz_city ?? null,
+            expectedRecord?.lixq_city ?? null,
+            expectedRecord?.notice ?? null,
+            expectedRecord?.now_text ?? null,
           ),
       ]
       if (mirrorTangwz || mirrorLixq) {
         statements.push(
           env.DB.prepare(
-            `INSERT INTO couple_profile (id, avatar1, avatar2) VALUES (1, COALESCE(?1, ''), COALESCE(?2, ''))
+             `INSERT INTO couple_profile (id, avatar1, avatar2)
+             SELECT 1, COALESCE(?1, ''), COALESCE(?2, '') WHERE changes() > 0
              ON CONFLICT(id) DO UPDATE SET
                avatar1 = COALESCE(?1, avatar1), avatar2 = COALESCE(?2, avatar2)`,
           )
@@ -1310,7 +1383,10 @@ export default {
             ),
         )
       }
-      await env.DB.batch(statements)
+      const results = await env.DB.batch(statements)
+      if (!results[0]?.meta?.changes) {
+        return json({ error: '内容已有新的修改，请刷新后重试' }, env, request, 409)
+      }
       return json({ ok: true }, env, request)
     }
 

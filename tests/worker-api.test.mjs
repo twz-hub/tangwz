@@ -255,21 +255,21 @@ test('avatar writes mirror between couple profile and site settings', async (t) 
   const { request } = fixture(t)
   // Lixq 在情侣槽位上传头像 → 系统设置同步，Tangwz 侧不受影响
   assert.equal((await request('/api/couple/profile', {
-    method: 'PUT', token: 'test-lixq', body: { avatar2: 'data:image/jpeg;base64,AAA' },
+    method: 'PUT', token: 'test-lixq', body: { avatar2: 'data:image/jpeg;base64,AAA', expected: { avatar2: '' } },
   })).status, 200)
   const site = await (await request('/api/site/settings')).json()
   assert.equal(site.settings.lixq_avatar, 'data:image/jpeg;base64,AAA')
   assert.equal(site.settings.tangwz_avatar, '')
   // 反向：管理令牌在系统设置换 Tangwz 头像 → 情侣槽位同步
   assert.equal((await request('/api/site/settings', {
-    method: 'PUT', token: 'test-admin', body: { tangwz_avatar: 'data:image/jpeg;base64,BBB' },
+    method: 'PUT', token: 'test-admin', body: { tangwz_avatar: 'data:image/jpeg;base64,BBB', expected: { tangwz_avatar: '' } },
   })).status, 200)
   const profile = await (await request('/api/couple/profile')).json()
   assert.equal(profile.profile.avatar1, 'data:image/jpeg;base64,BBB')
   assert.equal(profile.profile.avatar2, 'data:image/jpeg;base64,AAA')
   // 非头像字段的更新不触发镜像
   assert.equal((await request('/api/site/settings', {
-    method: 'PUT', token: 'test-admin', body: { notice: '公告' },
+    method: 'PUT', token: 'test-admin', body: { notice: '公告', expected: { notice: '' } },
   })).status, 200)
   const profile2 = await (await request('/api/couple/profile')).json()
   assert.equal(profile2.profile.avatar1, 'data:image/jpeg;base64,BBB')
@@ -302,7 +302,10 @@ test('saving without an explicit publication status never publishes new or exist
   const { request, sqlite } = fixture(t)
   seedPost(sqlite, 'private', 'lixq', 'draft')
   const save = (slug, token, status) => request('/api/admin/posts', {
-    method: 'POST', token, body: { slug, title: 'Updated', content_md: 'Revision', status },
+    method: 'POST', token, body: {
+      slug, title: 'Updated', content_md: 'Revision', status,
+      expected_updated_at: sqlite.prepare('SELECT updated_at FROM posts WHERE slug = ?').get(slug)?.updated_at,
+    },
   })
   for (const token of ['test-lixq', 'test-admin']) {
     assert.equal((await save('private', token)).status, 200)
@@ -321,7 +324,10 @@ test('saving without an explicit publication status never publishes new or exist
 test('creating at an occupied slug cannot overwrite an article even with edit permission', async (t) => {
   const { request, sqlite } = fixture(t)
   const save = (token, intent, content_md) => request('/api/admin/posts', {
-    method: 'POST', token, body: { slug: 'shared', title: 'Title', content_md, status: 'draft', intent },
+    method: 'POST', token, body: {
+      slug: 'shared', title: 'Title', content_md, status: 'draft', intent,
+      expected_updated_at: sqlite.prepare('SELECT updated_at FROM posts WHERE slug = ?').get('shared')?.updated_at,
+    },
   })
   assert.equal((await save('test-lixq', 'create', 'Original')).status, 200)
   for (const token of ['test-lixq', 'test-admin', 'test-tangwz']) {
@@ -337,7 +343,7 @@ test('explicit updates cannot discover another draft or recreate a deleted artic
   const { request, sqlite } = fixture(t)
   seedPost(sqlite, 'private', 'lixq', 'draft')
   const update = (slug, intent = 'update') => request('/api/admin/posts', {
-    method: 'POST', token: 'test-tangwz', body: { slug, title: 'Title', content_md: 'Edit', intent },
+    method: 'POST', token: 'test-tangwz', body: { slug, title: 'Title', content_md: 'Edit', intent, expected_updated_at: 1 },
   })
   for (const slug of ['private', 'gone']) {
     const response = await update(slug)
@@ -347,6 +353,90 @@ test('explicit updates cannot discover another draft or recreate a deleted artic
   assert.equal((await update('')).status, 400)
   assert.equal((await update('gone', 'invalid')).status, 400)
   assert.deepEqual(sqlite.prepare('SELECT slug FROM posts').all().map(row => row.slug), ['private'])
+})
+
+test('stale article tabs cannot overwrite newer content or unpublish a newer revision', async (t) => {
+  const { request, sqlite } = fixture(t)
+  seedPost(sqlite, 'shared', 'tangwz', 'draft')
+  const firstTab = (await (await request('/api/admin/posts/shared', { token: 'test-tangwz' })).json()).post
+  const secondTab = (await (await request('/api/admin/posts/shared', { token: 'test-tangwz' })).json()).post
+  const save = (post, patch = {}, token = 'test-tangwz') => request('/api/admin/posts', {
+    method: 'POST', token, body: { ...post, intent: 'update', expected_updated_at: post.updated_at, ...patch },
+  })
+  const first = await save(firstTab, { content_md: 'New content from the first tab', status: 'published' })
+  assert.equal(first.status, 200)
+  const saved = await first.json()
+  assert.ok(saved.updated_at > firstTab.updated_at)
+  for (const token of ['test-tangwz', 'test-admin']) {
+    const stale = await save(secondTab, { title: 'Stale tab title' }, token)
+    assert.equal(stale.status, 409)
+    assert.equal(stale.headers.get('Cache-Control'), 'no-store')
+  }
+  const current = sqlite.prepare('SELECT title, content_md, status, updated_at FROM posts WHERE slug = ?').get('shared')
+  assert.equal(current.title, 'shared')
+  assert.equal(current.content_md, 'New content from the first tab')
+  assert.equal(current.status, 'published')
+  assert.equal(current.updated_at, saved.updated_at)
+  assert.equal((await save({ ...firstTab, updated_at: saved.updated_at }, { content_md: 'Second edit after successful save' })).status, 200)
+})
+
+test('article updates require a valid opened revision, including the legacy slug save path', async (t) => {
+  const { request, sqlite } = fixture(t)
+  seedPost(sqlite, 'shared', 'tangwz', 'draft')
+  for (const intent of ['update', undefined]) {
+    for (const expected_updated_at of [undefined, null, -1, 1.5, '1']) {
+      const response = await request('/api/admin/posts', {
+        method: 'POST', token: 'test-tangwz',
+        body: { slug: 'shared', title: 'Replacement', content_md: 'Would overwrite', intent, expected_updated_at },
+      })
+      assert.equal(response.status, 400)
+    }
+  }
+  const staleLegacy = await request('/api/admin/posts', {
+    method: 'POST', token: 'test-tangwz',
+    body: { slug: 'shared', title: 'Replacement', content_md: 'Would overwrite', expected_updated_at: 0 },
+  })
+  assert.equal(staleLegacy.status, 409)
+  assert.equal(sqlite.prepare('SELECT content_md FROM posts WHERE slug = ?').get('shared').content_md, 'Example body')
+})
+
+test('creating a slug without an existing row still works without a revision', async (t) => {
+  const { request, sqlite } = fixture(t)
+  const response = await request('/api/admin/posts', {
+    method: 'POST', token: 'test-tangwz',
+    body: { slug: 'new-article', title: 'New article', content_md: 'New body' },
+  })
+  assert.equal(response.status, 200)
+  assert.equal(sqlite.prepare('SELECT content_md FROM posts WHERE slug = ?').get('new-article').content_md, 'New body')
+})
+
+test('concurrent article saves with a shared revision have exactly one winner', async (t) => {
+  const { request, sqlite } = fixture(t)
+  seedPost(sqlite, 'shared', 'tangwz', 'draft')
+  const responses = await Promise.all(['First edit', 'Second edit'].map(content_md => request('/api/admin/posts', {
+    method: 'POST', token: 'test-tangwz',
+    body: { slug: 'shared', title: 'Shared', content_md, intent: 'update', expected_updated_at: 1 },
+  })))
+  assert.deepEqual(responses.map(response => response.status).sort(), [200, 409])
+  const winner = responses.findIndex(response => response.status === 200)
+  assert.equal(sqlite.prepare('SELECT content_md FROM posts WHERE slug = ?').get('shared').content_md, ['First edit', 'Second edit'][winner])
+})
+
+test('article revisions advance even when saved in the same millisecond', async (t) => {
+  const { request, sqlite } = fixture(t)
+  const futureRevision = Date.now() + 60_000
+  seedPost(sqlite, 'shared', 'tangwz', 'draft', futureRevision)
+  const update = expected_updated_at => request('/api/admin/posts', {
+    method: 'POST', token: 'test-tangwz',
+    body: { slug: 'shared', title: 'Shared', content_md: 'Updated', intent: 'update', expected_updated_at },
+  })
+  const first = await update(futureRevision)
+  assert.equal(first.status, 200)
+  assert.equal((await first.json()).updated_at, futureRevision + 1)
+  assert.equal((await update(futureRevision)).status, 409)
+  const second = await update(futureRevision + 1)
+  assert.equal(second.status, 200)
+  assert.equal((await second.json()).updated_at, futureRevision + 2)
 })
 
 test('admin listing filters every author at the server while retaining the admin overview', async (t) => {
@@ -374,11 +464,54 @@ test('admin listing filters every author at the server while retaining the admin
 test('existing delete ownership rule and admin override remain intact', async (t) => {
   const { request, sqlite } = fixture(t)
   seedPost(sqlite, 'owned-by-lixq', 'lixq')
+  const body = { expected_updated_at: 1 }
   // 对方文章与不存在统一 404，不泄露存在性；文章本身不被删除
-  assert.equal((await request('/api/admin/posts/owned-by-lixq', { method: 'DELETE', token: 'test-tangwz' })).status, 404)
+  assert.equal((await request('/api/admin/posts/owned-by-lixq', { method: 'DELETE', token: 'test-tangwz', body })).status, 404)
   assert.equal(sqlite.prepare('SELECT count(*) AS n FROM posts').get().n, 1)
-  assert.equal((await request('/api/admin/posts/owned-by-lixq', { method: 'DELETE', token: 'test-admin' })).status, 200)
+  assert.equal((await request('/api/admin/posts/owned-by-lixq', { method: 'DELETE', token: 'test-admin', body })).status, 200)
   assert.equal(sqlite.prepare('SELECT count(*) AS n FROM posts').get().n, 0)
+})
+
+test('stale article deletes cannot erase a newer edit or a replacement at the same slug', async (t) => {
+  const { request, sqlite } = fixture(t)
+  seedPost(sqlite, 'shared', 'tangwz', 'draft')
+  const path = '/api/admin/posts/shared'
+  const token = 'test-tangwz'
+  const remove = (expected_updated_at, actor = token) => request(path, {
+    method: 'DELETE', token: actor, body: { expected_updated_at },
+  })
+  const { posts } = await (await request('/api/admin/posts', { token })).json()
+  const previous = posts[0].updated_at
+  const update = await request('/api/admin/posts', {
+    method: 'POST', token,
+    body: { slug: 'shared', intent: 'update', title: 'Updated', content_md: 'New draft', expected_updated_at: previous },
+  })
+  assert.equal(update.status, 200)
+  const { updated_at } = await update.json()
+  for (const actor of [token, 'test-admin']) {
+    const conflict = await remove(previous, actor)
+    assert.equal(conflict.status, 409)
+    assert.equal(conflict.headers.get('Cache-Control'), 'no-store')
+    assert.match((await conflict.json()).error, /删除/)
+  }
+  assert.equal((await remove(previous, 'test-lixq')).status, 404)
+  assert.equal(sqlite.prepare('SELECT content_md FROM posts').get().content_md, 'New draft')
+  assert.equal((await remove(updated_at)).status, 200)
+  assert.equal((await remove(updated_at)).status, 404)
+  seedPost(sqlite, 'shared', 'tangwz', 'draft', updated_at + 1)
+  assert.equal((await remove(updated_at)).status, 409)
+  assert.equal(sqlite.prepare('SELECT updated_at FROM posts').get().updated_at, updated_at + 1)
+})
+
+test('article delete rejects absent, malformed and unsafe versions without removing the article', async (t) => {
+  const { request, sqlite } = fixture(t)
+  seedPost(sqlite, 'shared')
+  const remove = body => request('/api/admin/posts/shared', { method: 'DELETE', token: 'test-tangwz', body })
+  assert.equal((await remove()).status, 400)
+  for (const expected_updated_at of [undefined, null, '1', -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.equal((await remove({ expected_updated_at })).status, 400)
+  }
+  assert.equal(sqlite.prepare('SELECT count(*) AS n FROM posts').get().n, 1)
 })
 
 test('UTF-8 body limit counts Chinese bytes, not JavaScript characters', async (t) => {
@@ -570,14 +703,17 @@ test('relative avatars stay on the site after browser URL normalization', async 
   for (const [path, field] of [['/api/couple/profile', 'avatar1'], ['/api/site/settings', 'tangwz_avatar']]) {
     for (const avatar of ['/avatar-240.webp', '/nest/photo.v2.png']) {
       assert.equal(new URL(avatar, 'https://site.test').origin, 'https://site.test')
-      assert.equal((await request(path, { method: 'PUT', token: 'test-tangwz', body: { [field]: avatar } })).status, 200)
+      const previous = path === '/api/couple/profile'
+        ? (sqlite.prepare('SELECT avatar1 FROM couple_profile').get()?.avatar1 ?? '')
+        : (sqlite.prepare('SELECT tangwz_avatar FROM site_settings').get()?.tangwz_avatar ?? '')
+      assert.equal((await request(path, { method: 'PUT', token: 'test-tangwz', body: { [field]: avatar, expected: { [field]: previous } } })).status, 200)
     }
     for (const avatar of [
       '//outside.test/avatar.png', '/\\outside.test/avatar.png',
       '/%2f%2foutside.test/avatar.png', '/%5coutside.test/avatar.png',
       '/photos/../avatar.webp', '/./avatar.webp', '/%2e%2e/avatar.webp',
     ]) {
-      const response = await request(path, { method: 'PUT', token: 'test-tangwz', body: { [field]: avatar } })
+      const response = await request(path, { method: 'PUT', token: 'test-tangwz', body: { [field]: avatar, expected: { [field]: '/nest/photo.v2.png' } } })
       assert.equal(response.status, 400, avatar)
       assert.equal(sqlite.prepare('SELECT avatar1 FROM couple_profile').get().avatar1, '/nest/photo.v2.png')
       assert.equal(sqlite.prepare('SELECT tangwz_avatar FROM site_settings').get().tangwz_avatar, '/nest/photo.v2.png')
@@ -596,7 +732,7 @@ test('calendar dates reject impossible days and permit leap days', async (t) => 
     method: 'POST', token: 'test-tangwz', body: { title: 'Date', date: '2028-02-29', repeat: true },
   })).status, 200)
   assert.equal((await request('/api/couple/profile', {
-    method: 'PUT', token: 'test-tangwz', body: { anniversary: '2026-02-30' },
+    method: 'PUT', token: 'test-tangwz', body: { anniversary: '2026-02-30', expected: { anniversary: '' } },
   })).status, 400)
 })
 
@@ -604,8 +740,8 @@ test('simultaneous settings patches keep both changes and respect field ownershi
   const { request, sqlite } = fixture(t, /SELECT .* FROM site_settings/)
   sqlite.exec("INSERT INTO site_settings (id, lixq_city, notice, now_text) VALUES (1, 'Original city', 'Old notice', 'Old now')")
   const responses = await Promise.all([
-    request('/api/site/settings', { method: 'PUT', token: 'test-tangwz', body: { notice: 'New notice', lixq_city: 'Not allowed' } }),
-    request('/api/site/settings', { method: 'PUT', token: 'test-tangwz', body: { now_text: 'New now' } }),
+    request('/api/site/settings', { method: 'PUT', token: 'test-tangwz', body: { notice: 'New notice', lixq_city: 'Not allowed', expected: { notice: 'Old notice' } } }),
+    request('/api/site/settings', { method: 'PUT', token: 'test-tangwz', body: { now_text: 'New now', expected: { now_text: 'Old now' } } }),
   ])
   assert.deepEqual(responses.map((r) => r.status), [200, 200])
   const row = sqlite.prepare('SELECT * FROM site_settings').get()
@@ -618,14 +754,50 @@ test('simultaneous profile patches retain disjoint fields and allow explicit cle
   const { request, sqlite } = fixture(t, /SELECT .* FROM couple_profile/)
   sqlite.exec("INSERT INTO couple_profile (id, name1, name2, quotes) VALUES (1, 'Old name', 'Lixq', 'Old quote')")
   const responses = await Promise.all([
-    request('/api/couple/profile', { method: 'PUT', token: 'test-tangwz', body: { name1: 'New name', name2: 'Not allowed' } }),
-    request('/api/couple/profile', { method: 'PUT', token: 'test-tangwz', body: { quotes: '' } }),
+    request('/api/couple/profile', { method: 'PUT', token: 'test-tangwz', body: { name1: 'New name', name2: 'Not allowed', expected: { name1: 'Old name' } } }),
+    request('/api/couple/profile', { method: 'PUT', token: 'test-tangwz', body: { quotes: '', expected: { quotes: 'Old quote' } } }),
   ])
   assert.deepEqual(responses.map((r) => r.status), [200, 200])
   const row = sqlite.prepare('SELECT * FROM couple_profile').get()
   assert.equal(row.name1, 'New name')
   assert.equal(row.name2, 'Lixq')
   assert.equal(row.quotes, '')
+})
+
+test('settings and profile reject stale same-field writes without changing the winner', async (t) => {
+  const { request, sqlite } = fixture(t)
+  sqlite.exec("INSERT INTO site_settings (id, notice) VALUES (1, 'Old notice')")
+  sqlite.exec("INSERT INTO couple_profile (id, quotes) VALUES (1, 'Old quote')")
+  assert.equal((await request('/api/site/settings', {
+    method: 'PUT', token: 'test-tangwz', body: { notice: 'Winner', expected: { notice: 'Old notice' } },
+  })).status, 200)
+  const staleSettings = await request('/api/site/settings', {
+    method: 'PUT', token: 'test-tangwz', body: { notice: 'Loser', expected: { notice: 'Old notice' } },
+  })
+  assert.equal(staleSettings.status, 409)
+  assert.equal(sqlite.prepare('SELECT notice FROM site_settings').get().notice, 'Winner')
+  assert.equal((await request('/api/couple/profile', {
+    method: 'PUT', token: 'test-tangwz', body: { quotes: 'Winner quote', expected: { quotes: 'Old quote' } },
+  })).status, 200)
+  const staleProfile = await request('/api/couple/profile', {
+    method: 'PUT', token: 'test-tangwz', body: { quotes: 'Loser quote', expected: { quotes: 'Old quote' } },
+  })
+  assert.equal(staleProfile.status, 409)
+  assert.equal(sqlite.prepare('SELECT quotes FROM couple_profile').get().quotes, 'Winner quote')
+})
+
+test('settings and profile writes require expected values for submitted fields', async (t) => {
+  const { request, sqlite } = fixture(t)
+  sqlite.exec("INSERT INTO site_settings (id, notice) VALUES (1, 'Keep')")
+  sqlite.exec("INSERT INTO couple_profile (id, quotes) VALUES (1, 'Keep quote')")
+  assert.equal((await request('/api/site/settings', {
+    method: 'PUT', token: 'test-tangwz', body: { notice: 'No version' },
+  })).status, 400)
+  assert.equal((await request('/api/couple/profile', {
+    method: 'PUT', token: 'test-tangwz', body: { quotes: 'No version' },
+  })).status, 400)
+  assert.equal(sqlite.prepare('SELECT notice FROM site_settings').get().notice, 'Keep')
+  assert.equal(sqlite.prepare('SELECT quotes FROM couple_profile').get().quotes, 'Keep quote')
 })
 
 test('first profile and settings inserts ignore the other author fields and preserve partial updates', async (t) => {
@@ -641,12 +813,13 @@ test('first profile and settings inserts ignore the other author fields and pres
     assert.equal((await put('/api/site/settings', {
       [`${other}_city`]: 'Forbidden city',
       [`${other}_avatar`]: 'Forbidden avatar',
+      expected: {},
     })).status, 200)
     let settings = sqlite.prepare('SELECT * FROM site_settings').get()
     assert.equal(settings[`${other}_city`], '')
     assert.equal(settings[`${other}_avatar`], '')
-    assert.equal((await put('/api/site/settings', { [`${author}_city`]: 'Own city', notice: 'Keep notice' })).status, 200)
-    assert.equal((await put('/api/site/settings', { [`${author}_city`]: '' })).status, 200)
+    assert.equal((await put('/api/site/settings', { [`${author}_city`]: 'Own city', notice: 'Keep notice', expected: { [`${author}_city`]: '', notice: '' } })).status, 200)
+    assert.equal((await put('/api/site/settings', { [`${author}_city`]: '', expected: { [`${author}_city`]: 'Own city' } })).status, 200)
     settings = sqlite.prepare('SELECT * FROM site_settings').get()
     assert.equal(settings[`${author}_city`], '')
     assert.equal(settings.notice, 'Keep notice')
@@ -655,12 +828,13 @@ test('first profile and settings inserts ignore the other author fields and pres
 
     assert.equal((await put('/api/couple/profile', {
       [otherName]: 'Forbidden name', [otherAvatar]: 'Forbidden avatar',
+      expected: {},
     })).status, 200)
     let profile = sqlite.prepare('SELECT * FROM couple_profile').get()
     assert.equal(profile[otherName], '')
     assert.equal(profile[otherAvatar], '')
-    assert.equal((await put('/api/couple/profile', { [ownName]: 'Own name', quotes: 'Keep quote' })).status, 200)
-    assert.equal((await put('/api/couple/profile', { [ownName]: '' })).status, 200)
+    assert.equal((await put('/api/couple/profile', { [ownName]: 'Own name', quotes: 'Keep quote', expected: { [ownName]: '', quotes: '' } })).status, 200)
+    assert.equal((await put('/api/couple/profile', { [ownName]: '', expected: { [ownName]: 'Own name' } })).status, 200)
     profile = sqlite.prepare('SELECT * FROM couple_profile').get()
     assert.equal(profile[ownName], '')
     assert.equal(profile.quotes, 'Keep quote')

@@ -122,6 +122,7 @@ export interface AdminPostSummary extends PostSummary {
 
 export interface PostInput {
   intent: 'create' | 'update'
+  expected_updated_at?: number
   slug?: string
   title: string
   summary: string
@@ -143,12 +144,14 @@ export async function adminGetPost(token: string, slug: string): Promise<PostFul
   return data.post
 }
 
-export async function adminSavePost(token: string, post: PostInput): Promise<{ slug: string }> {
-  return requestJson<{ slug: string }>('/api/admin/posts', { method: 'POST', token, body: post })
+export async function adminSavePost(token: string, post: PostInput): Promise<{ slug: string; updated_at: number }> {
+  return requestJson<{ slug: string; updated_at: number }>('/api/admin/posts', { method: 'POST', token, body: post })
 }
 
-export async function adminDeletePost(token: string, slug: string): Promise<void> {
-  await requestJson(`/api/admin/posts/${encodeURIComponent(slug)}`, { method: 'DELETE', token })
+export async function adminDeletePost(token: string, slug: string, expectedUpdatedAt: number): Promise<void> {
+  await requestJson(`/api/admin/posts/${encodeURIComponent(slug)}`, {
+    method: 'DELETE', token, body: { expected_updated_at: expectedUpdatedAt },
+  })
 }
 
 // ---------- 留言板：读公开，写有频率限制，删除需管理令牌 ----------
@@ -223,8 +226,9 @@ export async function fetchCoupleProfile(): Promise<CoupleProfile | null> {
 export async function adminSaveCoupleProfile(
   token: string,
   profile: Partial<CoupleProfile>,
+  expected: Partial<CoupleProfile>,
 ): Promise<void> {
-  await requestJson('/api/couple/profile', { method: 'PUT', token, body: profile })
+  await requestJson('/api/couple/profile', { method: 'PUT', token, body: { ...profile, expected } })
 }
 
 export interface CoupleMoment {
@@ -395,6 +399,7 @@ export async function fetchSiteSettings(signal?: AbortSignal): Promise<SiteSetti
 export async function saveSiteSettings(
   token: string,
   settings: Partial<SiteSettings>,
+  expected: Partial<SiteSettings>,
 ): Promise<void> {
-  await requestJson('/api/site/settings', { method: 'PUT', token, body: settings })
+  await requestJson('/api/site/settings', { method: 'PUT', token, body: { ...settings, expected } })
 }

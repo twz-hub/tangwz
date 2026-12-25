@@ -19,7 +19,7 @@ const script = ts.transpileModule(`${setup.content}\n${template.code}`, {
 }).outputText
 const noop = () => {}
 const turn = () => new Promise(resolve => setImmediate(resolve))
-const post = slug => ({ slug, title: slug, content_md: 'Saved content', summary: '', tags: '', status: 'draft', author: 'tangwz' })
+const post = slug => ({ slug, title: slug, content_md: 'Saved content', summary: '', tags: '', status: 'draft', author: 'tangwz', created_at: 1, updated_at: 1 })
 
 class ApiError extends Error {
   constructor(status) { super(); this.status = status }
@@ -31,16 +31,17 @@ function deferred() {
   return { promise, resolve, reject }
 }
 
-function fixture(api = {}, utils = {}, refreshCoupleProfile = async () => true) {
+function fixture(api = {}, utils = {}, refreshCoupleProfile = async () => true, confirm = () => true) {
   const module = { exports: {} }
   const storage = new Map()
   const session = new Map([['tangwz:admin-token', 'stale-session']])
   const route = vue.reactive({ query: {} })
   const moderationPanel = { name: 'GuestbookModerationPanel' }
   const settings = vue.ref({ tangwz_avatar: '/old.webp', lixq_avatar: '', tangwz_city: '', lixq_city: '', notice: '', now_text: '' })
-  let unmount = noop, confirmations = 0
+  const windowEvents = new Map()
+  let unmount = noop, mount = noop, routeLeave = () => true, confirmations = 0
   const imports = {
-    'vue-router': { useRoute: () => route },
+    'vue-router': { useRoute: () => route, onBeforeRouteLeave: callback => { routeLeave = callback } },
     '@/lib/api': { ApiError, adminListPosts: async () => [], coupleCheckAuth: async token => token === 'second' ? 'lixq' : 'tangwz', ...api },
     '@/composables/useSiteSettings': {
       useSiteSettings: () => settings, useSiteSettingsReady: () => vue.ref(true),
@@ -57,10 +58,15 @@ function fixture(api = {}, utils = {}, refreshCoupleProfile = async () => true) 
     '@/lib/markdown-image-size': { markdownImageSizeTitle: (width, height) => `tangwz-image-size:${width}x${height}` },
   }
   vm.runInNewContext(script, {
-    module, exports: module.exports, console, Date, setTimeout: callback => { queueMicrotask(callback); return 1 },
-    window: { sessionStorage: { removeItem: key => session.delete(key) }, setTimeout: () => 1, clearTimeout: noop, confirm: () => { confirmations++; return true }, removeEventListener: noop },
+    module, exports: module.exports, console, Date, Error, setTimeout: callback => { queueMicrotask(callback); return 1 },
+    window: {
+      sessionStorage: { removeItem: key => session.delete(key) }, setTimeout: () => 1, clearTimeout: noop,
+      confirm: message => { confirmations++; return confirm(message) },
+      addEventListener: (name, handler) => windowEvents.set(name, handler),
+      removeEventListener: name => windowEvents.delete(name),
+    },
     require(id) {
-      if (id === 'vue') return { ...vue, onMounted: noop, onUnmounted: callback => { unmount = callback },
+      if (id === 'vue') return { ...vue, onMounted: callback => { mount = callback }, onUnmounted: callback => { unmount = callback },
         withDirectives: node => node, resolveComponent: name => name, defineAsyncComponent: () => moderationPanel }
       if (id.endsWith('.vue')) return {}
       assert.ok(Object.hasOwn(imports, id), `Missing dependency: ${id}`)
@@ -81,7 +87,11 @@ function fixture(api = {}, utils = {}, refreshCoupleProfile = async () => true) 
     }
     return visit(module.exports.render({}, [], {}, vue.proxyRefs(state)))
   }
-  return { state, storage, session, route, panel, settings, unmount: () => unmount(), confirmations: () => confirmations }
+  return {
+    state, storage, session, route, panel, settings,
+    mount: () => mount(), unmount: () => unmount(), leave: () => routeLeave(), windowEvents,
+    confirmations: () => confirmations,
+  }
 }
 
 test('moderation requires the explicit admin query and a verified admin session, never a stored token', async () => {
@@ -161,6 +171,71 @@ test('new draft cancels an article load immediately and its late completion cann
   await next
   assert.equal(state.editorLoading.value, false)
   assert.equal(state.editing.value.slug, 'current')
+})
+
+test('failed draft persistence keeps logout and route navigation from erasing the new article', async () => {
+  const { state, leave } = fixture({}, {
+    safeStorage: { get: () => null, set: () => false, remove: noop },
+  })
+  await state.login('first')
+  state.editing.value = { title: 'Unsaved draft', content_md: 'Only copy', status: 'draft' }
+
+  state.logout()
+  assert.equal(state.loggedIn.value, true)
+  assert.equal(state.editing.value.content_md, 'Only copy')
+  assert.match(state.message.value, /无法暂存当前新稿/)
+
+  assert.equal(leave(), false)
+  assert.equal(state.loggedIn.value, true)
+  assert.equal(state.editing.value.content_md, 'Only copy')
+})
+
+test('resetting an unsaved new article confirms before clearing it when draft storage fails', async () => {
+  const { state, confirmations } = fixture({}, {
+    safeStorage: { get: () => null, set: () => false, remove: noop },
+  }, async () => true, () => false)
+  await state.login('first')
+  state.editing.value = { title: 'Unsaved new article', content_md: 'Only copy', status: 'draft' }
+  state.resetEditor()
+  assert.equal(confirmations(), 1)
+  assert.equal(state.editing.value.content_md, 'Only copy')
+  assert.match(state.message.value, /无法暂存当前新稿/)
+})
+
+test('unsaved changes to a saved article require confirmation before switching, resetting, logout, or leaving', async () => {
+  const reads = []
+  const { state, leave } = fixture({
+    adminGetPost: async (_token, slug) => { reads.push(slug); return post(slug) },
+  }, {}, async () => true, () => false)
+  await state.login('first')
+  await state.loadEditor('first')
+  state.editing.value.content_md = 'Unsaved replacement'
+
+  await state.loadEditor('second')
+  assert.deepEqual(reads, ['first'])
+  assert.equal(state.editing.value.content_md, 'Unsaved replacement')
+  state.resetEditor()
+  assert.equal(state.editing.value.slug, 'first')
+  state.logout()
+  assert.equal(state.loggedIn.value, true)
+  assert.equal(leave(), false)
+  assert.equal(state.editing.value.content_md, 'Unsaved replacement')
+})
+
+test('beforeunload warns when a saved article has unsaved edits', async () => {
+  const { state, mount, windowEvents } = fixture({ adminGetPost: async () => post('first') })
+  await state.login('first')
+  await state.loadEditor('first')
+  state.editing.value.title = 'Unsaved title'
+  mount()
+  const handler = windowEvents.get('beforeunload')
+  assert.equal(typeof handler, 'function')
+  let prevented = false
+  const event = { preventDefault: () => { prevented = true }, returnValue: undefined }
+  handler(event)
+  assert.equal(prevented, true)
+  assert.equal(event.returnValue, '')
+  assert.equal(state.editing.value.title, 'Unsaved title')
 })
 
 test('loading an article blocks saving and image insertion into the previous draft', async () => {
@@ -558,7 +633,7 @@ test('only the loaded or successfully saved slug is an update target', async () 
     adminSavePost: async (_token, input) => {
       writes.push({ ...input })
       if (input.slug === 'taken') throw new Error('Already taken')
-      return { slug: input.slug || 'generated' }
+      return { slug: input.slug || 'generated', updated_at: 2 }
     },
   })
   await state.login('first')
@@ -580,6 +655,68 @@ test('only the loaded or successfully saved slug is an update target', async () 
   assert.deepEqual(writes.slice(1).map(input => [input.slug, input.intent, input.status]), [
     ['', 'create', 'draft'], ['generated', 'update', 'published'], ['existing', 'update', 'published'], ['taken', 'create', 'draft'],
   ])
+  assert.deepEqual(writes.slice(1).map(input => input.expected_updated_at), [undefined, 2, 1, undefined])
+})
+
+test('a stale article save keeps the local edit and reports the server conflict', async () => {
+  const { state } = fixture({
+    adminGetPost: async () => post('shared'),
+    adminSavePost: async () => { const error = new ApiError(409); error.message = '文章已有新的修改，请重新打开文章后再保存'; throw error },
+  })
+  await state.login('first')
+  await state.loadEditor('shared')
+  state.editing.value.content_md = 'Local edit that must remain'
+  await state.save('published')
+  assert.equal(state.editing.value.content_md, 'Local edit that must remain')
+  assert.match(state.message.value, /已有新的修改/)
+})
+
+test('article deletion sends the loaded revision and keeps the editor on a stale conflict', async () => {
+  let expected
+  const { state } = fixture({
+    adminGetPost: async () => post('stale-delete'),
+    adminDeletePost: async (_token, _slug, revision) => {
+      expected = revision
+      const error = new ApiError(409)
+      error.message = '文章已有新的修改，请保留当前内容并重新打开文章后再删除'
+      throw error
+    },
+  })
+  await state.login('first')
+  await state.loadEditor('stale-delete')
+  state.editing.value.content_md = 'Keep this edit'
+  await state.remove('stale-delete')
+  assert.equal(expected, 1)
+  assert.equal(state.editing.value.content_md, 'Keep this edit')
+  assert.match(state.message.value, /已有新的修改/)
+})
+
+test('unsaved settings block route leave, logout and browser unload', async () => {
+  const { state, mount, leave, windowEvents, confirmations } = fixture({}, {}, async () => true, () => false)
+  await state.login('first')
+  mount()
+  state.settingsForm.value.notice = '未保存公告'
+  assert.equal(leave(), false)
+  state.logout()
+  assert.equal(state.loggedIn.value, true)
+  const event = { preventDefault() { this.prevented = true }, returnValue: undefined }
+  windowEvents.get('beforeunload')(event)
+  assert.equal(event.prevented, true)
+  assert.equal(confirmations(), 2)
+})
+
+test('settings route leave prompts while a save is still in flight', async () => {
+  const acknowledgement = deferred()
+  const { state, mount, leave } = fixture({ saveSiteSettings: () => acknowledgement.promise }, {}, async () => true, () => false)
+  await state.login('first')
+  mount()
+  state.settingsForm.value.notice = 'Pending notice'
+  const saving = state.saveSettings()
+  await turn()
+  assert.equal(leave(), false)
+  acknowledgement.resolve()
+  await saving
+  assert.equal(leave(), true)
 })
 
 test('deleting a server post does not discard a new draft with the same typed slug', async () => {
@@ -597,6 +734,22 @@ test('deleting a server post does not discard a new draft with the same typed sl
   assert.equal(state.posts.value.length, 0)
   assert.equal(state.editing.value.title, draft.title)
   assert.equal(JSON.parse(storage.get(key)).content_md, draft.content_md)
+})
+
+test('deleting the currently edited article asks once before discarding local changes', async () => {
+  let deleted = false
+  const { state, confirmations } = fixture({
+    adminGetPost: async () => post('current'),
+    adminDeletePost: async () => { deleted = true },
+  }, {}, async () => true, () => false)
+  await state.login('first')
+  await state.loadEditor('current')
+  state.editing.value.content_md = 'Unsaved current article'
+  await state.remove('current')
+  assert.equal(deleted, false)
+  assert.equal(confirmations(), 1)
+  assert.equal(state.editing.value.content_md, 'Unsaved current article')
+  assert.equal(state.editingExisting.value, true)
 })
 
 test('successful deletion restores the local new draft even if refreshing the server list fails', async () => {
