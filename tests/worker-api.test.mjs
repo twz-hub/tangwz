@@ -302,7 +302,10 @@ test('saving without an explicit publication status never publishes new or exist
   const { request, sqlite } = fixture(t)
   seedPost(sqlite, 'private', 'lixq', 'draft')
   const save = (slug, token, status) => request('/api/admin/posts', {
-    method: 'POST', token, body: { slug, title: 'Updated', content_md: 'Revision', status },
+    method: 'POST', token, body: {
+      slug, title: 'Updated', content_md: 'Revision', status,
+      expected_updated_at: sqlite.prepare('SELECT updated_at FROM posts WHERE slug = ?').get(slug)?.updated_at,
+    },
   })
   for (const token of ['test-lixq', 'test-admin']) {
     assert.equal((await save('private', token)).status, 200)
@@ -321,7 +324,10 @@ test('saving without an explicit publication status never publishes new or exist
 test('creating at an occupied slug cannot overwrite an article even with edit permission', async (t) => {
   const { request, sqlite } = fixture(t)
   const save = (token, intent, content_md) => request('/api/admin/posts', {
-    method: 'POST', token, body: { slug: 'shared', title: 'Title', content_md, status: 'draft', intent },
+    method: 'POST', token, body: {
+      slug: 'shared', title: 'Title', content_md, status: 'draft', intent,
+      expected_updated_at: sqlite.prepare('SELECT updated_at FROM posts WHERE slug = ?').get('shared')?.updated_at,
+    },
   })
   assert.equal((await save('test-lixq', 'create', 'Original')).status, 200)
   for (const token of ['test-lixq', 'test-admin', 'test-tangwz']) {
@@ -337,7 +343,7 @@ test('explicit updates cannot discover another draft or recreate a deleted artic
   const { request, sqlite } = fixture(t)
   seedPost(sqlite, 'private', 'lixq', 'draft')
   const update = (slug, intent = 'update') => request('/api/admin/posts', {
-    method: 'POST', token: 'test-tangwz', body: { slug, title: 'Title', content_md: 'Edit', intent },
+    method: 'POST', token: 'test-tangwz', body: { slug, title: 'Title', content_md: 'Edit', intent, expected_updated_at: 1 },
   })
   for (const slug of ['private', 'gone']) {
     const response = await update(slug)
@@ -347,6 +353,90 @@ test('explicit updates cannot discover another draft or recreate a deleted artic
   assert.equal((await update('')).status, 400)
   assert.equal((await update('gone', 'invalid')).status, 400)
   assert.deepEqual(sqlite.prepare('SELECT slug FROM posts').all().map(row => row.slug), ['private'])
+})
+
+test('stale article tabs cannot overwrite newer content or unpublish a newer revision', async (t) => {
+  const { request, sqlite } = fixture(t)
+  seedPost(sqlite, 'shared', 'tangwz', 'draft')
+  const firstTab = (await (await request('/api/admin/posts/shared', { token: 'test-tangwz' })).json()).post
+  const secondTab = (await (await request('/api/admin/posts/shared', { token: 'test-tangwz' })).json()).post
+  const save = (post, patch = {}, token = 'test-tangwz') => request('/api/admin/posts', {
+    method: 'POST', token, body: { ...post, intent: 'update', expected_updated_at: post.updated_at, ...patch },
+  })
+  const first = await save(firstTab, { content_md: 'New content from the first tab', status: 'published' })
+  assert.equal(first.status, 200)
+  const saved = await first.json()
+  assert.ok(saved.updated_at > firstTab.updated_at)
+  for (const token of ['test-tangwz', 'test-admin']) {
+    const stale = await save(secondTab, { title: 'Stale tab title' }, token)
+    assert.equal(stale.status, 409)
+    assert.equal(stale.headers.get('Cache-Control'), 'no-store')
+  }
+  const current = sqlite.prepare('SELECT title, content_md, status, updated_at FROM posts WHERE slug = ?').get('shared')
+  assert.equal(current.title, 'shared')
+  assert.equal(current.content_md, 'New content from the first tab')
+  assert.equal(current.status, 'published')
+  assert.equal(current.updated_at, saved.updated_at)
+  assert.equal((await save({ ...firstTab, updated_at: saved.updated_at }, { content_md: 'Second edit after successful save' })).status, 200)
+})
+
+test('article updates require a valid opened revision, including the legacy slug save path', async (t) => {
+  const { request, sqlite } = fixture(t)
+  seedPost(sqlite, 'shared', 'tangwz', 'draft')
+  for (const intent of ['update', undefined]) {
+    for (const expected_updated_at of [undefined, null, -1, 1.5, '1']) {
+      const response = await request('/api/admin/posts', {
+        method: 'POST', token: 'test-tangwz',
+        body: { slug: 'shared', title: 'Replacement', content_md: 'Would overwrite', intent, expected_updated_at },
+      })
+      assert.equal(response.status, 400)
+    }
+  }
+  const staleLegacy = await request('/api/admin/posts', {
+    method: 'POST', token: 'test-tangwz',
+    body: { slug: 'shared', title: 'Replacement', content_md: 'Would overwrite', expected_updated_at: 0 },
+  })
+  assert.equal(staleLegacy.status, 409)
+  assert.equal(sqlite.prepare('SELECT content_md FROM posts WHERE slug = ?').get('shared').content_md, 'Example body')
+})
+
+test('creating a slug without an existing row still works without a revision', async (t) => {
+  const { request, sqlite } = fixture(t)
+  const response = await request('/api/admin/posts', {
+    method: 'POST', token: 'test-tangwz',
+    body: { slug: 'new-article', title: 'New article', content_md: 'New body' },
+  })
+  assert.equal(response.status, 200)
+  assert.equal(sqlite.prepare('SELECT content_md FROM posts WHERE slug = ?').get('new-article').content_md, 'New body')
+})
+
+test('concurrent article saves with a shared revision have exactly one winner', async (t) => {
+  const { request, sqlite } = fixture(t)
+  seedPost(sqlite, 'shared', 'tangwz', 'draft')
+  const responses = await Promise.all(['First edit', 'Second edit'].map(content_md => request('/api/admin/posts', {
+    method: 'POST', token: 'test-tangwz',
+    body: { slug: 'shared', title: 'Shared', content_md, intent: 'update', expected_updated_at: 1 },
+  })))
+  assert.deepEqual(responses.map(response => response.status).sort(), [200, 409])
+  const winner = responses.findIndex(response => response.status === 200)
+  assert.equal(sqlite.prepare('SELECT content_md FROM posts WHERE slug = ?').get('shared').content_md, ['First edit', 'Second edit'][winner])
+})
+
+test('article revisions advance even when saved in the same millisecond', async (t) => {
+  const { request, sqlite } = fixture(t)
+  const futureRevision = Date.now() + 60_000
+  seedPost(sqlite, 'shared', 'tangwz', 'draft', futureRevision)
+  const update = expected_updated_at => request('/api/admin/posts', {
+    method: 'POST', token: 'test-tangwz',
+    body: { slug: 'shared', title: 'Shared', content_md: 'Updated', intent: 'update', expected_updated_at },
+  })
+  const first = await update(futureRevision)
+  assert.equal(first.status, 200)
+  assert.equal((await first.json()).updated_at, futureRevision + 1)
+  assert.equal((await update(futureRevision)).status, 409)
+  const second = await update(futureRevision + 1)
+  assert.equal(second.status, 200)
+  assert.equal((await second.json()).updated_at, futureRevision + 2)
 })
 
 test('admin listing filters every author at the server while retaining the admin overview', async (t) => {

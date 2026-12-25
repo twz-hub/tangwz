@@ -17,7 +17,7 @@
  *   GET  /api/posts                已发布文章列表（分页）
  *   GET  /api/posts/:slug          单篇文章
  *   GET  /api/admin/posts          自己的文章（含草稿；管理令牌可读全部）
- *   POST /api/admin/posts          新建/更新文章（旧客户端按 slug 判定）
+ *   POST /api/admin/posts          新建/更新文章（旧客户端按 slug 判定，更新仍需版本）
  *   DELETE /api/admin/posts/:slug
  *   GET  /api/couple/check         情侣口令校验（返回登录身份）
  *   GET  /api/couple/profile       空间设置（公开读）
@@ -776,22 +776,35 @@ export default {
       const summary = body.summary?.trim() ?? ''
       const tags = body.tags?.trim() ?? ''
       const now = Date.now()
+      let updatedAt = now
 
       const existing = body.intent === undefined && wantedSlug
-        ? await env.DB.prepare('SELECT author FROM posts WHERE slug = ?1').bind(slug).first<{ author: string }>()
+        ? await env.DB.prepare('SELECT author, updated_at FROM posts WHERE slug = ?1').bind(slug).first<{ author: string; updated_at: number }>()
         : null
       if (body.intent === 'update' || existing) {
         const isAdmin = await tokenEquals(bearer(request), env.ADMIN_TOKEN)
         if (existing && !isAdmin && existing.author !== author) {
           return json({ error: '文章地址已被占用，请换一个 slug 后重试' }, env, request, 409)
         }
+        const expectedUpdatedAt = body.expected_updated_at
+        if (typeof expectedUpdatedAt !== 'number' || !Number.isSafeInteger(expectedUpdatedAt) || expectedUpdatedAt < 0) {
+          return json({ error: '缺少有效的文章版本，请重新打开文章后再保存' }, env, request, 400)
+        }
         const updated = await env.DB.prepare(
-          `UPDATE posts SET title = ?1, summary = ?2, content_md = ?3, tags = ?4, status = COALESCE(?5, status), updated_at = ?6
-           WHERE slug = ?7 AND (?8 IS NULL OR author = ?8)`,
+          `UPDATE posts SET title = ?1, summary = ?2, content_md = ?3, tags = ?4, status = COALESCE(?5, status), updated_at = MAX(?6, updated_at + 1)
+           WHERE slug = ?7 AND (?8 IS NULL OR author = ?8) AND updated_at = ?9 RETURNING updated_at`,
         )
-          .bind(body.title.trim(), summary, body.content_md, tags, body.status ?? null, now, slug, isAdmin ? null : author)
-          .run()
-        if (updated.meta.changes === 0) return json({ error: 'not found' }, env, request, 404)
+          .bind(body.title.trim(), summary, body.content_md, tags, body.status ?? null, now, slug, isAdmin ? null : author, expectedUpdatedAt)
+          .first<{ updated_at: number }>()
+        if (!updated) {
+          const accessible = await env.DB.prepare('SELECT 1 FROM posts WHERE slug = ?1 AND (?2 IS NULL OR author = ?2)')
+            .bind(slug, isAdmin ? null : author)
+            .first()
+          return accessible
+            ? json({ error: '文章已有新的修改，请保留当前内容并重新打开文章后再保存' }, env, request, 409)
+            : json({ error: 'not found' }, env, request, 404)
+        }
+        updatedAt = updated.updated_at
       } else {
         const baseSlug = slug.slice(0, 190)
         let inserted = false
@@ -812,7 +825,7 @@ export default {
         if (!inserted) return json({ error: '文章地址已被占用，请换一个 slug 后重试' }, env, request, 409)
       }
       invalidateSitemap(request, ctx)
-      return json({ ok: true, slug }, env, request)
+      return json({ ok: true, slug, updated_at: updatedAt }, env, request)
     }
 
     const adminSlugMatch = path.match(/^\/api\/admin\/posts\/([^/]+)$/)

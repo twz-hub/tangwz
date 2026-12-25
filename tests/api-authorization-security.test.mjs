@@ -142,7 +142,13 @@ test('post writes preserve ownership and reject cross-author modification and de
     assert.equal(sqlite.prepare('SELECT content_md FROM posts WHERE slug=?').get(`${other}-draft`).content_md, previousContent)
     assert.equal((await request('/api/admin/posts', { method: 'POST', token, body: postInput({ slug: `${author}-new`, author: other }) })).status, 200)
     assert.equal(sqlite.prepare('SELECT author FROM posts WHERE slug=?').get(`${author}-new`).author, author)
-    assert.equal((await request('/api/admin/posts', { method: 'POST', token: 'test-admin', body: postInput({ slug: `${author}-draft`, author: other }) })).status, 200)
+    assert.equal((await request('/api/admin/posts', {
+      method: 'POST', token: 'test-admin',
+      body: postInput({
+        slug: `${author}-draft`, author: other,
+        expected_updated_at: sqlite.prepare('SELECT updated_at FROM posts WHERE slug=?').get(`${author}-draft`).updated_at,
+      }),
+    })).status, 200)
     assert.equal(sqlite.prepare('SELECT author FROM posts WHERE slug=?').get(`${author}-draft`).author, author)
   }
 })

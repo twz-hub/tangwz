@@ -122,6 +122,7 @@ export interface AdminPostSummary extends PostSummary {
 
 export interface PostInput {
   intent: 'create' | 'update'
+  expected_updated_at?: number
   slug?: string
   title: string
   summary: string
@@ -143,8 +144,8 @@ export async function adminGetPost(token: string, slug: string): Promise<PostFul
   return data.post
 }
 
-export async function adminSavePost(token: string, post: PostInput): Promise<{ slug: string }> {
-  return requestJson<{ slug: string }>('/api/admin/posts', { method: 'POST', token, body: post })
+export async function adminSavePost(token: string, post: PostInput): Promise<{ slug: string; updated_at: number }> {
+  return requestJson<{ slug: string; updated_at: number }>('/api/admin/posts', { method: 'POST', token, body: post })
 }
 
 export async function adminDeletePost(token: string, slug: string): Promise<void> {

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { onBeforeRouteLeave, useRoute } from 'vue-router'
 
 import {
   adminDeleteGuestbook,
@@ -41,6 +41,11 @@ const posts = ref<AdminPostSummary[]>([])
 const editing = ref<Partial<PostFull>>({ title: '', summary: '', tags: '', content_md: '', status: 'draft' })
 const savedSlug = ref('')
 const editingExisting = computed(() => savedSlug.value !== '')
+let savedEditorSnapshot = ''
+const editorSnapshot = (post: Partial<PostFull> = editing.value): string => JSON.stringify([
+  post.slug ?? '', post.title ?? '', post.summary ?? '', post.tags ?? '', post.content_md ?? '', post.status ?? 'draft',
+])
+const hasUnsavedExistingChanges = computed(() => editingExisting.value && savedEditorSnapshot !== editorSnapshot())
 const updatingOriginal = computed(() => editingExisting.value && editing.value.slug?.trim().toLowerCase() === savedSlug.value)
 const saving = ref(false)
 const deleting = ref(false)
@@ -325,7 +330,7 @@ async function login(preset?: string): Promise<void> {
 }
 
 function logout(): void {
-  persistDraft()
+  if (!persistDraft() || !confirmDiscardExistingChanges()) return
   sessionId++
   editorRequestId++
   window.clearTimeout(draftTimer)
@@ -345,6 +350,7 @@ function logout(): void {
   tokenInput.value = ''
   editing.value = { title: '', summary: '', tags: '', content_md: '', status: 'draft' }
   savedSlug.value = ''
+  savedEditorSnapshot = editorSnapshot()
   message.value = ''
   authError.value = ''
   settingsMessage.value = ''
@@ -353,11 +359,13 @@ function logout(): void {
 
 function resetEditor(): void {
   if (saving.value || imageBusy.value) return
+  if (!confirmResetEditor()) return
   const leavingExisting = editingExisting.value
   editorRequestId++
   editorLoading.value = false
   savedSlug.value = ''
   editing.value = { title: '', summary: '', tags: '', content_md: '', status: 'draft' }
+  savedEditorSnapshot = editorSnapshot()
   message.value = ''
   window.clearTimeout(draftTimer)
   if (leavingExisting || !storeDraft(null)) restoreDraft()
@@ -401,6 +409,39 @@ function persistDraft(): boolean {
   }
   return true
 }
+
+function confirmDiscardExistingChanges(): boolean {
+  if (!hasUnsavedExistingChanges.value) return true
+  return window.confirm('当前文章有未保存修改，确定放弃这些修改吗？')
+}
+
+function confirmResetEditor(): boolean {
+  if (!confirmDiscardExistingChanges()) return false
+  if (editingExisting.value || !hasDraftText(editing.value)) return true
+  const persisted = persistDraft()
+  const message = persisted
+    ? '当前新稿尚未发布，确定清空并新建吗？'
+    : '当前新稿暂存失败，确定放弃本页内容并新建吗？'
+  return window.confirm(message)
+}
+
+function canLeaveEditor(): boolean {
+  if (editorBusy.value) {
+    message.value = '正在处理文章，请稍候再离开'
+    return false
+  }
+  return persistDraft() && confirmDiscardExistingChanges()
+}
+
+function beforeUnload(event: BeforeUnloadEvent): void {
+  const draftSaved = persistDraft()
+  if (editorBusy.value || !draftSaved || hasUnsavedExistingChanges.value) {
+    event.preventDefault()
+    event.returnValue = ''
+  }
+}
+
+onBeforeRouteLeave(() => canLeaveEditor())
 
 /** 新稿按身份暂存；自定义 slug 不代表已经保存到服务器。 */
 watch(
@@ -459,6 +500,7 @@ function onKeyDown(event: KeyboardEvent): void {
 onMounted(() => {
   window.addEventListener('keydown', onKeyDown)
   window.addEventListener('pagehide', persistDraft)
+  window.addEventListener('beforeunload', beforeUnload)
   loadSettingsForm()
   void prepareSettings()
   if (token.value) {
@@ -475,13 +517,14 @@ onUnmounted(() => {
   window.clearTimeout(draftTimer)
   window.removeEventListener('keydown', onKeyDown)
   window.removeEventListener('pagehide', persistDraft)
+  window.removeEventListener('beforeunload', beforeUnload)
 })
 
 const editorLoading = ref(false)
 
 async function loadEditor(slug: string): Promise<void> {
   if (!loggedIn.value || editorBusy.value || editorLoading.value) return
-  if (!persistDraft()) return
+  if (!persistDraft() || !confirmDiscardExistingChanges()) return
   const requestId = ++editorRequestId
   editorLoading.value = true
   try {
@@ -489,6 +532,7 @@ async function loadEditor(slug: string): Promise<void> {
     if (requestId !== editorRequestId) return
     savedSlug.value = post.slug
     editing.value = post
+    savedEditorSnapshot = editorSnapshot(post)
     message.value = ''
   } catch (error) {
     if (requestId !== editorRequestId) return
@@ -507,21 +551,33 @@ async function save(status: 'published' | 'draft'): Promise<void> {
   saving.value = true
   editorRequestId++
   const currentSession = sessionId
+  const isUpdate = updatingOriginal.value
+  const expectedUpdatedAt = editing.value.updated_at
+  if (isUpdate && !Number.isSafeInteger(expectedUpdatedAt)) {
+    saving.value = false
+    message.value = '文章版本信息无效，请重新打开文章后再保存'
+    return
+  }
+  const submitted = {
+    slug: editing.value.slug || '',
+    title: editing.value.title ?? '',
+    summary: editing.value.summary ?? '',
+    content_md: editing.value.content_md ?? '',
+    tags: editing.value.tags ?? '',
+    status,
+  }
   const savingNewDraft = !editingExisting.value
   message.value = ''
   try {
     const result = await adminSavePost(token.value, {
-      intent: updatingOriginal.value ? 'update' : 'create',
-      slug: editing.value.slug || '',
-      title: editing.value.title ?? '',
-      summary: editing.value.summary ?? '',
-      content_md: editing.value.content_md ?? '',
-      tags: editing.value.tags ?? '',
-      status,
+      intent: isUpdate ? 'update' : 'create',
+      ...(isUpdate ? { expected_updated_at: expectedUpdatedAt } : {}),
+      ...submitted,
     })
     if (currentSession !== sessionId) return
     savedSlug.value = result.slug
-    editing.value = { ...editing.value, slug: result.slug, status }
+    editing.value = { ...editing.value, slug: result.slug, status, updated_at: result.updated_at }
+    savedEditorSnapshot = editorSnapshot({ ...submitted, slug: result.slug })
     window.clearTimeout(draftTimer)
     message.value = `已保存（${status === 'draft' ? '草稿' : '已发布'}）`
     if (savingNewDraft && myAuthor.value !== 'unknown' && !storeDraft(null) && safeStorage.get(draftKey.value) !== null) {
@@ -543,13 +599,21 @@ async function save(status: 'published' | 'draft'): Promise<void> {
 
 async function remove(slug: string): Promise<void> {
   if (!loggedIn.value || editorBusy.value || editorLoading.value) return
-  if (!window.confirm(`确定删除「${slug}」？`)) return
+  const removingCurrent = updatingOriginal.value && savedSlug.value === slug
+  const discardEditedArticle = removingCurrent && hasUnsavedExistingChanges.value
+  const confirmation = discardEditedArticle
+    ? `确定删除「${slug}」并放弃当前文章未保存的修改吗？`
+    : `确定删除「${slug}」？`
+  if (!window.confirm(confirmation)) return
   const currentSession = sessionId
   deleting.value = true
   try {
     await adminDeletePost(token.value, slug)
     if (currentSession !== sessionId) return
-    if (updatingOriginal.value && savedSlug.value === slug) resetEditor()
+    if (removingCurrent) {
+      savedEditorSnapshot = editorSnapshot()
+      resetEditor()
+    }
     posts.value = posts.value.filter(post => post.slug !== slug)
     try {
       const refreshed = await adminListPosts(token.value)
