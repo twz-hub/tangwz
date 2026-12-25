@@ -31,7 +31,7 @@ function deferred() {
   return { promise, resolve, reject }
 }
 
-function fixture(api = {}, utils = {}) {
+function fixture(api = {}, utils = {}, refreshCoupleProfile = async () => true) {
   const module = { exports: {} }
   const storage = new Map()
   const session = new Map([['tangwz:admin-token', 'stale-session']])
@@ -44,10 +44,10 @@ function fixture(api = {}, utils = {}) {
     '@/lib/api': { ApiError, adminListPosts: async () => [], coupleCheckAuth: async token => token === 'second' ? 'lixq' : 'tangwz', ...api },
     '@/composables/useSiteSettings': {
       useSiteSettings: () => settings, useSiteSettingsReady: () => vue.ref(true),
-      loadSiteSettings: async () => {}, applySiteSettings: value => { settings.value = value },
+      loadSiteSettings: async () => true, applySiteSettings: patch => { settings.value = { ...settings.value, ...patch } },
     },
-    '@/composables/useCoupleProfile': { useCoupleProfile: () => vue.ref(null), refreshCoupleProfile: async () => {} },
-    '@/config': { tangwzConfig: { avatar: '/old.webp', city: '' }, lixqConfig: { city: '' }, blogConfig: { notice: '', now: '' } },
+    '@/composables/useCoupleProfile': { useCoupleProfile: () => vue.ref(null), refreshCoupleProfile },
+    '@/config': { tangwzConfig: { avatar: '/old.webp', city: '北京' }, lixqConfig: { city: '北京' }, blogConfig: { notice: '公告', now: '此刻' } },
     '@/utils': {
       safeStorage: { get: key => storage.get(key) ?? null, set: (key, value) => { storage.set(key, value); return true }, remove: key => storage.delete(key) },
       fileToPhotoBlobWithDimensions: async () => ({ blob: {}, width: 1200, height: 600 }),
@@ -210,6 +210,64 @@ test('an avatar selected before logout cannot alter the next account or its mess
   assert.equal(input.value, '')
 })
 
+test('saving a notice cannot turn automatic weather into a fixed city or overwrite other untouched settings', async () => {
+  const writes = []
+  const { state, settings } = fixture({
+    coupleCheckAuth: async () => null,
+    saveSiteSettings: async (_token, payload) => writes.push({ ...payload }),
+  })
+  await state.login('administrator')
+  assert.equal(state.settingsForm.value.tangwz_city, '')
+  state.settingsForm.value.notice = '  仅更新公告  '
+  await state.saveSettings()
+  await vue.nextTick()
+  assert.deepEqual(writes, [{ notice: '仅更新公告' }])
+  assert.equal(settings.value.tangwz_city, '')
+  assert.equal(settings.value.lixq_city, '')
+  assert.equal(settings.value.now_text, '')
+  assert.equal(settings.value.notice, '仅更新公告')
+  await state.saveSettings()
+  assert.equal(writes.length, 1)
+  state.settingsForm.value.tangwz_city = '杭州'
+  await state.saveSettings()
+  await vue.nextTick()
+  state.settingsForm.value.tangwz_city = ''
+  await state.saveSettings()
+  assert.deepEqual(writes.slice(1), [{ tangwz_city: '杭州' }, { tangwz_city: '' }])
+  assert.equal(settings.value.notice, '仅更新公告')
+})
+
+test('saving an avatar retains the local update and reports a stale couple profile separately', async () => {
+  const { state, settings } = fixture({ saveSiteSettings: async () => {} }, {}, async () => false)
+  await state.login('first')
+  state.settingsForm.value.tangwz_avatar = '/updated.webp'
+  await state.saveSettings()
+  assert.equal(settings.value.tangwz_avatar, '/updated.webp')
+  assert.match(state.settingsMessage.value, /已保存.*刷新失败/)
+  assert.equal(state.settingsSaving.value, false)
+})
+
+test('a late profile refresh cannot change a new session’s settings baseline or message', async () => {
+  const refresh = deferred()
+  const writes = []
+  const { state } = fixture({ saveSiteSettings: async (_token, payload) => writes.push({ ...payload }) }, {}, () => refresh.promise)
+  await state.login('first')
+  state.settingsForm.value.tangwz_avatar = '/updated.webp'
+  state.settingsForm.value.notice = '上一个账户的公告'
+  const saving = state.saveSettings()
+  await turn()
+  state.logout()
+  await state.login('second')
+  state.settingsForm.value.notice = '新公告'
+  await state.saveSettings()
+  const message = state.settingsMessage.value
+  refresh.resolve(false)
+  await saving
+  assert.equal(state.settingsMessage.value, message)
+  await state.saveSettings()
+  assert.equal(writes.length, 2)
+})
+
 test('late settings saves after leaving the admin page cannot replace newer shared settings', async () => {
   const acknowledgement = deferred()
   const { state, settings, unmount } = fixture({ saveSiteSettings: () => acknowledgement.promise })
@@ -343,6 +401,38 @@ test('failed identity probes cannot read, replace or erase administrator and leg
   assert.equal(settingsWrites, 0)
   assert.equal(storage.get('tangwz:post-draft:all'), privateDraft)
   assert.equal(storage.get('tangwz:post-draft'), privateDraft)
+})
+
+test('an unavailable draft store cannot silently replace a new article with a server post', async () => {
+  const reads = []
+  let writable = false
+  const { state } = fixture({ adminGetPost: async (_token, slug) => { reads.push(slug); return post(slug) } }, {
+    safeStorage: { get: () => null, set: () => writable, remove: noop },
+  })
+  await state.login('first')
+  state.editing.value = post('local-only')
+  await state.loadEditor('other')
+  assert.equal(state.editing.value.slug, 'local-only')
+  assert.equal(state.editorLoading.value, false)
+  assert.match(state.message.value, /无法暂存/)
+  assert.deepEqual(reads, [])
+  writable = true
+  await state.loadEditor('other')
+  assert.deepEqual(reads, ['other'])
+  assert.equal(state.editing.value.slug, 'other')
+})
+
+test('a new draft containing only a summary, tags or slug survives a round trip to a server post', async () => {
+  const { state } = fixture({ adminGetPost: async () => post('other') })
+  await state.login('first')
+  for (const field of ['summary', 'tags', 'slug']) {
+    state.editing.value = { title: '', content_md: '', [field]: 'unfinished' }
+    await state.loadEditor('other')
+    assert.equal(state.editing.value.slug, 'other')
+    state.resetEditor()
+    assert.equal(state.editing.value[field], 'unfinished')
+    assert.equal(state.editingExisting.value, false)
+  }
 })
 
 test('a confirmed administrator still restores its own legacy local draft', async () => {

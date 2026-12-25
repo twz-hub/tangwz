@@ -10,7 +10,7 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
-  reply: [message: GuestbookMessage, isNested: boolean]
+  reply: [message: GuestbookMessage]
 }>()
 
 const orderedReplies = computed(() =>
@@ -61,7 +61,7 @@ function replyParent(message: GuestbookMessage): GuestbookMessage | null {
           class="gb-reply-action"
           type="button"
           :aria-label="`回复 ${authorName(message)}`"
-          @click="emit('reply', message, true)"
+          @click="emit('reply', message)"
         >
           回复
         </button>

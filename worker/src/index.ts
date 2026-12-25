@@ -162,6 +162,7 @@ interface CoupleTodoRow {
 
 interface GuestbookRow {
   id: number
+  parent_id: number | null
   nickname: string
   content: string
   created_at: number
@@ -966,7 +967,8 @@ export default {
       const author = await resolveCoupleAuthor(request, env)
       if (!author) return json({ error: 'unauthorized' }, env, request, 401)
       const body = await readJsonBody(request, ['content'])
-      const content = (body.content ?? '').trim().slice(0, 500)
+      const content = (body.content ?? '').trim()
+      if (content.length > 500) return json({ error: '动态文字不能超过 500 字符' }, env, request, 400)
       const images = momentImages(body.images, env)
       if (!content && images.length === 0) {
         return json({ error: '内容和图片至少要有一样' }, env, request, 400)
@@ -1013,10 +1015,11 @@ export default {
       if (!body.title?.trim() || !isCalendarDate(body.date ?? '') || (body.repeat !== undefined && typeof body.repeat !== 'boolean')) {
         return json({ error: '标题和日期（YYYY-MM-DD）必填' }, env, request, 400)
       }
+      if (body.title.trim().length > 30) return json({ error: '纪念日名称不能超过 30 字符' }, env, request, 400)
       const result = await env.DB.prepare(
         'INSERT INTO couple_dates (title, date, repeat, author, created_at) VALUES (?1, ?2, ?3, ?4, ?5)',
       )
-        .bind(body.title.trim().slice(0, 30), body.date, body.repeat ? 1 : 0, author, Date.now())
+        .bind(body.title.trim(), body.date, body.repeat ? 1 : 0, author, Date.now())
         .run()
       return json({ ok: true, id: result.meta.last_row_id }, env, request)
     }
@@ -1050,7 +1053,8 @@ export default {
       const author = await resolveCoupleAuthor(request, env)
       if (!author) return json({ error: 'unauthorized' }, env, request, 401)
       const body = await readJsonBody(request, ['content'])
-      const content = (body.content ?? '').trim().slice(0, 100)
+      const content = (body.content ?? '').trim()
+      if (content.length > 100) return json({ error: '心愿不能超过 100 字符' }, env, request, 400)
       if (!content) return json({ error: 'content 必填' }, env, request, 400)
       const result = await env.DB.prepare(
         'INSERT INTO couple_wishes (content, done, author, created_at) VALUES (?1, 0, ?2, ?3)',
@@ -1147,7 +1151,7 @@ export default {
     // ---------- 留言板：读公开，写有频率限制，删除需管理令牌 ----------
     if (path === '/api/guestbook' && request.method === 'GET') {
       const { results } = await env.DB.prepare(
-        'SELECT id, nickname, content, created_at FROM guestbook ORDER BY created_at DESC, id DESC LIMIT 200',
+        'SELECT id, parent_id, nickname, content, created_at FROM guestbook ORDER BY created_at DESC, id DESC LIMIT 200',
       ).all<GuestbookRow>()
       return json({ messages: results ?? [] }, env, request)
     }
@@ -1157,25 +1161,35 @@ export default {
       if (!/^application\/json(?:\s*;|$)/i.test(request.headers.get('Content-Type') ?? '')) {
         return json({ error: '请求内容必须使用 application/json' }, env, request, 415)
       }
-      // 未登录写入口：昵称/内容截断后仅数百字，16KB 上限足够（含 JSON 转义膨胀），
+      // 未登录写入口：昵称/内容上限仅数百字，16KB 上限足够（含 JSON 转义膨胀），
       // 避免频控判定前先解析数 MB 的 body
       const body = await readJsonBody(request, ['nickname', 'content'], 16_384)
-      const nickname = (body.nickname ?? '').trim().slice(0, 20) || '匿名'
-      const content = (body.content ?? '').trim().slice(0, 500)
+      const nickname = (body.nickname ?? '').trim() || '匿名'
+      const content = (body.content ?? '').trim()
+      if (nickname.length > 20) return json({ error: '昵称不能超过 20 字符' }, env, request, 400)
+      if (content.length > 500) return json({ error: '留言不能超过 500 字符' }, env, request, 400)
       if (!content) return json({ error: '内容不能为空' }, env, request, 400)
+      const parentId = body.parent_id ?? null
+      if (parentId !== null && (typeof parentId !== 'number' || !Number.isSafeInteger(parentId) || parentId <= 0)) {
+        return json({ error: '回复目标无效' }, env, request, 400)
+      }
 
       // 每个 IP 60 秒只能留一条，防灌水
       const ip = request.headers.get('CF-Connecting-IP') ?? 'local'
       const now = Date.now()
       // 检查与写入放在同一条语句，防止两个并发请求同时通过频控。
       const inserted = await env.DB.prepare(
-        `INSERT INTO guestbook (nickname, content, ip, created_at)
-         SELECT ?1, ?2, ?3, ?4
-         WHERE NOT EXISTS (SELECT 1 FROM guestbook WHERE ip = ?3 AND created_at > ?5)`,
+        `INSERT INTO guestbook (nickname, content, ip, created_at, parent_id)
+         SELECT ?1, ?2, ?3, ?4, ?5
+         WHERE (?5 IS NULL OR EXISTS (SELECT 1 FROM guestbook WHERE id = ?5))
+           AND NOT EXISTS (SELECT 1 FROM guestbook WHERE ip = ?3 AND created_at > ?6)`,
       )
-        .bind(nickname, content, ip, now, now - 60_000)
+        .bind(nickname, content, ip, now, parentId, now - 60_000)
         .run()
       if (inserted.meta.changes === 0) {
+        if (parentId !== null && !await env.DB.prepare('SELECT 1 FROM guestbook WHERE id = ?1').bind(parentId).first()) {
+          return json({ error: '要回复的留言已不存在，请刷新或取消回复' }, env, request, 404)
+        }
         const response = json({ error: '发布太频繁啦，喝口水休息一下' }, env, request, 429)
         response.headers.set('Retry-After', '60')
         return response

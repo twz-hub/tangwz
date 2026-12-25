@@ -23,7 +23,7 @@ import {
   type CoupleWish,
 } from '@/lib/api'
 import { coupleConfig } from '@/config'
-import { useSiteSettings } from '@/composables/useSiteSettings'
+import { applySiteSettings, loadSiteSettings, useSiteSettings } from '@/composables/useSiteSettings'
 import { refreshCoupleProfile } from '@/composables/useCoupleProfile'
 import BackTop from '@/components/BackTop.vue'
 import DatePicker from '@/components/DatePicker.vue'
@@ -234,9 +234,19 @@ async function saveProfile(): Promise<void> {
     if (currentSession !== sessionId) return
     profileBaselineFields = { ...profileBaselineFields, ...payload }
     // 服务端已把头像镜像进系统设置，同步本地共享副本（Hub/个人主页即时生效）
-    await refreshCoupleProfile()
+    const savedAvatar = isTangwz ? payload.avatar1 : payload.avatar2
+    let settingsSynced = true
+    if (savedAvatar !== undefined) {
+      settingsSynced = await loadSiteSettings()
+      if (currentSession !== sessionId) return
+      const field = isTangwz ? 'tangwz_avatar' : 'lixq_avatar'
+      if (settingsSynced) applySiteSettings({ [field]: savedAvatar })
+    }
+    const profileSynced = await refreshCoupleProfile()
     if (currentSession !== sessionId) return
-    profileMessage.value = '空间设置已保存，/love 页面即时生效'
+    profileMessage.value = profileSynced && settingsSynced
+      ? '空间设置已保存，/love 页面即时生效'
+      : '空间设置已保存，但公开档案或头像刷新失败；请稍后重试'
   } catch (error) {
     if (currentSession === sessionId) profileMessage.value = error instanceof Error ? error.message : '保存失败'
   } finally {
@@ -308,6 +318,12 @@ function onWishEnter(event: KeyboardEvent): void {
   void addWish()
 }
 
+function onComposerKeydown(event: KeyboardEvent): void {
+  if (event.key !== 'Enter' || (!event.ctrlKey && !event.metaKey) || event.isComposing || event.keyCode === 229 || event.repeat) return
+  event.preventDefault()
+  void post()
+}
+
 async function addDate(): Promise<void> {
   if (dateAdding.value || !dateForm.value.title.trim() || !dateForm.value.date) {
     if (!dateAdding.value) dateError.value = '名称和日期都要填'
@@ -315,6 +331,10 @@ async function addDate(): Promise<void> {
   }
   const currentSession = sessionId
   const submitted = { ...dateForm.value }
+  if (submitted.title.trim().length > 30) {
+    dateError.value = '纪念日名称不能超过 30 字符'
+    return
+  }
   dateAdding.value = true
   dateError.value = ''
   try {
@@ -351,9 +371,17 @@ async function removeDate(id: number): Promise<void> {
 }
 
 async function addWish(): Promise<void> {
-  if (wishAdding.value || !wishForm.value.trim()) return
+  if (wishAdding.value) return
+  if (!wishForm.value.trim()) {
+    wishError.value = '先写下一个愿望再添加'
+    return
+  }
   const currentSession = sessionId
   const submitted = wishForm.value
+  if (submitted.trim().length > 100) {
+    wishError.value = '心愿不能超过 100 字符'
+    return
+  }
   wishAdding.value = true
   wishError.value = ''
   try {
@@ -513,10 +541,18 @@ function logout(): void {
 }
 
 async function post(): Promise<void> {
-  if (posting.value || imageBusy.value ||
-    (!composerContent.value.trim() && composerImages.value.length === 0)) return
+  if (posting.value || imageBusy.value) return
+  const rawContent = composerContent.value
+  const submittedContent = rawContent.trim()
+  if (!submittedContent && composerImages.value.length === 0) {
+    composerError.value = '写点动态或添加照片后再发布'
+    return
+  }
+  if (submittedContent.length > 500) {
+    composerError.value = '动态文字不能超过 500 字符'
+    return
+  }
   const currentSession = sessionId
-  const submittedContent = composerContent.value
   const submittedImages = [...composerImages.value]
   posting.value = true
   composerError.value = ''
@@ -524,7 +560,7 @@ async function post(): Promise<void> {
     const created = await coupleCreateMoment(token.value, submittedContent, submittedImages)
     if (currentSession !== sessionId) return
     ++momentsRevision
-    if (composerContent.value === submittedContent) composerContent.value = ''
+    if (composerContent.value === rawContent) composerContent.value = ''
     if (JSON.stringify(composerImages.value) === JSON.stringify(submittedImages)) composerImages.value = []
     // 本地插入代替全量重拉：动态一多，逐页翻全量会把 composer 锁死好几秒
     moments.value = [{
@@ -650,12 +686,12 @@ function timeAgo(ts: number): string {
             <label v-if="author === 'tangwz'" class="avatar-pick">
               <img v-if="profileForm.avatar1" :src="profileForm.avatar1" alt="" />
               <span v-else class="pick-empty">我的头像<br />点击上传</span>
-              <input type="file" accept="image/*" @change="onAvatarPick(1, $event)" />
+              <input type="file" accept="image/*" aria-label="更换 Tangwz 头像" @change="onAvatarPick(1, $event)" />
             </label>
             <label v-else class="avatar-pick">
               <img v-if="profileForm.avatar2" :src="profileForm.avatar2" alt="" />
               <span v-else class="pick-empty">我的头像<br />点击上传</span>
-              <input type="file" accept="image/*" @change="onAvatarPick(2, $event)" />
+              <input type="file" accept="image/*" aria-label="更换 Lixq 头像" @change="onAvatarPick(2, $event)" />
             </label>
             <p class="avatar-tip">上传后会自动裁成 256px 正方形并压缩</p>
           </div>
@@ -742,8 +778,7 @@ function timeAgo(ts: number): string {
             class="field"
             rows="3"
             placeholder="记一点小事…（粘贴截图、拖图都行，Ctrl+Enter 发布）"
-            @keydown.enter.ctrl.prevent="post"
-            @keydown.enter.meta.prevent="post"
+            @keydown="onComposerKeydown"
             @paste="onComposerPaste"
           ></textarea>
           <div v-if="composerImages.length" class="image-strip">
@@ -797,14 +832,16 @@ function timeAgo(ts: number): string {
               </div>
               <p v-if="moment.content" class="moment-content">{{ moment.content }}</p>
               <div v-if="moment.images?.length" class="moment-images">
-                <a
+                <button
                   v-for="(img, i) in moment.images"
                   :key="i"
-                  href="#"
-                  @click.prevent="openLightbox(moment.images, i)"
+                  type="button"
+                  :aria-label="`放大${moment.author}的照片，第 ${i + 1} 张，共 ${moment.images.length} 张`"
+                  aria-haspopup="dialog"
+                  @click="openLightbox(moment.images, i)"
                 >
                   <img :src="img" alt="" loading="lazy" />
-                </a>
+                </button>
               </div>
             </li>
           </ul>
@@ -989,7 +1026,15 @@ function timeAgo(ts: number): string {
 }
 
 .avatar-pick input {
-  display: none;
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+}
+
+.avatar-pick:has(input:focus-visible) {
+  outline: 2px solid var(--accent-soft);
+  outline-offset: 3px;
 }
 
 .pick-empty {
@@ -1204,6 +1249,12 @@ textarea.field {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
   gap: 8px;
+}
+
+.moment-images button {
+  border: 0;
+  background: transparent;
+  cursor: zoom-in;
 }
 
 .moment-images img {

@@ -4,6 +4,15 @@ Status checked: 2026-12-25 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
+## 第 3 轮审计（本地，基于 a7f2016）
+
+- [x] 留言的直接回复关系由 Worker 校验、原子写入并读回，不再仅凭前端模拟响应验收。切换回复保留草稿；贴纸放不下时禁用；超长昵称或正文明确拒绝，不截断。列表保留最近 200 条窗口和孤儿独立显示规则。
+- [x] 博客互动写入前重读本机快照，避免覆盖其他标签页已保存的笔记／反馈。新稿只填摘要、标签或 slug 也能恢复，暂存失败时不切到其他文章。后台设置按实际更改提交，不用默认城市覆盖自动定位；头像镜像合并、跨会话回包和保存后刷新失败分别回归。
+- [x] 情侣后台和 Worker 对超长动态、纪念日名称、心愿返回错误；空提交有提示，输入法组合和按键重复不发布动态。两个隐藏后台的头像选择器可键盘操作，动态图片用具名按钮打开。七个定向文件 123/123，通过记录 `output/tangwz-r3-focused-final.log`。
+- [x] 串行 `npm run check` 退出 0：基线 2,904 项，新增 21 项；最终 Node 2,925 项，2,919 通过、6 项待构建、0 失败或取消。Worker／Functions／Vue 类型、构建、199 项资源（113 文件，缺失／孤儿 0）及原预算通过，构建后 23/23（含上述 6 项）。本机 `%VITE_API_BASE%` 未设置提示仍在。见 `output/tangwz-r3-check-final.log`。
+- [x] 两个浏览器 spec 单独类型检查通过；用本地沙箱 Chromium 和模拟 API 跑新增桌面／手机用例 6/6，见 `output/tangwz-r3-browser-final.log`。一次复跑博客冷加载超出本地 3.5 秒等待，改为仅在首屏等待最多 15 秒，未删断言。非全量 Playwright 或生产验收。
+- [ ] 旧库启用新版 Worker 前，需授权并确认缺列后仅执行一次 `worker/migrations/0008_guestbook_replies.sql`；只用一次性内存 SQLite 验证，未执行 D1 迁移、部署或清理测试留言。既有布局、容器尺度及待 tang 决策项未改。
+
 ## 第 2 轮审计（本地，基于 7613001）
 
 - [x] 修正省略发布状态、文章地址冲突和删除同名新稿；限制上传 MIME 为白名单自有键。清理死导出，补复制反馈、访问计数、键盘操作、首页结构及 CI 检查回归。首批完整检查见 `output/tangwz-r2-audit-check-final.log`。

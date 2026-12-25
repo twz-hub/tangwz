@@ -28,13 +28,16 @@ function deferred() {
   return { promise, resolve, reject }
 }
 
-function setup(api, utilities = {}) {
+function setup(api, utilities = {}, settings = vue.ref(null), refreshCoupleProfile = async () => true, loadSiteSettings = async () => true) {
   const module = { exports: {} }
   const imports = {
     '@/lib/api': { coupleCheckAuth: async () => 'tangwz', fetchCoupleDates: async () => [], fetchCoupleWishes: async () => [], ...api },
     '@/config': { coupleConfig: { names: ['Default', 'Partner'], avatars: ['', ''], anniversary: '2024-01-01', quotes: ['Default quote'] } },
-    '@/composables/useSiteSettings': { useSiteSettings: () => vue.ref(null) },
-    '@/composables/useCoupleProfile': { refreshCoupleProfile: async () => {} },
+    '@/composables/useSiteSettings': {
+      useSiteSettings: () => settings, loadSiteSettings,
+      applySiteSettings: patch => { settings.value = { ...settings.value, ...patch } },
+    },
+    '@/composables/useCoupleProfile': { refreshCoupleProfile },
     '@/utils': { safeStorage: { get: () => null, set: noop, remove: noop }, ...utilities },
   }
   vm.runInNewContext(script, {
@@ -49,7 +52,7 @@ function setup(api, utilities = {}) {
   return module.exports.default.setup({}, { expose: noop })
 }
 
-function renderInput(state, placeholder) {
+function renderControl(state, matches) {
   const module = { exports: {} }
   vm.runInNewContext(template, {
     module, exports: module.exports,
@@ -58,7 +61,7 @@ function renderInput(state, placeholder) {
   const tree = module.exports.render({}, [], {}, vue.proxyRefs(state))
   const visit = node => {
     if (!node || typeof node !== 'object') return undefined
-    if (node.type === 'input' && node.props?.placeholder === placeholder) return node
+    if (matches(node)) return node
     if (Array.isArray(node.children)) {
       for (const child of node.children) {
         const found = visit(child)
@@ -66,10 +69,71 @@ function renderInput(state, placeholder) {
       }
     }
   }
-  const input = visit(tree)
-  assert.ok(input, `Missing input: ${placeholder}`)
-  return input
+  return visit(tree)
 }
+
+test('moment shortcut ignores IME confirmation, repeat and plain Enter, then publishes trimmed text once', async () => {
+  const writes = []
+  const state = setup({
+    fetchCoupleProfile: async () => profile, coupleListAllMoments: async () => [],
+    coupleCreateMoment: async (_token, text) => { writes.push(text); return { id: writes.length } },
+  })
+  const composer = () => renderControl(state, node => node.type === 'textarea' && node.props.placeholder?.includes('Ctrl+Enter'))
+  assert.equal(composer(), undefined)
+  await state.login('test-token')
+  const keydown = composer().props.onKeydown
+  const enter = async options => {
+    let prevented = false
+    for (const handler of [keydown].flat()) handler({ key: 'Enter', preventDefault() { prevented = true }, ...options })
+    await turn()
+    return prevented
+  }
+  state.composerContent.value = '  未完成  '
+  assert.equal(await enter({ ctrlKey: true, isComposing: true }), false)
+  assert.equal(await enter({ metaKey: true, keyCode: 229 }), false)
+  assert.equal(await enter({}), false)
+  await enter({ ctrlKey: true, repeat: true })
+  assert.deepEqual(writes, [])
+  for (const modifier of ['ctrlKey', 'metaKey']) {
+    state.composerContent.value = `  ${modifier}  `
+    assert.equal(await enter({ [modifier]: true }), true)
+    assert.equal(state.myMoments.value[0].content, modifier)
+  }
+  assert.deepEqual(writes, ['ctrlKey', 'metaKey'])
+})
+
+test('empty and overlong submissions retain inputs and explain why; photo-only moments still publish', async () => {
+  const writes = []
+  const state = setup({
+    fetchCoupleProfile: async () => profile, coupleListAllMoments: async () => [],
+    coupleCreateMoment: async (_token, text, images) => { writes.push([text, [...images]]); return { id: 1 } },
+    coupleCreateWish: async () => writes.push('wish'), coupleCreateDate: async () => writes.push('date'),
+  })
+  await state.login('test-token')
+  await state.post()
+  await state.addWish()
+  assert.ok(state.composerError.value)
+  assert.ok(state.wishError.value)
+  state.composerImages.value = ['photo']
+  state.composerContent.value = '文'.repeat(501)
+  state.wishForm.value = '愿'.repeat(101)
+  state.dateForm.value = { title: '日'.repeat(31), date: '2026-12-25', repeat: false }
+  await state.post()
+  await state.addWish()
+  await state.addDate()
+  assert.deepEqual(writes, [])
+  assert.match(state.composerError.value, /500/)
+  assert.match(state.wishError.value, /100/)
+  assert.match(state.dateError.value, /30/)
+  assert.equal(state.composerContent.value.length, 501)
+  assert.equal(state.wishForm.value.length, 101)
+  assert.equal(state.dateForm.value.title.length, 31)
+  state.composerContent.value = '   '
+  await state.post()
+  assert.deepEqual(writes, [['', ['photo']]])
+  assert.equal(state.composerError.value, '')
+  assert.equal(state.composerContent.value, '')
+})
 
 test('a late initial moment snapshot cannot remove a successfully published moment', async () => {
   const initial = deferred()
@@ -350,6 +414,56 @@ test('logging out resets a pending wish toggle and its completion cannot unlock 
   assert.equal(state.togglingWishes.value.size, 0)
 })
 
+test('an acknowledged profile avatar replaces the cached site mirror, not a newer unsaved selection', async () => {
+  for (const author of ['tangwz', 'lixq']) {
+    const previous = { tangwz_avatar: '/first.webp', lixq_avatar: '/second.webp', notice: '保留公告' }
+    const settings = vue.ref({ ...previous })
+    const acknowledgement = deferred()
+    const state = setup({
+      coupleCheckAuth: async () => author,
+      fetchCoupleProfile: async () => profile, coupleListAllMoments: async () => [],
+      adminSaveCoupleProfile: () => acknowledgement.promise,
+    }, {}, settings)
+    await state.login('test-token')
+    const field = author === 'tangwz' ? 'avatar1' : 'avatar2'
+    state.profileForm.value[field] = '/saved.webp'
+    const saving = state.saveProfile()
+    state.profileForm.value[field] = '/later.webp'
+    assert.deepEqual(settings.value, previous)
+    acknowledgement.resolve()
+    await saving
+    assert.deepEqual({ ...settings.value }, { ...previous, [`${author}_avatar`]: '/saved.webp' })
+    assert.equal(state.profileForm.value[field], '/later.webp')
+  }
+})
+
+test('profile write success is distinct from failure to refresh the public view', async () => {
+  let writes = 0
+  const state = setup({
+    fetchCoupleProfile: async () => profile, coupleListAllMoments: async () => [],
+    adminSaveCoupleProfile: async () => { writes++ },
+  }, {}, undefined, async () => false)
+  await state.login('test-token')
+  state.profileForm.value.name1 = 'Updated'
+  await state.saveProfile()
+  assert.equal(writes, 1)
+  assert.match(state.profileMessage.value, /已保存.*刷新失败/)
+  assert.equal(state.profileSaving.value, false)
+})
+
+test('a failed settings load does not replace the shared cache with an incomplete avatar mirror', async () => {
+  const settings = vue.ref(null)
+  const state = setup({
+    fetchCoupleProfile: async () => profile, coupleListAllMoments: async () => [],
+    adminSaveCoupleProfile: async () => {},
+  }, {}, settings, undefined, async () => false)
+  await state.login('test-token')
+  state.profileForm.value.avatar1 = '/saved.webp'
+  await state.saveProfile()
+  assert.equal(settings.value, null)
+  assert.match(state.profileMessage.value, /已保存.*刷新失败/)
+})
+
 test('a successfully saved avatar becomes the baseline so reverting it is submitted', async () => {
   const saved = []
   const state = setup({
@@ -419,7 +533,8 @@ for (const [kind, placeholder] of [['Date', '名称，如 Lixq 的生日'], ['Wi
     await state.login('test-token')
     state.dateForm.value = { title: '生日', date: '2026-12-04', repeat: true }
     state.wishForm.value = '一起出发'
-    const input = renderInput(state, placeholder)
+    const input = renderControl(state, node => node.type === 'input' && node.props.placeholder === placeholder)
+    assert.ok(input, `Missing input: ${placeholder}`)
     const enter = input.props.onKeydown ?? input.props.onKeyup
     assert.equal(typeof enter, 'function')
     await enter({ key: 'Enter', isComposing: true, keyCode: 13 })

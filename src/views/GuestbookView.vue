@@ -22,6 +22,7 @@ import {
 import { safeStorage } from '@/utils'
 
 const GUESTBOOK_STICKERS = GUESTBOOK_STICKERS_V2.slice(0, 6)
+const MESSAGE_LIMIT = 500
 
 const messages = ref<GuestbookMessage[]>([])
 const loading = ref(true)
@@ -29,6 +30,7 @@ const loadFailed = ref(false)
 const refreshing = ref(false)
 const nickname = ref(safeStorage.get('tangwz:gb-nick') ?? '')
 const content = ref('')
+const remainingCharacters = computed(() => MESSAGE_LIMIT - content.value.length)
 const posting = ref(false)
 const composerInput = ref<HTMLTextAreaElement | null>(null)
 const composerError = ref('')
@@ -52,18 +54,16 @@ function repliesFor(id: number): GuestbookMessage[] {
 }
 
 function insertSticker(token: string): void {
-  const prefix = content.value && !/\s$/.test(content.value) ? ' ' : ''
-  const next = `${content.value}${prefix}${token} `
-  if (next.length <= 500) content.value = next
+  const spare = remainingCharacters.value - token.length
+  if (spare < 0) return
+  const prefix = spare > 0 && /\S$/.test(content.value) ? ' ' : ''
+  const suffix = spare > prefix.length ? ' ' : ''
+  content.value += `${prefix}${token}${suffix}`
   composerInput.value?.focus()
 }
 
-function replyTo(message: GuestbookMessage, isNested = false): void {
+function replyTo(message: GuestbookMessage): void {
   replyTarget.value = message
-  if (isNested) {
-    const mention = `@${message.nickname.trim() || '匿名'} `
-    if (!content.value.startsWith(mention)) content.value = `${mention}${content.value}`.slice(0, 500)
-  }
   composerInput.value?.focus()
 }
 
@@ -156,7 +156,7 @@ function formatDate(timestamp: number): string {
       <section class="composer glass enter" style="--d: 0.16s" :aria-busy="posting" aria-labelledby="guestbook-compose-title">
         <div class="field-heading">
           <h2 id="guestbook-compose-title">写留言</h2>
-          <span id="guestbook-count" class="count" :class="{ 'is-warn': content.length >= 450 }">{{ content.length }}/500</span>
+          <span id="guestbook-count" class="count" :class="{ 'is-warn': content.length >= 450 }">{{ content.length }}/{{ MESSAGE_LIMIT }}</span>
         </div>
         <div v-if="replyTarget" class="reply-banner" role="status">
           <span class="reply-banner-text">回复 <strong>@{{ replyTarget.nickname.trim() || '匿名' }}</strong>：{{ replyTarget.content }}</span>
@@ -169,7 +169,7 @@ function formatDate(timestamp: number): string {
           v-model="content"
           class="field"
           rows="4"
-          maxlength="500"
+          :maxlength="MESSAGE_LIMIT"
           placeholder="写点什么…"
           aria-describedby="guestbook-count"
           @keydown="onComposerKeydown"
@@ -180,6 +180,8 @@ function formatDate(timestamp: number): string {
             :key="sticker.key"
             type="button"
             class="sticker-btn"
+            :disabled="remainingCharacters < sticker.token.length"
+            aria-describedby="guestbook-count"
             :aria-label="`插入${sticker.key}表情包`"
             @click="insertSticker(sticker.token)"
           >
@@ -336,6 +338,7 @@ textarea.field { resize: vertical; line-height: 1.85; }
 .icon-btn { padding: 0; border: 1px solid var(--glass-border); background: rgba(255, 255, 255, .04); }
 .text-btn { padding: 0 8px; border: 0; background: transparent; color: var(--accent-soft); white-space: nowrap; }
 button:disabled { opacity: .55; cursor: wait; }
+.sticker-btn:disabled { cursor: not-allowed; }
 .message-list { display: grid; list-style: none; margin: 0; padding: 0; gap: 20px; }
 .message { min-width: 0; padding: 22px 24px; border-radius: 12px; border: 1px solid rgba(255, 255, 255, .1); background: rgba(255, 255, 255, .025); }
 .message-head { flex-wrap: wrap; }
@@ -354,7 +357,7 @@ button:disabled { opacity: .55; cursor: wait; }
 .guestbook-page :deep(button:focus-visible), .guestbook-page :deep(a:focus-visible), .field:focus-visible { outline: 2px solid #fbbf24; outline-offset: 2px; }
 
 @media (hover: hover) {
-  .sticker-btn:hover, .icon-btn:hover, .text-btn:hover { background: var(--glass-hover); color: var(--text-strong); }
+  .sticker-btn:enabled:hover, .icon-btn:hover, .text-btn:hover { background: var(--glass-hover); color: var(--text-strong); }
 }
 
 @media (max-width: 560px) {

@@ -140,7 +140,10 @@ test('a fresh guestbook visit skips shared profile requests; successive consumer
     '@/lib/api': {
       fetchGuestbook: async () => { calls.push('guestbook'); return [] },
       fetchSiteSettings: () => { calls.push('settings'); return settingsRequest.promise },
-      fetchCoupleProfile: () => { calls.push('profile'); return profileRequest.promise },
+      fetchCoupleProfile: () => {
+        calls.push('profile')
+        return calls.length === 3 ? profileRequest.promise : Promise.resolve({ name1: 'Newer name' })
+      },
     },
   }
   const globals = { window: Object.assign(new EventTarget(), { matchMedia: () => ({ matches: false }) }), document: { querySelector: () => null } }
@@ -166,11 +169,45 @@ test('a fresh guestbook visit skips shared profile requests; successive consumer
   const avatar = profile.useCoupleProfile()
   assert.equal(profile.useCoupleProfile(), avatar)
   const pendingProfile = profile.loadCoupleProfile()
-  profile.applyCoupleProfile({ name1: 'Newer name' })
+  assert.deepEqual(calls, ['guestbook', 'settings', 'profile'])
+  assert.equal(await profile.refreshCoupleProfile(), true)
   profileRequest.resolve({ name1: 'Old name' }); await pendingProfile
   assert.equal(profile.useCoupleProfile().value.name1, 'Newer name')
-  assert.deepEqual(calls, ['guestbook', 'settings', 'profile'])
+  assert.deepEqual(calls, ['guestbook', 'settings', 'profile', 'profile'])
   scope.stop(); unmounted.forEach(fn => fn())
+})
+
+test('site settings merge avatar patches with the current snapshot or an empty first-time profile', async () => {
+  for (const initial of [null, { notice: '公告', now_text: '此刻', lixq_city: '杭州', lixq_avatar: '/other.webp' }]) {
+    const settings = load(script('../src/composables/useSiteSettings.ts'), {
+      vue, '@/lib/api': { fetchSiteSettings: async () => initial },
+    })
+    assert.equal(await settings.loadSiteSettings(), true)
+    settings.applySiteSettings({ tangwz_avatar: '/new.webp' })
+    assert.deepEqual({ ...settings.useSiteSettings().value }, {
+      tangwz_avatar: '/new.webp', lixq_avatar: '', tangwz_city: '', lixq_city: '', notice: '', now_text: '', ...initial,
+    })
+  }
+})
+
+test('an unsuccessful profile refresh reports stale data while preserving the scheduled retry', async () => {
+  let retry, reads = 0
+  const profile = load(script('../src/composables/useCoupleProfile.ts'), {
+    vue,
+    '@/lib/api': { fetchCoupleProfile: async () => {
+      if (++reads === 1) return { name1: 'Original' }
+      if (reads === 2) throw new Error('offline')
+      return { name1: 'Updated' }
+    } },
+  }, { setTimeout(callback) { retry = callback; return 1 } })
+  assert.equal(await profile.loadCoupleProfile(), true)
+  const shared = profile.useCoupleProfile()
+  assert.equal(await profile.refreshCoupleProfile(), false)
+  assert.equal(shared.value.name1, 'Original')
+  retry()
+  await flush()
+  assert.equal(shared.value.name1, 'Updated')
+  assert.equal(await profile.refreshCoupleProfile(), true)
 })
 
 test('guestbook send shortcut leaves composition and plain Enter alone, and submits a confirmed draft with Ctrl or Cmd', async () => {

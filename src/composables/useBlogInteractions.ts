@@ -13,7 +13,7 @@ type ArticleInteractions = { reactions: Reactions; notes: Note[]; updatedAt: num
 
 const records = shallowRef(new Map<string, ArticleInteractions>())
 const sessionOnly = ref(false)
-let initialized = false
+let lastPayload: string | null = null
 let noteSequence = 0
 const emptyReactions = (): Reactions => ({ like: false, insight: false, revisit: false })
 const emptyRecord = (): ArticleInteractions => ({ reactions: emptyReactions(), notes: [], updatedAt: 0 })
@@ -31,33 +31,39 @@ function boundMap(map: Map<string, ArticleInteractions>): string {
   return payload
 }
 
-function initialize(): void {
-  if (initialized) return
-  initialized = true
+function readRecords(raw: string | null): Map<string, ArticleInteractions> {
+  if (raw === null) return new Map()
+  if (raw.length > MAX_PAYLOAD_LENGTH) throw new Error('Oversized local data')
+  const parsed: unknown = JSON.parse(raw)
+  if (!isObject(parsed)) throw new Error('Invalid local data')
+  const entries: Array<[string, ArticleInteractions]> = []
+  for (const [slug, value] of Object.entries(parsed)) {
+    if (!validString(slug, 240) || !isObject(value) || !isObject(value.reactions) || !Array.isArray(value.notes) || !validTime(value.updatedAt)) continue
+    const reactions = emptyReactions()
+    for (const key of ['like', 'insight', 'revisit'] as const) reactions[key] = value.reactions[key] === true
+    const notes: Note[] = []
+    const ids = new Set<string>()
+    for (const note of value.notes) {
+      if (!isObject(note) || !validString(note.id, 100) || ids.has(note.id) || !validString(note.text, NOTE_MAX_LENGTH) || !note.text.trim() || !validTime(note.createdAt)) continue
+      notes.push({ id: note.id, text: note.text.trim(), createdAt: note.createdAt })
+      ids.add(note.id)
+      if (notes.length === MAX_NOTES_PER_POST) break
+    }
+    const updatedAt = Math.max(value.updatedAt, records.value.get(slug)?.updatedAt ?? 0)
+    entries.push([slug, { reactions, notes, updatedAt }])
+  }
+  const map = new Map(entries.sort((a, b) => a[1].updatedAt - b[1].updatedAt))
+  boundMap(map)
+  return map
+}
+
+function refreshRecords(): void {
+  if (sessionOnly.value) return
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY)
-    if (raw === null) return
-    if (raw.length > MAX_PAYLOAD_LENGTH) throw new Error('Oversized local data')
-    const parsed: unknown = JSON.parse(raw)
-    if (!isObject(parsed)) throw new Error('Invalid local data')
-    const entries: Array<[string, ArticleInteractions]> = []
-    for (const [slug, value] of Object.entries(parsed)) {
-      if (!validString(slug, 240) || !isObject(value) || !isObject(value.reactions) || !Array.isArray(value.notes) || !validTime(value.updatedAt)) continue
-      const reactions = emptyReactions()
-      for (const key of ['like', 'insight', 'revisit'] as const) reactions[key] = value.reactions[key] === true
-      const notes: Note[] = []
-      const ids = new Set<string>()
-      for (const note of value.notes) {
-        if (!isObject(note) || !validString(note.id, 100) || ids.has(note.id) || !validString(note.text, NOTE_MAX_LENGTH) || !note.text.trim() || !validTime(note.createdAt)) continue
-        notes.push({ id: note.id, text: note.text.trim(), createdAt: note.createdAt })
-        ids.add(note.id)
-        if (notes.length === MAX_NOTES_PER_POST) break
-      }
-      entries.push([slug, { reactions, notes, updatedAt: value.updatedAt }])
-    }
-    const map = new Map(entries.sort((a, b) => a[1].updatedAt - b[1].updatedAt))
-    boundMap(map)
-    records.value = map
+    if (raw === lastPayload) return
+    records.value = readRecords(raw)
+    lastPayload = raw
   } catch {
     // Never erase existing storage when parsing/reading fails; new actions remain in memory.
     sessionOnly.value = true
@@ -77,6 +83,7 @@ function save(slug: string, record: ArticleInteractions): boolean {
   if (!sessionOnly.value) {
     try {
       window.localStorage.setItem(STORAGE_KEY, payload)
+      lastPayload = payload
     } catch {
       sessionOnly.value = true
     }
@@ -85,7 +92,7 @@ function save(slug: string, record: ArticleInteractions): boolean {
 }
 
 export function useBlogInteractions(slugSource: () => string) {
-  initialize()
+  refreshRecords()
   const slug = computed(() => validString(slugSource(), 240) ? slugSource() : '')
   const notice = ref('')
   const active = computed(() => records.value.get(slug.value) ?? emptyRecord())
@@ -105,6 +112,7 @@ export function useBlogInteractions(slugSource: () => string) {
 
   function toggleReaction(key: ReactionKey): boolean {
     if (!slug.value || !['like', 'insight', 'revisit'].includes(key)) return false
+    refreshRecords()
     const record = active.value
     const enabled = !record.reactions[key]
     const evicted = save(slug.value, { ...record, reactions: { ...record.reactions, [key]: enabled } })
@@ -126,6 +134,7 @@ export function useBlogInteractions(slugSource: () => string) {
       return false
     }
     if (!slug.value) return false
+    refreshRecords()
     if (notes.value.length >= MAX_NOTES_PER_POST) {
       notice.value = `每篇文章最多保存 ${MAX_NOTES_PER_POST} 条本地笔记，请先删除一条。`
       return false
@@ -140,6 +149,7 @@ export function useBlogInteractions(slugSource: () => string) {
   }
 
   function removeNote(id: string): boolean {
+    refreshRecords()
     if (!slug.value || !notes.value.some(note => note.id === id)) return false
     save(slug.value, { ...active.value, notes: notes.value.filter(note => note.id !== id) })
     notice.value = '已删除这条本地笔记。'

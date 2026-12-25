@@ -16,8 +16,8 @@ const transpile = text => ts.transpileModule(text, {
 }).outputText
 const key = 'tangwz:blog-interactions'
 
-function harness({ raw = null, readThrows = false, writeThrows = false } = {}) {
-  const storage = new Map(raw === null ? [] : [[key, raw]])
+function harness({ raw = null, readThrows = false, writeThrows = false, sharedStorage } = {}) {
+  const storage = sharedStorage ?? new Map(raw === null ? [] : [[key, raw]])
   const calls = []
   const window = { localStorage: {
     getItem(name) { if (readThrows) throw new Error('blocked'); return storage.get(name) ?? null },
@@ -79,6 +79,47 @@ test('local reactions persist, reload, and isolate article slugs including proto
     })
     assert.deepEqual(h.calls, [])
   })
+})
+
+test('writes re-read cross-tab storage and preserve unrelated and same-article reactions and notes', () => {
+  const sharedStorage = new Map()
+  const first = harness({ sharedStorage })
+  const second = harness({ sharedStorage })
+  try {
+    assert.equal(first.state.addNote('第一标签页的笔记'), true)
+    second.slug.value = 'other-article'
+    assert.equal(second.state.addNote('第二标签页的笔记'), true)
+    second.slug.value = 'essay'
+    assert.equal(second.state.addNote('同篇第二标签页的笔记'), true)
+    assert.deepEqual(Array.from(second.state.notes.value, note => note.text), ['第一标签页的笔记', '同篇第二标签页的笔记'])
+
+    const firstNoteId = first.state.notes.value[0].id
+    assert.equal(first.state.removeNote(firstNoteId), true)
+    assert.deepEqual(Array.from(first.state.notes.value, note => note.text), ['同篇第二标签页的笔记'])
+
+    first.state.toggleReaction('like')
+    second.state.toggleReaction('insight')
+    assert.equal(second.state.reactions.value.like, true)
+    assert.equal(second.state.reactions.value.insight, true)
+
+    first.state.toggleReaction('revisit')
+    first.state.addNote('第一标签页后续笔记')
+    assert.deepEqual(Array.from(first.state.notes.value, note => note.text), [
+      '同篇第二标签页的笔记', '第一标签页后续笔记',
+    ])
+    assert.equal(first.state.reactions.value.insight, true)
+    assert.equal(first.state.reactions.value.revisit, true)
+
+    const restored = JSON.parse(sharedStorage.get(key)).essay
+    assert.deepEqual(restored.reactions, { like: true, insight: true, revisit: true })
+    assert.deepEqual(restored.notes.map(note => note.text), [
+      '同篇第二标签页的笔记', '第一标签页后续笔记',
+    ])
+    assert.deepEqual(JSON.parse(sharedStorage.get(key))['other-article'].notes.map(note => note.text), ['第二标签页的笔记'])
+  } finally {
+    first.scope.stop()
+    second.scope.stop()
+  }
 })
 
 test('notes reject empty, overlong and control input, enforce ten notes, and safely remove exact IDs', () => {
