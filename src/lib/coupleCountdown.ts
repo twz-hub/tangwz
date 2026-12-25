@@ -20,14 +20,28 @@ export interface RawCoupleDate {
   repeat?: boolean | number
 }
 
+function localDate(year: number, monthIndex: number, day: number): Date {
+  const date = new Date(0)
+  date.setFullYear(year, monthIndex, day)
+  date.setHours(0, 0, 0, 0)
+  return date
+}
+
+export function calendarDateToLocalDate(value: string): Date {
+  const [year, month, day] = value.split('-').map(Number)
+  return localDate(year ?? 1970, (month ?? 1) - 1, day ?? 1)
+}
+
 export function calendarDay(date: Date): number {
-  return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86_400_000
+  const utc = new Date(0)
+  utc.setUTCFullYear(date.getFullYear(), date.getMonth(), date.getDate())
+  return utc.getTime() / 86_400_000
 }
 
 /** 每年重复的月日在平年落地：2月29日钳到当年该月最后一天，而不是滚成 3 月 1 日 */
 function annualDate(year: number, monthIndex: number, day: number): Date {
-  const lastDay = new Date(year, monthIndex + 1, 0).getDate()
-  return new Date(year, monthIndex, Math.min(day, lastDay))
+  const lastDay = localDate(year, monthIndex + 1, 0).getDate()
+  return localDate(year, monthIndex, Math.min(day, lastDay))
 }
 
 export function formatChineseDate(date: Date): string {
@@ -35,7 +49,7 @@ export function formatChineseDate(date: Date): string {
 }
 
 function computeNextAnniversary(anniversary: Date, now: Date): NextAnniversaryInfo {
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+  const today = localDate(now.getFullYear(), now.getMonth(), now.getDate())
   const todayDay = calendarDay(today)
   let next = annualDate(today.getFullYear(), anniversary.getMonth(), anniversary.getDate())
   if (next < today) {
@@ -64,7 +78,7 @@ export function buildDateDisplays(
   manualDates: RawCoupleDate[],
   now: Date,
 ): DateDisplayItem[] {
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+  const today = localDate(now.getFullYear(), now.getMonth(), now.getDate())
   const todayDay = calendarDay(today)
 
   const nextAnniv = computeNextAnniversary(anniversary, today)
@@ -81,15 +95,17 @@ export function buildDateDisplays(
   }
 
   const manualEntries: DateDisplayItem[] = manualDates.map((item) => {
-    const [y, m, d] = item.date.split('-').map(Number)
+    const parsedDate = calendarDateToLocalDate(item.date)
+    const m = parsedDate.getMonth() + 1
+    const d = parsedDate.getDate()
     if (item.repeat) {
-      let next = annualDate(today.getFullYear(), (m ?? 1) - 1, d ?? 1)
-      if (next < today) next = annualDate(today.getFullYear() + 1, (m ?? 1) - 1, d ?? 1)
+      let next = annualDate(today.getFullYear(), m - 1, d)
+      if (next < today) next = annualDate(today.getFullYear() + 1, m - 1, d)
       const days = calendarDay(next) - todayDay
       const { label, status } = formatCountdownLabel(days)
       return {
         title: item.title,
-        date: `${m ?? 1}月${d ?? 1}日`,
+        date: `${m}月${d}日`,
         label,
         status,
         daysRemaining: days,
@@ -99,8 +115,7 @@ export function buildDateDisplays(
       }
     }
 
-    const target = new Date(y ?? 1970, (m ?? 1) - 1, d ?? 1)
-    const days = calendarDay(target) - todayDay
+    const days = calendarDay(parsedDate) - todayDay
     const { label, status } = formatCountdownLabel(days)
     return {
       title: item.title,
