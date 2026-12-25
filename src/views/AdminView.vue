@@ -16,7 +16,7 @@ import { coupleCheckAuth, type CoupleAuthor } from '@/lib/api'
 import { applySiteSettings, loadSiteSettings, useSiteSettings, useSiteSettingsReady } from '@/composables/useSiteSettings'
 import { refreshCoupleProfile, useCoupleProfile } from '@/composables/useCoupleProfile'
 import { saveSiteSettings, type SiteSettings } from '@/lib/api'
-import { blogConfig, lixqConfig, tangwzConfig } from '@/config'
+import { blogConfig, tangwzConfig } from '@/config'
 import { uploadImage } from '@/lib/api'
 import { markdownImageSizeTitle } from '@/lib/markdown-image-size'
 import { fileToPhotoBlobWithDimensions, fileToPhotoDataUrlWithDimensions, fileToSquircleDataUrl, imageFilesFrom, safeStorage } from '@/utils'
@@ -173,13 +173,13 @@ const settingsSaving = ref(false)
 let settingsBaseline = ''
 let settingsBaselineFields: SiteSettings = { ...settingsForm.value }
 
-/** 用当前生效值预填：后端设置优先，头像回落情侣槽位镜像（防止保存空值把另一表头像顶掉），其余用 config 默认 */
+/** 头像回落情侣槽位镜像，城市留空表示自动定位。 */
 function loadSettingsForm(): void {
   settingsForm.value = {
     tangwz_avatar: siteSettings.value?.tangwz_avatar || coupleProfile.value?.avatar1 || tangwzConfig.avatar,
     lixq_avatar: siteSettings.value?.lixq_avatar || coupleProfile.value?.avatar2 || '',
-    tangwz_city: siteSettings.value?.tangwz_city || tangwzConfig.city,
-    lixq_city: siteSettings.value?.lixq_city || lixqConfig.city,
+    tangwz_city: siteSettings.value?.tangwz_city ?? '',
+    lixq_city: siteSettings.value?.lixq_city ?? '',
     notice: siteSettings.value?.notice || blogConfig.notice,
     now_text: siteSettings.value?.now_text || blogConfig.now,
   }
@@ -219,40 +219,29 @@ async function saveSettings(): Promise<void> {
   try {
     // 按登录身份提交：头像/城市各自只能改自己的，公告/此刻全站共用。
     // 头像只在用户真的改过时才提交——预填兜底值（config 相对路径/历史值）原样提交既会意外覆盖镜像，也会被服务端白名单拒掉
-    const payload: Partial<SiteSettings> = {
-      notice: settingsForm.value.notice,
-      now_text: settingsForm.value.now_text,
+    const payload: Partial<SiteSettings> = {}
+    const fields: (keyof SiteSettings)[] = ['notice', 'now_text']
+    if (myAuthor.value !== 'lixq') fields.push('tangwz_avatar', 'tangwz_city')
+    if (myAuthor.value !== 'tangwz') fields.push('lixq_avatar', 'lixq_city')
+    for (const field of fields) {
+      if (formAtSave[field] !== settingsBaselineFields[field]) payload[field] = formAtSave[field].trim()
     }
-    if (myAuthor.value !== 'lixq') {
-      if (settingsForm.value.tangwz_avatar !== settingsBaselineFields.tangwz_avatar) {
-        payload.tangwz_avatar = settingsForm.value.tangwz_avatar
-      }
-      payload.tangwz_city = settingsForm.value.tangwz_city
-    }
-    if (myAuthor.value !== 'tangwz') {
-      if (settingsForm.value.lixq_avatar !== settingsBaselineFields.lixq_avatar) {
-        payload.lixq_avatar = settingsForm.value.lixq_avatar
-      }
-      payload.lixq_city = settingsForm.value.lixq_city
+    if (Object.keys(payload).length === 0) {
+      settingsMessage.value = '系统设置没有改动'
+      return
     }
     await saveSiteSettings(token.value, payload)
     if (currentSession !== sessionId) return
-    const merged: SiteSettings = {
-      tangwz_avatar: payload.tangwz_avatar ?? siteSettings.value?.tangwz_avatar ?? '',
-      lixq_avatar: payload.lixq_avatar ?? siteSettings.value?.lixq_avatar ?? '',
-      tangwz_city: payload.tangwz_city ?? siteSettings.value?.tangwz_city ?? '',
-      lixq_city: payload.lixq_city ?? siteSettings.value?.lixq_city ?? '',
-      notice: payload.notice ?? '',
-      now_text: payload.now_text ?? '',
-    }
-    applySiteSettings(merged)
+    applySiteSettings(payload)
     // 服务端已把头像镜像进情侣空间槽位，同步本地共享副本（/love 页即时生效）
-    if (payload.tangwz_avatar !== undefined || payload.lixq_avatar !== undefined) {
-      void refreshCoupleProfile()
-    }
+    const profileSynced = payload.tangwz_avatar !== undefined || payload.lixq_avatar !== undefined
+      ? await refreshCoupleProfile() : true
+    if (currentSession !== sessionId) return
     settingsBaseline = JSON.stringify(formAtSave)
     settingsBaselineFields = { ...formAtSave }
-    settingsMessage.value = '系统设置已保存，全站即时生效'
+    settingsMessage.value = profileSynced
+      ? '系统设置已保存，全站即时生效'
+      : '头像已保存，但公开头像状态刷新失败；其他设置已生效，请稍后重试'
   } catch (error) {
     if (currentSession === sessionId) settingsMessage.value = error instanceof Error ? error.message : '保存失败'
   } finally {
@@ -379,17 +368,24 @@ const DRAFT_KEY = 'tangwz:post-draft'
 const draftKey = computed(() => `${DRAFT_KEY}:${myAuthor.value}`)
 let draftTimer: number | undefined
 
-function persistDraft(): void {
+function hasDraftText(fields: Record<string, unknown>): boolean {
+  return [fields.title, fields.content_md, fields.summary, fields.tags, fields.slug]
+    .some(value => typeof value === 'string' && value.trim().length > 0)
+}
+
+function persistDraft(): boolean {
   window.clearTimeout(draftTimer)
   const value = editing.value
-  if (!loggedIn.value || myAuthor.value === 'unknown' || editingExisting.value) return
-  if (!value.title?.trim() && !value.content_md?.trim()) {
-    safeStorage.remove(draftKey.value)
-    return
+  if (!loggedIn.value || editingExisting.value) return true
+  if (!hasDraftText(value)) {
+    if (myAuthor.value !== 'unknown') safeStorage.remove(draftKey.value)
+    return true
   }
-  if (!safeStorage.set(draftKey.value, JSON.stringify(value))) {
-    message.value = '浏览器无法暂存草稿，请及时保存到服务器'
+  if (myAuthor.value === 'unknown' || !safeStorage.set(draftKey.value, JSON.stringify(value))) {
+    message.value = '无法暂存当前新稿，请先保存到服务器再切换文章'
+    return false
   }
+  return true
 }
 
 /** 新稿按身份暂存；自定义 slug 不代表已经保存到服务器。 */
@@ -412,8 +408,7 @@ function restoreDraft(): void {
     const draft: unknown = JSON.parse(raw)
     if (!draft || typeof draft !== 'object') return
     const fields = draft as Record<string, unknown>
-    if (typeof fields.title === 'string' && typeof fields.content_md === 'string' &&
-      (fields.title.trim() || fields.content_md.trim())) {
+    if (typeof fields.title === 'string' && typeof fields.content_md === 'string' && hasDraftText(fields)) {
       editing.value = {
         slug: typeof fields.slug === 'string' ? fields.slug : '',
         title: fields.title,
@@ -471,9 +466,9 @@ const editorLoading = ref(false)
 
 async function loadEditor(slug: string): Promise<void> {
   if (!loggedIn.value || editorBusy.value || editorLoading.value) return
+  if (!persistDraft()) return
   const requestId = ++editorRequestId
   editorLoading.value = true
-  persistDraft()
   try {
     const post = await adminGetPost(token.value, slug)
     if (requestId !== editorRequestId) return
@@ -614,7 +609,7 @@ function formatDate(ts: number): string {
               <img v-if="settingsForm.tangwz_avatar" :src="settingsForm.tangwz_avatar" alt="" />
               <span v-else class="pick-empty">Tangwz 头像<br />点击上传</span>
               <label class="pick-actions">
-                <input type="file" accept="image/*" :disabled="!settingsReady" @change="onAvatarPick('tangwz', $event)" />
+                <input type="file" accept="image/*" aria-label="更换 Tangwz 头像" :disabled="!settingsReady" @change="onAvatarPick('tangwz', $event)" />
                 更换
               </label>
             </div>
@@ -622,7 +617,7 @@ function formatDate(ts: number): string {
               <img v-if="settingsForm.lixq_avatar" :src="settingsForm.lixq_avatar" alt="" />
               <span v-else class="pick-empty">Lixq 头像<br />点击上传</span>
               <label class="pick-actions">
-                <input type="file" accept="image/*" :disabled="!settingsReady" @change="onAvatarPick('lixq', $event)" />
+                <input type="file" accept="image/*" aria-label="更换 Lixq 头像" :disabled="!settingsReady" @change="onAvatarPick('lixq', $event)" />
                 更换
               </label>
             </div>
@@ -859,7 +854,15 @@ function formatDate(ts: number): string {
 }
 
 .pick-actions input {
-  display: none;
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+}
+
+.pick-actions:has(input:focus-visible) {
+  outline: 2px solid var(--accent-soft);
+  outline-offset: 3px;
 }
 
 .settings-fields {

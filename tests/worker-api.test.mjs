@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 
+import { groupGuestbookReplies } from '../src/lib/guestbook-replies.ts'
 import worker from '../worker/src/index.ts'
 
 // Node has Web Crypto, but this constant-time helper is a Workers extension.
@@ -193,6 +194,18 @@ test('guestbook rejects bodies above its small unauthenticated limit but accepts
   assert.equal((await request('/api/guestbook', { method: 'POST', body: oversized })).status, 413)
   assert.equal(sqlite.prepare('SELECT count(*) AS n FROM guestbook').get().n, 0)
   assert.equal((await request('/api/guestbook', { method: 'POST', body: { nickname: '访客', content: '你好'.repeat(250) } })).status, 200)
+})
+
+test('guestbook rejects overlong names and messages without cutting an emoji or consuming the posting slot', async (t) => {
+  const { request } = fixture(t)
+  const post = body => request('/api/guestbook', { method: 'POST', body })
+  const nickname = '名'.repeat(18) + '🐾'
+  const content = '文'.repeat(498) + '🐾'
+  assert.equal((await post({ nickname: '超' + nickname, content })).status, 400)
+  assert.equal((await post({ nickname, content: '超' + content })).status, 400)
+  assert.equal((await post({ nickname, content })).status, 200)
+  const { messages } = await (await request('/api/guestbook')).json()
+  assert.deepEqual(messages.map(row => [row.nickname, row.content]), [[nickname, content]])
 })
 
 test('bounded JSON reads preserve multibyte text split across stream chunks', async (t) => {
@@ -392,6 +405,23 @@ test('simultaneous automatic slugs create separate posts and never overwrite', a
   assert.equal(new Set(posts.map((post) => post.slug)).size, 2)
   assert.deepEqual(new Set(posts.map((post) => post.content_md)), new Set(['first body', 'second body']))
 })
+
+for (const [resource, field, limit] of [['moments', 'content', 500], ['dates', 'title', 30], ['wishes', 'content', 100]]) {
+  test(`${resource} rejects oversized text instead of silently publishing a truncated value`, async (t) => {
+    const { request } = fixture(t)
+    const path = `/api/couple/${resource}`
+    const post = value => request(path, {
+      method: 'POST', token: 'test-tangwz', body: { [field]: value, ...(resource === 'dates' ? { date: '2026-12-25' } : {}) },
+    })
+    const text = '文'.repeat(limit - 2) + '🐾'
+    const rejected = await post('前' + text)
+    assert.equal(rejected.status, 400)
+    assert.match((await rejected.json()).error, new RegExp(String(limit)))
+    assert.equal((await post(`  ${text}  `)).status, 200)
+    const result = await (await request(path)).json()
+    assert.deepEqual(result[resource].map(row => row[field]), [text])
+  })
+}
 
 test('moment pictures preserve inline data and configured R2 URLs', async (t) => {
   const { request, sqlite } = fixture(t)
@@ -650,6 +680,47 @@ for (const resource of ['wishes', 'todos']) {
     assert.equal((await request(`/api/couple/${resource}/1`, { method: 'PUT', token: 'test-lixq' })).status, 403)
   })
 }
+
+test('guestbook replies survive Worker writes, reload and grouping under the original message', async (t) => {
+  const { request } = fixture(t)
+  const post = (visitor, body) => request('/api/guestbook', {
+    method: 'POST', body, headers: { 'CF-Connecting-IP': `192.0.2.${visitor}` },
+  })
+  assert.equal((await post(1, { content: '主楼' })).status, 200)
+  assert.equal((await post(2, { content: '回复', parent_id: 1 })).status, 200)
+  assert.equal((await post(3, { content: '再回复', parent_id: 2 })).status, 200)
+  assert.equal((await post(3, { content: '太快', parent_id: 1 })).status, 429)
+  const { messages } = await (await request('/api/guestbook')).json()
+  assert.deepEqual(messages.map(message => [message.id, message.parent_id]), [[3, 2], [2, 1], [1, null]])
+  const grouped = groupGuestbookReplies(messages)
+  assert.deepEqual(grouped.topLevel.map(message => message.content), ['主楼'])
+  assert.deepEqual(grouped.repliesByParent[1].map(message => message.content), ['回复', '再回复'])
+})
+
+test('invalid and missing reply targets never create stray top-level messages or consume a posting slot', async (t) => {
+  const { request, sqlite } = fixture(t)
+  const post = parentId => request('/api/guestbook', { method: 'POST', body: { content: '留言', parent_id: parentId } })
+  for (const invalid of [0, -1, 1.5, '1', true, 2 ** 53]) {
+    assert.equal((await post(invalid)).status, 400)
+  }
+  assert.equal((await post(123)).status, 404)
+  assert.equal(sqlite.prepare('SELECT count(*) AS n FROM guestbook').get().n, 0)
+  assert.equal((await post(null)).status, 200)
+})
+
+test('guestbook reply migration preserves existing messages as roots and accepts new replies', (t) => {
+  const sqlite = new DatabaseSync(':memory:')
+  t.after(() => sqlite.close())
+  sqlite.exec(`CREATE TABLE guestbook (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, nickname TEXT NOT NULL, content TEXT NOT NULL,
+    ip TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL
+  ); INSERT INTO guestbook(nickname, content, created_at) VALUES ('Visitor', 'Original', 1)`)
+  sqlite.exec(readFileSync(new URL('../worker/migrations/0008_guestbook_replies.sql', import.meta.url), 'utf8'))
+  sqlite.prepare('INSERT INTO guestbook(nickname, content, created_at, parent_id) VALUES (?, ?, ?, ?)').run('Reply', 'New', 2, 1)
+  const rows = sqlite.prepare('SELECT content, parent_id FROM guestbook ORDER BY id').all()
+  assert.deepEqual(rows.map(row => [row.content, row.parent_id]), [['Original', null], ['New', 1]])
+  assert.equal(sqlite.prepare('PRAGMA foreign_key_list(guestbook)').get(), undefined)
+})
 
 test('parallel guestbook requests share one atomic per-IP rate limit', async (t) => {
   const { request, sqlite } = fixture(t, /SELECT created_at FROM guestbook/)

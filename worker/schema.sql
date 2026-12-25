@@ -59,7 +59,8 @@ CREATE TABLE IF NOT EXISTS guestbook (
   nickname   TEXT NOT NULL,
   content    TEXT NOT NULL,
   ip         TEXT NOT NULL DEFAULT '',    -- 仅用于频率限制，不对外返回
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  parent_id  INTEGER
 );
 
 CREATE INDEX IF NOT EXISTS idx_guestbook_ip_created ON guestbook (ip, created_at DESC);

@@ -1,5 +1,33 @@
 import { test, expect } from '@playwright/test'
 
+test('replying to a guestbook reply sends its direct parent and does not rewrite a full draft', async ({ page }) => {
+  const messages = [
+    { id: 2, nickname: '访客甲', content: '第一条回复', parent_id: 1, created_at: 2 },
+    { id: 1, nickname: '访客乙', content: '主楼', parent_id: null, created_at: 1 },
+  ]
+  const submitted: unknown[] = []
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.route('**/api/guestbook', route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: { messages } })
+    if (route.request().method() !== 'POST') return route.abort()
+    const body = route.request().postDataJSON()
+    submitted.push(body)
+    messages.unshift({ ...body, id: 3, created_at: 3, nickname: '匿名' })
+    return route.fulfill({ json: { ok: true } })
+  })
+  await page.goto('/guestbook')
+  const input = page.getByLabel('留言内容', { exact: true })
+  const draft = '文'.repeat(498) + '🐾'
+  await input.fill(draft)
+  await page.getByRole('button', { name: '回复 访客甲' }).click()
+  await expect(input).toBeFocused()
+  await expect(input).toHaveValue(draft)
+  await expect(page.getByRole('button', { name: /插入.*表情包/ }).first()).toBeDisabled()
+  await page.getByRole('button', { name: '发布留言' }).click()
+  await expect(page.getByRole('region', { name: '留言回复' })).toContainText(draft)
+  expect(submitted).toEqual([{ nickname: '', content: draft, parent_id: 2 }])
+})
+
 test('readers can retry an article and reopen its Chinese section link', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' })
   const title = '冬日札记'

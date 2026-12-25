@@ -126,15 +126,50 @@ test('setup keeps the composer essentials, six stickers, anonymous validation, a
   await view.unmount()
 })
 
-test('sticker insertion enforces the 500-character boundary without opening extra UI', () => {
+test('changing nested reply targets preserves the draft and submits only the chosen parent', async () => {
+  const first = message(2, 1)
+  const second = message(3, 2)
+  const view = loadView({ fetches: [[message(1), first, second]] })
+  await view.mount()
+  const { state } = view
+  const draft = '文'.repeat(498) + '🐾'
+  state.content.value = draft
+  state.replyTo(first)
+  assert.equal(state.content.value, draft)
+  assert.match(await view.render(), /@访客2/)
+  state.replyTo(second)
+  state.cancelReply()
+  assert.equal(state.replyTarget.value, null)
+  assert.equal(state.content.value, draft)
+
+  state.replyTo(second)
+  await state.submit()
+  assert.deepEqual(view.calls.posts, [{ nickname: '', content: draft, parentId: 3 }])
+  await view.unmount()
+})
+
+test('sticker insertion enforces the 500-character boundary without opening extra UI', async () => {
   const view = loadView()
   const { state } = view
+  const buttons = async () => (await view.render()).match(/<button\b[^>]*class="sticker-btn"[^>]*>/g) ?? []
   state.content.value = 'a'.repeat(499)
   state.insertSticker('[抱抱]')
   assert.equal(state.content.value.length, 499)
+  const disabled = await buttons()
+  assert.equal(disabled.length, 6)
+  for (const button of disabled) assert.match(button, /\bdisabled\b/)
+
+  const draft = 'a'.repeat(496)
+  state.content.value = draft
+  const enabled = await buttons()
+  assert.equal(enabled.length, 6)
+  for (const button of enabled) assert.doesNotMatch(button, /\bdisabled\b/)
+  state.insertSticker('[抱抱]')
+  assert.equal(state.content.value, `${draft}[抱抱]`)
   state.content.value = ''
   state.insertSticker('[抱抱]')
   assert.equal(state.content.value, '[抱抱] ')
+  await view.unmount()
 })
 
 test('latest load wins and an unmounted view ignores late responses', async () => {

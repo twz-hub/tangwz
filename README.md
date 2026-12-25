@@ -63,6 +63,7 @@ npx wrangler d1 execute tangwz --remote --config worker/wrangler.jsonc --file wo
 - 动态最多 4 张图片，接受位图 data URL（每张不超过 400,000 字符）或配置的 `PUBLIC_IMG_BASE` 下 `/img/` 地址；列表默认 50 条/页（上限 100），后台全量遍历用小页翻页取完。`POST /api/upload` 需要 `IMAGES` 和有效 HTTPS 图床地址；未配置时返回 503，前端才降级为内嵌图片。Worker JSON 请求体上限为实际 UTF-8 字节 4,500,000；即使 `Content-Length` 缺失或偏小也会计数，超限返回 413。
 - 心愿、待办状态在数据库内原子翻转；留言 60 秒/IP 限制原子执行，超限返回 429 和 `Retry-After: 60`。发布成功后的列表刷新失败单独提示，不误报发布失败。
 - `POST /api/guestbook` 仅接受 `Content-Type: application/json`（可带 `charset`），其他媒体类型返回 415，避免外站用浏览器简单请求借访客 IP 静默发留言；正常匿名 JSON 留言保持开放。
+- 留言回复使用直接上级的 `parent_id`，目标不存在时返回 404。列表仍限最近 200 条，父留言已删除或不在窗口内时，回复独立显示。旧库须在启用新版 Worker 前补列：仅对尚无 `parent_id` 的本地库执行一次 `npm run db:migrate:guestbook-replies:local`。新库 `db:init` 已含此列，不重复迁移。生产迁移和发布需单独授权。
 - 带 Authorization 的 API 请求按 IP 每分钟最多 30 次，遥测独立为 10 次；D1 原子计数到上限后不再更新，同一运行实例对已拒绝 IP 在当前分钟内做最多 2048 条的有界短路缓存。缓存仅减少重复查询，跨实例安全仍由 D1 保证，不能替代边缘防护。
 - `GET /api/status` 的公开数据共用 30 秒缓存，不按 Origin 或查询参数拆分条目；每次响应独立计算 CORS，不把其他来源的允许头带给当前来源。
 - `GET /sitemap.xml` 与 `HEAD /sitemap.xml` 提供公开页面和已发布文章的站点地图，共用 5 分钟缓存且忽略查询参数。HEAD 保留 GET 的状态与响应头、不返回正文；首次 HEAD 仍缓存完整 XML，后续 GET 不会命中空正文。

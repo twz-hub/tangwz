@@ -69,7 +69,7 @@ test('reply list displays author, absolute date, sticker content, nesting contex
       rootMessage,
       replies: [nestedReply, firstReply],
       formatDate: timestamp => `绝对日期 ${new Date(timestamp).getUTCDate()}`,
-      onReply: (message, isNested) => events.push({ id: message.id, isNested }),
+      onReply: (...args) => events.push(args),
     }),
   })
   app.mount(root)
@@ -93,5 +93,5 @@ test('reply list displays author, absolute date, sticker content, nesting contex
   const replyButton = all(root, 'button').find(node => node.props['aria-label'] === '回复 访客乙')
   assert.ok(replyButton)
   replyButton.props.onClick()
-  assert.deepEqual(events, [{ id: 3, isNested: true }])
+  assert.deepEqual(events, [[nestedReply]])
 })
