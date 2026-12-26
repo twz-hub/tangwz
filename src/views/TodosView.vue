@@ -1370,7 +1370,7 @@ async function toggle(id: number, preserveSelectionOnFailure = false): Promise<b
   toggling.value.add(id)
   actionError.value = ''
   try {
-    await coupleToggleTodo(token.value, id)
+    await coupleToggleTodo(token.value, id, todo.done)
     if (currentSession !== sessionId) return false
     ++listRevision
     todos.value = todos.value.map((item) => item.id === id ? { ...item, done: !todo.done } : item)

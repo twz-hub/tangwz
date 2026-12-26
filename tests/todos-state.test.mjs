@@ -15,6 +15,41 @@ const script = ts.transpileModule(compileScript(parse(source).descriptor, { id: 
 const noop = () => {}
 const todo = { id: 1, author: 'tangwz', content: 'A plan', done: false, created_at: 1 }
 
+test('a stale todo toggle keeps another tab’s completion and cannot advance local recurrence or activity', async () => {
+  const savedTodo = { ...todo }
+  const requests = []
+  const api = {
+    fetchCoupleTodos: async () => [{ ...savedTodo }],
+    coupleToggleTodo: async (_token, id, expectedDone) => {
+      requests.push([id, expectedDone])
+      if (expectedDone !== undefined && expectedDone !== savedTodo.done) throw new Error('Todo changed; refresh before retrying')
+      savedTodo.done = !savedTodo.done
+    },
+  }
+  const first = setup(api)
+  const second = setup(api)
+  await first.login('test-token-xxx')
+  await second.login('test-token-xxx')
+  second.setTodoRecurrence(1, 'daily')
+  second.reminders.value = { 1: { dueAt: '2026-12-27T18:00', priority: 'medium', notified: false } }
+  const remindersBefore = JSON.stringify(second.reminders.value)
+  await first.toggle(1)
+  assert.equal(first.todos.value[0].done, true)
+  assert.equal(await second.toggle(1), false)
+  assert.equal(savedTodo.done, true)
+  assert.equal(second.todos.value[0].done, false)
+  assert.notEqual(second.actionError.value, '')
+  assert.equal(JSON.stringify(second.reminders.value), remindersBefore)
+  assert.equal(second.todoActivityLog.value.length, 0)
+  assert.equal(second.toggling.value.size, 0)
+  second.todos.value = [{ ...savedTodo }]
+  assert.equal(await second.toggle(1), true)
+  assert.equal(savedTodo.done, false)
+  assert.equal(second.todos.value[0].done, false)
+  assert.equal(second.actionError.value, '')
+  assert.deepEqual(requests, [[1, false], [1, false], [1, true]])
+})
+
 function deferred() {
   let resolve
   const promise = new Promise(done => { resolve = done })

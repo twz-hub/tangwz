@@ -22,6 +22,62 @@ const noop = () => {}
 const turn = () => new Promise(resolve => setImmediate(resolve))
 const profile = { name1: 'Cloud name', name2: 'Partner', avatar1: '/avatar.webp', avatar2: '', anniversary: '2024-01-01', quotes: 'Cloud quote' }
 
+test('a stale wish toggle cannot reverse another tab’s acknowledged completion', async () => {
+  const savedWish = { id: 1, content: 'Shared wish', author: 'tangwz', done: false, created_at: 1 }
+  const requests = []
+  const api = {
+    fetchCoupleProfile: async () => profile, coupleListAllMoments: async () => [],
+    fetchCoupleWishes: async () => [{ ...savedWish }],
+    coupleToggleWish: async (_token, id, expectedDone) => {
+      requests.push([id, expectedDone])
+      if (expectedDone !== undefined && expectedDone !== savedWish.done) throw new Error('Wish changed; refresh before retrying')
+      savedWish.done = !savedWish.done
+    },
+  }
+  const first = setup(api)
+  const second = setup(api)
+  await first.login('test-token-xxx')
+  await second.login('test-token-xxx')
+  await first.toggleWish(1)
+  assert.equal(first.wishes.value[0].done, true)
+  await second.toggleWish(1)
+  assert.equal(savedWish.done, true)
+  assert.equal(second.wishes.value[0].done, false)
+  assert.match(second.message.value, /changed/)
+  assert.equal(second.togglingWishes.value.size, 0)
+  await second.loadDatesWishes()
+  await second.toggleWish(1)
+  assert.equal(savedWish.done, false)
+  assert.equal(second.wishes.value[0].done, false)
+  assert.equal(second.message.value, '')
+  assert.deepEqual(requests, [[1, false], [1, false], [1, true]])
+})
+
+test('wish and todo toggle requests transmit false and true expected states without changing legacy calls', async () => {
+  const module = { exports: {} }
+  const requests = []
+  const apiSource = readFileSync(new URL('../src/lib/api.ts', import.meta.url), 'utf8').replaceAll('import.meta.env.VITE_API_BASE', "''")
+  const compiled = ts.transpileModule(apiSource, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText
+  vm.runInNewContext(compiled, {
+    module, exports: module.exports,
+    require: () => ({ HttpError: Error, fetchJson: async (path, _timeout, options) => {
+      requests.push({ path, method: options.method, body: options.body })
+      return { ok: true }
+    } }),
+  })
+  for (const [action, collection] of [['coupleToggleWish', 'wishes'], ['coupleToggleTodo', 'todos']]) {
+    for (const expected of [false, true, undefined]) {
+      await module.exports[action]('test-token-xxx', 1, expected)
+      const request = requests.at(-1)
+      assert.equal(request.path, `/api/couple/${collection}/1`)
+      assert.equal(request.method, 'PUT')
+      assert.equal(request.body, expected === undefined ? undefined : JSON.stringify({ expected_done: expected }))
+    }
+  }
+})
+
 function deferred() {
   let resolve, reject
   const promise = new Promise((done, fail) => { resolve = done; reject = fail })

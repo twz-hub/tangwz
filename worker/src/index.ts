@@ -1119,16 +1119,26 @@ export default {
     if (wishIdMatch && request.method === 'PUT') {
       const author = await resolveCoupleAuthor(request, env)
       if (!author) return json({ error: 'unauthorized' }, env, request, 401)
+      const body = request.body ? await readJsonBody(request, [], 4096) : null
+      const expectedDone = body?.expected_done
+      if (expectedDone !== undefined && typeof expectedDone !== 'boolean') {
+        return json({ error: '缺少有效的完成状态，请刷新后重试' }, env, request, 400)
+      }
       const id = Number(wishIdMatch[1])
       const row = await env.DB.prepare('SELECT done, author FROM couple_wishes WHERE id = ?1')
         .bind(id)
         .first<CoupleWishRow>()
       if (!row) return json({ error: 'not found' }, env, request, 404)
       if (row.author !== author) return json({ error: '只能管理自己的内容' }, env, request, 403)
-      const updated = await env.DB.prepare('UPDATE couple_wishes SET done = CASE WHEN done = 1 THEN 0 ELSE 1 END WHERE id = ?1 AND author = ?2')
-        .bind(id, author)
+      const updated = await env.DB.prepare('UPDATE couple_wishes SET done = CASE WHEN done = 1 THEN 0 ELSE 1 END WHERE id = ?1 AND author = ?2 AND (?3 IS NULL OR done = ?3)')
+        .bind(id, author, expectedDone === undefined ? null : Number(expectedDone))
         .run()
-      if (updated.meta.changes === 0) return json({ error: 'not found' }, env, request, 404)
+      if (updated.meta.changes === 0) {
+        const remaining = await env.DB.prepare('SELECT 1 FROM couple_wishes WHERE id = ?1 AND author = ?2').bind(id, author).first()
+        return remaining
+          ? json({ error: '完成状态已有新的修改，请刷新后重试' }, env, request, 409)
+          : json({ error: 'not found' }, env, request, 404)
+      }
       return json({ ok: true }, env, request)
     }
 
@@ -1180,16 +1190,26 @@ export default {
     if (todoIdMatch && request.method === 'PUT') {
       const author = await resolveCoupleAuthor(request, env)
       if (!author) return json({ error: 'unauthorized' }, env, request, 401)
+      const body = request.body ? await readJsonBody(request, [], 4096) : null
+      const expectedDone = body?.expected_done
+      if (expectedDone !== undefined && typeof expectedDone !== 'boolean') {
+        return json({ error: '缺少有效的完成状态，请刷新后重试' }, env, request, 400)
+      }
       const id = Number(todoIdMatch[1])
       const row = await env.DB.prepare('SELECT done, author FROM couple_todos WHERE id = ?1')
         .bind(id)
         .first<CoupleTodoRow>()
       if (!row) return json({ error: 'not found' }, env, request, 404)
       if (row.author !== author) return json({ error: '只能管理自己的内容' }, env, request, 403)
-      const updated = await env.DB.prepare('UPDATE couple_todos SET done = CASE WHEN done = 1 THEN 0 ELSE 1 END WHERE id = ?1 AND author = ?2')
-        .bind(id, author)
+      const updated = await env.DB.prepare('UPDATE couple_todos SET done = CASE WHEN done = 1 THEN 0 ELSE 1 END WHERE id = ?1 AND author = ?2 AND (?3 IS NULL OR done = ?3)')
+        .bind(id, author, expectedDone === undefined ? null : Number(expectedDone))
         .run()
-      if (updated.meta.changes === 0) return json({ error: 'not found' }, env, request, 404)
+      if (updated.meta.changes === 0) {
+        const remaining = await env.DB.prepare('SELECT 1 FROM couple_todos WHERE id = ?1 AND author = ?2').bind(id, author).first()
+        return remaining
+          ? json({ error: '完成状态已有新的修改，请刷新后重试' }, env, request, 409)
+          : json({ error: 'not found' }, env, request, 404)
+      }
       return json({ ok: true }, env, request)
     }
 

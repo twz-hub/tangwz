@@ -4,6 +4,13 @@ Status checked: 2026-12-25 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
+## 第 10 轮审计（本地，基于 b662082）
+
+- [x] 复现并修复心愿／待办跨标签页陈旧状态盲翻转：旧标签第二次点击会反向撤销已确认状态，待办还会错误推进本地活动和重复提醒。后台传递读到的 `expected_done`；Worker 在同一 SQL UPDATE 内 CAS，冲突 409、删除竞态 404、越权仍 403。旧无 body 和 `{}` 客户端保留原翻转行为；冲突保留界面和待办副作用并显示错误。
+- [x] 失败证据：Worker 修前 6/6 失败（陈旧请求与同状态并发实得 200／[200, 200]，期望 409／[200, 409]）；前端封装／状态 0/3 通过、3 失败。证据 `output/audit-r10-20261226/toggle-api-before.log` 与 `output/r10-audit-20261226/toggle-frontend-before.log`。修后 Worker/API 151/151、管理与待办 104/104、访客结构/焦点/剪贴板/留言定向 70/70。
+- [x] 最终串行 `npm run check` 退出 0：Node **3012 总／3006 通过／6 个既有 build-gated skip／0 失败／0 取消／0 todo**；生产构建后 6 项预算门禁 **23/23**，0 失败／取消／跳过／todo。Worker／Functions／Vue 类型、构建、**201 个资源引用／115 个扫描文件／缺失和孤儿 0**通过。首包 JS/CSS gzip **54,532／3,827 B**，Nest/Three chunk **48,577／159,441 B**；BlogList JS/CSS **68,642／6,453 B**，BlogPost JS/CSS **74,003／6,889 B**，原预算未放宽。日志 `output/r10-audit-20261226/check-final.log`。
+- [x] 自审仅改本轮回归、API 封装／后台切换、Worker 和必要接口说明；未改访客模板、布局、CSS、路由或数据库结构。根主页／公开路由和隐藏入口有源回归及访问结构核对，未登录门控、公开私密边界、旧库回复降级及乐观版本由现有 API 回归覆盖；浏览器二进制被 Hatch WebGL 策略拒绝启动，未声称真实浏览器／视觉验收。未部署、未运行生产迁移、未改待 tang 决策项。
+
 ## 第 7 轮审计（本地，基于 cf5eb86）
 
 - [x] 真实复现后台文章跨标签覆盖：A、B 同时读取旧版本，A 保存后 B 带旧正文更新仍覆盖并返回成功。文章更新现在按 D1 `updated_at` 原子比较，陈旧版本返回 409、不可见目标仍为 404，成功版本单调递增并回传；无版本的旧更新请求拒绝，创建和旧表结构保持兼容。无需迁移。
