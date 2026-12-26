@@ -1,24 +1,58 @@
 import type { CoupleTodo } from './api.ts'
+import { parseReminderDueMs } from './todo-date.ts'
 
 export type TodoManagementStatus = 'all' | 'pending' | 'done'
 export type TodoManagementOwner = 'all' | 'mine' | 'others'
 export type TodoManagementDue = 'all' | 'scheduled' | 'unscheduled' | 'overdue' | 'today'
 export type TodoManagementPriority = 'all' | 'normal' | 'medium' | 'high'
 
-/** Replace the editable subset of a child's full map, including intentional removals. */
+/** Apply edits from a child's full map without replacing unrelated stored metadata. */
 export function replaceOwnedTodoMetadata<T>(
   current: Record<string, T>,
   next: Record<string, T>,
   todos: readonly Pick<CoupleTodo, 'id' | 'author'>[],
   currentAuthor: string | null,
+  previous = current,
 ): Record<string, T> {
-  const result = { ...current }
-  if (!currentAuthor) return result
+  let result = current
+  if (!currentAuthor) return current
   for (const todo of todos) {
     if (todo.author !== currentAuthor) continue
     const key = String(todo.id)
-    if (Object.hasOwn(next, key) && next[key] !== undefined) result[key] = next[key]!
-    else delete result[key]
+    const before = previous[key]
+    const after = next[key]
+    if (before === after || current[key] === after) continue
+    if (!Object.hasOwn(next, key) || after === undefined) {
+      if (!Object.hasOwn(current, key)) continue
+      if (result === current) result = { ...current }
+      delete result[key]
+      continue
+    }
+    if (before && after && typeof before === 'object' && !Array.isArray(before)
+      && typeof after === 'object' && !Array.isArray(after)) {
+      const latest = current[key]
+      const merged = latest && typeof latest === 'object' && !Array.isArray(latest)
+        ? { ...(latest as Record<string, unknown>) }
+        : {}
+      const beforeRecord = before as Record<string, unknown>
+      const afterRecord = after as Record<string, unknown>
+      for (const field of new Set([...Object.keys(beforeRecord), ...Object.keys(afterRecord)])) {
+        if (beforeRecord[field] === afterRecord[field]) continue
+        if (Object.hasOwn(afterRecord, field) && afterRecord[field] !== undefined) merged[field] = afterRecord[field]
+        else delete merged[field]
+      }
+      if (result === current) result = { ...current }
+      result[key] = merged as T
+      continue
+    }
+    if (result === current) result = { ...current }
+    if (before === undefined && after && typeof after === 'object' && !Array.isArray(after)) {
+      const latest = current[key]
+      result[key] = {
+        ...(latest && typeof latest === 'object' && !Array.isArray(latest) ? latest : {}),
+        ...(after as Record<string, unknown>),
+      } as T
+    } else result[key] = after
   }
   return result
 }
@@ -40,8 +74,8 @@ export interface TodoManagementQueueOptions {
 function todoDueState(todo: CoupleTodo, options: TodoManagementQueueOptions): 'overdue' | 'today' | 'scheduled' | null {
   const dueAt = options.reminders?.[String(todo.id)]?.dueAt
   if (!dueAt) return null
-  const dueMs = new Date(dueAt).getTime()
-  if (!Number.isFinite(dueMs)) return null
+  const dueMs = parseReminderDueMs(dueAt)
+  if (dueMs === null) return null
   if (todo.done) return 'scheduled'
   const nowMs = options.nowMs ?? Date.now()
   if (!Number.isFinite(nowMs)) return null

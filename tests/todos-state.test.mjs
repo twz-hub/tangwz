@@ -6,7 +6,9 @@ import { compileScript, parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
 import * as vue from 'vue'
 import * as reminderTools from '../src/lib/todoReminders.ts'
-import { replaceOwnedTodoMetadata } from '../src/lib/todo-management-queue.ts'
+import * as collaborationTools from '../src/lib/todosCollaboration.ts'
+import * as managementQueue from '../src/lib/todo-management-queue.ts'
+import * as todoDateTools from '../src/lib/todo-date.ts'
 
 const source = readFileSync(new URL('../src/views/TodosView.vue', import.meta.url), 'utf8')
 const script = ts.transpileModule(compileScript(parse(source).descriptor, { id: 'TodosView' }).content, {
@@ -56,40 +58,51 @@ function deferred() {
   return { promise, resolve }
 }
 
-function setup(api = {}, { Notification, storage, navigator: browserNavigator } = {}) {
+function setup(api = {}, { Notification, storage = new Map(), storageEvents, navigator: browserNavigator } = {}) {
   const module = { exports: {} }
+  const storageAdapter = storage instanceof Map ? {
+    get: key => storage.get(key) ?? null,
+    set: (key, value) => (storage.set(key, value), true),
+    remove: key => storage.delete(key),
+  } : storage
   const imports = {
     '@/lib/api': { coupleCheckAuth: async () => 'tangwz', fetchCoupleTodos: async () => [{ ...todo }], ...api },
     '@/lib/todoReminders': reminderTools,
+    '@/lib/todo-date': todoDateTools,
     '@/lib/todoQuadrants': {
       QUADRANT_META: [],
       classifyTodoQuadrant: () => 'q4',
       groupTodosByQuadrant: () => ({ q1: [], q2: [], q3: [], q4: [] }),
       isTodoQuadrantKey: (v) => v === 'q1' || v === 'q2' || v === 'q3' || v === 'q4',
     },
-    '@/lib/todo-management-queue': {
-      filterTodoManagementQueue: (items) => items,
-      replaceOwnedTodoMetadata,
-    },
+    '@/lib/todo-management-queue': managementQueue,
     '@/lib/todosWeeklyReport': {
       buildWeeklyReport: () => ({ weekLabel: '', addedCount: 0, completedCount: 0, completionRate: 0, byAuthor: {}, byTag: [], highlights: [] }),
       formatWeeklyReportMarkdown: () => '',
     },
-    '@/lib/todosCollaboration': {
-      addTodoComment: (map) => ({ next: map, comment: null }),
-      deleteTodoComment: (map) => map,
-      appendTodoActivity: (logs, entry) => [...logs, entry],
-      sanitizeTodoComments: (v) => v || {},
-      sanitizeTodoActivityLog: (v) => Array.isArray(v) ? v : [],
-    },
-    '@/utils': { safeStorage: storage ?? { get: () => null, set: () => true, remove: noop } },
+    '@/lib/todosCollaboration': collaborationTools,
+    '@/utils': { safeStorage: storageAdapter },
   }
   vm.runInNewContext(script, {
     module, exports: module.exports, console, Notification,
     navigator: browserNavigator ?? { clipboard: { writeText: async () => {} } },
-    window: { confirm: () => true, ...(Notification ? { Notification } : {}) },
+    window: {
+      confirm: () => true,
+      localStorage: storage,
+      setInterval: () => 1,
+      clearInterval: noop,
+      addEventListener: (type, listener) => storageEvents?.set(type, listener),
+      removeEventListener: (type, listener) => {
+        if (storageEvents?.get(type) === listener) storageEvents.delete(type)
+      },
+      ...(Notification ? { Notification } : {}),
+    },
     require(id) {
-      if (id === 'vue') return { ...vue, onMounted: noop, onUnmounted: noop }
+      if (id === 'vue') return {
+        ...vue,
+        onMounted: callback => storageEvents && callback(),
+        onUnmounted: callback => storageEvents?.set('unmount', callback),
+      }
       if (id.endsWith('.vue')) return {}
       assert.ok(Object.hasOwn(imports, id), `Missing dependency: ${id}`)
       return imports[id]
@@ -98,19 +111,212 @@ function setup(api = {}, { Notification, storage, navigator: browserNavigator } 
   return module.exports.default.setup({}, { expose: noop })
 }
 
+async function openTwoTodoTabs(api = {}) {
+  const secondTodo = { ...todo, id: 2, content: 'Another plan' }
+  const storage = new Map()
+  const sharedApi = { fetchCoupleTodos: async () => [todo, secondTodo], ...api }
+  const first = setup(sharedApi, { storage })
+  const second = setup(sharedApi, { storage })
+  await Promise.all([first.login('test-token-first'), second.login('test-token-second')])
+  return { first, second, storage, secondTodo }
+}
+
+test('stale todo tabs retain parallel reminders, recurrence edits and removals', async () => {
+  const { first, second, storage } = await openTwoTodoTabs()
+  const firstReminder = { dueAt: '2026-12-27T18:00' }
+  const secondReminder = { dueAt: '2026-12-28T18:00' }
+  first.updateReminderConfig(1, firstReminder)
+  second.updateReminderConfig(2, secondReminder)
+  assert.deepEqual(JSON.parse(storage.get('tangwz:todo-reminders')), { 1: firstReminder, 2: secondReminder })
+  first.clearReminderFor(1)
+  assert.deepEqual(JSON.parse(storage.get('tangwz:todo-reminders')), { 2: secondReminder })
+
+  first.setTodoRecurrence(1, 'daily')
+  second.setTodoRecurrence(2, 'weekly')
+  assert.deepEqual(JSON.parse(storage.get('tangwz:todo-recurrence')), { 1: 'daily', 2: 'weekly' })
+  first.setTodoRecurrence(1, 'none')
+  assert.deepEqual(JSON.parse(storage.get('tangwz:todo-recurrence')), { 2: 'weekly' })
+})
+
+test('a failed quick-rule save does not announce the reminder settings as applied', async () => {
+  const storage = {
+    get: () => null,
+    set: () => false,
+    remove: noop,
+  }
+  const state = setup({}, { storage })
+  await state.login('test-token-storage-failure')
+  state.batchMode.value = true
+  state.selectedTodoIds.value = [todo.id]
+  state.applyQuickRuleToSelected()
+
+  assert.equal(state.recurrenceNotice.value, '')
+  assert.match(state.actionError.value, /未能保存/)
+})
+
+test('completing a repeat does not announce a new due date if only the reminder write fails', async () => {
+  const saved = new Map()
+  const storage = {
+    get: key => saved.get(key) ?? null,
+    set: (key, value) => key !== 'tangwz:todo-reminders' && Boolean(saved.set(key, value)),
+    remove: key => saved.delete(key),
+  }
+  const state = setup({ coupleToggleTodo: async () => {} }, { storage })
+  await state.login('test-token-recurrence')
+  state.setTodoRecurrence(todo.id, 'daily')
+  state.recurrenceNotice.value = 'Previous success'
+  assert.equal(await state.toggle(todo.id), true)
+  assert.equal(state.todos.value[0].done, true)
+  assert.equal(saved.has('tangwz:todo-reminders'), false)
+  assert.match(state.actionError.value, /提醒设置未能保存/)
+  assert.equal(state.recurrenceNotice.value, '')
+})
+
+test('todo storage events read the latest value without clearing errors or accepting another storage area', async () => {
+  const storage = new Map()
+  const storageEvents = new Map()
+  const state = setup({}, { storage, storageEvents })
+  await state.login('test-token-storage-event')
+  state.actionError.value = 'An existing error'
+  const key = 'tangwz:todo-recurrence'
+  storage.set(key, JSON.stringify({ 1: 'daily' }))
+  storageEvents.get('storage')({ key, storageArea: new Map() })
+  assert.equal(state.getTodoRecurrence(1), 'none')
+  storageEvents.get('storage')({ key, storageArea: storage, newValue: JSON.stringify({ 1: 'weekly' }) })
+  assert.equal(state.getTodoRecurrence(1), 'daily')
+  assert.equal(state.actionError.value, 'An existing error')
+  storage.clear()
+  storageEvents.get('storage')({ key: null, storageArea: storage })
+  assert.equal(state.getTodoRecurrence(1), 'none')
+  storageEvents.get('unmount')()
+  assert.equal(storageEvents.has('storage'), false)
+})
+
+test('stale todo tabs preserve independent tags, comments, activity entries and habit edits', async () => {
+  const { first, second, storage } = await openTwoTodoTabs()
+  first.draftTag.value = 'first-tag'
+  first.addTodoTag(1)
+  second.draftTag.value = 'second-tag'
+  second.addTodoTag(1)
+  first.removeTodoTag(1, 'first-tag')
+
+  first.commentDrafts.value = { 1: 'First comment' }
+  first.submitTodoComment(todo)
+  second.commentDrafts.value = { 1: 'Second comment' }
+  second.submitTodoComment(todo)
+  const [firstComment, secondComment] = JSON.parse(storage.get(collaborationTools.TODO_COMMENTS_STORAGE_KEY))[1]
+  assert.equal(firstComment.text, 'First comment')
+  assert.equal(secondComment.text, 'Second comment')
+  first.removeTodoComment(todo, firstComment.id)
+  assert.deepEqual(JSON.parse(storage.get(collaborationTools.TODO_COMMENTS_STORAGE_KEY))[1], [secondComment])
+  const activity = JSON.parse(storage.get(collaborationTools.TODO_ACTIVITY_STORAGE_KEY))
+  assert.deepEqual(activity.map(entry => entry.type), ['comment-delete', 'comment-add', 'comment-add'])
+
+  first.newHabitName.value = 'First habit'
+  first.addHabit()
+  second.newHabitName.value = 'Second habit'
+  second.addHabit()
+  first.toggleHabitToday(first.habits.value.find(habit => habit.name === 'First habit').id)
+  const habits = JSON.parse(storage.get('tangwz:habit-checkins'))
+  assert.equal(habits.find(habit => habit.name === 'First habit').dates.length, 1)
+  assert.equal(habits.find(habit => habit.name === 'Second habit').dates.length, 0)
+  assert.deepEqual(JSON.parse(storage.get('tangwz:todo-tags')), { 1: ['second-tag'] })
+})
+
+test('a late recurring completion cannot overwrite a reminder edited while it was pending', async () => {
+  const pending = deferred()
+  const { first, second, storage } = await openTwoTodoTabs({ coupleToggleTodo: () => pending.promise })
+  first.setTodoRecurrence(1, 'daily')
+  first.updateReminderConfig(1, { dueAt: '2026-12-27T18:00' })
+  const completing = first.toggle(1)
+  second.updateReminderConfig(1, { dueAt: '2026-12-31T18:00' })
+  second.updateReminderConfig(2, { dueAt: '2027-01-01T18:00' })
+  pending.resolve()
+  assert.equal(await completing, true)
+  assert.equal(first.todos.value[0].done, true)
+  assert.deepEqual(JSON.parse(storage.get('tangwz:todo-reminders')), {
+    1: { dueAt: '2026-12-31T18:00' },
+    2: { dueAt: '2027-01-01T18:00' },
+  })
+})
+
+test('collaboration editors retain different tasks edited from stale snapshots', async () => {
+  const { first, second, storage } = await openTwoTodoTabs()
+  first.updateAssignees({ 1: 'shared' })
+  second.updateAssignees({ 2: 'lixq' })
+  assert.deepEqual(JSON.parse(storage.get('tangwz:todo-assignees')), { 1: 'shared', 2: 'lixq' })
+
+  first.updateCollabMap({ 1: { note: 'First note' } })
+  second.updateCollabMap({ 2: { note: 'Second note' } })
+  assert.deepEqual(JSON.parse(storage.get('tangwz:todo-collab-v2')), {
+    1: { note: 'First note' },
+    2: { note: 'Second note' },
+  })
+})
+
+test('stale collaboration edits to separate fields retain both tab changes', async () => {
+  const storage = new Map([
+    ['tangwz:todo-collab-v2', JSON.stringify({ 1: { note: 'Original note' } })],
+  ])
+  const sharedApi = { fetchCoupleTodos: async () => [{ ...todo }] }
+  const first = setup(sharedApi, { storage })
+  const second = setup(sharedApi, { storage })
+  await Promise.all([first.login('test-token-first'), second.login('test-token-second')])
+  first.updateCollabMap({ 1: { note: 'Saved in the first tab' } })
+  second.updateCollabMap({ 1: { note: 'Original note', handoff: 'needs-review' } })
+
+  assert.deepEqual(JSON.parse(storage.get('tangwz:todo-collab-v2'))[1], {
+    note: 'Saved in the first tab',
+    handoff: 'needs-review',
+  })
+})
+
+test('the list assignee button updates the displayed collaboration assignment', async () => {
+  const { first, second, storage } = await openTwoTodoTabs()
+  first.updateAssignees({ 1: 'tangwz' })
+  first.updateCollabMap({ 1: { assignee: 'tangwz', note: 'Keep this note' } })
+  second.updateCollabMap({ 2: { note: 'Edited in another tab' } })
+
+  first.cycleAssignee(todo)
+
+  assert.equal(first.getTodoAssignee(todo), 'lixq')
+  assert.equal(JSON.parse(storage.get('tangwz:todo-assignees'))[1], 'lixq')
+  const metadata = JSON.parse(storage.get('tangwz:todo-collab-v2'))
+  assert.equal(metadata[1].assignee, 'lixq')
+  assert.equal(metadata[1].note, 'Keep this note')
+  assert.equal(metadata[2].note, 'Edited in another tab')
+})
+
+test('assignee rotation uses the latest value instead of toggling a stale tab snapshot', async () => {
+  const { first, second, storage } = await openTwoTodoTabs()
+  first.updateCollabMap({ 1: { note: 'preserve', assignee: 'tangwz' } })
+  first.cycleAssignee(todo)
+  second.cycleAssignee(todo)
+
+  assert.equal(first.getTodoAssignee(todo), 'lixq')
+  assert.equal(second.getTodoAssignee(todo), 'shared')
+  assert.equal(JSON.parse(storage.get('tangwz:todo-assignees'))[1], 'shared')
+  const metadata = JSON.parse(storage.get('tangwz:todo-collab-v2'))[1]
+  assert.equal(metadata.note, 'preserve')
+  assert.equal(metadata.assignee, 'shared')
+  assert.equal(typeof metadata.updatedAt, 'number')
+})
+
 test('collaboration panels can clear own metadata without altering another authors data', async () => {
+  const storage = new Map([
+    ['tangwz:todo-assignees', JSON.stringify({ '1': 'shared', '2': 'lixq' })],
+    ['tangwz:todo-collab-v2', JSON.stringify({ '1': { note: 'mine' }, '2': { note: 'other' } })],
+  ])
   const state = setup({ fetchCoupleTodos: async () => [
     { ...todo },
     { ...todo, id: 2, author: 'lixq', content: 'Their plan' },
-  ] })
-  await state.login('token')
-  state.todoAssignees.value = { '1': 'shared', '2': 'lixq' }
+  ] }, { storage })
+  await state.login('test-token-collaboration')
   state.updateAssignees({ '2': 'tangwz' })
-  assert.deepEqual(state.todoAssignees.value, { '2': 'lixq' })
+  assert.deepEqual(JSON.parse(storage.get('tangwz:todo-assignees')), { '2': 'lixq' })
 
-  state.collabMap.value = { '1': { note: 'mine' }, '2': { note: 'other' } }
   state.updateCollabMap({ '2': { note: 'tampered' } })
-  assert.deepEqual(state.collabMap.value, { '2': { note: 'other' } })
+  assert.deepEqual(JSON.parse(storage.get('tangwz:todo-collab-v2')), { '2': { note: 'other' } })
 })
 
 test('locking a pending todo unlock permits a new unlock without an old completion clearing its loading state', async () => {
@@ -232,6 +438,22 @@ test('the view advances local scheduled dates without losing the time or skippin
   assert.equal(computeNextDueDate(null, 'daily', new Date(2026, 11, 31)), '2027-01-01')
   assert.equal(computeNextDueDate('2026-01-31T18:30', 'monthly'), '2026-02-28T18:30')
   assert.equal(computeNextDueDate('2028-01-31T18:30', 'monthly'), '2028-02-29T18:30')
+  assert.equal(computeNextDueDate('0099-12-31', 'daily'), '0100-01-01')
+  assert.equal(computeNextDueDate('0004-01-31T18:30', 'monthly'), '0004-02-29T18:30')
+  assert.equal(computeNextDueDate('0001-02-29', 'weekly', new Date(2026, 11, 31)), '2027-01-07')
+})
+
+test('due badges and queue filters agree with reminder buckets on local midnight and invalid leap days', async () => {
+  const state = setup()
+  await state.login('test-token-dates')
+  for (const [dueAt, expected] of [['2026-01-02', 'today'], ['2026-02-29T12:00', 'unscheduled']]) {
+    state.updateReminderConfig(todo.id, { dueAt })
+    state.nowMs.value = new Date(2026, 0, 2).getTime()
+    state.managementDue.value = expected
+    assert.equal(reminderTools.computeReminderBucket(todo, { dueAt }, state.nowMs.value), expected)
+    assert.equal(state.getDueBadge(todo)?.tone ?? 'unscheduled', expected)
+    assert.deepEqual(Array.from(state.filteredTodos.value, item => item.id), [todo.id])
+  }
 })
 
 test('default lead time and repeat rule take effect, survive rescheduling and reset on lock', async () => {
@@ -319,10 +541,7 @@ test('notification dispatch honors the reminder controls and does not acknowledg
       sent.push(body)
     }
   }
-  const storage = {
-    get: key => key === 'tangwz:todo-quiet-hours' ? JSON.stringify({ enabled: true, startHour: 0, endHour: 0 }) : null,
-    set: () => true, remove: noop,
-  }
+  const storage = new Map([['tangwz:todo-quiet-hours', JSON.stringify({ enabled: true, startHour: 0, endHour: 0 })]])
   const state = setup({}, { Notification, storage })
   await state.login('token')
   state.updateReminderConfig(todo.id, { dueAt: new Date(Date.now() + 300_000).toISOString(), leadMinutes: 15, notified: false })
@@ -501,7 +720,13 @@ function loadTodoReminders() {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
   }).outputText
   const module = { exports: {} }
-  vm.runInNewContext(remindersScript, { module, exports: module.exports, console, Date, Math, Number, Array, Object, JSON })
+  vm.runInNewContext(remindersScript, {
+    module, exports: module.exports, console, Date, Math, Number, Array, Object, JSON,
+    require(id) {
+      assert.equal(id, './todo-date.ts')
+      return todoDateTools
+    },
+  })
   return module.exports
 }
 

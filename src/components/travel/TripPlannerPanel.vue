@@ -98,10 +98,10 @@ function parseIsoDate(value: string): number | null {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value)
   if (!match) return null
   const [y, m, d] = [Number(match[1]), Number(match[2]), Number(match[3])]
-  const ms = Date.UTC(y, m - 1, d)
-  const check = new Date(ms)
-  if (check.getUTCFullYear() !== y || check.getUTCMonth() !== m - 1 || check.getUTCDate() !== d) return null
-  return ms
+  const date = new Date(0)
+  date.setUTCFullYear(y, m - 1, d)
+  if (date.getUTCFullYear() !== y || date.getUTCMonth() !== m - 1 || date.getUTCDate() !== d) return null
+  return date.getTime()
 }
 
 function createEmptyTrip(): PlannerTrip {
@@ -131,6 +131,8 @@ const newScheduleCost = ref('')
 const newScheduleCategory = ref<ScheduleCategory>('other')
 const draggedScheduleIndex = ref<number | null>(null)
 const dragOverScheduleIndex = ref<number | null>(null)
+let savedPlansRaw: string | null = null
+let savedScheduleRaw: string | null = null
 
 const activePlan = computed(() => plans.value.find((p) => p.id === activeId.value) ?? null)
 
@@ -173,6 +175,7 @@ const budgetBreakdown = computed(() => {
 
 function loadScheduleItems(): void {
   const raw = safeStorage.get(ITINERARY_STORAGE_KEY)
+  savedScheduleRaw = raw
   if (!raw) {
     scheduleItems.value = []
     return
@@ -190,8 +193,21 @@ function loadScheduleItems(): void {
   }
 }
 
-function persistScheduleItems(): void {
-  safeStorage.set(ITINERARY_STORAGE_KEY, JSON.stringify(scheduleItems.value))
+function persistScheduleItems(items: readonly TripScheduleItem[] = scheduleItems.value): boolean {
+  if (safeStorage.get(ITINERARY_STORAGE_KEY) !== savedScheduleRaw) {
+    statusMsg.value = '另一标签已更新日程明细；本次操作未保存，请先手动备份输入，再刷新重试，避免覆盖。'
+    return false
+  }
+  const raw = JSON.stringify(items)
+  if (!safeStorage.set(ITINERARY_STORAGE_KEY, raw)) {
+    statusMsg.value = '本地存储不可用，日程明细未能保存；输入仍在本页，可恢复后重试。'
+    return false
+  }
+  savedScheduleRaw = raw
+  if (statusMsg.value === '本地存储不可用，日程明细未能保存；输入仍在本页，可恢复后重试。') {
+    statusMsg.value = '日程明细已保存'
+  }
+  return true
 }
 
 function addScheduleItem(): void {
@@ -199,10 +215,11 @@ function addScheduleItem(): void {
   if (!title) return
   const day = Math.max(1, Math.floor(Number(newScheduleDay.value) || 1))
   const cost = Math.max(0, Number.parseFloat(newScheduleCost.value) || 0)
-  scheduleItems.value.push({ id: newId(), day, title, cost, category: newScheduleCategory.value })
+  const nextItems = [...scheduleItems.value, { id: newId(), day, title, cost, category: newScheduleCategory.value }]
+  if (!persistScheduleItems(nextItems)) return
+  scheduleItems.value = nextItems
   newScheduleTitle.value = ''
   newScheduleCost.value = ''
-  persistScheduleItems()
 }
 
 function moveScheduleItem(fromIndex: number, toIndex: number): void {
@@ -219,8 +236,8 @@ function moveScheduleItem(fromIndex: number, toIndex: number): void {
   const [moved] = next.splice(fromIndex, 1)
   if (!moved) return
   next.splice(toIndex, 0, moved)
+  if (!persistScheduleItems(next)) return
   scheduleItems.value = next
-  persistScheduleItems()
 }
 
 function onScheduleDragStart(index: number): void {
@@ -245,8 +262,9 @@ function onScheduleDragEnd(): void {
 }
 
 function removeScheduleItem(id: string): void {
-  scheduleItems.value = scheduleItems.value.filter((item) => item.id !== id)
-  persistScheduleItems()
+  const nextItems = scheduleItems.value.filter((item) => item.id !== id)
+  if (!persistScheduleItems(nextItems)) return
+  scheduleItems.value = nextItems
 }
 
 function downloadShareCard(format: 'txt' | 'md'): void {
@@ -281,6 +299,7 @@ async function exportShareCard(): Promise<void> {
 
 function loadPlans(): void {
   const raw = safeStorage.get(STORAGE_KEY)
+  savedPlansRaw = raw
   if (!raw) {
     plans.value = []
     return
@@ -298,12 +317,26 @@ function loadPlans(): void {
   }
 }
 
-function persistPlans(message = ''): void {
+function persistPlans(message = '', nextPlans = plans.value): boolean {
   try {
-    safeStorage.set(STORAGE_KEY, JSON.stringify(plans.value))
+    if (safeStorage.get(STORAGE_KEY) !== savedPlansRaw) {
+      statusMsg.value = '另一标签已更新规划草稿；本页内容已保留，请导出 JSON 后刷新，避免覆盖。'
+      return false
+    }
+    const raw = JSON.stringify(nextPlans)
+    if (!safeStorage.set(STORAGE_KEY, raw)) {
+      statusMsg.value = '本地存储不可用，规划草稿未能保存；当前内容仍在本页，可恢复后重试。'
+      return false
+    }
+    savedPlansRaw = raw
     if (message) statusMsg.value = message
+    else if (statusMsg.value === '本地存储不可用，规划草稿未能保存；当前内容仍在本页，可恢复后重试。') {
+      statusMsg.value = '规划草稿已保存'
+    }
+    return true
   } catch {
-    statusMsg.value = '本地存储空间不足，未能保存'
+    statusMsg.value = '本地存储不可用，规划草稿未能保存；当前内容仍在本页，可恢复后重试。'
+    return false
   }
 }
 
@@ -316,11 +349,12 @@ function createPlan(): void {
 }
 
 function deletePlan(id: string): void {
-  plans.value = plans.value.filter((p) => p.id !== id)
+  const nextPlans = plans.value.filter((p) => p.id !== id)
+  if (!persistPlans('已删除规划草稿', nextPlans)) return
+  plans.value = nextPlans
   if (activeId.value === id) {
     activeId.value = plans.value[0]?.id ?? null
   }
-  persistPlans('已删除规划草稿')
 }
 
 function generateDays(): void {

@@ -4,6 +4,9 @@ export type ReminderPriority = TodoPriority
 export type TodoRepeatRule = 'none' | 'daily' | 'weekly' | 'monthly' | 'workdays' | 'biweekly'
 export type ReminderRepeat = TodoRepeatRule
 
+import { parseReminderDueMs } from './todo-date.ts'
+export { parseReminderDueMs }
+
 export interface TodoReminderConfig {
   dueAt?: string
   priority?: TodoPriority
@@ -117,20 +120,12 @@ export function loadTodoReminders(rawInput?: string | null): Record<string, Todo
 }
 
 export function formatLocalDateTimeInput(date: Date): string {
-  const y = date.getFullYear()
+  const y = String(date.getFullYear()).padStart(4, '0')
   const m = String(date.getMonth() + 1).padStart(2, '0')
   const d = String(date.getDate()).padStart(2, '0')
   const hh = String(date.getHours()).padStart(2, '0')
   const mm = String(date.getMinutes()).padStart(2, '0')
   return `${y}-${m}-${d}T${hh}:${mm}`
-}
-
-function parseDueMs(raw?: string): number | null {
-  if (!raw || typeof raw !== 'string') return null
-  const trimmed = raw.trim()
-  if (!trimmed) return null
-  const ms = new Date(trimmed).getTime()
-  return Number.isNaN(ms) ? null : ms
 }
 
 function isSameLocalDay(a: Date, b: Date): boolean {
@@ -155,11 +150,11 @@ export function computeReminderBucket(
   nowMs: number,
 ): ReminderBucket {
   if (todo.done || !rem) return 'unscheduled'
-  const snoozedMs = parseDueMs(rem.snoozedUntil)
+  const snoozedMs = parseReminderDueMs(rem.snoozedUntil)
   if (snoozedMs !== null && snoozedMs > nowMs) {
     return 'snoozed'
   }
-  const dueMs = parseDueMs(rem.dueAt)
+  const dueMs = parseReminderDueMs(rem.dueAt)
   if (dueMs === null) return 'unscheduled'
   if (dueMs < nowMs) return 'overdue'
   if (isSameLocalDay(new Date(dueMs), new Date(nowMs))) return 'today'
@@ -285,10 +280,10 @@ export function buildReminderCenterModel(
     const rem = reminders[String(todo.id)]
     const priority = normalizePriority(rem?.priority)
     const repeat = normalizeRepeat(rem?.repeat)
-    const effectiveRawDue = rem?.snoozedUntil && parseDueMs(rem.snoozedUntil) !== null && parseDueMs(rem.snoozedUntil)! > nowMs
+    const effectiveRawDue = rem?.snoozedUntil && parseReminderDueMs(rem.snoozedUntil) !== null && parseReminderDueMs(rem.snoozedUntil)! > nowMs
       ? rem.snoozedUntil
       : rem?.dueAt
-    const dueMs = parseDueMs(effectiveRawDue)
+    const dueMs = parseReminderDueMs(effectiveRawDue)
     const dueAt = dueMs !== null && effectiveRawDue ? effectiveRawDue.trim() : null
     const bucket = computeReminderBucket(todo, rem, nowMs)
     const leadMinutes =
@@ -421,7 +416,7 @@ export function computeSnoozedDueAt(
       ? nowOrDue
       : typeof fallbackNowMs === 'number'
         ? fallbackNowMs
-        : parseDueMs(nowOrDue) ?? Date.now()
+        : parseReminderDueMs(nowOrDue) ?? Date.now()
   const base = new Date(nowMs)
   if (preset === '1h') {
     return formatLocalDateTimeInput(new Date(nowMs + 60 * 60 * 1000))
@@ -549,7 +544,7 @@ export function isWithinQuietHours(nowMs: number, config: QuietHoursConfig): boo
 
 function formatIcsUtcTimestamp(ms: number): string {
   const d = new Date(ms)
-  const y = d.getUTCFullYear()
+  const y = String(d.getUTCFullYear()).padStart(4, '0')
   const m = String(d.getUTCMonth() + 1).padStart(2, '0')
   const day = String(d.getUTCDate()).padStart(2, '0')
   const hh = String(d.getUTCHours()).padStart(2, '0')
@@ -635,72 +630,19 @@ export function computeNextRepeatDueAt(
   repeat: TodoRepeatRule,
 ): string | null {
   if (repeat === 'none') return null
-  const ms = parseDueMs(currentDueAt)
-  const base = ms !== null ? new Date(ms) : new Date()
-  if (repeat === 'daily') {
-    const next = new Date(
-      base.getFullYear(),
-      base.getMonth(),
-      base.getDate() + 1,
-      base.getHours(),
-      base.getMinutes(),
-      0,
-      0,
-    )
-    return formatLocalDateTimeInput(next)
+  const ms = parseReminderDueMs(currentDueAt)
+  if (ms === null && currentDueAt.trim()) return null
+  const next = ms !== null ? new Date(ms) : new Date()
+  if (repeat === 'monthly') {
+    const monthEnd = new Date(next.getTime())
+    monthEnd.setMonth(next.getMonth() + 2, 0)
+    next.setMonth(next.getMonth() + 1, Math.min(next.getDate(), monthEnd.getDate()))
+  } else {
+    const weekday = next.getDay()
+    const days = repeat === 'biweekly' ? 14 : repeat === 'weekly' ? 7
+      : repeat === 'workdays' && weekday === 5 ? 3 : repeat === 'workdays' && weekday === 6 ? 2 : 1
+    next.setDate(next.getDate() + days)
   }
-  if (repeat === 'weekly') {
-    const next = new Date(
-      base.getFullYear(),
-      base.getMonth(),
-      base.getDate() + 7,
-      base.getHours(),
-      base.getMinutes(),
-      0,
-      0,
-    )
-    return formatLocalDateTimeInput(next)
-  }
-  if (repeat === 'biweekly') {
-    const next = new Date(
-      base.getFullYear(),
-      base.getMonth(),
-      base.getDate() + 14,
-      base.getHours(),
-      base.getMinutes(),
-      0,
-      0,
-    )
-    return formatLocalDateTimeInput(next)
-  }
-  if (repeat === 'workdays') {
-    const dow = base.getDay()
-    const addDays = dow === 5 ? 3 : dow === 6 ? 2 : 1
-    const next = new Date(
-      base.getFullYear(),
-      base.getMonth(),
-      base.getDate() + addDays,
-      base.getHours(),
-      base.getMinutes(),
-      0,
-      0,
-    )
-    return formatLocalDateTimeInput(next)
-  }
-  const targetYear = base.getFullYear()
-  const targetMonth = base.getMonth() + 1
-  const origDay = base.getDate()
-  const maxDayInNextMonth = new Date(targetYear, targetMonth + 1, 0).getDate()
-  const clampedDay = Math.min(origDay, maxDayInNextMonth)
-  const next = new Date(
-    targetYear,
-    targetMonth,
-    clampedDay,
-    base.getHours(),
-    base.getMinutes(),
-    0,
-    0,
-  )
   return formatLocalDateTimeInput(next)
 }
 
@@ -2137,7 +2079,7 @@ export function computeNextRecurringDueAt(
   nowMs?: number,
 ): string | null {
   if (repeat === 'none') return null
-  const baseMs = parseDueMs(dueAt)
+  const baseMs = parseReminderDueMs(dueAt)
   if (baseMs === null) return null
 
   const stepDate = (d: Date): Date => {
@@ -2745,7 +2687,7 @@ export function detectRecurrenceWindowConflicts(
         occurrences.push({ id: item.id, title: item.content, atMs: cursorMs })
       }
       cursorDueAt = computeNextRepeatDueAt(cursorDueAt, item.repeat)
-      cursorMs = cursorDueAt ? parseDueMs(cursorDueAt) : null
+      cursorMs = cursorDueAt ? parseReminderDueMs(cursorDueAt) : null
       guard += 1
     }
   }

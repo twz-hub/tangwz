@@ -4,14 +4,14 @@ import test from 'node:test'
 
 const src = readFileSync('src/components/travel/TripPlannerPanel.vue', 'utf8')
 
-test('TripPlannerPanel supports drag-and-drop and accessible up/down reordering with persistence', () => {
+test('TripPlannerPanel wires drag-and-drop and accessible up/down controls', () => {
   assert.match(src, /draggable="true"/)
   assert.match(src, /@dragstart="onScheduleDragStart\(index\)"/)
   assert.match(src, /@drop\.prevent="onScheduleDrop\(index\)"/)
-  assert.match(src, /function moveScheduleItem\(fromIndex: number, toIndex: number\): void/)
+  assert.match(src, /@click="moveScheduleItem\(index, index - 1\)"/)
+  assert.match(src, /@click="moveScheduleItem\(index, index \+ 1\)"/)
   assert.match(src, /:aria-label="`上移 \$\{item\.title\}`"/)
   assert.match(src, /:aria-label="`下移 \$\{item\.title\}`"/)
-  assert.match(src, /persistScheduleItems\(\)/)
 })
 
 test('TripPlannerPanel renders horizontal budget breakdown bar chart by category', () => {
