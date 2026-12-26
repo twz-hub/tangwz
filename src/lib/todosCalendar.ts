@@ -74,13 +74,28 @@ export interface BuildTodosCalendarMonthOptions {
   filterStatus?: 'all' | 'pending' | 'done'
 }
 
-const DATE_ONLY_RE = /^(\d{4})-(\d{2})-(\d{2})$/
+const DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/
 const DATETIME_PREFIX_RE = /^(\d{4}-\d{2}-\d{2})[T\s](\d{2}:\d{2})/
+const DAY_MS = 86_400_000
+
+function createLocalDate(year: number, monthIndex: number, day: number): Date {
+  const date = new Date(0)
+  date.setFullYear(year, monthIndex, day)
+  date.setHours(0, 0, 0, 0)
+  return date
+}
+
+function parseDateKeyToUtcDayIndex(dateKey: string): number | null {
+  if (!DATE_ONLY_RE.test(dateKey)) return null
+  const date = new Date(`${dateKey}T00:00:00Z`)
+  if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== dateKey) return null
+  return date.getTime() / DAY_MS
+}
 
 function formatDateObjToLocalKey(date: Date): string | null {
   const time = date.getTime()
   if (Number.isNaN(time)) return null
-  const y = date.getFullYear()
+  const y = String(date.getFullYear()).padStart(4, '0')
   const m = String(date.getMonth() + 1).padStart(2, '0')
   const d = String(date.getDate()).padStart(2, '0')
   return `${y}-${m}-${d}`
@@ -91,30 +106,17 @@ export function toLocalDateKey(input: number | string | Date): string | null {
     return formatDateObjToLocalKey(input)
   }
   if (typeof input === 'number') {
-    if (!Number.isFinite(input) || input <= 0) return null
+    if (!Number.isFinite(input)) return null
     return formatDateObjToLocalKey(new Date(input))
   }
   if (typeof input === 'string') {
     const trimmed = input.trim()
     if (!trimmed) return null
-    const dateOnlyMatch = DATE_ONLY_RE.exec(trimmed)
-    if (dateOnlyMatch) {
-      const y = Number(dateOnlyMatch[1])
-      const m = Number(dateOnlyMatch[2])
-      const d = Number(dateOnlyMatch[3])
-      const constructed = new Date(y, m - 1, d)
-      if (
-        constructed.getFullYear() === y &&
-        constructed.getMonth() === m - 1 &&
-        constructed.getDate() === d
-      ) {
-        return trimmed
-      }
-      return null
-    }
     const dtMatch = DATETIME_PREFIX_RE.exec(trimmed)
-    if (dtMatch && !/[zZ]|[+-]\d{2}:?\d{2}$/.test(trimmed)) {
-      return toLocalDateKey(dtMatch[1]!)
+    if (dtMatch || DATE_ONLY_RE.test(trimmed)) {
+      const dateKey = dtMatch?.[1] ?? trimmed
+      if (parseDateKeyToUtcDayIndex(dateKey) === null) return null
+      if (!dtMatch || !/(?:[zZ]|[+-]\d{2}:?\d{2})$/.test(trimmed)) return dateKey
     }
     return formatDateObjToLocalKey(new Date(trimmed))
   }
@@ -154,16 +156,11 @@ export function stepYearMonth(
 }
 
 export function stepDateKey(dateKey: string, deltaDays: number): string {
-  const m = DATE_ONLY_RE.exec((dateKey || '').trim())
-  const base = m
-    ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]))
-    : new Date()
-  const target = new Date(
-    base.getFullYear(),
-    base.getMonth(),
-    base.getDate() + Math.trunc(deltaDays || 0),
-  )
-  return formatDateObjToLocalKey(target) ?? dateKey
+  const dayIndex = parseDateKeyToUtcDayIndex((dateKey || '').trim())
+  if (dayIndex === null) return dateKey
+  const target = new Date((dayIndex + Math.trunc(deltaDays || 0)) * DAY_MS)
+  const year = target.getUTCFullYear()
+  return year >= 0 && year <= 9999 ? target.toISOString().slice(0, 10) : dateKey
 }
 
 export function computeDayWorkload(cell: Pick<CalendarDayCell, 'pendingCount' | 'doneCount' | 'overdueCount' | 'highPriorityCount' | 'habitCheckins'>): {
@@ -241,10 +238,10 @@ export function buildTodosCalendarMonth(
   const targetMonth = normalizedYM.month
   const todayKey = toLocalDateKey(nowMs) ?? ''
 
-  const firstOfMonth = new Date(targetYear, targetMonth - 1, 1)
+  const firstOfMonth = createLocalDate(targetYear, targetMonth - 1, 1)
   // 周一作为每周第一天：周日(0) -> 6, 周一(1) -> 0, ..., 周六(6) -> 5
   const leadingDays = (firstOfMonth.getDay() + 6) % 7
-  const gridStartDate = new Date(targetYear, targetMonth - 1, 1 - leadingDays)
+  const gridStartDate = createLocalDate(targetYear, targetMonth - 1, 1 - leadingDays)
 
   const itemsByDate = new Map<string, CalendarTodoItem[]>()
 
@@ -345,7 +342,7 @@ export function buildTodosCalendarMonth(
   let busiestDay: { dateKey: string; count: number } | null = null
 
   for (let i = 0; i < 42; i++) {
-    const cellDate = new Date(
+    const cellDate = createLocalDate(
       gridStartDate.getFullYear(),
       gridStartDate.getMonth(),
       gridStartDate.getDate() + i,
@@ -896,13 +893,10 @@ export function exportMonthTodosIcs(
  * 六期新增：计算指定日期相对今天的逾期天数（非逾期或无效日期返回 0）。
  */
 export function computeOverdueDaysCount(dateKey: string, todayKey: string): number {
-  const m1 = DATE_ONLY_RE.exec((dateKey || '').trim())
-  const m2 = DATE_ONLY_RE.exec((todayKey || '').trim())
-  if (!m1 || !m2) return 0
-  const d1 = Date.UTC(Number(m1[1]), Number(m1[2]) - 1, Number(m1[3]))
-  const d2 = Date.UTC(Number(m2[1]), Number(m2[2]) - 1, Number(m2[3]))
-  const diffDays = Math.floor((d2 - d1) / 86_400_000)
-  return diffDays > 0 ? diffDays : 0
+  const dueDay = parseDateKeyToUtcDayIndex((dateKey || '').trim())
+  const today = parseDateKeyToUtcDayIndex((todayKey || '').trim())
+  if (dueDay === null || today === null) return 0
+  return Math.max(0, today - dueDay)
 }
 
 /**
@@ -1501,11 +1495,7 @@ export function computeMonthPriorityAndWeekendSplit(
 
   for (const cell of monthModel.cells) {
     if (!cell.inCurrentMonth) continue
-    const [y, m, d] = cell.dateKey.split('-').map(Number)
-    const dayOfWeek = new Date(y, m - 1, d).getDay()
-    const isWeekend = dayOfWeek === 0 || dayOfWeek === 6
-
-    if (isWeekend) {
+    if (cell.isWeekend) {
       weekendPendingCount += cell.pendingCount
     } else {
       weekdayPendingCount += cell.pendingCount
@@ -2101,15 +2091,6 @@ export interface CalendarHabitStreakSummary {
   lastCheckinDateKey: string | null
 }
 
-function parseDateKeyToUtcDayIndex(dateKey: string): number | null {
-  const match = DATE_ONLY_RE.exec(dateKey)
-  if (!match) return null
-  const y = Number(match[1])
-  const m = Number(match[2])
-  const d = Number(match[3])
-  return Math.floor(Date.UTC(y, m - 1, d) / 86_400_000)
-}
-
 /**
  * 统计每个习惯的总打卡次数、当前连续天数与历史最长连续天数。
  */
@@ -2153,8 +2134,7 @@ export function analyzeHabitStreaks(
     }
 
     const lastIdx = uniqueDayIndices[uniqueDayIndices.length - 1]!
-    const lastDate = new Date(lastIdx * 86_400_000)
-    const lastCheckinDateKey = `${lastDate.getUTCFullYear()}-${String(lastDate.getUTCMonth() + 1).padStart(2, '0')}-${String(lastDate.getUTCDate()).padStart(2, '0')}`
+    const lastCheckinDateKey = new Date(lastIdx * DAY_MS).toISOString().slice(0, 10)
 
     let currentStreak = 0
     if (refDayIndex === null || lastIdx === refDayIndex || lastIdx === refDayIndex - 1) {

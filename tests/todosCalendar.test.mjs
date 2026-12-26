@@ -12,6 +12,9 @@ const script = ts.transpileModule(source, {
 const module = { exports: {} }
 vm.runInNewContext(script, { module, exports: module.exports })
 const {
+  toLocalDateKey,
+  stepDateKey,
+  computeOverdueDaysCount,
   buildTodosCalendarMonth,
   buildTodosCalendarWeek,
   detectCalendarTimeConflicts,
@@ -23,6 +26,7 @@ const {
   compareWeekWorkloads,
   analyzeHabitStreaks,
   summarizeOverdueRollover,
+  computeMonthPriorityAndWeekendSplit,
   findFreeTimeSlotsForDay,
 } = module.exports
 
@@ -37,6 +41,59 @@ const sampleReminders = {
   '2': { dueAt: '2026-12-10T18:00', priority: 'medium' },
   '3': { dueAt: '2026-12-10T18:00', priority: 'normal' },
 }
+
+test('calendar maps instants to local days but rejects invalid dates before applying offsets', () => {
+  for (const input of [0, -1, '2024-02-29T23:30:00-08:00', '2024-02-29T00:30:00Z']) {
+    const instant = new Date(input)
+    const local = new Date(instant.getTime() - instant.getTimezoneOffset() * 60_000)
+    assert.equal(toLocalDateKey(input), local.toISOString().slice(0, 10))
+  }
+  for (const suffix of ['T10:00', 'T00:00:00Z', 'T23:30:00-08:00']) {
+    assert.equal(toLocalDateKey(`2024-02-30${suffix}`), null)
+  }
+  assert.equal(toLocalDateKey(Number.NaN), null)
+})
+
+test('calendar date keys preserve low years and reject rollover dates', () => {
+  assert.equal(toLocalDateKey('0000-02-29'), '0000-02-29')
+  assert.equal(toLocalDateKey('0001-01-01'), '0001-01-01')
+  assert.equal(toLocalDateKey('0099-12-31'), '0099-12-31')
+  assert.equal(toLocalDateKey('2024-02-29'), '2024-02-29')
+  assert.equal(toLocalDateKey('2024-02-30'), null)
+  assert.equal(toLocalDateKey('1900-02-29'), null)
+  assert.equal(stepDateKey('0099-12-31', 1), '0100-01-01')
+  assert.equal(stepDateKey('0001-01-01', -1), '0000-12-31')
+  assert.equal(stepDateKey('2024-02-30', 1), '2024-02-30')
+  assert.equal(computeOverdueDaysCount('0000-02-28', '0000-03-01'), 2)
+  assert.equal(computeOverdueDaysCount('2024-02-30', '2024-03-03'), 0)
+  const earlyStreaks = analyzeHabitStreaks([
+    { id: 'early', name: 'early', dates: ['0000-02-28', '0000-02-29', '0000-03-01'] },
+  ], '0000-03-01')
+  assert.deepEqual({ ...earlyStreaks[0] }, {
+    habitId: 'early',
+    habitName: 'early',
+    totalCheckins: 3,
+    currentStreak: 3,
+    longestStreak: 3,
+    lastCheckinDateKey: '0000-03-01',
+  })
+})
+
+test('calendar month grids retain year 0001 and 0099 dates across month boundaries', () => {
+  for (const [year, month] of [[1, 1], [99, 12]]) {
+    const model = buildTodosCalendarMonth({ year, month, todos: [], nowMs: 0 })
+    const inMonth = model.cells.filter((cell) => cell.inCurrentMonth)
+    assert.equal(inMonth.length, 31)
+    assert.ok(inMonth.every((cell) => cell.dateKey.startsWith(`${String(year).padStart(4, '0')}-`)))
+    assert.equal(new Set(model.cells.map((cell) => cell.dateKey)).size, 42)
+  }
+  const january = buildTodosCalendarMonth({
+    year: 1, month: 1, todos: [sampleTodos[0]],
+    reminders: { '1': { dueAt: '0001-01-07T12:00' } },
+  })
+  assert.equal(january.cells[6].dateKey, '0001-01-07')
+  assert.equal(computeMonthPriorityAndWeekendSplit(january).weekendPendingCount, 1)
+})
 
 test('buildTodosCalendarMonth and buildTodosCalendarWeek compute month and week grids', () => {
   const monthModel = buildTodosCalendarMonth({

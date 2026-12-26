@@ -10,6 +10,7 @@ import {
   buildFootprintHighlightTimeline,
   buildMonthlyFootprintGrid,
   buildTravelFootprintStats,
+  buildTravelFootprintV5Insights,
   compareSeasonalTrendsByYear,
   compareYearlyFootprintDeltas,
   computeFootprintConsistencyIndex,
@@ -87,9 +88,28 @@ test('inferSeason and computeTripDurationDays handle valid and invalid dates', (
   assert.equal(inferSeason('2025-10-15'), 'autumn')
   assert.equal(inferSeason('2025-01-15'), 'winter')
   assert.equal(inferSeason('invalid-date'), null)
+  assert.equal(inferSeason('0001-07-15'), 'summer')
+  assert.equal(inferSeason('0000-07-15'), null)
+  assert.equal(inferSeason('2024-02-30'), null)
 
   assert.equal(computeTripDurationDays('2025-05-01', '2025-05-04'), 4)
   assert.equal(computeTripDurationDays('2025-05-04', '2025-05-01'), 1)
+  assert.equal(computeTripDurationDays('0099-12-31', '0100-01-01'), 2)
+})
+
+test('footprints retain four-digit years in trend, quarter, month streak and anniversary calculations', () => {
+  const trips = ['0099-12-31', '0100-01-01'].map((date, index) => ({
+    ...sampleTrips[index], start_date: date, end_date: date,
+  }))
+  const stats = buildTravelFootprintStats(trips, [])
+  assert.deepEqual(compareSeasonalTrendsByYear(trips, []).years.map((entry) => entry.year), ['0099', '0100'])
+  assert.deepEqual(computeFootprintDensityByQuarter(trips, []).quarters.map((entry) => entry.quarter), ['0099-Q4', '0100-Q1'])
+  const { pace } = buildTravelFootprintV5Insights(trips, [], stats)
+  assert.equal(pace.longestMonthlyStreak, 2)
+  assert.equal(pace.avgGapDays, 1)
+  const earlyTrip = { ...sampleTrips[0], start_date: '0004-02-29', end_date: '0004-02-29' }
+  const summary = detectTravelAnniversaries([earlyTrip], [], '0005-02-28', 1)
+  assert.equal(summary.anniversaries[0].daysOffset, 0)
 })
 
 test('buildTravelFootprintStats and formatFootprintReportText aggregate core metrics', () => {

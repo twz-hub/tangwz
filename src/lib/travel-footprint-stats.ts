@@ -101,6 +101,11 @@ const SEASON_ORDER: readonly { season: SeasonKey; label: string }[] = [
   { season: 'winter', label: '冬季' },
 ]
 
+function utcCalendarDateMs(year: number, monthIndex: number, day: number): number {
+  const date = new Date(0)
+  return date.setUTCFullYear(year, monthIndex, day)
+}
+
 function parseIsoDateUtc(dateStr: string): { year: number; month: number; day: number; ms: number } | null {
   if (typeof dateStr !== 'string') return null
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr.trim())
@@ -108,9 +113,9 @@ function parseIsoDateUtc(dateStr: string): { year: number; month: number; day: n
   const year = Number(match[1])
   const month = Number(match[2])
   const day = Number(match[3])
-  if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day)) return null
+  if (!Number.isInteger(year) || year < 1 || !Number.isInteger(month) || !Number.isInteger(day)) return null
   if (month < 1 || month > 12 || day < 1 || day > 31) return null
-  const ms = Date.UTC(year, month - 1, day)
+  const ms = utcCalendarDateMs(year, month - 1, day)
   const check = new Date(ms)
   if (
     check.getUTCFullYear() !== year
@@ -688,7 +693,7 @@ export function analyzeCityRevisits(
     if (!city) return
     const parsed = parseIsoDateUtc(rawDate)
     const cleanDate = parsed ? rawDate.trim() : ''
-    const year = parsed ? String(parsed.year) : ''
+    const year = cleanDate.slice(0, 4)
 
     let entry = cityMap.get(city)
     if (!entry) {
@@ -1279,7 +1284,7 @@ export function computeFootprintDensityByQuarter(
 
   const ensureBucket = (yearNum: number, monthNum: number) => {
     const q = (Math.floor((monthNum - 1) / 3) + 1) as 1 | 2 | 3 | 4
-    const year = String(yearNum)
+    const year = String(yearNum).padStart(4, '0')
     const key = `${year}-Q${q}`
     let bucket = bucketMap.get(key)
     if (!bucket) {
@@ -1646,7 +1651,7 @@ export function compareSeasonalTrendsByYear(
     const parsed = parseIsoDateUtc(dateStr)
     const season = inferSeason(dateStr)
     if (!parsed || !season) return
-    const year = String(parsed.year)
+    const year = dateStr.trim().slice(0, 4)
     let counts = yearMap.get(year)
     if (!counts) {
       counts = { spring: 0, summer: 0, autumn: 0, winter: 0 }
@@ -1738,10 +1743,10 @@ export function detectTravelAnniversaries(
     if (yearsAgo < 1) return
 
     // Compute anniversary date in reference year (handle Feb 29 -> Feb 28 in non-leap years)
-    let annivMs = Date.UTC(ref.year, parsed.month - 1, parsed.day)
+    let annivMs = utcCalendarDateMs(ref.year, parsed.month - 1, parsed.day)
     const check = new Date(annivMs)
     if (check.getUTCMonth() !== parsed.month - 1) {
-      annivMs = Date.UTC(ref.year, parsed.month - 1, 28)
+      annivMs = utcCalendarDateMs(ref.year, parsed.month - 1, 28)
     }
 
     const daysOffset = Math.round((annivMs - ref.ms) / DAY_MS)
@@ -1884,21 +1889,6 @@ export interface TravelFootprintV5Insights {
   yearOverYear: YearOverYearDelta | null
 }
 
-function parseIsoDayMs(dateStr: string): number | null {
-  if (typeof dateStr !== 'string') return null
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr.trim())
-  if (!m) return null
-  const y = Number(m[1])
-  const mo = Number(m[2])
-  const d = Number(m[3])
-  const ms = Date.UTC(y, mo - 1, d)
-  const check = new Date(ms)
-  if (check.getUTCFullYear() !== y || check.getUTCMonth() !== mo - 1 || check.getUTCDate() !== d) {
-    return null
-  }
-  return ms
-}
-
 function extractMonthKey(dateStr: string): string | null {
   if (typeof dateStr !== 'string') return null
   const m = /^(\d{4}-\d{2})/.exec(dateStr.trim())
@@ -1906,11 +1896,10 @@ function extractMonthKey(dateStr: string): string | null {
 }
 
 function nextMonthKey(monthKey: string): string {
-  const [yStr, mStr] = monthKey.split('-')
-  const y = Number(yStr)
-  const m = Number(mStr)
-  if (m === 12) return `${y + 1}-01`
-  return `${y}-${String(m + 1).padStart(2, '0')}`
+  const year = monthKey.slice(0, 4)
+  const month = Number(monthKey.slice(5))
+  if (month === 12) return `${String(Number(year) + 1).padStart(4, '0')}-01`
+  return `${year}-${String(month + 1).padStart(2, '0')}`
 }
 
 export function resolveExplorationTier(totalCities: number, totalRegions: number): ExplorationTier {
@@ -1935,7 +1924,7 @@ export function buildTravelFootprintV5Insights(
     : 0
 
   const datedStarts = trips
-    .map((t) => parseIsoDayMs(t.start_date))
+    .map((trip) => parseIsoDateUtc(trip.start_date)?.ms ?? null)
     .filter((ms): ms is number => ms !== null)
     .sort((a, b) => a - b)
 
