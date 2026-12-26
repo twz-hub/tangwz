@@ -3,21 +3,27 @@ import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { test } from 'node:test'
 import vm from 'node:vm'
-import { compileScript, parse } from '@vue/compiler-sfc'
+import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
 import * as vue from 'vue'
 
 const require = createRequire(import.meta.url)
 const { descriptor } = parse(readFileSync(new URL('../src/views/TravelView.vue', import.meta.url), 'utf8'))
-const compiled = ts.transpileModule(compileScript(descriptor, { id: 'travel-state-test' }).content, {
-  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+const componentScript = compileScript(descriptor, { id: 'travel-state-test' })
+const compilerOptions = { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 }
+const compiled = ts.transpileModule(componentScript.content, { compilerOptions }).outputText
+const template = ts.transpileModule(compileTemplate({
+  source: descriptor.template.content, filename: 'TravelView.vue', id: 'travel-state-test',
+  compilerOptions: { bindingMetadata: componentScript.bindings },
+}).code, {
+  compilerOptions,
 }).outputText
 
 class HttpError extends Error {
   constructor(status) { super('Synthetic request failed'); this.status = status }
 }
 
-function fixture(api = {}, { confirm = () => true } = {}) {
+function fixture(api = {}, { confirm = () => true, query = {}, getElementById = () => null } = {}) {
   const storage = new Map()
   const module = { exports: {} }
   const travel = {
@@ -29,7 +35,7 @@ function fixture(api = {}, { confirm = () => true } = {}) {
   }
   const mocks = {
     vue: { ...vue, onMounted() {}, onBeforeUnmount() {} },
-    'vue-router': { onBeforeRouteLeave() {}, useRoute: () => ({ query: {} }) },
+    'vue-router': { onBeforeRouteLeave() {}, useRoute: () => ({ query }) },
     '@/lib/api': { coupleCheckAuth: async (token) => token === 'lixq' ? 'lixq' : 'tangwz' },
     '@/composables/useCoupleProfile': { useCoupleProfile: () => vue.ref(null) },
     '@/lib/couple-travel': travel,
@@ -44,7 +50,7 @@ function fixture(api = {}, { confirm = () => true } = {}) {
     module, exports: module.exports,
     require: (name) => name in mocks ? mocks[name] : name.endsWith('.vue') ? {} : require(name),
     window: { confirm, addEventListener() {}, removeEventListener() {} },
-    document: { getElementById: () => null }, AbortController, crypto, console, Error,
+    document: { getElementById }, AbortController, crypto, console, Error,
   })
   const state = module.exports.default.setup({}, { expose() {} })
   return { state, storage }
@@ -53,6 +59,67 @@ function fixture(api = {}, { confirm = () => true } = {}) {
 const trip = (id) => ({
   id, title: `Trip ${id}`, destination: 'Synthetic city', start_date: '2026-11-21', end_date: '2026-11-22',
   status: 'completed', itinerary: [], checklist: [], author: 'tangwz', journal_id: null, version: 1,
+})
+
+function renderControl(state, matches) {
+  const module = { exports: {} }
+  vm.runInNewContext(template, {
+    module, exports: module.exports,
+    require: () => ({ ...vue, withDirectives: node => node, resolveComponent: name => name }),
+  })
+  const visit = node => {
+    if (!node || typeof node !== 'object') return undefined
+    if (matches(node)) return node
+    if (Array.isArray(node.children)) {
+      for (const child of node.children) {
+        const found = visit(child)
+        if (found) return found
+      }
+    }
+  }
+  return visit(module.exports.render({}, [], {}, vue.proxyRefs(state)))
+}
+
+test('switching from the photo wall loads trips and focuses the plans tab', async () => {
+  const reads = []
+  const focused = []
+  const { state } = fixture({
+    listPlaces: async () => { reads.push('places'); return { places: [], hasMore: false } },
+    listTrips: async () => { reads.push('trips'); return { trips: [trip(1)], hasMore: false } },
+  }, {
+    query: { view: 'places' },
+    getElementById: id => ({ focus: () => { focused.push(id) } }),
+  })
+  await state.login('test-token')
+  assert.deepEqual(reads, ['places'])
+  const wall = renderControl(state, node => node.type === state.TravelPhotoWall)
+  assert.equal(typeof wall?.props?.onSwitchToPlans, 'function')
+  wall.props['onUpdate:linkedCity']('Synthetic city')
+  await wall.props.onSwitchToPlans()
+  assert.equal(state.tab.value, 'plans')
+  assert.deepEqual(reads, ['places', 'trips'])
+  assert.deepEqual(focused, ['trip-tab'])
+  assert.ok(renderControl(state, node => node.type === 'h3' && node.children === 'Trip 1'))
+})
+
+test('a failed checklist activation prevents the native toggle and keeps the confirmed state', async () => {
+  let rejectUpdate
+  const update = new Promise((_, reject) => { rejectUpdate = reject })
+  const source = { ...trip(1), checklist: [{ id: 'bag-1', content: 'Pack a bag', done: false }] }
+  const { state } = fixture({
+    listTrips: async () => ({ trips: [source], hasMore: false }),
+    updateTrip: async () => update,
+  })
+  await state.login('test-token')
+  const checkbox = renderControl(state, node => node.type === 'input' && node.props?.type === 'checkbox')
+  assert.equal(typeof checkbox?.props?.onClick, 'function')
+  let prevented = false
+  checkbox.props.onClick({ preventDefault: () => { prevented = true } })
+  rejectUpdate(new Error('Synthetic checklist conflict'))
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(prevented, true)
+  assert.equal(state.selectedTrip.value.checklist[0].done, false)
+  assert.match(state.error.value, /Synthetic checklist conflict/)
 })
 
 for (const action of ['import', 'archive']) {
@@ -65,13 +132,16 @@ for (const action of ['import', 'archive']) {
   const response = alreadyDone => ({ trip: saved, [isArchive ? 'alreadyArchived' : 'alreadyImported']: alreadyDone })
 
   for (const alreadyDone of [false, true]) {
-    test(`${action} applies its current-session ${alreadyDone ? 'idempotent' : 'new'} acknowledgement`, async () => {
+    const scenario = isArchive && alreadyDone
+      ? 'preserves its unconfirmed draft when the trip is already archived'
+      : `applies its current-session ${alreadyDone ? 'idempotent' : 'new'} acknowledgement`
+    test(`${action} ${scenario}`, async () => {
       const requests = []
       const { state } = fixture({
         listTrips: async () => ({ trips: [source], hasMore: false }),
         [apiMethod]: async (...args) => { requests.push(args); return response(alreadyDone) },
       })
-      await state.login('tangwz')
+      await state.login('test-travel-token')
       if (isArchive) {
         state.archiveOpen.value = true
         state.archiveContent.value = 'Keep this travel memory'
@@ -81,16 +151,23 @@ for (const action of ['import', 'archive']) {
       await invoke(state)
 
       assert.equal(requests.length, 1)
-      assert.equal(requests[0][0], 'tangwz')
+      assert.equal(requests[0][0], 'test-travel-token')
       assert.equal(requests[0][1], 1)
       if (isArchive) {
         assert.equal(requests[0][2].version, 1)
         assert.equal(requests[0][2].content, 'Keep this travel memory')
         assert.equal(requests[0][2].photos[0].caption, 'Riverside')
         assert.equal(state.selectedTrip.value.journal_id, 18)
-        assert.equal(state.archiveOpen.value, false)
-        assert.equal(state.archiveContent.value, '')
-        assert.equal(state.archivePhotos.value.length, 0)
+        assert.equal(state.archiveOpen.value, alreadyDone)
+        assert.equal(state.archiveContent.value, alreadyDone ? 'Keep this travel memory' : '')
+        assert.equal(state.archivePhotos.value.length, alreadyDone ? 1 : 0)
+        if (alreadyDone) {
+          assert.equal(state.archivePhotos.value[0].caption, 'Riverside')
+          const submit = renderControl(state, node => node.type === 'button' && node.children === '存入书架')
+          assert.equal(submit?.props?.disabled, true)
+          await invoke(state)
+          assert.equal(requests.length, 1)
+        }
       } else {
         assert.equal(requests[0][2], 'packing')
         assert.equal(requests[0][3], 1)
@@ -98,7 +175,7 @@ for (const action of ['import', 'archive']) {
       }
       assert.equal(state.selectedTrip.value.version, 2)
       assert.equal(state.notice.value, isArchive
-        ? alreadyDone ? '这个行程已经存入书架' : '旅行回忆已存入书架'
+        ? alreadyDone ? '这个行程已存入书架，本次没有写入，草稿仍留在本页。' : '旅行回忆已存入书架'
         : alreadyDone ? '这项已经加入想做的事' : '已加入你的想做的事')
       assert.equal(state.busy.value, false)
     })

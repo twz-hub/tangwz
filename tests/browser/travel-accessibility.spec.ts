@@ -113,3 +113,35 @@ test('travel locked and unlocked states stay accessible and keyboard-operable wi
   expect(api.writes).toEqual([])
   expect(errors).toEqual([])
 })
+
+test('travel checklist keeps its confirmed state after a failed Space activation', async ({ page, baseURL }) => {
+  const origin = new URL(baseURL!).origin
+  await page.route('**/*', (route) => new URL(route.request().url()).origin === origin ? route.fallback() : route.abort())
+  await fixtures(page)
+  const attempts: Array<{ version: number; checklist: typeof trip.checklist }> = []
+  await page.route('**/api/couple/trips/71', async (route) => {
+    if (route.request().method() !== 'PUT') return route.fallback()
+    const { version, checklist } = route.request().postDataJSON()
+    attempts.push({ version, checklist })
+    if (attempts.length === 1) {
+      await route.fulfill({ status: 409, json: { error: 'synthetic checklist conflict' } })
+    } else {
+      await route.fulfill({ json: { trip: { ...trip, version: 2, checklist } } })
+    }
+  })
+
+  await page.goto('/trips')
+  await page.getByLabel('情侣口令', { exact: true }).fill(TOKEN)
+  await page.getByRole('button', { name: '解锁', exact: true }).click()
+  const checkbox = page.getByRole('checkbox', { name: '带上相机' })
+  await expect(checkbox).not.toBeChecked()
+
+  await checkbox.press('Space')
+  await expect(page.getByRole('alert')).toContainText('synthetic checklist conflict')
+  await expect(checkbox).not.toBeChecked()
+
+  await page.getByText('带上相机', { exact: true }).click()
+  await expect(checkbox).toBeChecked()
+  const submitted = { version: 1, checklist: [{ ...trip.checklist[0], done: true }] }
+  expect(attempts).toEqual([submitted, submitted])
+})
