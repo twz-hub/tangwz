@@ -102,6 +102,17 @@ test('PWA manifests and regular static assets remain public', async () => {
   }
 })
 
+test('static asset HEAD preserves GET metadata without returning its body', async () => {
+  const headers = { 'Content-Type': 'application/octet-stream', 'Content-Length': '12', ETag: '"test-asset"' }
+  const result = await module.exports.onRequest({
+    request: new Request('https://static.test/assets/index.js', { method: 'HEAD' }), env: {},
+    next: async (request) => new Response(request.method === 'HEAD' ? null : 'public asset', { headers }),
+  })
+  assert.equal(result.status, 200)
+  for (const [name, value] of Object.entries(headers)) assert.equal(result.headers.get(name), value)
+  assert.equal(result.body, null)
+})
+
 test('sitemap upstream failures and timeouts return retryable 502 responses', async () => {
   const originalFetch = upstreamFetch
   try {

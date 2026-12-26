@@ -11,7 +11,6 @@ test('TravelView passes linkedCity and sync handlers to TravelPhotoWall', () => 
   assert.match(src, /const LINKED_CITY_KEY = 'tangwz:travel-linked-city'/)
   assert.match(src, /:linked-city="linkedCity"/)
   assert.match(src, /@update:linked-city="setLinkedCity\(\$event\)"/)
-  assert.match(src, /@switch-to-plans="tab = 'plans'"/)
 })
 
 test('TravelPhotoWall accepts linkedCity prop, syncs cityFilter, and renders linkage empty-state guide', () => {

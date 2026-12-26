@@ -86,7 +86,9 @@ export const onRequest: PagesFunction<{ LOCAL_API_ORIGIN?: string }> = async (co
 
   // Fetch the SPA shell even for HEAD so HTMLRewriter has a body to transform.
   let response = await context.next(new Request(request, { method: 'GET' }))
-  if (!response.headers.get('Content-Type')?.includes('text/html')) return response
+  if (!response.headers.get('Content-Type')?.includes('text/html')) {
+    return request.method === 'HEAD' ? new Response(null, response) : response
+  }
   const meta = await resolveMetadata(path, apiOrigin)
   const article = /^\/blog\/([^/]+)$/.exec(path)
   const fields = metadataFields(meta)
