@@ -417,7 +417,7 @@ async function toggleWish(id: number): Promise<void> {
   togglingWishes.value.add(id)
   message.value = ''
   try {
-    await coupleToggleWish(token.value, id)
+    await coupleToggleWish(token.value, id, wish.done)
     if (currentSession !== sessionId) return
     ++listRevision
     wishes.value = wishes.value.map((item) => item.id === id ? { ...item, done: !wish.done } : item)

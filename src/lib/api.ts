@@ -340,8 +340,11 @@ export async function coupleCreateWish(token: string, content: string): Promise<
   await requestJson('/api/couple/wishes', { method: 'POST', token, body: { content } })
 }
 
-export async function coupleToggleWish(token: string, id: number): Promise<void> {
-  await requestJson(`/api/couple/wishes/${id}`, { method: 'PUT', token })
+export async function coupleToggleWish(token: string, id: number, expectedDone?: boolean): Promise<void> {
+  await requestJson(`/api/couple/wishes/${id}`, {
+    method: 'PUT', token,
+    body: expectedDone === undefined ? undefined : { expected_done: expectedDone },
+  })
 }
 
 export async function coupleDeleteWish(token: string, id: number): Promise<void> {
@@ -366,8 +369,11 @@ export async function coupleCreateTodo(token: string, content: string): Promise<
   return typeof result.id === 'number' && Number.isInteger(result.id) ? result.id : undefined
 }
 
-export async function coupleToggleTodo(token: string, id: number): Promise<void> {
-  await requestJson(`/api/couple/todos/${id}`, { method: 'PUT', token })
+export async function coupleToggleTodo(token: string, id: number, expectedDone?: boolean): Promise<void> {
+  await requestJson(`/api/couple/todos/${id}`, {
+    method: 'PUT', token,
+    body: expectedDone === undefined ? undefined : { expected_done: expectedDone },
+  })
 }
 
 export async function coupleDeleteTodo(token: string, id: number): Promise<void> {

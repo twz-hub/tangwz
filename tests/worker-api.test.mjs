@@ -842,6 +842,60 @@ test('first profile and settings inserts ignore the other author fields and pres
 })
 
 for (const resource of ['wishes', 'todos']) {
+  test(`stale ${resource} toggles cannot reverse a newer completion`, async (t) => {
+    const table = `couple_${resource}`
+    const { request, sqlite } = fixture(t)
+    sqlite.exec(`INSERT INTO ${table} (content, author, created_at) VALUES ('Item', 'tangwz', 1)`)
+    const toggle = expected_done => request(`/api/couple/${resource}/1`, {
+      method: 'PUT', token: 'test-tangwz', body: { expected_done },
+    })
+    assert.equal((await toggle(false)).status, 200)
+    assert.equal(sqlite.prepare(`SELECT done FROM ${table} WHERE id = 1`).get().done, 1)
+    const stale = await toggle(false)
+    assert.equal(stale.status, 409)
+    assert.equal(stale.headers.get('Cache-Control'), 'no-store')
+    assert.match((await stale.json()).error, /刷新/)
+    assert.equal(sqlite.prepare(`SELECT done FROM ${table} WHERE id = 1`).get().done, 1)
+    assert.equal((await toggle(true)).status, 200)
+    assert.equal(sqlite.prepare(`SELECT done FROM ${table} WHERE id = 1`).get().done, 0)
+  })
+
+  test(`concurrent ${resource} toggles with the same expected state have one winner`, async (t) => {
+    const table = `couple_${resource}`
+    const { request, sqlite } = fixture(t, new RegExp(`SELECT done, author FROM ${table}`))
+    sqlite.exec(`INSERT INTO ${table} (content, author, created_at) VALUES ('Item', 'tangwz', 1)`)
+    const responses = await Promise.all([1, 2].map(() => request(`/api/couple/${resource}/1`, {
+      method: 'PUT', token: 'test-tangwz', body: { expected_done: false },
+    })))
+    assert.deepEqual(responses.map(response => response.status).sort(), [200, 409])
+    assert.equal(sqlite.prepare(`SELECT done FROM ${table} WHERE id = 1`).get().done, 1)
+  })
+
+  test(`${resource} toggles reject invalid expected states without changing the item`, async (t) => {
+    const table = `couple_${resource}`
+    const { request, sqlite } = fixture(t)
+    sqlite.exec(`INSERT INTO ${table} (content, author, created_at) VALUES ('Item', 'tangwz', 1)`)
+    for (const expected_done of [null, 0, 1, 'false', [], {}]) {
+      const response = await request(`/api/couple/${resource}/1`, {
+        method: 'PUT', token: 'test-tangwz', body: { expected_done },
+      })
+      assert.equal(response.status, 400)
+      assert.equal(sqlite.prepare(`SELECT done FROM ${table} WHERE id = 1`).get().done, 0)
+    }
+  })
+
+  test(`${resource} toggles keep the legacy empty-object request contract`, async (t) => {
+    const table = `couple_${resource}`
+    const { request, sqlite } = fixture(t)
+    sqlite.exec(`INSERT INTO ${table} (content, author, created_at) VALUES ('Item', 'tangwz', 1)`)
+    const response = await request(`/api/couple/${resource}/1`, {
+      method: 'PUT', token: 'test-tangwz', body: {},
+    })
+    assert.equal(response.status, 200)
+    assert.deepEqual(await response.json(), { ok: true })
+    assert.equal(sqlite.prepare(`SELECT done FROM ${table} WHERE id = 1`).get().done, 1)
+  })
+
   test(`two concurrent ${resource} toggles are both applied`, async (t) => {
     const table = `couple_${resource}`
     const { request, sqlite } = fixture(t, new RegExp(`SELECT done, author FROM ${table}`))
@@ -855,19 +909,20 @@ for (const resource of ['wishes', 'todos']) {
   })
 }
 
-for (const [resource, method] of [
+for (const [resource, method, body] of [
   ['moments', 'DELETE'], ['dates', 'DELETE'], ['wishes', 'DELETE'],
   ['todos', 'DELETE'], ['wishes', 'PUT'], ['todos', 'PUT'],
+  ['wishes', 'PUT', { expected_done: false }], ['todos', 'PUT', { expected_done: false }],
 ]) {
-  test(`${resource} ${method} reports a competing deletion instead of a successful zero-row write`, async (t) => {
+  test(`${body ? 'expected-state ' : ''}${resource} ${method} reports a competing deletion instead of a successful zero-row write`, async (t) => {
     const { request, sqlite, env } = fixture(t)
     const table = `couple_${resource}`
     sqlite.exec(resource === 'dates'
       ? `INSERT INTO ${table} (title, date, author, created_at) VALUES ('Item', '2026-12-25', 'tangwz', 1)`
       : `INSERT INTO ${table} (content, author, created_at) VALUES ('Item', 'tangwz', 1)`)
     const path = `/api/couple/${resource}/1`
-    assert.equal((await request(path, { method })).status, 401)
-    assert.equal((await request(path, { method, token: 'test-lixq' })).status, 403)
+    assert.equal((await request(path, { method, body })).status, 401)
+    assert.equal((await request(path, { method, body, token: 'test-lixq' })).status, 403)
     assert.equal(sqlite.prepare(`SELECT count(*) AS total FROM ${table}`).get().total, 1)
 
     let signalSnapshot
@@ -893,7 +948,7 @@ for (const [resource, method] of [
       return statement
     })
 
-    const delayedRequest = request(path, { method, token: 'test-tangwz' })
+    const delayedRequest = request(path, { method, body, token: 'test-tangwz' })
     await snapshotRead
     const deleted = await request(path, { method: 'DELETE', token: 'test-tangwz' })
     assert.equal(deleted.status, 200)
