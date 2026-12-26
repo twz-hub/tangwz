@@ -37,3 +37,11 @@ test('date fields rendered together have unique IDs and preserve explicit IDs an
   assert.deepEqual(fields.map(field => field.value), ['2026-12-12', '2026-12-13', ''])
   assert.equal(fields[2].id, 'arrival-date')
 })
+
+test('year zero is rendered as a valid calendar date', async () => {
+  const html = await renderToString(vue.createSSRApp({
+    render: () => vue.h(DatePicker, { modelValue: '0000-01-01', label: 'Year zero date' }),
+  }))
+
+  assert.match(html, /<span class="dp-display">0 年 1 月 1 日<\/span>/)
+})

@@ -16,7 +16,7 @@ const inputLabel = computed(() => props.label || props.placeholder || '选择日
 const display = computed(() => {
   if (!props.modelValue) return ''
   const [y, m, d] = props.modelValue.split('-').map(Number)
-  if (!y || !m || !d) return ''
+  if (Number.isNaN(y) || !m || !d) return ''
   return `${y} 年 ${m} 月 ${d} 日`
 })
 
