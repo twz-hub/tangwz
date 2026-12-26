@@ -122,6 +122,25 @@ test('a failed checklist activation prevents the native toggle and keeps the con
   assert.match(state.error.value, /Synthetic checklist conflict/)
 })
 
+test('repeated checklist clicks while a write is pending issue only one update', async () => {
+  let updates = 0
+  let finishUpdate
+  const pending = new Promise(resolve => { finishUpdate = resolve })
+  const source = { ...trip(1), checklist: [{ id: 'bag-1', content: 'Pack a bag', done: false }] }
+  const { state } = fixture({
+    listTrips: async () => ({ trips: [source], hasMore: false }),
+    updateTrip: async () => { updates++; return pending },
+  })
+  await state.login('test-token')
+  const checkbox = renderControl(state, node => node.type === 'input' && node.props?.type === 'checkbox')
+  checkbox.props.onClick({ preventDefault() {} })
+  checkbox.props.onClick({ preventDefault() {} })
+  assert.equal(updates, 1)
+  finishUpdate({ ...source, version: 2, checklist: [{ ...source.checklist[0], done: true }] })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(state.selectedTrip.value.checklist[0].done, true)
+})
+
 for (const action of ['import', 'archive']) {
   const isArchive = action === 'archive'
   const apiMethod = isArchive ? 'archiveTripJournal' : 'importTripTodo'
@@ -165,6 +184,14 @@ for (const action of ['import', 'archive']) {
           assert.equal(state.archivePhotos.value[0].caption, 'Riverside')
           const submit = renderControl(state, node => node.type === 'button' && node.children === '存入书架')
           assert.equal(submit?.props?.disabled, true)
+          const closeDraft = renderControl(state, node => node.type === 'button' && node.children === '收起草稿')
+          assert.equal(typeof closeDraft?.props?.onClick, 'function')
+          closeDraft.props.onClick()
+          assert.equal(state.archiveOpen.value, false)
+          const reopenDraft = renderControl(state, node => node.type === 'button' && node.children === '继续编辑草稿')
+          assert.equal(typeof reopenDraft?.props?.onClick, 'function')
+          reopenDraft.props.onClick()
+          assert.equal(state.archiveOpen.value, true)
           await invoke(state)
           assert.equal(requests.length, 1)
         }
