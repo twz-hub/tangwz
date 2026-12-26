@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onMounted, onUnmounted, ref } from 'vue'
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, type Ref } from 'vue'
 import { safeStorage } from '@/utils'
 import {
   filterTodoManagementQueue,
@@ -63,6 +63,60 @@ const VIEW_MODE_KEY = 'tangwz:todos-view-mode'
 const HABITS_KEY = 'tangwz:habit-checkins'
 const RECURRENCE_KEY = 'tangwz:todo-recurrence'
 
+const todoStorageRefreshers = new Map<string, () => void>()
+
+function useTodoStorage<T>(key: string, load: (raw: string | null) => T, failureMessage: string) {
+  const state = ref(load(safeStorage.get(key))) as Ref<T>
+  let failedBase: string | null | undefined
+  let hasUnsavedChanges = false
+  function read(raw = safeStorage.get(key)): T {
+    if (raw === failedBase) return state.value
+    failedBase = undefined
+    hasUnsavedChanges = false
+    return load(raw)
+  }
+  function update(edit: (current: T) => T): boolean {
+    const raw = safeStorage.get(key)
+    const current = read(raw)
+    const next = edit(current)
+    state.value = next
+    if (next === current) return !hasUnsavedChanges
+    if (safeStorage.set(key, JSON.stringify(next))) {
+      failedBase = undefined
+      hasUnsavedChanges = false
+      return true
+    } else {
+      failedBase = raw
+      hasUnsavedChanges = true
+      actionError.value = failureMessage
+      return false
+    }
+  }
+  todoStorageRefreshers.set(key, () => {
+    failedBase = undefined
+    hasUnsavedChanges = false
+    state.value = load(safeStorage.get(key))
+  })
+  return { state, read, update }
+}
+
+function refreshTodoStorage(event: StorageEvent): void {
+  if (event.storageArea !== window.localStorage) return
+  if (event.key === null) {
+    for (const refresh of todoStorageRefreshers.values()) refresh()
+  } else {
+    todoStorageRefreshers.get(event.key)?.()
+  }
+}
+
+function patchTodoEntry<T>(map: Record<number, T>, id: number, value: T | undefined): Record<number, T> {
+  if (map[id] === value) return map
+  const next = { ...map }
+  if (value === undefined) delete next[id]
+  else next[id] = value
+  return next
+}
+
 type TodoRecurrenceRule = 'none' | 'daily' | 'weekly' | 'monthly'
 
 const RECURRENCE_LABELS: Record<TodoRecurrenceRule, string> = {
@@ -76,9 +130,8 @@ function isTodoRecurrenceRule(value: unknown): value is TodoRecurrenceRule {
   return value === 'none' || value === 'daily' || value === 'weekly' || value === 'monthly'
 }
 
-function loadTodoRecurrences(): Record<number, TodoRecurrenceRule> {
+function loadTodoRecurrences(raw: string | null): Record<number, TodoRecurrenceRule> {
   try {
-    const raw = safeStorage.get(RECURRENCE_KEY)
     if (!raw) return {}
     const parsed = JSON.parse(raw) as unknown
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
@@ -95,23 +148,25 @@ function loadTodoRecurrences(): Record<number, TodoRecurrenceRule> {
   }
 }
 
-function saveTodoRecurrences(map: Record<number, TodoRecurrenceRule>): void {
-  if (!safeStorage.set(RECURRENCE_KEY, JSON.stringify(map))) {
-    actionError.value = '重复周期未能保存，仅在当前页面生效'
-  }
-}
-
 function computeNextDueDate(
   baseDateStr: string | null | undefined,
   rule: TodoRecurrenceRule,
   now = new Date(),
 ): string {
-  let base = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+  let base = new Date(now.getTime())
+  base.setHours(0, 0, 0, 0)
   let time = ''
   if (baseDateStr) {
-    const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(baseDateStr)
+    const dayKey = /^\d{4}-\d{2}-\d{2}(?=$|[T\s])/.exec(baseDateStr)?.[0]
+    const dateOnly = dayKey === baseDateStr
     const due = new Date(dateOnly ? `${baseDateStr}T00:00` : baseDateStr)
-    if (Number.isFinite(due.getTime())) {
+    const parsedDay = dayKey ? new Date(`${dayKey}T00:00Z`) : null
+    const validDay = !dayKey || (
+      parsedDay?.getUTCFullYear() === Number(dayKey.slice(0, 4))
+      && parsedDay.getUTCMonth() === Number(dayKey.slice(5, 7)) - 1
+      && parsedDay.getUTCDate() === Number(dayKey.slice(8))
+    )
+    if (validDay && Number.isFinite(due.getTime())) {
       base = due
       if (!dateOnly) time = `T${String(due.getHours()).padStart(2, '0')}:${String(due.getMinutes()).padStart(2, '0')}`
     }
@@ -121,8 +176,9 @@ function computeNextDueDate(
   } else if (rule === 'weekly') {
     base.setDate(base.getDate() + 7)
   } else if (rule === 'monthly') {
-    const lastDay = new Date(base.getFullYear(), base.getMonth() + 2, 0).getDate()
-    base.setMonth(base.getMonth() + 1, Math.min(base.getDate(), lastDay))
+    const monthEnd = new Date(base.getTime())
+    monthEnd.setMonth(base.getMonth() + 2, 0)
+    base.setMonth(base.getMonth() + 1, Math.min(base.getDate(), monthEnd.getDate()))
   }
   return formatLocalDateKey(base) + time
 }
@@ -136,15 +192,14 @@ interface HabitItem {
 const DEFAULT_HABITS: string[] = ['早睡', '喝水', '运动', '阅读']
 
 function formatLocalDateKey(date: Date): string {
-  const y = date.getFullYear()
+  const y = String(date.getFullYear()).padStart(4, '0')
   const m = String(date.getMonth() + 1).padStart(2, '0')
   const d = String(date.getDate()).padStart(2, '0')
   return `${y}-${m}-${d}`
 }
 
-function loadHabits(): HabitItem[] {
+function loadHabits(raw: string | null): HabitItem[] {
   try {
-    const raw = safeStorage.get(HABITS_KEY)
     if (raw === null) {
       return DEFAULT_HABITS.map((name, idx) => ({
         id: `starter-${idx + 1}`,
@@ -177,9 +232,11 @@ function loadHabits(): HabitItem[] {
   }
 }
 
-const habits = ref<HabitItem[]>(loadHabits())
+const habitStorage = useTodoStorage(HABITS_KEY, loadHabits, '习惯记录未能保存，仅在当前页面生效')
+const habits = habitStorage.state
 const newHabitName = ref('')
-const todoRecurrences = ref<Record<number, TodoRecurrenceRule>>(loadTodoRecurrences())
+const recurrenceStorage = useTodoStorage(RECURRENCE_KEY, loadTodoRecurrences, '重复周期未能保存，仅在当前页面生效')
+const todoRecurrences = recurrenceStorage.state
 const newTodoRecurrence = ref<TodoRecurrenceRule>('none')
 const recurrenceNotice = ref('')
 
@@ -190,18 +247,7 @@ function getTodoRecurrence(id: number): TodoRecurrenceRule {
 function setTodoRecurrence(id: number, rule: TodoRecurrenceRule): void {
   const todo = todos.value.find((item) => item.id === id)
   if (!loggedIn.value || !todo || !isMine(todo)) return
-  const next = { ...todoRecurrences.value }
-  if (rule === 'none') {
-    delete next[id]
-  } else {
-    next[id] = rule
-  }
-  todoRecurrences.value = next
-  saveTodoRecurrences(next)
-}
-
-function saveHabits(): void {
-  safeStorage.set(HABITS_KEY, JSON.stringify(habits.value))
+  recurrenceStorage.update(current => patchTodoEntry(current, id, rule === 'none' ? undefined : rule))
 }
 
 const todayDateKey = computed(() => formatLocalDateKey(new Date(nowMs.value)))
@@ -248,30 +294,29 @@ function getHabitStreak(habit: HabitItem): number {
 
 function toggleHabitToday(id: string): void {
   const today = todayDateKey.value
-  habits.value = habits.value.map((habit) => {
+  const shouldCheck = !habits.value.find(habit => habit.id === id)?.dates.includes(today)
+  habitStorage.update(current => current.map((habit) => {
     if (habit.id !== id) return habit
-    const exists = habit.dates.includes(today)
-    const dates = exists
-      ? habit.dates.filter((d) => d !== today)
-      : [...habit.dates, today].sort()
+    if (habit.dates.includes(today) === shouldCheck) return habit
+    const dates = shouldCheck
+      ? [...habit.dates, today].sort()
+      : habit.dates.filter((d) => d !== today)
     return { ...habit, dates }
-  })
-  saveHabits()
+  }))
 }
 
 function addHabit(): void {
   const name = newHabitName.value.trim().slice(0, 20)
   if (!name) return
-  habits.value = [
-    ...habits.value,
+  habitStorage.update(current => [
+    ...current,
     {
       id: `habit-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       name,
       dates: [],
     },
-  ]
+  ])
   newHabitName.value = ''
-  saveHabits()
 }
 
 function onHabitEnter(event: KeyboardEvent): void {
@@ -280,8 +325,7 @@ function onHabitEnter(event: KeyboardEvent): void {
 }
 
 function removeHabit(id: string): void {
-  habits.value = habits.value.filter((h) => h.id !== id)
-  saveHabits()
+  habitStorage.update(current => current.filter((h) => h.id !== id))
 }
 
 import {
@@ -289,10 +333,10 @@ import {
   type TodoPriority,
   type TodoReminderConfig as TodoReminder,
 } from '@/lib/todoReminders'
+import { parseReminderDueMs } from '@/lib/todo-date'
 
-function loadReminders(): Record<string, TodoReminder> {
+function loadReminders(raw: string | null): Record<string, TodoReminder> {
   try {
-    const raw = safeStorage.get(REMINDERS_KEY)
     const parsed = raw ? JSON.parse(raw) : {}
     return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}
   } catch {
@@ -341,9 +385,8 @@ const managementDue = ref<TodoManagementDue>('all')
 const ASSIGNEES_KEY = 'tangwz:todo-assignees'
 type TodoAssignee = 'tangwz' | 'lixq' | 'shared'
 
-function loadTodoAssignees(): Record<string, TodoAssignee> {
+function loadTodoAssignees(raw: string | null): Record<string, TodoAssignee> {
   try {
-    const raw = safeStorage.get(ASSIGNEES_KEY)
     if (!raw) return {}
     const parsed: unknown = JSON.parse(raw)
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
@@ -357,28 +400,29 @@ function loadTodoAssignees(): Record<string, TodoAssignee> {
   }
 }
 
-const todoAssignees = ref<Record<string, TodoAssignee>>(loadTodoAssignees())
+const assigneeStorage = useTodoStorage(ASSIGNEES_KEY, loadTodoAssignees, '负责人未能保存，仅在当前页面生效')
+const todoAssignees = assigneeStorage.state
 const COLLAB_KEY = 'tangwz:todo-collab-v2'
-const collabMap = ref<TodoCollabMap>((() => {
+function loadTodoCollabMap(raw: string | null): TodoCollabMap {
   try {
-    const p = JSON.parse(safeStorage.get(COLLAB_KEY) ?? '{}')
+    const p = JSON.parse(raw ?? '{}')
     return p && typeof p === 'object' && !Array.isArray(p) ? (p as TodoCollabMap) : {}
   } catch { return {} }
-})())
+}
+const collabStorage = useTodoStorage(COLLAB_KEY, loadTodoCollabMap, '协作信息未能保存，仅在当前页面生效')
+const collabMap = collabStorage.state
 function getTodoAssignee(todo: Pick<CoupleTodo, 'id' | 'author'>): TodoAssignee {
   return collabMap.value[String(todo.id)]?.assignee ?? todoAssignees.value[String(todo.id)] ?? todo.author
 }
 
 function updateAssignees(next: Record<string, TodoAssignee>): void {
   if (!loggedIn.value) return
-  todoAssignees.value = replaceOwnedTodoMetadata(todoAssignees.value, next, todos.value, author.value)
-  safeStorage.set(ASSIGNEES_KEY, JSON.stringify(todoAssignees.value))
+  assigneeStorage.update(current => replaceOwnedTodoMetadata(current, next, todos.value, author.value, todoAssignees.value))
 }
 
 function updateCollabMap(next: TodoCollabMap): void {
   if (!loggedIn.value) return
-  collabMap.value = replaceOwnedTodoMetadata(collabMap.value, next, todos.value, author.value)
-  safeStorage.set(COLLAB_KEY, JSON.stringify(collabMap.value))
+  collabStorage.update(current => replaceOwnedTodoMetadata(current, next, todos.value, author.value, collabMap.value))
 }
 
 function assigneeLabel(assignee: TodoAssignee): string {
@@ -389,33 +433,35 @@ function assigneeLabel(assignee: TodoAssignee): string {
 function cycleAssignee(todo: CoupleTodo): void {
   if (!loggedIn.value || !isMine(todo)) return
   const order: TodoAssignee[] = ['tangwz', 'lixq', 'shared']
-  const current = getTodoAssignee(todo)
+  const key = String(todo.id)
+  const current = collabStorage.read()[key]?.assignee ?? assigneeStorage.read()[todo.id] ?? todo.author
   const next = order[(order.indexOf(current) + 1) % order.length]!
-  todoAssignees.value = {
-    ...todoAssignees.value,
-    [String(todo.id)]: next,
-  }
-  safeStorage.set(ASSIGNEES_KEY, JSON.stringify(todoAssignees.value))
+  assigneeStorage.update(stored => patchTodoEntry(stored, todo.id, next))
+  collabStorage.update(stored => {
+    const meta = stored[key]
+    if (!meta?.assignee || meta.assignee === next) return stored
+    return { ...stored, [key]: { ...meta, assignee: next, updatedAt: Date.now() } }
+  })
   recordTodoActivity(todo.id, todo.content, 'assignee', `负责人切换为 ${assigneeLabel(next)}`)
 }
 
-const todoComments = ref<Record<string, TodoComment[]>>((() => {
+const commentStorage = useTodoStorage(TODO_COMMENTS_STORAGE_KEY, raw => {
   try {
-    const raw = safeStorage.get(TODO_COMMENTS_STORAGE_KEY)
     return raw ? sanitizeTodoComments(JSON.parse(raw)) : {}
   } catch {
     return {}
   }
-})())
+}, '评论未能保存，仅在当前页面生效')
+const todoComments = commentStorage.state
 
-const todoActivityLog = ref<TodoActivityEntry[]>((() => {
+const activityStorage = useTodoStorage(TODO_ACTIVITY_STORAGE_KEY, raw => {
   try {
-    const raw = safeStorage.get(TODO_ACTIVITY_STORAGE_KEY)
     return raw ? sanitizeTodoActivityLog(JSON.parse(raw)) : []
   } catch {
     return []
   }
-})())
+}, '活动记录未能保存，仅在当前页面生效')
+const todoActivityLog = activityStorage.state
 
 const expandedCommentTodoId = ref<number | null>(null)
 const commentDrafts = ref<Record<number, string>>({})
@@ -434,14 +480,13 @@ function recordTodoActivity(
   actor?: TodoCollabActor,
 ): void {
   const activeActor: TodoCollabActor = actor ?? (author.value === 'lixq' ? 'lixq' : 'tangwz')
-  todoActivityLog.value = appendTodoActivity(todoActivityLog.value, {
+  activityStorage.update(current => appendTodoActivity(current, {
     todoId,
     todoContent,
     type,
     actor: activeActor,
     detail,
-  })
-  safeStorage.set(TODO_ACTIVITY_STORAGE_KEY, JSON.stringify(todoActivityLog.value))
+  }))
 }
 
 function toggleCommentDrawer(todoId: number): void {
@@ -453,27 +498,25 @@ function submitTodoComment(todo: CoupleTodo): void {
   const text = (commentDrafts.value[todo.id] ?? '').trim()
   if (!text) return
   const actor: TodoCollabActor = commentAuthors.value[todo.id] ?? (author.value === 'lixq' ? 'lixq' : 'tangwz')
-  const { next, comment } = addTodoComment(todoComments.value, todo.id, actor, text)
-  if (!comment) return
-  todoComments.value = next
-  safeStorage.set(TODO_COMMENTS_STORAGE_KEY, JSON.stringify(next))
+  commentStorage.update(current => addTodoComment(current, todo.id, actor, text).next)
   commentDrafts.value = { ...commentDrafts.value, [todo.id]: '' }
-  recordTodoActivity(todo.id, todo.content, 'comment-add', `新增评论：${comment.text}`, actor)
+  recordTodoActivity(todo.id, todo.content, 'comment-add', `新增评论：${text}`, actor)
 }
 
 function removeTodoComment(todo: CoupleTodo, commentId: string): void {
   if (!loggedIn.value || !isMine(todo)) return
-  const next = deleteTodoComment(todoComments.value, todo.id, commentId)
-  if (next === todoComments.value) return
-  todoComments.value = next
-  safeStorage.set(TODO_COMMENTS_STORAGE_KEY, JSON.stringify(next))
-  recordTodoActivity(todo.id, todo.content, 'comment-delete', '删除了一条评论')
+  let removed = false
+  commentStorage.update(current => {
+    const next = deleteTodoComment(current, todo.id, commentId)
+    removed = next !== current
+    return next
+  })
+  if (removed) recordTodoActivity(todo.id, todo.content, 'comment-delete', '删除了一条评论')
 }
 
 function clearTodoActivityLog(): void {
   if (!loggedIn.value) return
-  todoActivityLog.value = []
-  safeStorage.set(TODO_ACTIVITY_STORAGE_KEY, JSON.stringify([]))
+  activityStorage.update(() => [])
 }
 
 function formatCollabTime(ts: number): string {
@@ -636,19 +679,25 @@ function applyQuickRuleToSelected(): void {
     recurrenceNotice.value = '请先选择自己尚未完成的待办'
     return
   }
-  const nextRec = { ...todoRecurrences.value }
-  const nextRem = { ...reminders.value }
-  for (const id of ids) {
-    if (quickRecurrenceRule.value === 'none') delete nextRec[id]
-    else nextRec[id] = quickRecurrenceRule.value
-    const existing = nextRem[String(id)] ?? { priority: 'normal' as const }
-    nextRem[String(id)] = { ...existing, leadMinutes: quickAdvanceMinutes.value }
+  recurrenceNotice.value = ''
+  const recurrenceSaved = recurrenceStorage.update(current => {
+    const next = { ...current }
+    for (const id of ids) {
+      if (quickRecurrenceRule.value === 'none') delete next[id]
+      else next[id] = quickRecurrenceRule.value
+    }
+    return next
+  })
+  const reminderSaved = reminderStorage.update(current => {
+    const next = { ...current }
+    for (const id of ids) {
+      next[id] = { priority: 'normal', ...current[id], leadMinutes: quickAdvanceMinutes.value }
+    }
+    return next
+  })
+  if (recurrenceSaved && reminderSaved) {
+    recurrenceNotice.value = `已为 ${ids.length} 项自己的待办应用规则：${RECURRENCE_LABELS[quickRecurrenceRule.value]}，提前 ${quickAdvanceMinutes.value} 分钟提醒`
   }
-  todoRecurrences.value = nextRec
-  saveTodoRecurrences(nextRec)
-  reminders.value = nextRem
-  saveReminders()
-  recurrenceNotice.value = `已为 ${ids.length} 项自己的待办应用规则：${RECURRENCE_LABELS[quickRecurrenceRule.value]}，提前 ${quickAdvanceMinutes.value} 分钟提醒`
 }
 
 function applyQuickRuleAsDefault(): void {
@@ -689,9 +738,8 @@ async function copyWeeklyMarkdown(): Promise<void> {
   }
 }
 
-function loadQuadrantMap(): Record<string, TodoQuadrantKey> {
+function loadQuadrantMap(raw: string | null): Record<string, TodoQuadrantKey> {
   try {
-    const raw = safeStorage.get(QUADRANTS_KEY)
     const parsed = raw ? JSON.parse(raw) : {}
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
     const out: Record<string, TodoQuadrantKey> = {}
@@ -704,7 +752,8 @@ function loadQuadrantMap(): Record<string, TodoQuadrantKey> {
   }
 }
 
-const quadrantMap = ref<Record<string, TodoQuadrantKey>>(loadQuadrantMap())
+const quadrantStorage = useTodoStorage(QUADRANTS_KEY, loadQuadrantMap, '象限未能保存，仅在当前页面生效')
+const quadrantMap = quadrantStorage.state
 const quadrantDraggingId = ref<number | null>(null)
 const quadrantDragOverKey = ref<TodoQuadrantKey | null>(null)
 
@@ -719,11 +768,7 @@ function getTodoQuadrant(todo: CoupleTodo): TodoQuadrantKey {
 function setTodoQuadrant(id: number, quadrant: TodoQuadrantKey): void {
   const todo = todos.value.find((item) => item.id === id)
   if (!loggedIn.value || !todo || !isMine(todo)) return
-  quadrantMap.value = {
-    ...quadrantMap.value,
-    [String(id)]: quadrant,
-  }
-  safeStorage.set(QUADRANTS_KEY, JSON.stringify(quadrantMap.value))
+  quadrantStorage.update(current => patchTodoEntry(current, id, quadrant))
 }
 
 function onQuadrantSelectChange(id: number, event: Event): void {
@@ -769,9 +814,8 @@ const filterOptions = [
 const selectedTag = ref<string>('all')
 const TAGS_KEY = 'tangwz:todo-tags'
 
-function loadTodoTags(): Record<string, string[]> {
+function loadTodoTags(raw: string | null): Record<string, string[]> {
   try {
-    const raw = safeStorage.get(TAGS_KEY)
     if (!raw) return {}
     const parsed: unknown = JSON.parse(raw)
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
@@ -795,13 +839,10 @@ function loadTodoTags(): Record<string, string[]> {
   }
 }
 
-const todoTags = ref<Record<string, string[]>>(loadTodoTags())
+const tagStorage = useTodoStorage(TAGS_KEY, loadTodoTags, '标签未能保存，仅在当前页面生效')
+const todoTags = tagStorage.state
 const editingTagId = ref<number | null>(null)
 const draftTag = ref('')
-
-function saveTodoTags(): void {
-  safeStorage.set(TAGS_KEY, JSON.stringify(todoTags.value))
-}
 
 function getTodoTags(todo: Pick<CoupleTodo, 'id' | 'content'>): string[] {
   const inline = [...todo.content.matchAll(/#([^\s#]+)/g)]
@@ -832,32 +873,22 @@ function addTodoTag(todoId: number): void {
   if (!loggedIn.value || !todo || !isMine(todo)) return
   const cleaned = draftTag.value.trim().replace(/^#+/, '').slice(0, 16)
   if (!cleaned) return
-  const key = String(todoId)
-  const current = todoTags.value[key] ?? []
-  if (!current.includes(cleaned)) {
-    todoTags.value = {
-      ...todoTags.value,
-      [key]: [...current, cleaned],
-    }
-    saveTodoTags()
-  }
+  tagStorage.update(current => {
+    const tags = current[todoId] ?? []
+    return tags.includes(cleaned) ? current : patchTodoEntry(current, todoId, [...tags, cleaned])
+  })
   draftTag.value = ''
 }
 
 function removeTodoTag(todoId: number, tag: string): void {
   const todo = todos.value.find((item) => item.id === todoId)
   if (!loggedIn.value || !todo || !isMine(todo)) return
-  const key = String(todoId)
-  const current = todoTags.value[key] ?? []
-  const next = current.filter((t) => t !== tag)
-  const copy = { ...todoTags.value }
-  if (next.length) {
-    copy[key] = next
-  } else {
-    delete copy[key]
-  }
-  todoTags.value = copy
-  saveTodoTags()
+  tagStorage.update(current => {
+    const tags = current[todoId]
+    if (!tags?.includes(tag)) return current
+    const next = tags.filter(item => item !== tag)
+    return patchTodoEntry(current, todoId, next.length ? next : undefined)
+  })
   if (selectedTag.value === tag && !allTodoTags.value.some((item) => item.tag === tag)) {
     selectedTag.value = 'all'
   }
@@ -955,7 +986,8 @@ const authorStats = computed(() => {
   }
 })
 
-const reminders = ref<Record<string, TodoReminder>>(loadReminders())
+const reminderStorage = useTodoStorage(REMINDERS_KEY, loadReminders, '提醒设置未能保存，仅在当前页面生效')
+const reminders = reminderStorage.state
 const editingReminderId = ref<number | null>(null)
 const draftDueAt = ref('')
 const draftPriority = ref<TodoPriority>('normal')
@@ -966,10 +998,10 @@ const notificationPermission = ref<NotificationPermission>(
 )
 let reminderTimer: number | undefined
 
-function loadQuietHours(): QuietHoursConfig {
+function loadQuietHours(raw: string | null): QuietHoursConfig {
   const defaults = { enabled: false, startHour: 23, endHour: 8 }
   try {
-    const parsed = JSON.parse(safeStorage.get(QUIET_HOURS_STORAGE_KEY) ?? 'null')
+    const parsed = JSON.parse(raw ?? 'null')
     if (!parsed || typeof parsed !== 'object') return defaults
     return {
       enabled: Boolean(parsed.enabled),
@@ -981,20 +1013,13 @@ function loadQuietHours(): QuietHoursConfig {
   }
 }
 
-const quietHours = ref(loadQuietHours())
+const quietHoursStorage = useTodoStorage(QUIET_HOURS_STORAGE_KEY, loadQuietHours, '免打扰设置未能保存，仅在当前页面生效')
+const quietHours = quietHoursStorage.state
 
 function toggleQuietHours(): void {
   if (!loggedIn.value) return
-  quietHours.value = { ...quietHours.value, enabled: !quietHours.value.enabled }
-  if (!safeStorage.set(QUIET_HOURS_STORAGE_KEY, JSON.stringify(quietHours.value))) {
-    actionError.value = '免打扰设置未能保存，仅在当前页面生效'
-  }
-}
-
-function saveReminders(): void {
-  if (!safeStorage.set(REMINDERS_KEY, JSON.stringify(reminders.value))) {
-    actionError.value = '提醒设置未能保存，仅在当前页面生效'
-  }
+  const enabled = !quietHours.value.enabled
+  quietHoursStorage.update(current => current.enabled === enabled ? current : { ...current, enabled })
 }
 
 function getReminder(id: number): TodoReminder | undefined {
@@ -1023,41 +1048,31 @@ function saveReminderFor(id: number): void {
 function clearReminderFor(id: number): void {
   const todo = todos.value.find((item) => item.id === id)
   if (!loggedIn.value || !todo || !isMine(todo)) return
-  const next = { ...reminders.value }
-  delete next[String(id)]
-  reminders.value = next
-  saveReminders()
+  reminderStorage.update(current => patchTodoEntry(current, id, undefined))
   editingReminderId.value = null
 }
 
 function updateReminderConfig(id: number, config: TodoReminder | null): void {
   const todo = todos.value.find((item) => item.id === id)
   if (!loggedIn.value || !todo || !isMine(todo)) return
-  const key = String(id)
-  if (!config) {
-    const next = { ...reminders.value }
-    delete next[key]
-    reminders.value = next
-  } else {
-    reminders.value = {
-      ...reminders.value,
-      [key]: config,
-    }
-  }
-  saveReminders()
+  reminderStorage.update(current => patchTodoEntry(current, id, config ?? undefined))
   checkDueNotifications()
 }
 
 function rescheduleReminder(id: number, dueAt: string, priority: TodoPriority): void {
-  const previous = getReminder(id)
-  const keep = dueAt || priority !== 'normal' || previous?.note || previous?.category || previous?.leadMinutes || previous?.repeat
-  updateReminderConfig(id, keep ? {
-    ...previous,
-    dueAt: dueAt || undefined,
-    priority,
-    snoozedUntil: undefined,
-    notified: false,
-  } : null)
+  if (!canEditTodo(id)) return
+  reminderStorage.update(current => {
+    const previous = current[id]
+    const keep = dueAt || priority !== 'normal' || previous?.note || previous?.category || previous?.leadMinutes || previous?.repeat
+    return patchTodoEntry(current, id, keep ? {
+      ...previous,
+      dueAt: dueAt || undefined,
+      priority,
+      snoozedUntil: undefined,
+      notified: false,
+    } : undefined)
+  })
+  checkDueNotifications()
 }
 
 const ownedTodoIds = computed(() => new Set(todos.value.filter(isMine).map(todo => todo.id)))
@@ -1070,8 +1085,8 @@ function getDueBadge(todo: CoupleTodo): { label: string; tone: 'overdue' | 'toda
   if (todo.done) return null
   const rem = getReminder(todo.id)
   if (!rem?.dueAt) return null
-  const dueMs = new Date(rem.dueAt).getTime()
-  if (Number.isNaN(dueMs)) return null
+  const dueMs = parseReminderDueMs(rem.dueAt)
+  if (dueMs === null) return null
   const now = nowMs.value
   if (dueMs < now) return { label: '已逾期', tone: 'overdue' }
   const dueDate = new Date(dueMs)
@@ -1119,26 +1134,24 @@ async function checkDueNotifications(): Promise<void> {
     actionError.value = '提醒加载失败，稍后将自动重试'
     return
   }
-  let changed = false
-  const next = { ...reminders.value }
-  const model = tools.buildReminderCenterModel(todos.value, next, nowMs.value)
-  for (const todo of model.items) {
-    const key = String(todo.id)
-    const rem = next[key]
-    if (!rem || !tools.shouldTriggerReminderNotification(todo, Boolean(rem.notified), nowMs.value, quietHours.value).shouldNotify) continue
-    try {
-      new Notification('想做的事 · 到期提醒', { body: todo.content })
-    } catch {
-      actionError.value = '到期提醒发送失败，请检查浏览器通知设置'
-      break
+  const currentQuietHours = quietHoursStorage.read()
+  reminderStorage.update(current => {
+    let next = current
+    const model = tools.buildReminderCenterModel(todos.value, current, nowMs.value)
+    for (const todo of model.items) {
+      const rem = current[todo.id]
+      if (!rem || !tools.shouldTriggerReminderNotification(todo, Boolean(rem.notified), nowMs.value, currentQuietHours).shouldNotify) continue
+      try {
+        new Notification('想做的事 · 到期提醒', { body: todo.content })
+      } catch {
+        actionError.value = '到期提醒发送失败，请检查浏览器通知设置'
+        break
+      }
+      if (next === current) next = { ...current }
+      next[todo.id] = { ...rem, notified: true }
     }
-    next[key] = { ...rem, notified: true }
-    changed = true
-  }
-  if (changed) {
-    reminders.value = next
-    saveReminders()
-  }
+    return next
+  })
 }
 
 const payerNames = computed(() => ({
@@ -1147,12 +1160,14 @@ const payerNames = computed(() => ({
 }))
 
 onMounted(async () => {
+  window.addEventListener('storage', refreshTodoStorage)
   reminderTimer = window.setInterval(() => {
     checkDueNotifications()
   }, 30_000)
   if (token.value) await login(token.value)
 })
 onUnmounted(() => {
+  window.removeEventListener('storage', refreshTodoStorage)
   sessionId++
   refreshId++
   batchBusy.value = false
@@ -1367,6 +1382,8 @@ async function toggle(id: number, preserveSelectionOnFailure = false): Promise<b
   const currentSession = sessionId
   const todo = todos.value.find((item) => item.id === id)
   if (!todo || !isMine(todo)) return false
+  const rule = recurrenceStorage.read()[id] ?? 'none'
+  const startingReminder = reminderStorage.read()[id]
   toggling.value.add(id)
   actionError.value = ''
   try {
@@ -1376,22 +1393,22 @@ async function toggle(id: number, preserveSelectionOnFailure = false): Promise<b
     todos.value = todos.value.map((item) => item.id === id ? { ...item, done: !todo.done } : item)
     if (!todo.done) selectedTodoIds.value = selectedTodoIds.value.filter((selected) => selected !== id)
     recordTodoActivity(id, todo.content, 'status', !todo.done ? '标记为已完成' : '恢复为待办')
-    const rule = getTodoRecurrence(id)
-    if (!todo.done && rule !== 'none') {
-      const nextDue = computeNextDueDate(reminders.value[id]?.dueAt, rule, new Date(nowMs.value))
-      const existing = reminders.value[id]
-      reminders.value = {
-        ...reminders.value,
-        [id]: {
+    if (!todo.done && rule !== 'none' && recurrenceStorage.read()[id] === rule) {
+      let nextDue = ''
+      const saved = reminderStorage.update(current => {
+        const existing = current[id]
+        if (Boolean(existing) !== Boolean(startingReminder) || existing?.dueAt !== startingReminder?.dueAt || existing?.snoozedUntil !== startingReminder?.snoozedUntil) return current
+        nextDue = computeNextDueDate(existing?.dueAt, rule, new Date(nowMs.value))
+        return patchTodoEntry(current, id, {
           ...existing,
           dueAt: nextDue,
           priority: existing?.priority ?? 'medium',
           notified: false,
           snoozedUntil: undefined,
-        },
-      }
-      saveReminders()
-      recurrenceNotice.value = `已完成重复任务「${todo.content}」（${RECURRENCE_LABELS[rule]}），下次到期：${nextDue}`
+        })
+      })
+      if (saved && nextDue) recurrenceNotice.value = `已完成重复任务「${todo.content}」（${RECURRENCE_LABELS[rule]}），下次到期：${nextDue}`
+      else recurrenceNotice.value = ''
     }
     return true
   } catch (error) {
@@ -1421,12 +1438,7 @@ async function remove(id: number, confirmDelete = true): Promise<boolean> {
     ++listRevision
     todos.value = todos.value.filter((todo) => todo.id !== id)
     selectedTodoIds.value = selectedTodoIds.value.filter((selected) => selected !== id)
-    if (todoTags.value[id]) {
-      const next = { ...todoTags.value }
-      delete next[id]
-      todoTags.value = next
-      saveTodoTags()
-    }
+    tagStorage.update(current => patchTodoEntry(current, id, undefined))
     if (selectedTag.value !== 'all' && selectedTag.value !== '__untagged__' && !allTodoTags.value.some((item) => item.tag === selectedTag.value)) {
       selectedTag.value = 'all'
     }

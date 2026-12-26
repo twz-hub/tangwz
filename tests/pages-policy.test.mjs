@@ -16,7 +16,10 @@ vm.runInNewContext(ts.transpileModule(source, {
   fetch(...args) { return upstreamFetch(...args) },
   HTMLRewriter: class {
     on() { return this }
-    transform(response) { return response }
+    transform(response) {
+      assert.notEqual(response.body, null, 'HTML rewriting requires a response body')
+      return response
+    }
   },
   require(id) {
     if (id === '../src/lib/site-metadata') return metadata
@@ -34,7 +37,7 @@ function directives(value) {
 async function response(path = '/', method = 'GET') {
   return module.exports.onRequest({
     request: new Request(`https://www.tangwz.cn${path}`, { method }), env: {},
-    next: async () => new Response('<!doctype html><title>Site</title>', {
+    next: async (request) => new Response(request.method === 'HEAD' ? null : '<!doctype html><title>Site</title>', {
       headers: { 'Content-Type': 'text/html; charset=utf-8' },
     }),
   })

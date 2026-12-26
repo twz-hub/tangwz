@@ -396,6 +396,32 @@ test('deleting a trip with an archive draft can be cancelled without losing the 
   assert.equal(state.busy.value, false)
 })
 
+test('a retained archive draft can reopen after another tab archived the trip and moved it back to planning', async () => {
+  const completed = { ...trip(1), status: 'completed' }
+  const archived = { ...completed, status: 'planning', version: 3, journal_id: 18 }
+  const { state } = fixture({
+    listTrips: async () => ({ trips: [completed], hasMore: false }),
+    archiveTripJournal: async () => ({ trip: archived, journal_id: 18, alreadyArchived: true }),
+  })
+  await state.login('test-travel-token')
+  state.archiveOpen.value = true
+  state.archiveContent.value = 'Draft from this tab'
+  await state.archiveTrip()
+
+  assert.equal(state.selectedTrip.value.status, 'planning')
+  const closeDraft = renderControl(state, node => node.type === 'button' && node.children === '收起草稿')
+  assert.equal(typeof closeDraft?.props?.onClick, 'function')
+  closeDraft.props.onClick()
+  assert.equal(state.archiveOpen.value, false)
+  const reopenDraft = renderControl(state, node => node.type === 'button' && node.children === '继续编辑草稿')
+  assert.equal(typeof reopenDraft?.props?.onClick, 'function')
+  reopenDraft.props.onClick()
+  assert.equal(state.archiveOpen.value, true)
+  assert.equal(state.archiveContent.value, 'Draft from this tab')
+  const submit = renderControl(state, node => node.type === 'button' && node.children === '存入书架')
+  assert.equal(submit?.props?.disabled, true)
+})
+
 test('a successful trip deletion clears its archive draft before another trip becomes selected', async () => {
   let reads = 0, confirmations = 0
   const archives = []

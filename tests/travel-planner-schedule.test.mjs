@@ -1,50 +1,162 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import vm from 'node:vm'
+import { compileScript, parse } from '@vue/compiler-sfc'
+import ts from 'typescript'
+import * as vue from 'vue'
 
 const vueSource = readFileSync(new URL('../src/components/travel/TripPlannerPanel.vue', import.meta.url), 'utf8')
 
-test('TripPlannerPanel includes itinerary storage key, budget linkage, and share card export', () => {
-  assert.match(vueSource, /tangwz:trip-itinerary/)
-  assert.match(vueSource, /totalScheduledCost/)
-  assert.match(vueSource, /remainingBudget/)
-  assert.match(vueSource, /导出分享卡/)
-  assert.match(vueSource, /addScheduleItem/)
-  assert.match(vueSource, /removeScheduleItem/)
+const planKey = 'tangwz:travel-planner'
+const itineraryKey = 'tangwz:trip-itinerary'
+
+function plannerFixture(t, storage = new Map(), { create = true } = {}) {
+  const { descriptor } = parse(vueSource)
+  const source = ts.transpileModule(compileScript(descriptor, { id: 'planner-schedule-test' }).content, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText
+  const blockedWrites = new Set()
+  const copied = []
+  const module = { exports: {} }
+  vm.runInNewContext(source, {
+    module, exports: module.exports, crypto,
+    navigator: { clipboard: { writeText: async (text) => copied.push(text) } },
+    require(name) {
+      if (name === 'vue') return { ...vue, onMounted: callback => callback() }
+      if (name === '@/components/DatePicker.vue') return {}
+      if (name === '@/utils') return { safeStorage: {
+        get: key => storage.get(key) ?? null,
+        set: (key, value) => {
+          if (blockedWrites.has(key)) return false
+          storage.set(key, value)
+          return true
+        },
+      } }
+      assert.fail(`Unexpected dependency: ${name}`)
+    },
+  })
+  const scope = vue.effectScope()
+  t.after(() => scope.stop())
+  const planner = scope.run(() => module.exports.default.setup({}, { expose() {} }))
+  if (create) planner.createPlan()
+  return { planner, storage, blockedWrites, copied }
+}
+
+test('planner fills the actual leap day and crosses from 0099 into 0100', (t) => {
+  const { planner, storage } = plannerFixture(t)
+  const plan = planner.activePlan.value
+  plan.startDate = '0004-02-28'
+  plan.endDate = '0004-03-01'
+  planner.generateDays()
+  assert.deepEqual(Array.from(plan.days, day => day.date), ['0004-02-28', '0004-02-29', '0004-03-01'])
+
+  plan.startDate = '0099-12-31'
+  plan.endDate = '0100-01-01'
+  planner.generateDays()
+  assert.deepEqual(JSON.parse(storage.get(planKey))[0].days.map(day => day.date), [
+    '0004-02-28', '0004-02-29', '0004-03-01', '0099-12-31', '0100-01-01',
+  ])
 })
 
-test('schedule CRUD, budget linkage, and share card formatting logic', () => {
-  const parseBudgetAmount = (raw) => {
-    const cleaned = String(raw || '').replace(/[^\d.]/g, '')
-    const val = Number.parseFloat(cleaned)
-    return Number.isFinite(val) && val >= 0 ? val : 0
-  }
+test('planner rejects an impossible date without rolling it into March', (t) => {
+  const { planner } = plannerFixture(t)
+  planner.activePlan.value.startDate = '0001-02-29'
+  planner.activePlan.value.endDate = '0001-03-02'
+  planner.generateDays()
+  assert.equal(planner.activePlan.value.days.length, 0)
+  assert.equal(planner.statusMsg.value, '请先选择有效的出发与返程日期')
+})
 
-  const items = []
-  items.push({ id: '1', day: 1, title: '西湖游船', cost: 120 })
-  items.push({ id: '2', day: 2, title: '灵隐寺', cost: 80 })
-  assert.equal(items.length, 2)
+test('planner reports failed draft saves and keeps edits until storage works', async (t) => {
+  const { planner, storage, blockedWrites } = plannerFixture(t, new Map(), { create: false })
+  blockedWrites.add(planKey)
+  planner.createPlan()
+  assert.match(planner.statusMsg.value, /草稿未能保存/)
+  assert.equal(storage.has(planKey), false)
+  const plan = planner.activePlan.value
+  plan.title = '保留在本页'
+  await vue.nextTick()
+  assert.match(planner.statusMsg.value, /草稿未能保存/)
 
-  const budgetTotal = parseBudgetAmount('¥3,000')
-  assert.equal(budgetTotal, 3000)
+  blockedWrites.delete(planKey)
+  plan.notes = '继续编辑'
+  await vue.nextTick()
+  assert.equal(JSON.parse(storage.get(planKey))[0].title, plan.title)
+  assert.match(planner.statusMsg.value, /草稿已保存/)
 
-  const scheduledTotal = items.reduce((sum, item) => sum + item.cost, 0)
-  assert.equal(scheduledTotal, 200)
-  assert.equal(budgetTotal - scheduledTotal, 2800)
+  blockedWrites.add(planKey)
+  planner.deletePlan(plan.id)
+  assert.match(planner.statusMsg.value, /草稿未能保存/)
+  assert.equal(planner.activePlan.value.id, plan.id)
+  assert.equal(JSON.parse(storage.get(planKey))[0].id, plan.id)
 
-  const remainingAfterRemove = items.filter((i) => i.id !== '1')
-  assert.equal(remainingAfterRemove.length, 1)
-  assert.equal(remainingAfterRemove[0].title, '灵隐寺')
+  blockedWrites.delete(planKey)
+  planner.deletePlan(plan.id)
+  assert.equal(planner.activePlan.value, null)
+  assert.deepEqual(JSON.parse(storage.get(planKey)), [])
+})
 
-  const card = [
-    '【杭州周末】',
-    '目的地：杭州 | 日期：2026-10-01 ~ 2026-10-03',
-    `预算总计：¥${budgetTotal} | 已排日程：¥${scheduledTotal} | 剩余：¥${budgetTotal - scheduledTotal}`,
-    '日程安排：',
-    '- 第1天 西湖游船 (¥120)',
-    '- 第2天 灵隐寺 (¥80)',
-  ].join('\n')
-  assert.match(card, /【杭州周末】/)
-  assert.match(card, /已排日程：¥200/)
-  assert.match(card, /剩余：¥2800/)
+test('planner refuses stale draft and itinerary snapshots without dropping local edits', async (t) => {
+  const first = plannerFixture(t)
+  const second = plannerFixture(t, first.storage, { create: false })
+  first.planner.activePlan.value.notes = '另一标签已保存'
+  await vue.nextTick()
+  second.planner.activePlan.value.title = '仍保留此输入'
+  await vue.nextTick()
+  assert.equal(JSON.parse(first.storage.get(planKey))[0].notes, '另一标签已保存')
+  assert.equal(second.planner.activePlan.value.title, '仍保留此输入')
+  assert.match(second.planner.statusMsg.value, /另一标签已更新规划草稿/)
+
+  first.planner.newScheduleTitle.value = '保留已存日程'
+  first.planner.addScheduleItem()
+  second.planner.newScheduleTitle.value = '保留未存日程'
+  second.planner.addScheduleItem()
+  assert.equal(JSON.parse(first.storage.get(itineraryKey))[0].title, '保留已存日程')
+  assert.equal(second.planner.newScheduleTitle.value, '保留未存日程')
+  assert.match(second.planner.statusMsg.value, /另一标签已更新日程明细.*手动备份输入/)
+})
+
+test('schedule operations persist before changing the list or clearing input; share uses real totals', async (t) => {
+  const { planner, storage, blockedWrites, copied } = plannerFixture(t)
+  Object.assign(planner.activePlan.value, { title: '杭州周末', budget: '¥3,000' })
+  await vue.nextTick()
+
+  planner.newScheduleTitle.value = '西湖游船'
+  planner.newScheduleCost.value = '120'
+  blockedWrites.add(itineraryKey)
+  planner.addScheduleItem()
+  assert.equal(planner.scheduleItems.value.length, 0)
+  assert.equal(planner.newScheduleTitle.value, '西湖游船')
+  assert.equal(planner.newScheduleCost.value, '120')
+  assert.match(planner.statusMsg.value, /日程明细未能保存/)
+
+  blockedWrites.delete(itineraryKey)
+  planner.addScheduleItem()
+  assert.equal(planner.newScheduleTitle.value, '')
+  assert.equal(planner.newScheduleCost.value, '')
+  planner.newScheduleTitle.value = '灵隐寺'
+  planner.newScheduleCost.value = '80'
+  planner.newScheduleDay.value = 2
+  planner.addScheduleItem()
+  assert.equal(planner.totalScheduledCost.value, 200)
+  assert.equal(planner.remainingBudget.value, 2800)
+  await planner.exportShareCard()
+  assert.equal(planner.statusMsg.value, '已复制分享卡')
+  assert.match(copied[0], /【杭州周末】/)
+  assert.match(copied[0], /已排日程：¥200 \| 剩余：¥2800/)
+  assert.match(copied[0], /第2天 灵隐寺 \(¥80\)/)
+
+  planner.onScheduleDragStart(0)
+  planner.onScheduleDrop(1)
+  assert.deepEqual(JSON.parse(storage.get(itineraryKey)).map(item => item.title), ['灵隐寺', '西湖游船'])
+  const firstItem = planner.scheduleItems.value[0]
+  blockedWrites.add(itineraryKey)
+  planner.removeScheduleItem(firstItem.id)
+  assert.equal(planner.scheduleItems.value.length, 2)
+  assert.match(planner.statusMsg.value, /日程明细未能保存/)
+  blockedWrites.delete(itineraryKey)
+  planner.removeScheduleItem(firstItem.id)
+  assert.deepEqual(JSON.parse(storage.get(itineraryKey)).map(item => item.title), ['西湖游船'])
+  assert.equal(planner.remainingBudget.value, 2880)
 })

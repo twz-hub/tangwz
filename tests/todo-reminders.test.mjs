@@ -3,7 +3,9 @@ import assert from 'node:assert/strict'
 import {
   computeQuietHoursAwareSnooze,
   buildWorkloadBalancedDigest,
+  buildRemindersIcsCalendar,
   recommendRescheduleWindow,
+  computeNextRepeatDueAt,
   partitionOverdueEscalationBatches,
   evaluateSnoozeEscalationCap,
   detectRecurrenceWindowConflicts,
@@ -11,6 +13,24 @@ import {
   groupRemindersIntoDigestWindows,
   computeSnoozeBudgetStatus,
 } from '../src/lib/todoReminders.ts'
+
+test('reminder recurrence keeps low years, leap days and the local wall time', () => {
+  assert.equal(computeNextRepeatDueAt('0099-12-31T12:34', 'daily'), '0100-01-01T12:34')
+  assert.equal(computeNextRepeatDueAt('0004-01-31T09:30', 'monthly'), '0004-02-29T09:30')
+  assert.equal(computeNextRepeatDueAt('0001-01-31T09:30', 'monthly'), '0001-02-28T09:30')
+  assert.equal(computeNextRepeatDueAt('0001-01-01T09:30', 'weekly'), '0001-01-08T09:30')
+  assert.equal(computeNextRepeatDueAt('0001-01-01T09:30', 'biweekly'), '0001-01-15T09:30')
+  assert.equal(computeNextRepeatDueAt('0001-01-05T09:30', 'workdays'), '0001-01-08T09:30')
+  assert.equal(computeNextRepeatDueAt('0099-12-31', 'daily'), '0100-01-01T00:00')
+  assert.equal(computeNextRepeatDueAt('0099-12-31', 'monthly'), '0100-01-31T00:00')
+  assert.equal(computeNextRepeatDueAt('0001-02-29T09:30', 'daily'), null)
+  assert.equal(computeNextRepeatDueAt('2026-13-01T09:30', 'daily'), null)
+  assert.match(computeNextRepeatDueAt('', 'daily'), /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/)
+
+  const dueAt = '0099-12-31T23:45:00Z'
+  const calendar = buildRemindersIcsCalendar([makeItem({ dueAt, dueMs: Date.parse(dueAt) })])
+  assert.match(calendar, /DTSTART:00991231T234500Z\r\nDTEND:01000101T001500Z/)
+})
 
 function makeItem(overrides = {}) {
   return {

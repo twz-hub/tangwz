@@ -203,7 +203,7 @@ test('todoReminders: buckets reminders, builds center model, and computes snooze
     buildReminderCenterModel,
     computeSnoozedDueAt,
     computeNextRepeatDueAt,
-  } = await loadTsModule('src/lib/todoReminders.ts')
+  } = await import('../src/lib/todoReminders.ts')
 
   const nowMs = new Date(2026, 11, 12, 10, 0, 0).getTime()
   const todos = [
