@@ -127,12 +127,13 @@ export function buildYearbookPosterSummary(data: YearbookPosterData): {
 
 export function computeDaysTogether(anniversary?: string, now = new Date()): number | null {
   if (!anniversary) return null
-  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(anniversary.trim())
+  const match = /^\d{4}-\d{2}-\d{2}/.exec(anniversary.trim())
   if (!match) return null
-  const start = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
-  if (Number.isNaN(start.getTime())) return null
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate())
-  const diff = Math.floor((today.getTime() - start.getTime()) / 86_400_000) + 1
+  const start = new Date(`${match[0]}T00:00:00Z`)
+  if (!Number.isFinite(start.getTime()) || start.toISOString().slice(0, 10) !== match[0]) return null
+  const today = new Date(0)
+  today.setUTCFullYear(now.getFullYear(), now.getMonth(), now.getDate())
+  const diff = (today.getTime() - start.getTime()) / 86_400_000 + 1
   return diff > 0 ? diff : null
 }
 

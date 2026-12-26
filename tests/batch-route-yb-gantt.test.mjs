@@ -18,6 +18,42 @@ const routeAnim = loadTsModule('../src/lib/travel-route-animation.ts')
 const ybCompare = loadTsModule('../src/lib/yearbook-compare.ts')
 const todosGantt = loadTsModule('../src/lib/todosGantt.ts')
 
+test('todosGantt parses and steps low-year calendar dates without rollover', () => {
+  assert.equal(todosGantt.formatLocalDateKey(todosGantt.parseLocalDateKey('0001-01-01')), '0001-01-01')
+  assert.equal(todosGantt.formatLocalDateKey(todosGantt.parseLocalDateKey('0099-12-31')), '0099-12-31')
+  assert.equal(todosGantt.formatLocalDateKey(todosGantt.parseLocalDateKey('0000-02-29')), '0000-02-29')
+  assert.equal(todosGantt.parseLocalDateKey('2024-02-30'), null)
+  assert.equal(todosGantt.addDaysToDateKey('0099-12-31', 1), '0100-01-01')
+  assert.equal(todosGantt.addDaysToDateKey('2024-02-30', 1), '2024-02-30')
+  assert.equal(todosGantt.diffDaysBetweenKeys('0000-02-28', '0000-03-01'), 2)
+
+  const now = new Date(0)
+  now.setFullYear(99, 11, 15)
+  const model = todosGantt.buildTodosGanttModel([], { nowMs: now.getTime(), offsetDays: 0, windowDays: 7 })
+  assert.ok(model.days.every((day) => day.dateKey.startsWith('0099-12-')))
+})
+
+test('todosGantt ignores invalid schedules without treating epoch creation as missing', () => {
+  const invalidSchedule = todosGantt.buildTodosGanttModel([
+    { id: 7, content: 'Invalid date fixture', done: 0, author: 'tangwz', created_at: new Date(2026, 1, 28).getTime() },
+  ], {
+    nowMs: new Date(2026, 1, 28).getTime(),
+    schedules: { '7': { startDate: '2024-02-30', endDate: '2026-03-02' } },
+  })
+  assert.equal(invalidSchedule.rows[0].startDate, '2026-02-28')
+  assert.equal(invalidSchedule.scheduledCount, 1)
+
+  const unscheduled = todosGantt.buildTodosGanttModel([
+    { id: 8, content: 'Epoch fixture', done: 0, author: 'tangwz', created_at: 0 },
+  ], {
+    nowMs: new Date(2026, 1, 28).getTime(),
+    reminders: { '8': { dueAt: '2024-02-30T12:00:00Z' } },
+  })
+  assert.equal(unscheduled.scheduledCount, 0)
+  assert.equal(unscheduled.rows[0].startDate, todosGantt.formatLocalDateKey(new Date(0)))
+  assert.equal(unscheduled.rows[0].durationDays, 3)
+})
+
 test('travel-route-animation builds ordered stops, SVG path, and interpolates positions', () => {
   const places = [
     { id: 2, name: '西湖', city: '杭州', visited_on: '2026-05-02', note: '散步', photo_count: 3, author: 'tangwz', version: 1 },

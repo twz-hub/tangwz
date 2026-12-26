@@ -46,7 +46,7 @@ test('calendar dates in years 0001 through 0099 keep their literal year', () => 
     { title: 'One time', date: '0001-01-02', repeat: false },
   ], now)
 
-  const expected = Math.floor((anniversary.getTime() - new Date(2026, 0, 1).getTime()) / 86_400_000)
+  const expected = (Date.parse('0001-01-02T00:00:00Z') - Date.parse('2026-01-01T00:00:00Z')) / 86_400_000
   assert.equal(oneTime[1].daysRemaining, expected)
   assert.equal(calendarDateToLocalDate('0001-01-02').getFullYear(), 1)
   assert.equal(calendarDateToLocalDate('0099-12-31').getFullYear(), 99)
