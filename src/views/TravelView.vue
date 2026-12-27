@@ -32,6 +32,7 @@ const profile = useCoupleProfile()
 const author = ref<CoupleAuthor | null>(null)
 const token = ref('')
 const candidate = ref('')
+const unlockInput = ref<HTMLInputElement | null>(null)
 const authenticating = ref(false)
 const authError = ref('')
 const tab = ref<'plans' | 'places' | 'planner'>(route.query.view === 'places' ? 'places' : route.query.view === 'planner' ? 'planner' : 'plans')
@@ -60,7 +61,9 @@ const lightbox = ref<{ images: string[]; index: number } | null>(null)
 const storyState = ref<{ title: string; slides: TravelStorySlide[] } | null>(null)
 const posterOpen = ref(false)
 const posterCanvas = ref<HTMLCanvasElement | null>(null)
+const posterCloseButton = ref<HTMLButtonElement | null>(null)
 const shareCardOpen = ref(false)
+const shareCloseButton = ref<HTMLButtonElement | null>(null)
 const shareTemplate = ref<TravelShareTemplate>('summary')
 const shareIncludeItinerary = ref(true)
 const shareIncludeChecklist = ref(false)
@@ -191,31 +194,87 @@ const paths = {
   calendar: 'M7 2v2M17 2v2M3.5 8.5h17M5 4h14a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z',
 }
 const newId = (): string => crypto.randomUUID()
+let posterRestoreFocus: HTMLElement | null = null
+let shareRestoreFocus: HTMLElement | null = null
+
+function activeFocusableElement(): HTMLElement | null {
+  const active = document.activeElement
+  return active && typeof (active as HTMLElement).focus === 'function' ? active as HTMLElement : null
+}
+
+function restoreFocus(target: HTMLElement | null): void {
+  if (target && target.isConnected !== false) target.focus({ preventScroll: true })
+}
+function trapDialogTab(event: KeyboardEvent): void {
+  if (event.key !== 'Tab' || event.defaultPrevented) return
+  const current = event.currentTarget
+  const dialog = current && typeof (current as HTMLElement).matches === 'function' && (current as HTMLElement).matches('[data-travel-focus-dialog]')
+    ? current as HTMLElement
+    : document.querySelector<HTMLElement>('[data-travel-focus-dialog]')
+  if (!dialog) return
+  const focusable = Array.from(dialog.querySelectorAll<HTMLElement>('button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])'))
+    .filter(element => element.isConnected !== false && element.getAttribute('aria-hidden') !== 'true')
+  if (focusable.length === 0) {
+    event.preventDefault()
+    return
+  }
+  const first = focusable[0]!
+  const last = focusable[focusable.length - 1]!
+  const active = document.activeElement
+  if (!dialog.contains(active) || event.shiftKey && active === first) {
+    event.preventDefault()
+    ;(event.shiftKey ? last : first).focus({ preventScroll: true })
+  } else if (!event.shiftKey && active === last) {
+    event.preventDefault()
+    first.focus({ preventScroll: true })
+  }
+}
 
 function stopRequests(): void { listController?.abort(); detailController?.abort(); generation++; actionId++; loading.value = false; busy.value = false; imageBusy.value = false; authenticating.value = false }
+function resetTransientPreviews(): void {
+  storyState.value = null
+  posterOpen.value = false
+  shareCardOpen.value = false
+  deleteTarget.value = null
+  dragTarget.value = null
+  posterRestoreFocus = null
+  shareRestoreFocus = null
+  shareTemplate.value = 'summary'
+  shareIncludeItinerary.value = true
+  shareIncludeChecklist.value = false
+  shareNote.value = ''
+}
 function clearPrivate(): void {
   stopRequests()
   trips.value = []; places.value = []; tripsLoaded.value = false; placesLoaded.value = false; tripsMore.value = false; placesMore.value = false
   selectedTripId.value = null; selectedPlace.value = null; editingTrip.value = null; editingPlace.value = null
   tripEditor.value = false; placeEditor.value = false; archiveOpen.value = false; archiveContent.value = ''; archivePhotos.value = []
-  tripForm.value = emptyTrip(); placeForm.value = emptyPlace(); lightbox.value = null; deleteTarget.value = null
+  tripForm.value = emptyTrip(); placeForm.value = emptyPlace(); lightbox.value = null; deleteTarget.value = null; resetTransientPreviews()
   placesYear.value = 'all'; placesCity.value = 'all'; dragTarget.value = null
   draftOwner = null; tripsOffset = 0; placesOffset = 0
 }
+function focusUnlockInput(): void {
+  void nextTick(() => unlockInput.value?.focus({ preventScroll: true }))
+}
 function lock(): void {
   if (busy.value || imageBusy.value || !canDiscard()) return
+  const closePreview = posterOpen.value || shareCardOpen.value
   clearPrivate(); author.value = null; token.value = ''; candidate.value = ''; error.value = ''; notice.value = ''
   safeStorage.remove('tangwz:couple-token'); safeStorage.remove('tangwz:couple-author')
+  if (closePreview) focusUnlockInput()
 }
 function handleError(cause: unknown): void {
   if (cause instanceof HttpError && cause.status === 401) {
+    const closePreview = posterOpen.value || shareCardOpen.value
     // Keep the editor in memory so the same author can resume after authentication.
     const archiveSource = archiveDirty.value ? selectedTrip.value : null
     draftOwner = author.value
-    stopRequests(); author.value = null; token.value = ''; authenticating.value = false; authError.value = '口令已失效，请重新解锁。尚未保存的内容仍在本页。'
-    trips.value = archiveSource ? [archiveSource] : []; places.value = []; selectedPlace.value = null; lightbox.value = null; tripsLoaded.value = false; placesLoaded.value = false
+    resetTransientPreviews()
+    stopRequests(); author.value = null; token.value = ''; candidate.value = ''; authenticating.value = false; authError.value = '口令已失效，请重新解锁。尚未保存的内容仍在本页。'; error.value = ''; notice.value = ''
+    trips.value = archiveSource ? [archiveSource] : []; places.value = []; selectedPlace.value = null; lightbox.value = null; tripsLoaded.value = false; placesLoaded.value = false; tripsMore.value = false; placesMore.value = false
     tripsOffset = 0; placesOffset = 0
     safeStorage.remove('tangwz:couple-token'); safeStorage.remove('tangwz:couple-author')
+    if (closePreview) focusUnlockInput()
   } else error.value = cause instanceof Error ? cause.message : '暂时未能完成，请重试'
 }
 async function login(saved?: string): Promise<void> {
@@ -240,15 +299,15 @@ async function login(saved?: string): Promise<void> {
   finally { if (current === generation) authenticating.value = false }
 }
 
-async function loadTripList(more = false): Promise<void> {
-  if (!author.value || loading.value || more && (busy.value || imageBusy.value)) return
+async function loadTripList(more = false): Promise<boolean> {
+  if (!author.value || loading.value || more && (busy.value || imageBusy.value)) return false
   const current = generation
   const start = more ? tripsOffset : 0
   const archiveSource = archiveDirty.value ? selectedTrip.value : null
   listController?.abort(); listController = new AbortController(); loading.value = true; error.value = ''
   try {
     const result = await listTrips(token.value, start, listController.signal)
-    if (!alive || current !== generation) return
+    if (!alive || current !== generation) return false
     const known = new Set(trips.value.map((trip) => trip.id))
     trips.value = more ? [...trips.value, ...result.trips.filter((trip) => !known.has(trip.id))] : [...result.trips]
     // A retained archive draft must stay attached to its trip across a first-page refresh.
@@ -259,22 +318,24 @@ async function loadTripList(more = false): Promise<void> {
     if (selectedTripId.value === null || !trips.value.some((trip) => trip.id === selectedTripId.value)) {
       selectedTripId.value = planningTrip.value?.id ?? trips.value[0]?.id ?? null
     }
-  } catch (cause) { if (alive && current === generation) handleError(cause) }
+    return true
+  } catch (cause) { if (alive && current === generation) handleError(cause); return false }
   finally { if (current === generation) loading.value = false }
 }
-async function loadPlaceList(more = false): Promise<void> {
-  if (!author.value || loading.value || more && (busy.value || imageBusy.value)) return
+async function loadPlaceList(more = false): Promise<boolean> {
+  if (!author.value || loading.value || more && (busy.value || imageBusy.value)) return false
   const current = generation
   const start = more ? placesOffset : 0
   listController?.abort(); listController = new AbortController(); loading.value = true; error.value = ''
   try {
     const result = await listPlaces(token.value, start, listController.signal)
-    if (!alive || current !== generation) return
+    if (!alive || current !== generation) return false
     const known = new Set(places.value.map((place) => place.id))
     places.value = more ? [...places.value, ...result.places.filter((place) => !known.has(place.id))] : result.places
     placesOffset = start + result.places.length
     placesMore.value = result.hasMore; placesLoaded.value = true
-  } catch (cause) { if (alive && current === generation) handleError(cause) }
+    return true
+  } catch (cause) { if (alive && current === generation) handleError(cause); return false }
   finally { if (current === generation) loading.value = false }
 }
 function canDiscard(): boolean {
@@ -332,12 +393,13 @@ function replaceTrip(trip: Trip): void {
 async function saveTrip(): Promise<void> {
   if (working.value) return
   const input = clone(tripForm.value); const current = generation; const operation = ++actionId
-  busy.value = true; error.value = ''
+  busy.value = true; error.value = ''; notice.value = ''
   try {
     const trip = editingTrip.value ? await updateTrip(token.value, editingTrip.value.id, input, editingTrip.value.version) : await createTrip(token.value, input)
     if (!alive || current !== generation || operation !== actionId) return
-    replaceTrip(trip); tripEditor.value = false; notice.value = '行程已保存'
-    await loadTripList()
+    replaceTrip(trip); tripEditor.value = false
+    if (!await loadTripList()) return
+    notice.value = '行程已保存'
   } catch (cause) { if (alive && current === generation) handleError(cause) }
   finally { if (operation === actionId) busy.value = false }
 }
@@ -345,7 +407,7 @@ async function toggleChecklist(index: number): Promise<void> {
   const trip = selectedTrip.value
   if (!trip || working.value) return
   const input: TripInput = { title: trip.title, destination: trip.destination, start_date: trip.start_date, end_date: trip.end_date, status: trip.status, itinerary: clone(trip.itinerary), checklist: trip.checklist.map(({ id, content, done }, i) => ({ id, content, done: i === index ? !done : done })) }
-  const current = generation; const operation = ++actionId; busy.value = true; error.value = ''
+  const current = generation; const operation = ++actionId; busy.value = true; error.value = ''; notice.value = ''
   try { const result = await updateTrip(token.value, trip.id, input, trip.version); if (alive && current === generation) replaceTrip(result) }
   catch (cause) { if (alive && current === generation) handleError(cause) }
   finally { if (operation === actionId) busy.value = false }
@@ -357,7 +419,7 @@ function activateChecklist(index: number, event: MouseEvent): void {
 async function importTodo(itemId: string): Promise<void> {
   const trip = selectedTrip.value
   if (!trip || working.value) return
-  const current = generation; const operation = ++actionId; busy.value = true; error.value = ''
+  const current = generation; const operation = ++actionId; busy.value = true; error.value = ''; notice.value = ''
   try {
     const result = await importTripTodo(token.value, trip.id, itemId, trip.version)
     if (!alive || current !== generation) return
@@ -368,7 +430,7 @@ async function importTodo(itemId: string): Promise<void> {
 async function archiveTrip(): Promise<void> {
   const trip = selectedTrip.value
   if (!trip || working.value || trip.journal_id !== null) return
-  const current = generation; const operation = ++actionId; busy.value = true; error.value = ''
+  const current = generation; const operation = ++actionId; busy.value = true; error.value = ''; notice.value = ''
   try {
     const result = await archiveTripJournal(token.value, trip.id, { version: trip.version, book: archiveBook.value, content: archiveContent.value, photos: archivePhotos.value })
     if (!alive || current !== generation) return
@@ -400,11 +462,11 @@ function editPlace(): void {
   const place = selectedPlace.value
   if (!place || working.value) return
   editingPlace.value = place; placeForm.value = clone({ name: place.name, city: place.city, visited_on: place.visited_on, note: place.note, photos: place.photos })
-  placeBaseline.value = JSON.stringify(placeForm.value); placeEditor.value = true; error.value = ''
+  placeBaseline.value = JSON.stringify(placeForm.value); placeEditor.value = true; error.value = ''; notice.value = ''
 }
 async function savePlace(): Promise<void> {
   if (working.value) return
-  const current = generation; const operation = ++actionId; busy.value = true; error.value = ''
+  const current = generation; const operation = ++actionId; busy.value = true; error.value = ''; notice.value = ''
   try {
     const result = editingPlace.value ? await updatePlace(token.value, editingPlace.value.id, clone(placeForm.value), editingPlace.value.version) : await createPlace(token.value, clone(placeForm.value))
     if (!alive || current !== generation) return
@@ -413,8 +475,9 @@ async function savePlace(): Promise<void> {
     if (index < 0) places.value.unshift(summary)
     else places.value.splice(index, 1, summary)
     places.value.sort((a, b) => b.visited_on.localeCompare(a.visited_on) || b.id - a.id)
-    selectedPlace.value = result; placeEditor.value = false; notice.value = '这一站已保存'
-    await loadPlaceList()
+    selectedPlace.value = result; placeEditor.value = false
+    if (!await loadPlaceList()) return
+    notice.value = '这一站已保存'
   } catch (cause) { if (alive && current === generation) handleError(cause) }
   finally { if (operation === actionId) busy.value = false }
 }
@@ -422,20 +485,21 @@ async function removeSelected(): Promise<void> {
   const trip = selectedTrip.value; const place = selectedPlace.value; const target = deleteTarget.value
   if (working.value || !target || target === 'trip' && !trip || target === 'place' && !place) return
   if (target === 'trip' && !canDiscard()) return
-  const current = generation; const operation = ++actionId; busy.value = true; error.value = ''
+  const current = generation; const operation = ++actionId; busy.value = true; error.value = ''; notice.value = ''
   try {
     if (target === 'trip' && trip) {
       await deleteTrip(token.value, trip.id, trip.version)
       if (!alive || current !== generation) return
       archiveOpen.value = false; archiveContent.value = ''; archivePhotos.value = []
       trips.value = trips.value.filter((old) => old.id !== trip.id); selectedTripId.value = planningTrip.value?.id ?? trips.value[0]?.id ?? null
-      await loadTripList()
+      if (!await loadTripList()) { deleteTarget.value = null; return }
     } else if (place) {
       await deletePlace(token.value, place.id, place.version)
       if (!alive || current !== generation) return
       places.value = places.value.filter((old) => old.id !== place.id); selectedPlace.value = null
-      await loadPlaceList()
+      if (!await loadPlaceList()) { deleteTarget.value = null; return }
     }
+    if (!alive || current !== generation) return
     deleteTarget.value = null; notice.value = '记录已删除'
   } catch (cause) { if (alive && current === generation) handleError(cause) }
   finally { if (operation === actionId) busy.value = false }
@@ -443,7 +507,7 @@ async function removeSelected(): Promise<void> {
 async function appendPhotoFiles(files: File[], target: 'place' | 'archive'): Promise<void> {
   if (!files.length || working.value) return
   const current = generation; const list = target === 'place' ? placeForm.value.photos : archivePhotos.value
-  imageBusy.value = true; error.value = ''
+  imageBusy.value = true; error.value = ''; notice.value = ''
   try {
     if (files.length > 4 - list.length) throw new Error('每份回忆最多夹 4 张照片，请减少后再选')
     for (const file of files) {
@@ -648,13 +712,19 @@ function renderPosterCanvas(): void {
   ctx.font = '400 13px system-ui, -apple-system, sans-serif'
   ctx.fillText('www.tangwz.cn · 一起出发，把走过的路留在这里', 72, H - 72)
 }
-async function openPoster(): Promise<void> {
+async function openPoster(event?: Event): Promise<void> {
+  const trigger = event?.currentTarget
+  posterRestoreFocus = trigger && typeof (trigger as HTMLElement).focus === 'function' ? trigger as HTMLElement : activeFocusableElement()
   posterOpen.value = true
   await nextTick()
+  if (posterOpen.value) posterCloseButton.value?.focus({ preventScroll: true })
   renderPosterCanvas()
 }
 function closePoster(): void {
   posterOpen.value = false
+  const target = posterRestoreFocus
+  posterRestoreFocus = null
+  restoreFocus(target)
 }
 function downloadPoster(): void {
   const canvas = posterCanvas.value
@@ -664,20 +734,30 @@ function downloadPoster(): void {
   link.href = canvas.toDataURL('image/png')
   link.click()
 }
-function openShareCard(): void {
+async function openShareCard(event?: Event): Promise<void> {
   if (!selectedTrip.value) return
+  const trigger = event?.currentTarget
+  shareRestoreFocus = trigger && typeof (trigger as HTMLElement).focus === 'function' ? trigger as HTMLElement : activeFocusableElement()
   shareCardOpen.value = true
+  await nextTick()
+  if (shareCardOpen.value) shareCloseButton.value?.focus({ preventScroll: true })
 }
 function closeShareCard(): void {
   shareCardOpen.value = false
+  const target = shareRestoreFocus
+  shareRestoreFocus = null
+  restoreFocus(target)
 }
 async function copyShareCard(): Promise<void> {
   if (!selectedTrip.value) return
+  const current = generation
+  const template = shareTemplate.value
+  error.value = ''; notice.value = ''
   const text = buildTravelShareText(
     selectedTrip.value,
     [profile.value?.name1 || 'Tangwz', profile.value?.name2 || 'Lixq'],
     {
-      template: shareTemplate.value,
+      template,
       includeItinerary: shareIncludeItinerary.value,
       includeChecklist: shareIncludeChecklist.value,
       customNote: shareNote.value,
@@ -685,8 +765,10 @@ async function copyShareCard(): Promise<void> {
   )
   try {
     await navigator.clipboard.writeText(text)
-    notice.value = shareTemplate.value === 'markdown' ? '已复制 Markdown 行程单' : '已复制旅行分享卡文案'
+    if (!alive || current !== generation) return
+    notice.value = template === 'markdown' ? '已复制 Markdown 行程单' : '已复制旅行分享卡文案'
   } catch {
+    if (!alive || current !== generation) return
     error.value = '复制失败，请手动选择复制'
   }
 }
@@ -750,8 +832,8 @@ watch([linkagePlace, linkageDate, linkageHighlight], () => {
 }, { immediate: true })
 onBeforeRouteLeave(() => !working.value && canDiscard())
 const beforeUnload = (event: BeforeUnloadEvent): void => { if (tripDirty.value || placeDirty.value || archiveDirty.value || working.value) { event.preventDefault(); event.returnValue = '' } }
-onMounted(() => { window.addEventListener('beforeunload', beforeUnload); const saved = safeStorage.get('tangwz:couple-token'); if (saved) void login(saved) })
-onBeforeUnmount(() => { alive = false; clearPrivate(); window.removeEventListener('beforeunload', beforeUnload) })
+onMounted(() => { window.addEventListener('beforeunload', beforeUnload); document.addEventListener('keydown', trapDialogTab, true); const saved = safeStorage.get('tangwz:couple-token'); if (saved) void login(saved) })
+onBeforeUnmount(() => { alive = false; clearPrivate(); window.removeEventListener('beforeunload', beforeUnload); document.removeEventListener('keydown', trapDialogTab, true) })
 </script>
 
 <template>
@@ -773,7 +855,7 @@ onBeforeUnmount(() => { alive = false; clearPrivate(); window.removeEventListene
         <h2>两个人的旅程</h2>
         <p class="travel-unlock-sub">输入情侣口令，解锁旅行计划与走过的每一站</p>
         <label for="travel-token">情侣口令</label>
-        <div class="form-row"><input id="travel-token" v-model="candidate" class="field" type="password" autocomplete="current-password" :disabled="authenticating" required /><button class="travel-primary" :disabled="authenticating">{{ authenticating ? '正在解锁…' : '解锁' }}</button></div>
+        <div class="form-row"><input ref="unlockInput" id="travel-token" v-model="candidate" class="field" type="password" autocomplete="current-password" :disabled="authenticating" required /><button class="travel-primary" :disabled="authenticating">{{ authenticating ? '正在解锁…' : '解锁' }}</button></div>
         <p v-if="authError" class="travel-error" role="alert">{{ authError }}</p>
       </form>
 
@@ -857,11 +939,11 @@ onBeforeUnmount(() => { alive = false; clearPrivate(); window.removeEventListene
     </main>
     <Lightbox v-if="lightbox" :images="lightbox.images" :index="lightbox.index" @close="lightbox = null" />
     <TravelStoryPlayer v-if="storyState" :slides="storyState.slides" :title="storyState.title" @close="storyState = null" />
-    <div v-if="posterOpen" class="travel-poster-backdrop" role="dialog" aria-modal="true" aria-label="旅行足迹海报" @click.self="closePoster" @keydown.esc="closePoster">
+    <div v-if="posterOpen" class="travel-poster-backdrop" role="dialog" data-travel-focus-dialog aria-modal="true" aria-label="旅行足迹海报" @click.self="closePoster" @keydown.esc="closePoster" @keydown="trapDialogTab">
       <div class="travel-poster-modal">
         <header class="travel-poster-head">
           <h3>旅行足迹海报</h3>
-          <button class="travel-icon" type="button" aria-label="关闭海报" @click="closePoster"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.close" /></svg></button>
+          <button ref="posterCloseButton" class="travel-icon" type="button" aria-label="关闭海报" @click="closePoster"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.close" /></svg></button>
         </header>
         <div class="travel-poster-body"><canvas ref="posterCanvas" class="travel-poster-canvas" /></div>
         <footer class="travel-poster-foot">
@@ -870,11 +952,11 @@ onBeforeUnmount(() => { alive = false; clearPrivate(); window.removeEventListene
         </footer>
       </div>
     </div>
-    <div v-if="shareCardOpen && selectedTrip" class="travel-poster-backdrop" role="dialog" aria-modal="true" aria-label="旅行分享卡" @click.self="closeShareCard" @keydown.esc="closeShareCard">
+    <div v-if="shareCardOpen && selectedTrip" class="travel-poster-backdrop" role="dialog" data-travel-focus-dialog aria-modal="true" aria-label="旅行分享卡" @click.self="closeShareCard" @keydown.esc="closeShareCard" @keydown="trapDialogTab">
       <div class="travel-poster-modal travel-share-modal">
         <header class="travel-poster-head">
           <h3>旅行分享卡</h3>
-          <button class="travel-icon" type="button" aria-label="关闭分享卡" @click="closeShareCard"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.close" /></svg></button>
+          <button ref="shareCloseButton" class="travel-icon" type="button" aria-label="关闭分享卡" @click="closeShareCard"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.close" /></svg></button>
         </header>
         <div class="travel-share-card">
           <div class="travel-share-modes" role="group" aria-label="分享模板">

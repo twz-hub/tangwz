@@ -23,9 +23,10 @@ class HttpError extends Error {
   constructor(status) { super('Synthetic request failed'); this.status = status }
 }
 
-function fixture(api = {}, { confirm = () => true, query = {}, getElementById = () => null } = {}) {
+function fixture(api = {}, { confirm = () => true, query = {}, getElementById = () => null, clipboard = { writeText: async () => {} } } = {}) {
   const storage = new Map()
   const module = { exports: {} }
+  const document = { activeElement: null, getElementById }
   const travel = {
     listTrips: async () => ({ trips: [], hasMore: false }),
     listPlaces: async () => ({ places: [], hasMore: false }),
@@ -50,17 +51,25 @@ function fixture(api = {}, { confirm = () => true, query = {}, getElementById = 
     module, exports: module.exports,
     require: (name) => name in mocks ? mocks[name] : name.endsWith('.vue') ? {} : require(name),
     window: { confirm, addEventListener() {}, removeEventListener() {} },
-    document: { getElementById }, AbortController, crypto, console, Error,
+    document, navigator: { clipboard }, AbortController, crypto, console, Error,
   })
   const state = module.exports.default.setup({}, { expose() {} })
-  return { state, storage }
+  return { state, storage, document }
+}
+
+function focusable(document, name, attributes = {}) {
+  return Object.freeze({
+    name,
+    isConnected: true,
+    getAttribute(key) { return attributes[key] ?? null },
+    focus() { document.activeElement = this },
+  })
 }
 
 const trip = (id) => ({
   id, title: `Trip ${id}`, destination: 'Synthetic city', start_date: '2026-11-21', end_date: '2026-11-22',
   status: 'completed', itinerary: [], checklist: [], author: 'tangwz', journal_id: null, version: 1,
 })
-
 function renderControl(state, matches) {
   const module = { exports: {} }
   vm.runInNewContext(template, {
@@ -78,6 +87,10 @@ function renderControl(state, matches) {
     }
   }
   return visit(module.exports.render({}, [], {}, vue.proxyRefs(state)))
+}
+function fireKeydown(node, event) {
+  const handlers = Array.isArray(node?.props?.onKeydown) ? node.props.onKeydown : [node?.props?.onKeydown]
+  for (const handler of handlers) if (typeof handler === 'function') handler(event)
 }
 
 test('switching from the photo wall loads trips and focuses the plans tab', async () => {
@@ -295,6 +308,89 @@ test('locking while login waits for the first trip page permits a new login and 
   assert.equal(state.authenticating.value, false)
 })
 
+test('locking or expiring the session clears transient travel previews and share options', async () => {
+  const setupPreview = state => {
+    state.posterOpen.value = true
+    state.shareCardOpen.value = true
+    state.storyState.value = { title: 'Synthetic story', slides: [] }
+    state.shareTemplate.value = 'markdown'
+    state.shareIncludeItinerary.value = false
+    state.shareIncludeChecklist.value = true
+    state.shareNote.value = 'Transient note'
+    state.deleteTarget.value = 'place'
+    state.dragTarget.value = 'place'
+    state.candidate.value = 'test-token-pending'
+    state.tripsMore.value = true
+    state.placesMore.value = true
+    state.notice.value = 'Previous success'
+    state.error.value = 'Previous error'
+  }
+
+  const locked = fixture({ listTrips: async () => ({ trips: [trip(1)], hasMore: false }) })
+  await locked.state.login('tangwz')
+  const lockedInput = focusable(locked.document, 'unlock-input')
+  locked.state.unlockInput.value = lockedInput
+  setupPreview(locked.state)
+  locked.state.lock()
+  await vue.nextTick()
+  assert.equal(locked.state.posterOpen.value, false)
+  assert.equal(locked.state.shareCardOpen.value, false)
+  assert.equal(locked.state.storyState.value, null)
+  assert.equal(locked.state.shareTemplate.value, 'summary')
+  assert.equal(locked.state.shareIncludeItinerary.value, true)
+  assert.equal(locked.state.shareIncludeChecklist.value, false)
+  assert.equal(locked.state.shareNote.value, '')
+  assert.equal(locked.state.deleteTarget.value, null)
+  assert.equal(locked.state.dragTarget.value, null)
+  assert.equal(locked.state.candidate.value, '')
+  assert.equal(locked.document.activeElement?.name, 'unlock-input')
+
+  const expired = fixture({ listTrips: async () => ({ trips: [trip(1)], hasMore: false }) })
+  await expired.state.login('tangwz')
+  const expiredInput = focusable(expired.document, 'expired-unlock-input')
+  expired.state.unlockInput.value = expiredInput
+  setupPreview(expired.state)
+  expired.state.handleError(new HttpError(401))
+  await vue.nextTick()
+  assert.equal(expired.state.posterOpen.value, false)
+  assert.equal(expired.state.shareCardOpen.value, false)
+  assert.equal(expired.state.storyState.value, null)
+  assert.equal(expired.state.shareTemplate.value, 'summary')
+  assert.equal(expired.state.shareIncludeItinerary.value, true)
+  assert.equal(expired.state.shareIncludeChecklist.value, false)
+  assert.equal(expired.state.shareNote.value, '')
+  assert.equal(expired.state.deleteTarget.value, null)
+  assert.equal(expired.state.dragTarget.value, null)
+  assert.equal(expired.state.candidate.value, '')
+  assert.equal(expired.state.tripsMore.value, false)
+  assert.equal(expired.state.placesMore.value, false)
+  assert.equal(expired.state.notice.value, '')
+  assert.equal(expired.state.error.value, '')
+  assert.equal(expired.document.activeElement?.name, 'expired-unlock-input')
+})
+
+test('a successful delete followed by an expired refresh cannot restore the stale confirmation or success notice', async () => {
+  let listCalls = 0
+  const { state } = fixture({
+    listTrips: async () => {
+      if (++listCalls === 1) return { trips: [trip(1)], hasMore: true }
+      throw new HttpError(401)
+    },
+    deleteTrip: async () => {},
+  })
+  await state.login('test-token')
+  state.deleteTarget.value = 'trip'
+  state.dragTarget.value = 'archive'
+
+  await state.removeSelected()
+
+  assert.equal(state.author.value, null)
+  assert.equal(state.deleteTarget.value, null)
+  assert.equal(state.dragTarget.value, null)
+  assert.equal(state.tripsMore.value, false)
+  assert.equal(state.notice.value, '')
+})
+
 test('an expired archive draft keeps its author and original trip when that trip is outside the refreshed page', async () => {
   let calls = 0
   const offsets = []
@@ -471,4 +567,197 @@ test('a failed trip deletion leaves its archive draft attached to the original t
   assert.equal(state.archivePhotos.value[0].caption, 'Keep this photo')
   assert.match(state.error.value, /Synthetic deletion failed/)
   assert.equal(state.busy.value, false)
+})
+
+test('a failed place edit keeps the new draft without claiming it was saved', async () => {
+  const place = { id: 1, name: 'Park', city: 'City', visited_on: '2026-11-21', note: '', photos: [], version: 1 }
+  const { state } = fixture({
+    createPlace: async () => place,
+    listPlaces: async () => ({ places: [place], hasMore: false }),
+    updatePlace: async () => { throw new Error('Second save failed') },
+  }, { query: { view: 'places' } })
+  await state.login('test-token-place')
+  state.startPlace()
+  state.placeForm.value.name = place.name
+  await state.savePlace()
+  assert.equal(state.notice.value, '这一站已保存')
+
+  state.editPlace()
+  state.placeForm.value.note = 'New details'
+  await state.savePlace()
+  assert.match(state.error.value, /Second save failed/)
+  assert.equal(state.placeEditor.value, true)
+  assert.equal(state.placeForm.value.note, 'New details')
+  assert.equal(state.notice.value, '')
+})
+
+test('a saved trip does not claim the list refreshed when the follow-up read fails', async () => {
+  let reads = 0
+  const saved = trip(1)
+  const { state } = fixture({
+    listTrips: async () => { if (++reads === 1) return { trips: [], hasMore: false }; throw new Error('Trip refresh failed') },
+    createTrip: async () => saved,
+  })
+  await state.login('test-token-trip')
+  state.editTrip(null)
+  await state.saveTrip()
+  assert.match(state.error.value, /Trip refresh failed/)
+  assert.equal(state.notice.value, '')
+})
+
+test('a deleted trip does not claim success when its follow-up read fails', async () => {
+  let reads = 0
+  const { state } = fixture({
+    listTrips: async () => { if (++reads === 1) return { trips: [trip(1)], hasMore: false }; throw new Error('Delete refresh failed') },
+    deleteTrip: async () => {},
+  })
+  await state.login('test-token-delete-refresh')
+  state.deleteTarget.value = 'trip'
+  await state.removeSelected()
+  assert.match(state.error.value, /Delete refresh failed/)
+  assert.equal(state.notice.value, '')
+})
+
+test('a failed second deletion does not show the previous deletion success', async () => {
+  const trips = [trip(1), trip(2)]
+  const { state } = fixture({
+    listTrips: async () => ({ trips: [...trips], hasMore: false }),
+    deleteTrip: async (_token, id) => {
+      if (id === 2) throw new Error('Second delete failed')
+      trips.shift()
+    },
+  })
+  await state.login('test-token-delete')
+  state.deleteTarget.value = 'trip'
+  await state.removeSelected()
+  assert.equal(state.notice.value, '记录已删除')
+  assert.equal(state.selectedTrip.value.id, 2)
+
+  state.deleteTarget.value = 'trip'
+  await state.removeSelected()
+  assert.match(state.error.value, /Second delete failed/)
+  assert.equal(state.selectedTrip.value.id, 2)
+  assert.equal(state.notice.value, '')
+})
+
+test('travel dialogs focus their close control and return focus when closed', async () => {
+  const { state, document } = fixture({ listTrips: async () => ({ trips: [trip(1)], hasMore: false }) })
+  const posterOpener = focusable(document, 'poster-opener')
+  const posterClose = focusable(document, 'poster-close')
+  const shareOpener = focusable(document, 'share-opener')
+  const shareClose = focusable(document, 'share-close')
+
+  await state.login('tangwz')
+  state.posterCloseButton.value = posterClose
+  document.activeElement = focusable(document, 'unrelated-control')
+  await state.openPoster({ currentTarget: posterOpener })
+  assert.equal(document.activeElement?.name, posterClose.name)
+  const posterDialog = renderControl(state, node => node.props?.role === 'dialog' && node.props?.['aria-label'] === '旅行足迹海报')
+  assert.ok(posterDialog?.props?.onKeydown)
+  fireKeydown(posterDialog, { key: 'Escape' })
+  assert.equal(state.posterOpen.value, false)
+  assert.equal(document.activeElement?.name, posterOpener.name)
+
+  state.shareCloseButton.value = shareClose
+  document.activeElement = focusable(document, 'another-unrelated-control')
+  await state.openShareCard({ currentTarget: shareOpener })
+  assert.equal(document.activeElement?.name, shareClose.name)
+  const shareDialog = renderControl(state, node => node.props?.role === 'dialog' && node.props?.['aria-label'] === '旅行分享卡')
+  assert.ok(shareDialog?.props?.onKeydown)
+  fireKeydown(shareDialog, { key: 'Escape' })
+  assert.equal(state.shareCardOpen.value, false)
+  assert.equal(document.activeElement?.name, shareOpener.name)
+})
+
+test('travel dialog Tab navigation stays within the modal controls', async () => {
+  const { state, document } = fixture({ listTrips: async () => ({ trips: [trip(1)], hasMore: false }) })
+  const opener = focusable(document, 'share-opener')
+  const close = focusable(document, 'share-close')
+  const note = focusable(document, 'share-note')
+  const action = focusable(document, 'share-action')
+  const hidden = focusable(document, 'hidden', { 'aria-hidden': 'true' })
+  await state.login('test-token')
+  state.shareCloseButton.value = close
+  document.activeElement = opener
+  await state.openShareCard({ currentTarget: opener })
+  const dialog = renderControl(state, node => node.props?.role === 'dialog' && node.props?.['aria-label'] === '旅行分享卡')
+  const controls = [close, note, action, hidden]
+  const modal = { matches: () => true, querySelectorAll: () => controls, contains: element => controls.includes(element) }
+  document.querySelector = () => modal
+  function tabFrom(control, shiftKey = false) {
+    control.focus()
+    const event = { key: 'Tab', shiftKey, currentTarget: modal, prevented: false, preventDefault() { this.prevented = true } }
+    fireKeydown(dialog, event)
+    return event.prevented
+  }
+  assert.equal(tabFrom(note), false)
+  assert.equal(tabFrom(note, true), false)
+  assert.equal(tabFrom(action), true)
+  assert.equal(document.activeElement, close)
+  assert.equal(tabFrom(close, true), true)
+  assert.equal(document.activeElement, action)
+})
+
+test('share copy feedback uses the operation snapshot and cannot cross a locked session', async () => {
+  let resolveCopy
+  const pendingCopy = new Promise(resolve => { resolveCopy = resolve })
+  const { state } = fixture({ listTrips: async () => ({ trips: [trip(1)], hasMore: false }) }, {
+    clipboard: { writeText: async () => pendingCopy },
+  })
+  await state.login('test-token')
+  state.shareTemplate.value = 'markdown'
+  const copying = state.copyShareCard()
+  state.shareTemplate.value = 'summary'
+  state.lock()
+  await state.login('test-token')
+  resolveCopy()
+  await copying
+  assert.equal(state.notice.value, '')
+  assert.equal(state.error.value, '')
+})
+
+test('share copy feedback keeps the template label captured before clipboard completion', async () => {
+  let resolveCopy
+  const pendingCopy = new Promise(resolve => { resolveCopy = resolve })
+  const { state } = fixture({ listTrips: async () => ({ trips: [trip(1)], hasMore: false }) }, {
+    clipboard: { writeText: async () => pendingCopy },
+  })
+  await state.login('test-token')
+  state.shareTemplate.value = 'markdown'
+  const copying = state.copyShareCard()
+  state.shareTemplate.value = 'summary'
+  resolveCopy()
+  await copying
+  assert.equal(state.notice.value, '已复制 Markdown 行程单')
+})
+
+test('a late clipboard error after session expiry cannot reach the next session', async () => {
+  let rejectCopy
+  const pending = new Promise((_, reject) => { rejectCopy = reject })
+  const { state } = fixture({ listTrips: async () => ({ trips: [trip(1)], hasMore: false }) }, {
+    clipboard: { writeText: () => pending },
+  })
+  await state.login('test-token-copy')
+  const copying = state.copyShareCard()
+  state.handleError(new HttpError(401))
+  await state.login('test-token-new')
+  rejectCopy(new Error('Old copy failed'))
+  await copying
+  assert.equal(state.error.value, '')
+})
+
+test('a clipboard failure clears the previous copy success and a retry clears the failure', async () => {
+  let attempts = 0
+  const { state } = fixture({ listTrips: async () => ({ trips: [trip(1)], hasMore: false }) }, {
+    clipboard: { writeText: async () => { if (++attempts === 2) throw new Error('Write failed') } },
+  })
+  await state.login('test-token-copy')
+  await state.copyShareCard()
+  assert.equal(state.notice.value, '已复制旅行分享卡文案')
+  await state.copyShareCard()
+  assert.match(state.error.value, /复制失败/)
+  assert.equal(state.notice.value, '')
+  await state.copyShareCard()
+  assert.equal(state.notice.value, '已复制旅行分享卡文案')
+  assert.equal(state.error.value, '')
 })

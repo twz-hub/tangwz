@@ -175,7 +175,9 @@ function version(body: Record<string, unknown>): number {
 }
 
 function offset(url: URL): number {
-  const raw = url.searchParams.get('offset') ?? '0'
+  const offsets = url.searchParams.getAll('offset')
+  if (offsets.length > 1) throw new TravelError('分页参数 offset 重复')
+  const raw = offsets[0] ?? '0'
   if (!/^\d+$/.test(raw)) throw new TravelError('分页位置不正确')
   const value = Number(raw)
   if (!Number.isSafeInteger(value) || value > 10_000) throw new TravelError('分页已超出范围')

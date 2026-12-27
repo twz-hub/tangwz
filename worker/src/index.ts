@@ -685,6 +685,8 @@ export default {
 
     // ---------- 文章列表（仅已发布） ----------
     if (path === '/api/posts' && request.method === 'GET') {
+      const repeated = ['limit', 'offset'].find(key => url.searchParams.getAll(key).length > 1)
+      if (repeated) return json({ error: `文章目录分页参数 ${repeated} 重复` }, env, request, 400)
       const limit = pageInteger(url.searchParams.get('limit'), 20, 1, 50)
       // OFFSET 是逐行扫描丢弃，不封顶的深分页一次查询就能空转拖垮 D1；公开接口按当前量级 1 万行封顶足够
       const offset = pageInteger(url.searchParams.get('offset'), 0, 0, Number.MAX_SAFE_INTEGER)

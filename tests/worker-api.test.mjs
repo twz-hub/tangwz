@@ -133,6 +133,24 @@ test('post pagination normalizes fractional and non-finite parameters', async (t
   assert.equal((await infinite.json()).posts.length, 3)
 })
 
+test('post pagination rejects repeated limit or offset but ignores unrelated query keys', async (t) => {
+  const { request, sqlite } = fixture(t)
+  seedPost(sqlite, 'first', 'tangwz', 'published', 1)
+  seedPost(sqlite, 'second', 'tangwz', 'published', 2)
+  const page = await request('/api/posts?limit=1&offset=1&tag=a&tag=b')
+  assert.equal(page.status, 200)
+  assert.deepEqual((await page.json()).posts.map((p) => p.slug), ['first'])
+
+  for (const query of ['limit=1&limit=2', 'offset=0&offset=1', 'limit=1&limit=1', 'offset=&offset=0']) {
+    const response = await request(`/api/posts?${query}`)
+    assert.equal(response.status, 400, query)
+    assert.equal(response.headers.get('Cache-Control'), 'no-store', query)
+    const body = await response.json()
+    assert.match(body.error, /重复/, query)
+    assert.equal('posts' in body, false, query)
+  }
+})
+
 test('post pagination rejects positions beyond its scan limit without replaying the capped page', async (t) => {
   const { request, sqlite } = fixture(t)
   sqlite.exec(`WITH RECURSIVE sequence(n) AS (
