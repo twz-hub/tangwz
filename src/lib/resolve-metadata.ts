@@ -2,7 +2,7 @@ import { articleMetadata, errorMetadata, normalizedPath, pageMetadata } from './
 
 export async function resolveMetadata(path: string, apiOrigin: string, request: typeof fetch = fetch) {
   path = normalizedPath(path)
-  const article = /^\/blog\/([^/]+)$/.exec(path)
+  const article = /^\/blog\/([^/]+)$/i.exec(path)
   if (!article) return pageMetadata(path)
   let decodedSlug: string
   let slug: string

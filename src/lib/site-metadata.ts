@@ -96,19 +96,21 @@ const pages: Record<string, [string, string]> = {
 export function normalizedPath(path: string): string {
   if (typeof path !== 'string') return '/'
   const pathname = path.split(/[?#]/, 1)[0]!
-  return pathname === '/' ? '/' : pathname.replace(/\/+$/, '')
+  return pathname === '/' ? '/' : pathname.endsWith('/') && !pathname.endsWith('//') ? pathname.slice(0, -1) : pathname
 }
 
 export function pageMetadata(path: string): PageMetadata {
   path = normalizedPath(path)
-  const page = pages[path]
-  const article = /^\/blog\/[^/]+$/.test(path)
+  const lowerPath = path.toLowerCase()
+  const page = pages[lowerPath]
+  const article = /^\/blog\/[^/]+$/i.test(path)
+  const canonicalPath = page ? lowerPath : article ? path.replace(/^\/blog/i, '/blog') : path
   return {
     title: page?.[0] ?? (article ? 'Blog' : '404'),
     description: page?.[1] ?? (article ? pages['/blog']![1] : '\u9875\u9762\u4e0d\u5b58\u5728\u3002'),
-    path,
+    path: canonicalPath,
     type: article ? 'article' : 'website',
-    noindex: !page && !article || path.startsWith('/admin') || ['/todos', '/trips', '/memories'].includes(path),
+    noindex: !page && !article || lowerPath.startsWith('/admin') || ['/todos', '/trips', '/memories'].includes(lowerPath),
     status: page || article ? 200 : 404,
   }
 }

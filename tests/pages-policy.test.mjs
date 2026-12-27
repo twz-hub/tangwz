@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import vm from 'node:vm'
 import ts from 'typescript'
+import { createMemoryHistory, createRouter } from 'vue-router'
 import * as metadata from '../src/lib/site-metadata.ts'
 import * as resolver from '../src/lib/resolve-metadata.ts'
 
@@ -50,6 +51,17 @@ async function sitemapResponse(method = 'GET') {
   })
 }
 
+const routeParityRouter = createRouter({
+  history: createMemoryHistory(),
+  routes: [
+    { path: '/', name: 'home', component: {} },
+    { path: '/blog', name: 'blog', component: {} },
+    { path: '/blog/:slug', name: 'blog-post', component: {} },
+    { path: '/love', name: 'love', component: {} },
+    { path: '/:pathMatch(.*)*', name: 'not-found', component: {} },
+  ],
+})
+
 test('HTML responses allow the Cloudflare base and versioned beacon without opening arbitrary scripts', async () => {
   const policy = directives((await response()).headers.get('Content-Security-Policy-Report-Only'))
   assert.deepEqual(policy['script-src'], [
@@ -76,6 +88,38 @@ test('public, private and missing GET/HEAD HTML keep enforced protections and th
       assert.equal(result.headers.get('X-Content-Type-Options'), 'nosniff')
       if (method === 'HEAD') assert.equal(await result.text(), '')
     }
+  }
+})
+
+test('Pages status agrees with case-insensitive client routes and optional single trailing slash', async () => {
+  for (const [path, expectedStatus] of [
+    ['/BLOG', 200],
+    ['/lOvE/', 200],
+    ['/blog//', 404],
+    ['/blog///', 404],
+  ]) {
+    assert.equal(routeParityRouter.resolve(path).name === 'not-found' ? 404 : 200, expectedStatus, `client route ${path}`)
+    const result = await response(path)
+    assert.equal(result.status, expectedStatus, `Pages route ${path}`)
+    if (expectedStatus === 404) assert.equal(result.headers.get('X-Robots-Tag'), 'noindex, nofollow')
+  }
+})
+
+test('mixed-case published article routes preserve the canonical slug and no-store HTML policy', async () => {
+  const originalFetch = globalThis.fetch
+  try {
+    globalThis.fetch = async (input) => {
+      assert.equal(String(input), 'https://srv.tangwz.cn/api/posts/CaseSensitive')
+      return Response.json({ post: { status: 'published', title: 'Case-sensitive slug', summary: 'Summary' } })
+    }
+    for (const method of ['GET', 'HEAD']) {
+      const result = await response('/BlOg/CaseSensitive', method)
+      assert.equal(result.status, 200)
+      assert.equal(result.headers.get('Cache-Control'), 'no-store')
+      if (method === 'HEAD') assert.equal(await result.text(), '')
+    }
+  } finally {
+    globalThis.fetch = originalFetch
   }
 })
 

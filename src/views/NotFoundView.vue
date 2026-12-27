@@ -60,7 +60,8 @@ export default {
       if (target) window.location.assign(target.url)
     },
     goBack(): void {
-      if (window.history.length > 1) window.history.back()
+      const previousRoute = window.history.state?.back
+      if (typeof previousRoute === 'string' && previousRoute.length > 0) window.history.back()
       else window.location.assign('/')
     },
     goHome(): void {
