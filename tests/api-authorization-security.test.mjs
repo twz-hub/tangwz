@@ -14,7 +14,6 @@ const schema = readFileSync(new URL('../worker/schema.sql', import.meta.url), 'u
 const authors = ['tangwz', 'lixq']
 const tokenFor = (author) => `test-${author}`
 const postInput = (patch = {}) => ({ title: 'Updated title', content_md: 'Updated private content', status: 'draft', ...patch })
-const privateTables = ['posts', 'couple_moments', 'couple_dates', 'couple_wishes', 'couple_todos', 'nest_journal', 'couple_trips', 'couple_places']
 
 function fixture(t) {
   const sqlite = new DatabaseSync(':memory:')
@@ -85,6 +84,17 @@ function fixture(t) {
 
 test('anonymous and invalid credentials cannot read private collections or perform any protected write', async (t) => {
   const { sqlite, request } = fixture(t)
+  sqlite.exec("INSERT INTO guestbook(id,nickname,content,created_at) VALUES(1,'Guest','Kept message',1)")
+  const businessTables = sqlite.prepare(`SELECT name FROM sqlite_schema
+    WHERE type = 'table' AND name NOT GLOB 'sqlite_*' AND name != 'rate_limit'`).all()
+  sqlite.exec('CREATE TEMP TABLE business_writes (resource TEXT, operation TEXT)')
+  for (const { name } of businessTables) {
+    for (const operation of ['INSERT', 'UPDATE', 'DELETE']) {
+      sqlite.exec(`CREATE TEMP TRIGGER record_${name}_${operation} AFTER ${operation} ON main.${name}
+        BEGIN INSERT INTO business_writes VALUES ('${name}', '${operation}'); END`)
+    }
+  }
+  const writes = sqlite.prepare('SELECT * FROM business_writes')
   const routes = [
     ['/api/admin/posts', 'GET'], ['/api/admin/posts/tangwz-draft', 'GET'], ['/api/admin/posts', 'POST'], ['/api/admin/posts/tangwz-draft', 'DELETE'],
     ['/api/couple/check', 'GET'], ['/api/couple/profile', 'PUT'], ['/api/site/settings', 'PUT'],
@@ -103,9 +113,9 @@ test('anonymous and invalid credentials cannot read private collections or perfo
       const response = await request(path, { token, method, ...(['POST', 'PUT', 'DELETE'].includes(method) ? { body: {} } : {}) })
       assert.equal(response.status, 401, `${method} ${path}`)
       assert.equal(response.headers.get('Cache-Control'), 'no-store', path)
+      assert.deepEqual(writes.all(), [], `${method} ${path} must not write business data`)
     }
   }
-  for (const table of privateTables) assert.equal(sqlite.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n, table === 'posts' ? 4 : 2, table)
 })
 
 test('drafts stay author-scoped in lists and both detail routes while published posts remain public', async (t) => {
