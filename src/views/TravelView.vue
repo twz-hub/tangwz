@@ -60,7 +60,9 @@ const lightbox = ref<{ images: string[]; index: number } | null>(null)
 const storyState = ref<{ title: string; slides: TravelStorySlide[] } | null>(null)
 const posterOpen = ref(false)
 const posterCanvas = ref<HTMLCanvasElement | null>(null)
+const posterCloseButton = ref<HTMLButtonElement | null>(null)
 const shareCardOpen = ref(false)
+const shareCloseButton = ref<HTMLButtonElement | null>(null)
 const shareTemplate = ref<TravelShareTemplate>('summary')
 const shareIncludeItinerary = ref(true)
 const shareIncludeChecklist = ref(false)
@@ -191,14 +193,36 @@ const paths = {
   calendar: 'M7 2v2M17 2v2M3.5 8.5h17M5 4h14a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z',
 }
 const newId = (): string => crypto.randomUUID()
+let posterRestoreFocus: HTMLElement | null = null
+let shareRestoreFocus: HTMLElement | null = null
+
+function activeFocusableElement(): HTMLElement | null {
+  const active = document.activeElement
+  return active && typeof (active as HTMLElement).focus === 'function' ? active as HTMLElement : null
+}
+
+function restoreFocus(target: HTMLElement | null): void {
+  if (target && target.isConnected !== false) target.focus({ preventScroll: true })
+}
 
 function stopRequests(): void { listController?.abort(); detailController?.abort(); generation++; actionId++; loading.value = false; busy.value = false; imageBusy.value = false; authenticating.value = false }
+function resetTransientPreviews(): void {
+  storyState.value = null
+  posterOpen.value = false
+  shareCardOpen.value = false
+  posterRestoreFocus = null
+  shareRestoreFocus = null
+  shareTemplate.value = 'summary'
+  shareIncludeItinerary.value = true
+  shareIncludeChecklist.value = false
+  shareNote.value = ''
+}
 function clearPrivate(): void {
   stopRequests()
   trips.value = []; places.value = []; tripsLoaded.value = false; placesLoaded.value = false; tripsMore.value = false; placesMore.value = false
   selectedTripId.value = null; selectedPlace.value = null; editingTrip.value = null; editingPlace.value = null
   tripEditor.value = false; placeEditor.value = false; archiveOpen.value = false; archiveContent.value = ''; archivePhotos.value = []
-  tripForm.value = emptyTrip(); placeForm.value = emptyPlace(); lightbox.value = null; deleteTarget.value = null
+  tripForm.value = emptyTrip(); placeForm.value = emptyPlace(); lightbox.value = null; deleteTarget.value = null; resetTransientPreviews()
   placesYear.value = 'all'; placesCity.value = 'all'; dragTarget.value = null
   draftOwner = null; tripsOffset = 0; placesOffset = 0
 }
@@ -212,6 +236,7 @@ function handleError(cause: unknown): void {
     // Keep the editor in memory so the same author can resume after authentication.
     const archiveSource = archiveDirty.value ? selectedTrip.value : null
     draftOwner = author.value
+    resetTransientPreviews()
     stopRequests(); author.value = null; token.value = ''; authenticating.value = false; authError.value = '口令已失效，请重新解锁。尚未保存的内容仍在本页。'
     trips.value = archiveSource ? [archiveSource] : []; places.value = []; selectedPlace.value = null; lightbox.value = null; tripsLoaded.value = false; placesLoaded.value = false
     tripsOffset = 0; placesOffset = 0
@@ -649,12 +674,17 @@ function renderPosterCanvas(): void {
   ctx.fillText('www.tangwz.cn · 一起出发，把走过的路留在这里', 72, H - 72)
 }
 async function openPoster(): Promise<void> {
+  posterRestoreFocus = activeFocusableElement()
   posterOpen.value = true
   await nextTick()
+  if (posterOpen.value) posterCloseButton.value?.focus({ preventScroll: true })
   renderPosterCanvas()
 }
 function closePoster(): void {
   posterOpen.value = false
+  const target = posterRestoreFocus
+  posterRestoreFocus = null
+  restoreFocus(target)
 }
 function downloadPoster(): void {
   const canvas = posterCanvas.value
@@ -664,12 +694,18 @@ function downloadPoster(): void {
   link.href = canvas.toDataURL('image/png')
   link.click()
 }
-function openShareCard(): void {
+async function openShareCard(): Promise<void> {
   if (!selectedTrip.value) return
+  shareRestoreFocus = activeFocusableElement()
   shareCardOpen.value = true
+  await nextTick()
+  if (shareCardOpen.value) shareCloseButton.value?.focus({ preventScroll: true })
 }
 function closeShareCard(): void {
   shareCardOpen.value = false
+  const target = shareRestoreFocus
+  shareRestoreFocus = null
+  restoreFocus(target)
 }
 async function copyShareCard(): Promise<void> {
   if (!selectedTrip.value) return
@@ -861,7 +897,7 @@ onBeforeUnmount(() => { alive = false; clearPrivate(); window.removeEventListene
       <div class="travel-poster-modal">
         <header class="travel-poster-head">
           <h3>旅行足迹海报</h3>
-          <button class="travel-icon" type="button" aria-label="关闭海报" @click="closePoster"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.close" /></svg></button>
+          <button ref="posterCloseButton" class="travel-icon" type="button" aria-label="关闭海报" @click="closePoster"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.close" /></svg></button>
         </header>
         <div class="travel-poster-body"><canvas ref="posterCanvas" class="travel-poster-canvas" /></div>
         <footer class="travel-poster-foot">
@@ -874,7 +910,7 @@ onBeforeUnmount(() => { alive = false; clearPrivate(); window.removeEventListene
       <div class="travel-poster-modal travel-share-modal">
         <header class="travel-poster-head">
           <h3>旅行分享卡</h3>
-          <button class="travel-icon" type="button" aria-label="关闭分享卡" @click="closeShareCard"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.close" /></svg></button>
+          <button ref="shareCloseButton" class="travel-icon" type="button" aria-label="关闭分享卡" @click="closeShareCard"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.close" /></svg></button>
         </header>
         <div class="travel-share-card">
           <div class="travel-share-modes" role="group" aria-label="分享模板">

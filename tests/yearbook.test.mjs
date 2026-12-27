@@ -37,7 +37,8 @@ test('offline yearbook includes selected inline photos and chronological text wi
     ] }),
     record({ key: 'daily:2', date: '2026-01-05', source: 'daily', title: '一月' }),
   ]))
-  assert.ok(html.indexOf('<h2>一月</h2>') < html.indexOf('<h2>十二月</h2>'))
+  const orderedRecordTitles = Array.from(html.matchAll(/<h2>(.*?)<\/h2>/g), match => match[1])
+  assert.deepEqual(orderedRecordTitles, ['一月', '十二月'])
   assert.ok(html.includes(`src="${png}"`))
   assert.ok(html.includes('<figcaption>晚饭后</figcaption>'))
   assert.match(html, /1 张远程或不可嵌入的照片未纳入离线册/)

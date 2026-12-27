@@ -114,13 +114,23 @@ function mount({ body = article([img('/one.png', { alt: '<b>caption</b>' }), img
   }
   function all(type, node = root) { return [...(node.type === type ? [node] : []), ...node.children.flatMap(child => all(type, child))] }
   function text(node = root) { return node.text + node.children.map(child => text(child)).join('') }
-  function remove(node) { const children = node.parent?.children; if (children) children.splice(children.indexOf(node), 1); node.parent = null }
+  function remove(node) {
+    const children = node.parent?.children
+    if (children) children.splice(children.indexOf(node), 1)
+    if (document.activeElement && node.contains(document.activeElement)) document.activeElement = document.body
+    node.parent = null
+  }
   const renderer = vue.createRenderer({
-    createElement: type => new Node(type), createText: text => new Node('#text', text), createComment: text => new Node('#comment', text),
+    createElement: type => vue.markRaw(new Node(type)), createText: text => new Node('#text', text), createComment: text => new Node('#comment', text),
     setText: (node, text) => { node.text = text }, setElementText: (node, text) => { node.text = text; node.children = [] },
     parentNode: node => node.parent, nextSibling: node => node.parent?.children[node.parent.children.indexOf(node) + 1] ?? null,
     insert(node, parent, anchor = null) { if (node.parent) remove(node); node.parent = parent; const index = anchor ? parent.children.indexOf(anchor) : -1; parent.children.splice(index < 0 ? parent.children.length : index, 0, node) },
-    remove, patchProp: (node, key, previous, next) => { node.props[key] = next }, querySelector: selector => selector === 'body' ? document.body : null,
+    remove,
+    patchProp(node, key, previous, next) {
+      node.props[key] = next
+      if (key === 'data-image-revision') node.dataset.imageRevision = String(next)
+    },
+    querySelector: selector => selector === 'body' ? document.body : null,
   })
   const runtime = { ...vue, Transition: { inheritAttrs: false, setup(_, { slots }) { return () => slots.default?.() } } }
   function evaluate(code, imports) {
@@ -208,6 +218,49 @@ test('parent inline viewer is cleared before gallery Lightbox mount without stac
     assert.equal(h.page.inert, false)
     assert.equal(h.document.body.style.overflow, 'scroll')
     assert.equal(h.document.activeElement, h.thumbnails()[0])
+  } finally { h.unmount() }
+})
+
+test('removing a focused retry button keeps focus in the viewer without moving focus from stable controls', async () => {
+  const h = mount()
+  try {
+    await settle()
+    const trigger = h.thumbnails()[0]
+    await h.click(trigger); await settle(); h.flushFrames()
+    const dialog = h.dialogs()[0]
+    const button = label => h.all('button', dialog).find(node => node.props['aria-label'] === label)
+    const close = button('关闭')
+    const next = button('下一张')
+    const showError = async () => {
+      const image = h.all('img', dialog)[0]
+      image.props.onError({ target: image })
+      await settle()
+      const retry = button('重新加载图片')
+      assert.ok(retry?.isConnected)
+      return retry
+    }
+
+    const retry = await showError()
+    retry.focus()
+    retry.props.onClick({ stopPropagation() {} })
+    await settle()
+    assert.equal(retry.isConnected, false)
+    assert.equal(h.document.activeElement?.props['aria-label'], '关闭', 'focus after retry')
+
+    const retryAfterFailure = await showError()
+    retryAfterFailure.focus()
+    h.key('ArrowRight')
+    await settle()
+    assert.equal(retryAfterFailure.isConnected, false)
+    assert.equal(h.document.activeElement, close)
+
+    await showError()
+    next.focus()
+    h.key('ArrowRight')
+    await settle()
+    assert.equal(h.document.activeElement, next)
+    h.key('Escape'); await settle()
+    assert.equal(h.document.activeElement, trigger)
   } finally { h.unmount() }
 })
 

@@ -21,6 +21,7 @@ const emit = defineEmits<{ (e: 'close'): void }>()
 
 const current = ref(0)
 const closeButton = ref<HTMLButtonElement>()
+const retryButton = ref<HTMLButtonElement>()
 const dialog = ref<HTMLDivElement>()
 const imageElement = ref<HTMLImageElement>()
 const imageState = ref<'loading' | 'ready' | 'error'>('loading')
@@ -52,6 +53,9 @@ watch(
 )
 
 watch(() => [current.value, imageSource.value, imageAttempt.value], () => {
+  if (imageSource.value && retryButton.value && document.activeElement === retryButton.value) {
+    closeButton.value?.focus({ preventScroll: true })
+  }
   imageState.value = imageSource.value ? 'loading' : 'error'
   imageRevision.value += 1
 }, { immediate: true, flush: 'sync' })
@@ -231,7 +235,7 @@ onUnmounted(() => {
           <span v-if="imageState === 'loading'" class="lb-loading" role="status" aria-label="图片加载中"></span>
           <div v-else-if="imageState === 'error'" class="lb-error" role="status">
             <span>图片加载失败</span>
-            <button type="button" class="lb-retry" aria-label="重新加载图片" title="重新加载图片" @click.stop="imageAttempt++">
+            <button ref="retryButton" type="button" class="lb-retry" aria-label="重新加载图片" title="重新加载图片" @click.stop="imageAttempt++">
               <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true">
                 <path d="M17.65 6.35A7.95 7.95 0 0012 4a8 8 0 108 8h-2a6 6 0 11-1.76-4.24L13 11h8V3l-3.35 3.35z" />
               </svg>

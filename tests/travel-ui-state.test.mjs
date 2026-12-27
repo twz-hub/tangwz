@@ -26,6 +26,7 @@ class HttpError extends Error {
 function fixture(api = {}, { confirm = () => true, query = {}, getElementById = () => null } = {}) {
   const storage = new Map()
   const module = { exports: {} }
+  const document = { activeElement: null, getElementById }
   const travel = {
     listTrips: async () => ({ trips: [], hasMore: false }),
     listPlaces: async () => ({ places: [], hasMore: false }),
@@ -50,17 +51,24 @@ function fixture(api = {}, { confirm = () => true, query = {}, getElementById = 
     module, exports: module.exports,
     require: (name) => name in mocks ? mocks[name] : name.endsWith('.vue') ? {} : require(name),
     window: { confirm, addEventListener() {}, removeEventListener() {} },
-    document: { getElementById }, AbortController, crypto, console, Error,
+    document, AbortController, crypto, console, Error,
   })
   const state = module.exports.default.setup({}, { expose() {} })
-  return { state, storage }
+  return { state, storage, document }
+}
+
+function focusable(document, name) {
+  return Object.freeze({
+    name,
+    isConnected: true,
+    focus() { document.activeElement = this },
+  })
 }
 
 const trip = (id) => ({
   id, title: `Trip ${id}`, destination: 'Synthetic city', start_date: '2026-11-21', end_date: '2026-11-22',
   status: 'completed', itinerary: [], checklist: [], author: 'tangwz', journal_id: null, version: 1,
 })
-
 function renderControl(state, matches) {
   const module = { exports: {} }
   vm.runInNewContext(template, {
@@ -295,6 +303,42 @@ test('locking while login waits for the first trip page permits a new login and 
   assert.equal(state.authenticating.value, false)
 })
 
+test('locking or expiring the session clears transient travel previews and share options', async () => {
+  const setupPreview = state => {
+    state.posterOpen.value = true
+    state.shareCardOpen.value = true
+    state.storyState.value = { title: 'Synthetic story', slides: [] }
+    state.shareTemplate.value = 'markdown'
+    state.shareIncludeItinerary.value = true
+    state.shareIncludeChecklist.value = true
+    state.shareNote.value = 'Transient note'
+  }
+
+  const locked = fixture({ listTrips: async () => ({ trips: [trip(1)], hasMore: false }) })
+  await locked.state.login('tangwz')
+  setupPreview(locked.state)
+  locked.state.lock()
+  assert.equal(locked.state.posterOpen.value, false)
+  assert.equal(locked.state.shareCardOpen.value, false)
+  assert.equal(locked.state.storyState.value, null)
+  assert.equal(locked.state.shareTemplate.value, 'summary')
+  assert.equal(locked.state.shareIncludeItinerary.value, true)
+  assert.equal(locked.state.shareIncludeChecklist.value, false)
+  assert.equal(locked.state.shareNote.value, '')
+
+  const expired = fixture({ listTrips: async () => ({ trips: [trip(1)], hasMore: false }) })
+  await expired.state.login('tangwz')
+  setupPreview(expired.state)
+  expired.state.handleError(new HttpError(401))
+  assert.equal(expired.state.posterOpen.value, false)
+  assert.equal(expired.state.shareCardOpen.value, false)
+  assert.equal(expired.state.storyState.value, null)
+  assert.equal(expired.state.shareTemplate.value, 'summary')
+  assert.equal(expired.state.shareIncludeItinerary.value, true)
+  assert.equal(expired.state.shareIncludeChecklist.value, false)
+  assert.equal(expired.state.shareNote.value, '')
+})
+
 test('an expired archive draft keeps its author and original trip when that trip is outside the refreshed page', async () => {
   let calls = 0
   const offsets = []
@@ -471,4 +515,33 @@ test('a failed trip deletion leaves its archive draft attached to the original t
   assert.equal(state.archivePhotos.value[0].caption, 'Keep this photo')
   assert.match(state.error.value, /Synthetic deletion failed/)
   assert.equal(state.busy.value, false)
+})
+
+test('travel dialogs focus their close control and return focus when closed', async () => {
+  const { state, document } = fixture({ listTrips: async () => ({ trips: [trip(1)], hasMore: false }) })
+  const posterOpener = focusable(document, 'poster-opener')
+  const posterClose = focusable(document, 'poster-close')
+  const shareOpener = focusable(document, 'share-opener')
+  const shareClose = focusable(document, 'share-close')
+
+  await state.login('tangwz')
+  state.posterCloseButton.value = posterClose
+  document.activeElement = posterOpener
+  await state.openPoster()
+  assert.equal(document.activeElement?.name, posterClose.name)
+  const posterDialog = renderControl(state, node => node.props?.role === 'dialog' && node.props?.['aria-label'] === '旅行足迹海报')
+  assert.equal(typeof posterDialog?.props?.onKeydown, 'function')
+  posterDialog.props.onKeydown({ key: 'Escape' })
+  assert.equal(state.posterOpen.value, false)
+  assert.equal(document.activeElement?.name, posterOpener.name)
+
+  state.shareCloseButton.value = shareClose
+  document.activeElement = shareOpener
+  await state.openShareCard()
+  assert.equal(document.activeElement?.name, shareClose.name)
+  const shareDialog = renderControl(state, node => node.props?.role === 'dialog' && node.props?.['aria-label'] === '旅行分享卡')
+  assert.equal(typeof shareDialog?.props?.onKeydown, 'function')
+  shareDialog.props.onKeydown({ key: 'Escape' })
+  assert.equal(state.shareCardOpen.value, false)
+  assert.equal(document.activeElement?.name, shareOpener.name)
 })
