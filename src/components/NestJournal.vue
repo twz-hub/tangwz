@@ -121,6 +121,7 @@ let session = 0
 let listRequest = 0
 let detailRequest = 0
 let draftTimer: ReturnType<typeof setTimeout> | undefined
+let draftSnapshot: string | null = null
 let previousFocus: HTMLElement | null = null
 let previousOverflow = ''
 let background: HTMLElement | null = null
@@ -150,22 +151,57 @@ function chooseDate(value: string): void {
   form.value.entry_date = value
 }
 
+function readDraftSnapshot(): void {
+  draftSnapshot = safeStorage.get(draftKey.value)
+  draftAvailable.value = draftSnapshot !== null
+}
+
+function removeDraftIfCurrent(key: string, snapshot: string | null): boolean {
+  if (safeStorage.get(key) !== snapshot) return false
+  if (snapshot !== null) safeStorage.remove(key)
+  return safeStorage.get(key) === null
+}
+
 function persistDraft(): boolean {
   clearTimeout(draftTimer)
-  if (!author.value || !dirty.value) return true
+  if (!author.value) return true
+  const key = draftKey.value
+  if (!dirty.value) {
+    if (!draftAvailable.value && draftSnapshot !== null) {
+      if (!removeDraftIfCurrent(key, draftSnapshot)) {
+        storageWarning.value = '本机草稿已变化，撤回编辑未能清理旧副本。'
+        return false
+      }
+      draftSnapshot = null
+      storageWarning.value = ''
+    }
+    return true
+  }
+  if (safeStorage.get(key) !== draftSnapshot) {
+    storageWarning.value = '其他标签页已更改本机草稿。本页编辑仍保留，请先保存到书架。'
+    return false
+  }
+  if (draftAvailable.value) {
+    storageWarning.value = '已有一份未恢复的本机草稿。本页编辑仍保留，请先保存到书架。'
+    return false
+  }
   if (answerCard.value && !hasAnswerDraft.value) {
-    safeStorage.remove(draftKey.value)
-    if (safeStorage.get(draftKey.value) !== null) {
+    if (!removeDraftIfCurrent(key, draftSnapshot)) {
       storageWarning.value = '本机草稿未能清除，请再试一次。'
       return false
     }
+    draftSnapshot = null
     storageWarning.value = ''
     baseline.value = formSnapshot()
     return true
   }
-  const stored = safeStorage.set(draftKey.value, JSON.stringify({ input: form.value, version: selected.value?.version ?? null,
-    ...(answerCard.value ? { dateChosen: answerDateChosen.value } : {}) }))
-  if (stored && answerCard.value) baseline.value = formSnapshot()
+  const raw = JSON.stringify({ input: form.value, version: selected.value?.version ?? null,
+    ...(answerCard.value ? { dateChosen: answerDateChosen.value } : {}) })
+  const stored = raw === draftSnapshot || safeStorage.set(key, raw)
+  if (stored) {
+    draftSnapshot = raw
+    if (answerCard.value) baseline.value = formSnapshot()
+  }
   storageWarning.value = stored ? '' : '本机草稿空间不足，请先保存这一页，或移除部分照片。'
   return stored
 }
@@ -208,7 +244,7 @@ function resetEditor(entry: JournalEntry | null = null): void {
   error.value = ''
   storageWarning.value = ''
   deleteConfirm.value = false
-  draftAvailable.value = Boolean(safeStorage.get(draftKey.value))
+  readDraftSnapshot()
 }
 
 function checkSession(errorValue: unknown): boolean {
@@ -436,7 +472,7 @@ function openQuestion(id: Question['id']): void {
   answerCard.value = question
   form.value.title = question.prompt
   baseline.value = formSnapshot()
-  draftAvailable.value = safeStorage.get(draftKey.value) !== null
+  readDraftSnapshot()
   if (draftAvailable.value) {
     restoreDraft()
     if (editing.value) baseline.value = formSnapshot()
@@ -490,9 +526,15 @@ async function adjacentEntry(direction: number): Promise<void> {
 }
 
 function restoreDraft(): void {
+  if (pending.value) return
+  if (dirty.value) {
+    storageWarning.value = '本页有未保存的编辑，请先保存后再恢复本机草稿。'
+    return
+  }
   try {
     const sourceKey = draftKey.value
-    const value = JSON.parse(safeStorage.get(sourceKey) ?? 'null')
+    const raw = safeStorage.get(sourceKey)
+    const value = JSON.parse(raw ?? 'null')
     const input = value?.input
     if (!input || input.book !== book.value || typeof input.title !== 'string' || typeof input.content !== 'string' || typeof input.entry_date !== 'string' || !moods.some((m) => m.id === input.mood) || !Array.isArray(input.photos) || input.photos.length > 4 || !input.photos.every((p: Record<string, unknown>) => p && typeof p.id === 'string' && typeof p.dataUrl === 'string' && /^data:image\/(jpeg|png|webp);base64,/.test(p.dataUrl) && typeof p.caption === 'string')) throw new Error('草稿格式不完整')
     if (selected.value && value.version !== selected.value.version) {
@@ -510,12 +552,21 @@ function restoreDraft(): void {
     isOpen.value = true
     contentsOpen.value = false
     draftAvailable.value = false
-    if (sourceKey !== draftKey.value && persistDraft()) safeStorage.remove(sourceKey)
+    storageWarning.value = ''
+    const moved = sourceKey !== draftKey.value
+    draftSnapshot = moved ? null : raw
+    if (moved && dirty.value && persistDraft()) removeDraftIfCurrent(sourceKey, raw)
   } catch { error.value = '这份本机草稿无法读取，可以丢弃后重新记录。' }
 }
 
 function discardDraft(): void {
-  safeStorage.remove(draftKey.value)
+  if (pending.value) return
+  if (!removeDraftIfCurrent(draftKey.value, draftSnapshot)) {
+    storageWarning.value = '未能清除原草稿。请重新打开书页，确认当前草稿后再丢弃。'
+    return
+  }
+  draftSnapshot = null
+  storageWarning.value = ''
   draftAvailable.value = false
   if (answerCard.value && !editing.value) {
     error.value = ''
@@ -545,21 +596,26 @@ async function save(confirmedAnswer = false): Promise<void> {
   const currentSession = session
   saving.value = true
   error.value = ''
-  persistDraft()
+  const ownsSnapshot = persistDraft() && !draftAvailable.value
+  const snapshot = draftSnapshot
   try {
     const result = id === undefined ? await createJournalEntry(token.value, input) : await updateJournalEntry(token.value, id, input, version!)
     if (!alive || currentSession !== session) return
-    safeStorage.remove(key)
+    const retainedDraft = ownsSnapshot ? !removeDraftIfCurrent(key, snapshot) : safeStorage.get(key) !== null
     clearMemoryIndex()
     resetEditor(result)
+    if (retainedDraft) storageWarning.value = '本机的另一份草稿已保留。'
     memoryIndexOpen.value = false
     contentsOpen.value = false
     notice.value = '这一页已保存'
     await refresh()
+    if (alive && currentSession === session && listError.value) notice.value = '这一页已保存，但目录未能刷新。'
   } catch (cause) {
     if (!alive || currentSession !== session || checkSession(cause)) return
     error.value = cause instanceof HttpError && cause.status === 409
-      ? '这一页已在另一处修改，未覆盖云端。你的修改已留在本机草稿；可复制正文，或返回目录重新打开后恢复为新的一页。'
+      ? '这一页已在另一处修改，未覆盖云端。' + (ownsSnapshot && snapshot !== null && safeStorage.get(key) === snapshot
+          ? '你的修改已留在本机草稿；可复制正文，或返回目录重新打开后恢复为新的一页。'
+          : '本页修改未能暂存，请先复制未保存的内容再离开。')
       : cause instanceof Error ? cause.message : '保存失败，内容仍在这一页'
   } finally { if (alive && currentSession === session) saving.value = false }
 }
@@ -568,16 +624,18 @@ async function remove(): Promise<void> {
   if (!selected.value || pending.value) return
   const { id, version } = selected.value
   const key = draftKey.value
+  const snapshot = draftSnapshot
   const currentSession = session
   saving.value = true
   error.value = ''
   try {
     await deleteJournalEntry(token.value, id, version)
     if (!alive || currentSession !== session) return
-    safeStorage.remove(key)
+    const retainedDraft = !removeDraftIfCurrent(key, snapshot)
     clearMemoryIndex()
     entries.value = entries.value.filter((entry) => entry.id !== id)
     resetEditor()
+    if (retainedDraft) storageWarning.value = '本机的另一份草稿已保留。'
     memoryIndexOpen.value = false
     contentsOpen.value = true
     contentsPage.value = Math.min(contentsPage.value, Math.max(0, Math.ceil(entries.value.length / contentsPageSize.value) - 1))

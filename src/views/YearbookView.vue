@@ -142,7 +142,7 @@ const posterPreviewCard = computed(() => {
     milestoneSummary,
   }
 })
-const slideshowOpen = ref(false)
+const slideshowTrigger = ref<HTMLElement | null>(null)
 const showPrintStudio = ref(false)
 let alive = true
 let session = 0
@@ -352,7 +352,12 @@ const albumPhotos = computed<AlbumPhoto[]>(() => {
 function openAlbumLightbox(index: number): void {
   const images = albumPhotos.value.map((p) => p.src)
   if (!images.length) return
+  slideshowTrigger.value = null
   lightbox.value = { images, index }
+}
+
+function openSlideshow(event: Event): void {
+  if (!lightbox.value && previewRecords.value.length) slideshowTrigger.value = event.currentTarget as HTMLElement | null
 }
 
 const annualReport = computed(() => {
@@ -485,6 +490,7 @@ function scheduleDownloadCleanup(url: string): void {
 
 function clearPreview(): void {
   previewRevision++
+  slideshowTrigger.value = null
   previewController?.abort()
   previewController = undefined
   previewRecords.value = []
@@ -509,6 +515,7 @@ function clearSelection(): void {
 
 function clearData(): void {
   dataRevision++
+  lightbox.value = null
   for (const controller of controllers) controller.abort()
   controllers.clear()
   clearSelection()
@@ -523,6 +530,7 @@ function clearData(): void {
 }
 
 function lock(message = ''): void {
+  const closePreview = slideshowTrigger.value || lightbox.value
   session++
   authenticating.value = false
   clearData()
@@ -531,6 +539,9 @@ function lock(message = ''): void {
   author.value = null
   authError.value = message
   authStorage.clear()
+  if (closePreview) void nextTick(() => {
+    if (alive && !author.value) document.querySelector<HTMLElement>('#yearbook-token')?.focus({ preventScroll: true })
+  })
 }
 
 function handleFailure(cause: unknown): boolean {
@@ -1204,7 +1215,7 @@ onBeforeUnmount(() => {
         </section>
 
         <section v-if="previewRecords.length" class="yearbook-preview" tabindex="-1" aria-label="回忆册预览">
-          <header class="yearbook-section-header preview-actions"><h2>这一年，留在这里</h2><div><button class="yb-button" type="button" :disabled="!preview.length" @click="slideshowOpen = true">幻灯片</button><button class="yb-button" type="button" :aria-expanded="exportOptionsOpen" :aria-controls="`${exportInstanceId}-panel`" @click="exportOptionsOpen = !exportOptionsOpen">{{ exportOptionsOpen ? '收起数据导出' : '导出数据' }}</button><button class="yb-button" type="button" @click="showPrintStudio = !showPrintStudio"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.print" /></svg>{{ showPrintStudio ? '收起装帧' : '印前装帧' }}</button><button class="yb-button" type="button" @click="share"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.share" /></svg>分享</button><button class="yb-button" type="button" :disabled="exportingPoster" @click="exportPoster"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.download" /></svg>{{ exportingPoster ? '正在生成海报…' : '导出年鉴海报' }}</button><button class="yb-button" type="button" @click="download"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.download" /></svg>下载回忆册</button><button class="yb-button" type="button" :disabled="printing" @click="print"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.print" /></svg>{{ printing ? '准备打印…' : '打印' }}</button></div></header>
+          <header class="yearbook-section-header preview-actions"><h2>这一年，留在这里</h2><div><button class="yb-button" type="button" :disabled="!preview.length" @click="openSlideshow">幻灯片</button><button class="yb-button" type="button" :aria-expanded="exportOptionsOpen" :aria-controls="`${exportInstanceId}-panel`" @click="exportOptionsOpen = !exportOptionsOpen">{{ exportOptionsOpen ? '收起数据导出' : '导出数据' }}</button><button class="yb-button" type="button" @click="showPrintStudio = !showPrintStudio"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.print" /></svg>{{ showPrintStudio ? '收起装帧' : '印前装帧' }}</button><button class="yb-button" type="button" @click="share"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.share" /></svg>分享</button><button class="yb-button" type="button" :disabled="exportingPoster" @click="exportPoster"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.download" /></svg>{{ exportingPoster ? '正在生成海报…' : '导出年鉴海报' }}</button><button class="yb-button" type="button" @click="download"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.download" /></svg>下载回忆册</button><button class="yb-button" type="button" :disabled="printing" @click="print"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.print" /></svg>{{ printing ? '准备打印…' : '打印' }}</button></div></header>
           <section v-if="exportOptionsOpen" :id="`${exportInstanceId}-panel`" class="yb-export-panel" :aria-labelledby="`${exportInstanceId}-heading`">
             <header class="yb-export-heading"><div><h3 :id="`${exportInstanceId}-heading`">导出已选回忆数据</h3><p>仅包含本次明确选择并已生成预览的 {{ previewRecords.length }} 条记录，不会导出整个私密目录。</p></div><button class="yb-button" type="button" @click="exportOptionsOpen = false">收起</button></header>
             <div class="yb-export-controls" role="group" aria-label="结构化导出选项">
@@ -1249,9 +1260,10 @@ onBeforeUnmount(() => {
     </main>
     <Lightbox v-if="lightbox" :images="lightbox.images" :index="lightbox.index" @close="lightbox = null" />
     <YearbookSlideshow
-      v-if="slideshowOpen && preview.length"
+      v-if="slideshowTrigger && preview.length"
+      :opener="slideshowTrigger"
       :entries="preview.map((item) => ({ id: item.key, title: item.title, date: item.date, authorLabel: item.author, summary: item.content, source: item.source, images: item.inlinePhotos.map((p) => p.dataUrl) }))"
-      @close="slideshowOpen = false"
+      @close="slideshowTrigger = null"
     />
   </div>
 </template>

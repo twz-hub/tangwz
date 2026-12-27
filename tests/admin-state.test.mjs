@@ -19,7 +19,7 @@ const script = ts.transpileModule(`${setup.content}\n${template.code}`, {
 }).outputText
 const noop = () => {}
 const turn = () => new Promise(resolve => setImmediate(resolve))
-const post = slug => ({ slug, title: slug, content_md: 'Saved content', summary: '', tags: '', status: 'draft', author: 'tangwz', created_at: 1, updated_at: 1 })
+const post = slug => ({ id: 1, slug, title: slug, content_md: 'Saved content', summary: '', tags: '', status: 'draft', author: 'tangwz', created_at: 1, updated_at: 1 })
 
 class ApiError extends Error {
   constructor(status) { super(); this.status = status }
@@ -818,7 +818,7 @@ test('only the loaded or successfully saved slug is an update target', async () 
     adminSavePost: async (_token, input) => {
       writes.push({ ...input })
       if (input.slug === 'taken') throw new Error('Already taken')
-      return { slug: input.slug || 'generated', updated_at: 2 }
+      return { slug: input.slug || 'generated', id: input.expected_post_id ?? 2, updated_at: 2 }
     },
   })
   await state.login('first')
@@ -841,6 +841,7 @@ test('only the loaded or successfully saved slug is an update target', async () 
     ['', 'create', 'draft'], ['generated', 'update', 'published'], ['existing', 'update', 'published'], ['taken', 'create', 'draft'],
   ])
   assert.deepEqual(writes.slice(1).map(input => input.expected_updated_at), [undefined, 2, 1, undefined])
+  assert.deepEqual(writes.slice(1).map(input => input.expected_post_id), [undefined, 2, 1, undefined])
 })
 
 test('a stale article save keeps the local edit and reports the server conflict', async () => {
@@ -856,10 +857,11 @@ test('a stale article save keeps the local edit and reports the server conflict'
   assert.match(state.message.value, /已有新的修改/)
 })
 
-test('article deletion sends the loaded revision and keeps the editor on a stale conflict', async () => {
+test('article deletion sends the loaded revision and identity even if the list has a replacement', async () => {
   let expected
   const { state } = fixture({
     adminGetPost: async () => post('stale-delete'),
+    adminListPosts: async () => [{ ...post('stale-delete'), id: 2 }],
     adminDeletePost: async (_token, _slug, revision) => {
       expected = revision
       const error = new ApiError(409)
@@ -871,7 +873,8 @@ test('article deletion sends the loaded revision and keeps the editor on a stale
   await state.loadEditor('stale-delete')
   state.editing.value.content_md = 'Keep this edit'
   await state.remove('stale-delete')
-  assert.equal(expected, 1)
+  assert.equal(expected?.id, 1)
+  assert.equal(expected?.updated_at, 1)
   assert.equal(state.editing.value.content_md, 'Keep this edit')
   assert.match(state.message.value, /已有新的修改/)
 })
@@ -909,7 +912,11 @@ test('deleting a server post does not discard a new draft with the same typed sl
   let deleted = false
   const { state, storage } = fixture({
     adminListPosts: async () => deleted ? [] : [post('existing')],
-    adminDeletePost: async () => { deleted = true },
+    adminDeletePost: async (_token, _slug, revision) => {
+      assert.equal(revision.id, 1)
+      assert.equal(revision.updated_at, 1)
+      deleted = true
+    },
   })
   const key = 'tangwz:post-draft:tangwz'
   storage.set(key, JSON.stringify(draft))

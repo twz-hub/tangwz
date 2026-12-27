@@ -58,6 +58,7 @@ import { receiveTelemetry } from './telemetry.ts'
 import { receiveNestJournal } from './nest-journal.ts'
 import { receiveCoupleTravel } from './couple-travel.ts'
 import { receiveBlogFeed } from './feed.ts'
+import { parseJson } from './json.ts'
 
 export /** R2 图床桶的最小接口（零依赖，避免引 workers-types） */
 interface R2Like {
@@ -241,9 +242,12 @@ async function readJsonBody<T extends string>(
   stringFields: readonly T[],
   maxBytes = 4_500_000,
 ): Promise<Partial<Record<T, string>> & Record<string, unknown>> {
+  if (!/^application\/json(?:\s*;|$)/i.test(request.headers.get('Content-Type') ?? '')) {
+    throw new RequestError('请求内容必须使用 application/json', 415)
+  }
   const bytes = await readBodyBytes(request, maxBytes, '请求体过大', '请求内容必须是 JSON 对象')
   let body: unknown
-  try { body = JSON.parse(new TextDecoder().decode(bytes)) } catch { throw new RequestError('请求内容必须是 JSON 对象') }
+  try { body = parseJson(new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(bytes)) } catch { throw new RequestError('请求内容必须是 JSON 对象') }
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     throw new RequestError('请求内容必须是 JSON 对象')
   }
@@ -452,6 +456,10 @@ async function manageAuthor(request: Request, env: Env): Promise<CoupleAuthor | 
 
 function isPostRevision(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+}
+
+function isPostId(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0
 }
 
 async function hasManageablePost(env: Env, slug: string, author: CoupleAuthor | null): Promise<boolean> {
@@ -750,7 +758,7 @@ export default {
       if (!author) return json({ error: 'unauthorized' }, env, request, 401)
       const isAdmin = await tokenEquals(bearer(request), env.ADMIN_TOKEN)
       const statement = env.DB.prepare(
-        `SELECT slug, title, summary, tags, author, status, created_at, updated_at FROM posts
+        `SELECT id, slug, title, summary, tags, author, status, created_at, updated_at FROM posts
          ${isAdmin ? '' : 'WHERE author = ?1'}
          ORDER BY updated_at DESC, id DESC
          LIMIT 500`,
@@ -781,7 +789,8 @@ export default {
       if (body.intent !== undefined && body.intent !== 'create' && body.intent !== 'update') {
         return json({ error: '文章保存方式无效' }, env, request, 400)
       }
-      if (body.intent === 'update' && !wantedSlug) return json({ error: '更新文章需要 slug' }, env, request, 400)
+      const updating = body.intent === 'update' || (body.intent === undefined && (body.expected_post_id !== undefined || body.expected_updated_at !== undefined))
+      if (updating && !wantedSlug) return json({ error: '更新文章需要 slug' }, env, request, 400)
       let slug = (wantedSlug || slugify(body.title)).toLowerCase()
       if (!/^[a-z0-9-]{1,200}$/.test(slug)) {
         return json({ error: 'slug 只能包含小写字母、数字和连字符' }, env, request, 400)
@@ -789,53 +798,49 @@ export default {
       const summary = body.summary?.trim() ?? ''
       const tags = body.tags?.trim() ?? ''
       const now = Date.now()
-      let updatedAt = now
+      let saved: { id: number; updated_at: number } | null = null
 
       const existing = body.intent === undefined && wantedSlug
         ? await env.DB.prepare('SELECT author FROM posts WHERE slug = ?1').bind(slug).first<{ author: string }>()
         : null
-      if (body.intent === 'update' || existing) {
+      if (updating || existing) {
         const isAdmin = await tokenEquals(bearer(request), env.ADMIN_TOKEN)
         if (existing && !isAdmin && existing.author !== author) {
           return json({ error: '文章地址已被占用，请换一个 slug 后重试' }, env, request, 409)
         }
         const expectedUpdatedAt = body.expected_updated_at
-        if (!isPostRevision(expectedUpdatedAt)) {
+        const expectedId = body.expected_post_id
+        if (!isPostRevision(expectedUpdatedAt) || !isPostId(expectedId)) {
           return json({ error: '缺少有效的文章版本，请重新打开文章后再保存' }, env, request, 400)
         }
-        const updated = await env.DB.prepare(
+        saved = await env.DB.prepare(
           `UPDATE posts SET title = ?1, summary = ?2, content_md = ?3, tags = ?4, status = COALESCE(?5, status), updated_at = MAX(?6, updated_at + 1)
-           WHERE slug = ?7 AND (?8 IS NULL OR author = ?8) AND updated_at = ?9 RETURNING updated_at`,
+           WHERE slug = ?7 AND (?8 IS NULL OR author = ?8) AND updated_at = ?9 AND id = ?10 RETURNING id, updated_at`,
         )
-          .bind(body.title.trim(), summary, body.content_md, tags, body.status ?? null, now, slug, isAdmin ? null : author, expectedUpdatedAt)
-          .first<{ updated_at: number }>()
-        if (!updated) {
+          .bind(body.title.trim(), summary, body.content_md, tags, body.status ?? null, now, slug, isAdmin ? null : author, expectedUpdatedAt, expectedId)
+          .first<{ id: number; updated_at: number }>()
+        if (!saved) {
           return await hasManageablePost(env, slug, isAdmin ? null : author)
             ? json({ error: '文章已有新的修改，请保留当前内容并重新打开文章后再保存' }, env, request, 409)
             : json({ error: 'not found' }, env, request, 404)
         }
-        updatedAt = updated.updated_at
       } else {
         const baseSlug = slug.slice(0, 190)
-        let inserted = false
         for (let attempt = 0; attempt < (wantedSlug ? 1 : 4); attempt++) {
           if (attempt > 0) slug = `${baseSlug}-${crypto.randomUUID().slice(0, 8)}`
-          const result = await env.DB.prepare(
+          saved = await env.DB.prepare(
             `INSERT INTO posts (slug, title, summary, content_md, tags, status, author, created_at, updated_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)
-             ON CONFLICT(slug) DO NOTHING`,
+             ON CONFLICT(slug) DO NOTHING RETURNING id, updated_at`,
           )
             .bind(slug, body.title.trim(), summary, body.content_md, tags, body.status ?? 'draft', author, now)
-            .run()
-          if (result.meta.changes > 0) {
-            inserted = true
-            break
-          }
+            .first<{ id: number; updated_at: number }>()
+          if (saved) break
         }
-        if (!inserted) return json({ error: '文章地址已被占用，请换一个 slug 后重试' }, env, request, 409)
+        if (!saved) return json({ error: '文章地址已被占用，请换一个 slug 后重试' }, env, request, 409)
       }
       invalidateSitemap(request, ctx)
-      return json({ ok: true, slug, updated_at: updatedAt }, env, request)
+      return json({ ok: true, slug, id: saved.id, updated_at: saved.updated_at }, env, request)
     }
 
     const adminSlugMatch = path.match(/^\/api\/admin\/posts\/([^/]+)$/)
@@ -847,7 +852,7 @@ export default {
       const slug = decodePathSegment(adminSlugMatch[1])
       if (slug === null) return json({ error: 'not found' }, env, request, 404)
       const post = await env.DB.prepare(
-        'SELECT slug, title, summary, content_md, tags, status, author, created_at, updated_at FROM posts WHERE slug = ?1',
+        'SELECT id, slug, title, summary, content_md, tags, status, author, created_at, updated_at FROM posts WHERE slug = ?1',
       )
         .bind(slug)
         .first<PostRow>()
@@ -869,12 +874,13 @@ export default {
 
       const body = request.body ? await readJsonBody(request, [], 4096) : null
       const expectedUpdatedAt = body?.expected_updated_at
-      if (!isPostRevision(expectedUpdatedAt)) {
+      const expectedId = body?.expected_post_id
+      if (!isPostRevision(expectedUpdatedAt) || !isPostId(expectedId)) {
         return json({ error: '缺少有效的文章版本，请重新打开文章后再删除' }, env, request, 400)
       }
       const requiredAuthor = isAdmin ? null : author
-      const deleted = await env.DB.prepare('DELETE FROM posts WHERE slug = ?1 AND (?2 IS NULL OR author = ?2) AND updated_at = ?3')
-        .bind(slug, requiredAuthor, expectedUpdatedAt)
+      const deleted = await env.DB.prepare('DELETE FROM posts WHERE slug = ?1 AND (?2 IS NULL OR author = ?2) AND updated_at = ?3 AND id = ?4')
+        .bind(slug, requiredAuthor, expectedUpdatedAt, expectedId)
         .run()
       if (deleted.meta.changes === 0) {
         return await hasManageablePost(env, slug, requiredAuthor)
@@ -1123,7 +1129,7 @@ export default {
       if (!author) return json({ error: 'unauthorized' }, env, request, 401)
       const body = request.body ? await readJsonBody(request, [], 4096) : null
       const expectedDone = body?.expected_done
-      if (expectedDone !== undefined && typeof expectedDone !== 'boolean') {
+      if (typeof expectedDone !== 'boolean') {
         return json({ error: '缺少有效的完成状态，请刷新后重试' }, env, request, 400)
       }
       const id = Number(wishIdMatch[1])
@@ -1132,8 +1138,8 @@ export default {
         .first<CoupleWishRow>()
       if (!row) return json({ error: 'not found' }, env, request, 404)
       if (row.author !== author) return json({ error: '只能管理自己的内容' }, env, request, 403)
-      const updated = await env.DB.prepare('UPDATE couple_wishes SET done = CASE WHEN done = 1 THEN 0 ELSE 1 END WHERE id = ?1 AND author = ?2 AND (?3 IS NULL OR done = ?3)')
-        .bind(id, author, expectedDone === undefined ? null : Number(expectedDone))
+      const updated = await env.DB.prepare('UPDATE couple_wishes SET done = CASE WHEN done = 1 THEN 0 ELSE 1 END WHERE id = ?1 AND author = ?2 AND done = ?3')
+        .bind(id, author, Number(expectedDone))
         .run()
       if (updated.meta.changes === 0) {
         const remaining = await env.DB.prepare('SELECT 1 FROM couple_wishes WHERE id = ?1 AND author = ?2').bind(id, author).first()
@@ -1194,7 +1200,7 @@ export default {
       if (!author) return json({ error: 'unauthorized' }, env, request, 401)
       const body = request.body ? await readJsonBody(request, [], 4096) : null
       const expectedDone = body?.expected_done
-      if (expectedDone !== undefined && typeof expectedDone !== 'boolean') {
+      if (typeof expectedDone !== 'boolean') {
         return json({ error: '缺少有效的完成状态，请刷新后重试' }, env, request, 400)
       }
       const id = Number(todoIdMatch[1])
@@ -1203,8 +1209,8 @@ export default {
         .first<CoupleTodoRow>()
       if (!row) return json({ error: 'not found' }, env, request, 404)
       if (row.author !== author) return json({ error: '只能管理自己的内容' }, env, request, 403)
-      const updated = await env.DB.prepare('UPDATE couple_todos SET done = CASE WHEN done = 1 THEN 0 ELSE 1 END WHERE id = ?1 AND author = ?2 AND (?3 IS NULL OR done = ?3)')
-        .bind(id, author, expectedDone === undefined ? null : Number(expectedDone))
+      const updated = await env.DB.prepare('UPDATE couple_todos SET done = CASE WHEN done = 1 THEN 0 ELSE 1 END WHERE id = ?1 AND author = ?2 AND done = ?3')
+        .bind(id, author, Number(expectedDone))
         .run()
       if (updated.meta.changes === 0) {
         const remaining = await env.DB.prepare('SELECT 1 FROM couple_todos WHERE id = ?1 AND author = ?2').bind(id, author).first()

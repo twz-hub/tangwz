@@ -36,7 +36,7 @@ trackBlogBrowseNavigation(router)
 const restored = takeBlogBrowseSnapshot()
 
 function queryText(value: LocationQueryValue | LocationQueryValue[] | undefined): string {
-  return (Array.isArray(value) ? value[0] : value) ?? ''
+  return typeof value === 'string' ? value : ''
 }
 
 const filterKeys = ['q', 'tag', 'saved', 'collection', 'match', 'in', 'sort', 'where'] as const

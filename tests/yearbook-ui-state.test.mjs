@@ -24,7 +24,7 @@ function deferred() {
 class HttpError extends Error {
   constructor(status) { super(`Synthetic status ${status}`); this.status = status }
 }
-function fixture(api = {}, { storage = new Map() } = {}) {
+function fixture(api = {}, { storage = new Map(), querySelector = () => null } = {}) {
   const downloadTextLimits = []
   const module = { exports: {} }
   const unmounts = []
@@ -78,7 +78,7 @@ function fixture(api = {}, { storage = new Map() } = {}) {
     revokeObjectURL: url => revokedUrls.push(url),
   }
   const fakeDocument = {
-    querySelector: () => null,
+    querySelector,
     createElement: () => ({ click() {
       downloads.push({ name: this.download, href: this.href })
       const blob = this.href ? fakeUrl.__blobText.get(this.href) : undefined
@@ -193,6 +193,37 @@ test('an expired preview locks and clears private memories without reading remai
   assert.equal(state.previewLoading.value, false)
   assert.equal(storage.has('tangwz:couple-token'), false)
   assert.match(state.authError.value, /失效/)
+})
+
+test('yearbook cancels pending playback on photo open, preview reset and session expiry', async () => {
+  let focused = ''
+  const { state } = fixture({
+    listJournalEntries: async (_token, book) => ({ entries: book === 'diary' ? [entry(1)] : [], hasMore: false }),
+    getJournalEntry: async () => entry(1, { photos: [{ dataUrl: 'test.png', caption: 'Test photo' }] }),
+  }, { querySelector: selector => ({ focus() { focused = selector } }) })
+  await state.login('test-token-yearbook')
+  state.year.value = 2026
+  await vue.nextTick()
+  await state.loadDirectory()
+  state.selection.value = new Set(['diary:1'])
+  await state.generatePreview()
+  const trigger = Object.freeze({ focus() {} })
+  state.openSlideshow({ currentTarget: trigger })
+  assert.equal(state.slideshowTrigger.value, trigger)
+  state.openAlbumLightbox(0)
+  assert.ok(state.lightbox.value)
+  assert.equal(state.slideshowTrigger.value, null)
+  state.lightbox.value = null
+  state.openSlideshow({ currentTarget: trigger })
+  state.clearPreview()
+  assert.equal(state.slideshowTrigger.value, null)
+  await state.generatePreview()
+  state.openAlbumLightbox(0)
+  assert.ok(state.lightbox.value)
+  state.handleFailure(new HttpError(401))
+  assert.equal(state.lightbox.value, null, 'the private photo must not survive a locked session')
+  await vue.nextTick()
+  assert.equal(focused, '#yearbook-token')
 })
 
 test('structured export stays scoped to preview selections and refuses stale or oversized files', async () => {

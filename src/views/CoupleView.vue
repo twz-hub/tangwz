@@ -50,8 +50,8 @@ const avatars = computed<[string, string]>(() => {
 })
 
 const anniversary = computed<Date>(() => {
-  const raw = profile.value?.anniversary || coupleConfig.anniversary
-  return calendarDateToLocalDate(raw)
+  return calendarDateToLocalDate(profile.value?.anniversary ?? '')
+    ?? calendarDateToLocalDate(coupleConfig.anniversary)!
 })
 
 const quotes = computed<string[]>(() => {

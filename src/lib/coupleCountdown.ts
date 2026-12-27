@@ -27,9 +27,15 @@ function localDate(year: number, monthIndex: number, day: number): Date {
   return date
 }
 
-export function calendarDateToLocalDate(value: string): Date {
-  const [year, month, day] = value.split('-').map(Number)
-  return localDate(year ?? 1970, (month ?? 1) - 1, day ?? 1)
+export function calendarDateToLocalDate(value: string): Date | null {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null
+  const year = Number(value.slice(0, 4))
+  const month = Number(value.slice(5, 7))
+  const day = Number(value.slice(8))
+  const date = localDate(year, month - 1, day)
+  return date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day
+    ? date
+    : null
 }
 
 export function calendarDay(date: Date): number {
@@ -94,8 +100,9 @@ export function buildDateDisplays(
     sortKey: nextAnniv.daysRemaining,
   }
 
-  const manualEntries: DateDisplayItem[] = manualDates.map((item) => {
+  const manualEntries = manualDates.map((item): DateDisplayItem | null => {
     const parsedDate = calendarDateToLocalDate(item.date)
+    if (!parsedDate) return null
     const m = parsedDate.getMonth() + 1
     const d = parsedDate.getDate()
     if (item.repeat) {
@@ -126,7 +133,7 @@ export function buildDateDisplays(
       isHighlight: days >= 0 && days <= 7,
       sortKey: days >= 0 ? days : 99_999 + -days,
     }
-  })
+  }).filter((item) => item !== null)
 
   manualEntries.sort((a, b) => a.sortKey - b.sortKey)
   return [anniversaryEntry, ...manualEntries]

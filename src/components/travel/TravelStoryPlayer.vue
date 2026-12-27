@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useButtonDialogFocus } from '@/composables/useButtonDialogFocus'
 import type { TravelStorySlide } from '@/lib/travel-story'
 
 const props = withDefaults(defineProps<{
   slides: TravelStorySlide[]
+  opener?: HTMLElement
   title?: string
   initialIndex?: number
   intervalMs?: number
@@ -15,6 +17,8 @@ const props = withDefaults(defineProps<{
 
 const emit = defineEmits<{ (e: 'close'): void }>()
 
+const shell = ref<HTMLElement | null>(null)
+useButtonDialogFocus(shell, props.opener)
 const current = ref(0)
 const playing = ref(false)
 const progress = ref(0)
@@ -88,6 +92,7 @@ function togglePlay(): void {
 }
 
 function onKeydown(event: KeyboardEvent): void {
+  if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.altKey || event.ctrlKey || event.metaKey) return
   if (event.key === 'Escape') {
     event.preventDefault()
     emit('close')
@@ -97,7 +102,7 @@ function onKeydown(event: KeyboardEvent): void {
   } else if (event.key === 'ArrowRight') {
     event.preventDefault()
     next()
-  } else if (event.key === ' ') {
+  } else if (event.key === ' ' && event.target === shell.value) {
     event.preventDefault()
     togglePlay()
   }
@@ -114,7 +119,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="story-overlay" role="dialog" aria-modal="true" :aria-label="`${title} 故事模式`" @click.self="emit('close')">
+  <div ref="shell" class="story-overlay" role="dialog" aria-modal="true" :aria-label="`${title} 故事模式`" tabindex="-1" @click.self="emit('close')">
     <header class="story-topbar glass">
       <div class="story-title-group">
         <strong>{{ title }}</strong>

@@ -1,4 +1,5 @@
 import { sanitizeTelemetry } from '../../src/lib/telemetry-data.ts'
+import { parseJson } from './json.ts'
 
 type LimitBinding = { limit(options: { key: string }): Promise<{ success: boolean }> }
 const buckets = new Map<string, { minute: number; count: number }>()
@@ -10,7 +11,7 @@ export async function receiveTelemetry(request: Request, origins: string, limite
   if (allowed) headers.set('Access-Control-Allow-Origin', origin)
   const response = (status: number): Response => new Response(null, { status, headers })
   if (!allowed) return response(403)
-  if (!request.headers.get('Content-Type')?.startsWith('application/json')) return response(415)
+  if (!/^application\/json(?:\s*;|$)/i.test(request.headers.get('Content-Type') ?? '')) return response(415)
   if (Number(request.headers.get('Content-Length') ?? 0) > 2048) return response(413)
   const key = request.headers.get('CF-Connecting-IP') ?? 'local'
   if (limiter) {
@@ -40,7 +41,7 @@ export async function receiveTelemetry(request: Request, origins: string, limite
     const bytes = new Uint8Array(size)
     let offset = 0
     for (const part of parts) { bytes.set(part, offset); offset += part.byteLength }
-    const event = sanitizeTelemetry(JSON.parse(new TextDecoder().decode(bytes)))
+    const event = sanitizeTelemetry(parseJson(new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(bytes)))
     if (!event) return response(400)
     console.info(JSON.stringify({ event: 'site-diagnostic', ...event }))
     return response(204)

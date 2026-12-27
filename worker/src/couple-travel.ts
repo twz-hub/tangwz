@@ -1,3 +1,5 @@
+import { parseJson } from './json.ts'
+
 type TravelAuthor = 'tangwz' | 'lixq'
 type TripStatus = 'planning' | 'completed'
 interface ItineraryItem { id: string; date: string; content: string }
@@ -67,7 +69,7 @@ async function readBody(request: Request): Promise<Record<string, unknown>> {
     throw new TravelError('提交内容无法读取')
   } finally { reader.releaseLock() }
   let body: unknown
-  try { body = JSON.parse(text) } catch { throw new TravelError('提交内容必须是有效 JSON') }
+  try { body = parseJson(text) } catch { throw new TravelError('提交内容必须是有效 JSON') }
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw new TravelError('提交内容必须是 JSON 对象')
   return body as Record<string, unknown>
 }

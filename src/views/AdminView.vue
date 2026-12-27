@@ -9,6 +9,7 @@ import {
   adminListPosts,
   adminSavePost,
   ApiError,
+  type AdminPostRevision,
   type AdminPostSummary,
   type PostFull,
 } from '@/lib/api'
@@ -38,7 +39,7 @@ let editorRequestId = 0
 let disposed = false
 
 const posts = ref<AdminPostSummary[]>([])
-const editing = ref<Partial<PostFull>>({ title: '', summary: '', tags: '', content_md: '', status: 'draft' })
+const editing = ref<Partial<PostFull & AdminPostRevision>>({ title: '', summary: '', tags: '', content_md: '', status: 'draft' })
 const savedSlug = ref('')
 const editingExisting = computed(() => savedSlug.value !== '')
 const savedEditorSnapshot = ref('')
@@ -619,6 +620,13 @@ async function loadEditor(slug: string): Promise<void> {
   }
 }
 
+function postRevision(post?: Partial<AdminPostRevision>): AdminPostRevision | null {
+  const { id, updated_at } = post ?? {}
+  if (typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0) return null
+  if (typeof updated_at !== 'number' || !Number.isSafeInteger(updated_at) || updated_at < 0) return null
+  return { id, updated_at }
+}
+
 async function save(status: 'published' | 'draft'): Promise<void> {
   if (!loggedIn.value || editorBusy.value || editorLoading.value) return
   if (!editing.value.title?.trim() || !editing.value.content_md?.trim()) {
@@ -629,8 +637,8 @@ async function save(status: 'published' | 'draft'): Promise<void> {
   editorRequestId++
   const currentSession = sessionId
   const isUpdate = updatingOriginal.value
-  const expectedUpdatedAt = editing.value.updated_at
-  if (isUpdate && !Number.isSafeInteger(expectedUpdatedAt)) {
+  const expected = isUpdate ? postRevision(editing.value) : null
+  if (isUpdate && !expected) {
     saving.value = false
     message.value = '文章版本信息无效，请重新打开文章后再保存'
     return
@@ -648,12 +656,12 @@ async function save(status: 'published' | 'draft'): Promise<void> {
   try {
     const result = await adminSavePost(token.value, {
       intent: isUpdate ? 'update' : 'create',
-      ...(isUpdate ? { expected_updated_at: expectedUpdatedAt } : {}),
+      ...(expected ? { expected_post_id: expected.id, expected_updated_at: expected.updated_at } : {}),
       ...submitted,
     })
     if (currentSession !== sessionId) return
     savedSlug.value = result.slug
-    editing.value = { ...editing.value, slug: result.slug, status, updated_at: result.updated_at }
+    editing.value = { ...editing.value, slug: result.slug, status, id: result.id, updated_at: result.updated_at }
     savedEditorSnapshot.value = editorSnapshot({ ...submitted, slug: result.slug })
     window.clearTimeout(draftTimer)
     message.value = `已保存（${status === 'draft' ? '草稿' : '已发布'}）`
@@ -682,17 +690,15 @@ async function remove(slug: string): Promise<void> {
     ? `确定删除「${slug}」并放弃当前文章未保存的修改吗？`
     : `确定删除「${slug}」？`
   if (!window.confirm(confirmation)) return
-  const expectedUpdatedAt = savedSlug.value === slug
-    ? editing.value.updated_at
-    : posts.value.find(post => post.slug === slug)?.updated_at
-  if (typeof expectedUpdatedAt !== 'number' || !Number.isSafeInteger(expectedUpdatedAt)) {
+  const expected = postRevision(savedSlug.value === slug ? editing.value : posts.value.find(post => post.slug === slug))
+  if (!expected) {
     message.value = '文章版本信息无效，请重新打开文章后再删除'
     return
   }
   const currentSession = sessionId
   deleting.value = true
   try {
-    await adminDeletePost(token.value, slug, expectedUpdatedAt)
+    await adminDeletePost(token.value, slug, expected)
     if (currentSession !== sessionId) return
     if (removingCurrent) {
       clearEditor(true)

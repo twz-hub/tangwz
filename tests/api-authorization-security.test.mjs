@@ -145,20 +145,21 @@ test('post writes preserve ownership and reject cross-author modification and de
   for (const author of authors) {
     const other = authors.find((value) => value !== author)
     const token = tokenFor(author)
-    const previousContent = sqlite.prepare('SELECT content_md FROM posts WHERE slug=?').get(`${other}-draft`).content_md
+    const previous = sqlite.prepare('SELECT id, updated_at, content_md FROM posts WHERE slug=?').get(`${other}-draft`)
     // 撞对方 slug 与普通 slug 占用同为 409，删对方文章与不存在同为 404：不泄露草稿存在性
     assert.equal((await request('/api/admin/posts', { method: 'POST', token, body: postInput({ slug: `${other}-draft`, author }) })).status, 409)
     assert.equal((await request(`/api/admin/posts/${other}-draft`, {
       method: 'DELETE', token,
-      body: { expected_updated_at: sqlite.prepare('SELECT updated_at FROM posts WHERE slug=?').get(`${other}-draft`).updated_at },
+      body: { expected_post_id: previous.id, expected_updated_at: previous.updated_at },
     })).status, 404)
-    assert.equal(sqlite.prepare('SELECT content_md FROM posts WHERE slug=?').get(`${other}-draft`).content_md, previousContent)
+    assert.equal(sqlite.prepare('SELECT content_md FROM posts WHERE slug=?').get(`${other}-draft`).content_md, previous.content_md)
     assert.equal((await request('/api/admin/posts', { method: 'POST', token, body: postInput({ slug: `${author}-new`, author: other }) })).status, 200)
     assert.equal(sqlite.prepare('SELECT author FROM posts WHERE slug=?').get(`${author}-new`).author, author)
     assert.equal((await request('/api/admin/posts', {
       method: 'POST', token: 'test-admin',
       body: postInput({
         slug: `${author}-draft`, author: other,
+        expected_post_id: sqlite.prepare('SELECT id FROM posts WHERE slug=?').get(`${author}-draft`).id,
         expected_updated_at: sqlite.prepare('SELECT updated_at FROM posts WHERE slug=?').get(`${author}-draft`).updated_at,
       }),
     })).status, 200)
@@ -180,13 +181,13 @@ test('legacy couple collections infer authors and enforce ownership for toggles 
       const token = tokenFor(author)
       const denied = await request(`/api/couple/${collection}/${otherId}`, { method: 'DELETE', token })
       assert.equal(denied.status, 403, collection)
-      if (toggle) assert.equal((await request(`/api/couple/${collection}/${otherId}`, { method: 'PUT', token })).status, 403, collection)
+      if (toggle) assert.equal((await request(`/api/couple/${collection}/${otherId}`, { method: 'PUT', token, body: { expected_done: false } })).status, 403, collection)
       const created = await request(`/api/couple/${collection}`, { method: 'POST', token, body: { ...body, author: other } })
       assert.equal(created.status, 200, collection)
       const id = (await created.json()).id
       assert.equal(sqlite.prepare(`SELECT author FROM couple_${collection} WHERE id=?`).get(id).author, author)
       if (toggle) {
-        assert.equal((await request(`/api/couple/${collection}/${id}`, { method: 'PUT', token })).status, 200)
+        assert.equal((await request(`/api/couple/${collection}/${id}`, { method: 'PUT', token, body: { expected_done: false } })).status, 200)
         assert.equal(sqlite.prepare(`SELECT done FROM couple_${collection} WHERE id=?`).get(id).done, 1)
       }
       assert.equal((await request(`/api/couple/${collection}/${id}`, { method: 'DELETE', token })).status, 200)

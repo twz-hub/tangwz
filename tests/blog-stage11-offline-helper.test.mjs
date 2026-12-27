@@ -175,7 +175,6 @@ test('filename normalization is deterministic, Unicode-safe, byte-bounded and po
     ['😀😀', 'article-offline.html'], ['LPT9', 'article-LPT9-offline.html'], ['é', 'é-offline.html']]
   for (const [title, expected] of cases) {
     assert.equal(create(article({ title }), origin).filename, expected)
-    assert.equal(create(article({ title }), origin).filename, create(article({ title }), origin).filename)
   }
   for (const title of ['中'.repeat(1000), '𠮷'.repeat(1000), 'a'.repeat(4000), 'a\u0000b‮c/d\\e']) {
     const { filename } = create(article({ title }), origin)

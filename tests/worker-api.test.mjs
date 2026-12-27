@@ -322,7 +322,7 @@ test('saving without an explicit publication status never publishes new or exist
   const save = (slug, token, status) => request('/api/admin/posts', {
     method: 'POST', token, body: {
       slug, title: 'Updated', content_md: 'Revision', status,
-      expected_updated_at: sqlite.prepare('SELECT updated_at FROM posts WHERE slug = ?').get(slug)?.updated_at,
+      ...sqlite.prepare('SELECT id AS expected_post_id, updated_at AS expected_updated_at FROM posts WHERE slug = ?').get(slug),
     },
   })
   for (const token of ['test-lixq', 'test-admin']) {
@@ -344,7 +344,7 @@ test('creating at an occupied slug cannot overwrite an article even with edit pe
   const save = (token, intent, content_md) => request('/api/admin/posts', {
     method: 'POST', token, body: {
       slug: 'shared', title: 'Title', content_md, status: 'draft', intent,
-      expected_updated_at: sqlite.prepare('SELECT updated_at FROM posts WHERE slug = ?').get('shared')?.updated_at,
+      ...sqlite.prepare('SELECT id AS expected_post_id, updated_at AS expected_updated_at FROM posts WHERE slug = ?').get('shared'),
     },
   })
   assert.equal((await save('test-lixq', 'create', 'Original')).status, 200)
@@ -357,18 +357,18 @@ test('creating at an occupied slug cannot overwrite an article even with edit pe
   assert.equal(sqlite.prepare('SELECT content_md FROM posts').get().content_md, 'Real edit')
 })
 
-test('explicit updates cannot discover another draft or recreate a deleted article', async (t) => {
+test('versioned updates cannot discover another draft or recreate a deleted article', async (t) => {
   const { request, sqlite } = fixture(t)
   seedPost(sqlite, 'private', 'lixq', 'draft')
-  const update = (slug, intent = 'update') => request('/api/admin/posts', {
-    method: 'POST', token: 'test-tangwz', body: { slug, title: 'Title', content_md: 'Edit', intent, expected_updated_at: 1 },
+  const update = (slug, intent) => request('/api/admin/posts', {
+    method: 'POST', token: 'test-tangwz', body: { slug, title: 'Title', content_md: 'Edit', intent, expected_post_id: 1, expected_updated_at: 1 },
   })
-  for (const slug of ['private', 'gone']) {
-    const response = await update(slug)
+  for (const [slug, intent] of [['private', 'update'], ['gone', 'update'], ['gone', undefined]]) {
+    const response = await update(slug, intent)
     assert.equal(response.status, 404)
     assert.deepEqual(await response.json(), { error: 'not found' })
   }
-  assert.equal((await update('')).status, 400)
+  assert.equal((await update('', 'update')).status, 400)
   assert.equal((await update('gone', 'invalid')).status, 400)
   assert.deepEqual(sqlite.prepare('SELECT slug FROM posts').all().map(row => row.slug), ['private'])
 })
@@ -379,11 +379,12 @@ test('stale article tabs cannot overwrite newer content or unpublish a newer rev
   const firstTab = (await (await request('/api/admin/posts/shared', { token: 'test-tangwz' })).json()).post
   const secondTab = (await (await request('/api/admin/posts/shared', { token: 'test-tangwz' })).json()).post
   const save = (post, patch = {}, token = 'test-tangwz') => request('/api/admin/posts', {
-    method: 'POST', token, body: { ...post, intent: 'update', expected_updated_at: post.updated_at, ...patch },
+    method: 'POST', token, body: { ...post, intent: 'update', expected_post_id: post.id, expected_updated_at: post.updated_at, ...patch },
   })
   const first = await save(firstTab, { content_md: 'New content from the first tab', status: 'published' })
   assert.equal(first.status, 200)
   const saved = await first.json()
+  assert.equal(saved.id, firstTab.id)
   assert.ok(saved.updated_at > firstTab.updated_at)
   for (const token of ['test-tangwz', 'test-admin']) {
     const stale = await save(secondTab, { title: 'Stale tab title' }, token)
@@ -402,17 +403,21 @@ test('article updates require a valid opened revision, including the legacy slug
   const { request, sqlite } = fixture(t)
   seedPost(sqlite, 'shared', 'tangwz', 'draft')
   for (const intent of ['update', undefined]) {
-    for (const expected_updated_at of [undefined, null, -1, 1.5, '1']) {
+    const invalidFields = [undefined, null, -1, 1.5, '1'].flatMap(value => [
+      { expected_post_id: 1, expected_updated_at: value },
+      { expected_post_id: value, expected_updated_at: 1 },
+    ])
+    for (const fields of invalidFields) {
       const response = await request('/api/admin/posts', {
         method: 'POST', token: 'test-tangwz',
-        body: { slug: 'shared', title: 'Replacement', content_md: 'Would overwrite', intent, expected_updated_at },
+        body: { slug: 'shared', title: 'Replacement', content_md: 'Would overwrite', intent, ...fields },
       })
       assert.equal(response.status, 400)
     }
   }
   const staleLegacy = await request('/api/admin/posts', {
     method: 'POST', token: 'test-tangwz',
-    body: { slug: 'shared', title: 'Replacement', content_md: 'Would overwrite', expected_updated_at: 0 },
+    body: { slug: 'shared', title: 'Replacement', content_md: 'Would overwrite', expected_post_id: 1, expected_updated_at: 0 },
   })
   assert.equal(staleLegacy.status, 409)
   assert.equal(sqlite.prepare('SELECT content_md FROM posts WHERE slug = ?').get('shared').content_md, 'Example body')
@@ -433,7 +438,7 @@ test('concurrent article saves with a shared revision have exactly one winner', 
   seedPost(sqlite, 'shared', 'tangwz', 'draft')
   const responses = await Promise.all(['First edit', 'Second edit'].map(content_md => request('/api/admin/posts', {
     method: 'POST', token: 'test-tangwz',
-    body: { slug: 'shared', title: 'Shared', content_md, intent: 'update', expected_updated_at: 1 },
+    body: { slug: 'shared', title: 'Shared', content_md, intent: 'update', expected_post_id: 1, expected_updated_at: 1 },
   })))
   assert.deepEqual(responses.map(response => response.status).sort(), [200, 409])
   const winner = responses.findIndex(response => response.status === 200)
@@ -446,7 +451,7 @@ test('article revisions advance even when saved in the same millisecond', async 
   seedPost(sqlite, 'shared', 'tangwz', 'draft', futureRevision)
   const update = expected_updated_at => request('/api/admin/posts', {
     method: 'POST', token: 'test-tangwz',
-    body: { slug: 'shared', title: 'Shared', content_md: 'Updated', intent: 'update', expected_updated_at },
+    body: { slug: 'shared', title: 'Shared', content_md: 'Updated', intent: 'update', expected_post_id: 1, expected_updated_at },
   })
   const first = await update(futureRevision)
   assert.equal(first.status, 200)
@@ -482,7 +487,7 @@ test('admin listing filters every author at the server while retaining the admin
 test('existing delete ownership rule and admin override remain intact', async (t) => {
   const { request, sqlite } = fixture(t)
   seedPost(sqlite, 'owned-by-lixq', 'lixq')
-  const body = { expected_updated_at: 1 }
+  const body = { expected_post_id: 1, expected_updated_at: 1 }
   // 对方文章与不存在统一 404，不泄露存在性；文章本身不被删除
   assert.equal((await request('/api/admin/posts/owned-by-lixq', { method: 'DELETE', token: 'test-tangwz', body })).status, 404)
   assert.equal(sqlite.prepare('SELECT count(*) AS n FROM posts').get().n, 1)
@@ -496,13 +501,13 @@ test('stale article deletes cannot erase a newer edit or a replacement at the sa
   const path = '/api/admin/posts/shared'
   const token = 'test-tangwz'
   const remove = (expected_updated_at, actor = token) => request(path, {
-    method: 'DELETE', token: actor, body: { expected_updated_at },
+    method: 'DELETE', token: actor, body: { expected_post_id: posts[0].id, expected_updated_at },
   })
   const { posts } = await (await request('/api/admin/posts', { token })).json()
   const previous = posts[0].updated_at
   const update = await request('/api/admin/posts', {
     method: 'POST', token,
-    body: { slug: 'shared', intent: 'update', title: 'Updated', content_md: 'New draft', expected_updated_at: previous },
+    body: { slug: 'shared', intent: 'update', title: 'Updated', content_md: 'New draft', expected_post_id: posts[0].id, expected_updated_at: previous },
   })
   assert.equal(update.status, 200)
   const { updated_at } = await update.json()
@@ -521,13 +526,48 @@ test('stale article deletes cannot erase a newer edit or a replacement at the sa
   assert.equal(sqlite.prepare('SELECT updated_at FROM posts').get().updated_at, updated_at + 1)
 })
 
+for (const action of ['update', 'delete']) {
+  test(`stale article ${action} cannot affect a recreated slug with the same timestamp`, async (t) => {
+    t.mock.method(Date, 'now', () => 1_800_000_000_000)
+    const { request, sqlite, env } = fixture(t)
+    const token = env.TANGWZ_TOKEN
+    const slug = 'shared'
+    const path = `/api/admin/posts/${slug}`
+    const create = content_md => request('/api/admin/posts', {
+      method: 'POST', token, body: { slug, title: 'Shared', content_md, intent: 'create' },
+    })
+    assert.equal((await create('Original draft')).status, 200)
+    const oldResponse = await request(path, { token })
+    assert.equal(oldResponse.status, 200)
+    const { post } = await oldResponse.json()
+    const expected = { expected_updated_at: post.updated_at, expected_post_id: post.id }
+    assert.equal((await request(path, { method: 'DELETE', token, body: expected })).status, 200)
+    const replacement = await create('Replacement draft')
+    assert.equal(replacement.status, 200)
+    const revision = await replacement.json()
+    assert.notEqual(revision.id, post.id)
+    assert.equal(revision.updated_at, post.updated_at)
+
+    const stale = action === 'delete'
+      ? await request(path, { method: 'DELETE', token, body: expected })
+      : await request('/api/admin/posts', {
+        method: 'POST', token, body: { slug, title: 'Stale tab', content_md: 'Old draft', intent: 'update', ...expected },
+      })
+    assert.equal(stale.status, 409)
+    assert.equal(sqlite.prepare('SELECT content_md FROM posts WHERE slug = ?').get(slug).content_md, 'Replacement draft')
+  })
+}
+
 test('article delete rejects absent, malformed and unsafe versions without removing the article', async (t) => {
   const { request, sqlite } = fixture(t)
   seedPost(sqlite, 'shared')
   const remove = body => request('/api/admin/posts/shared', { method: 'DELETE', token: 'test-tangwz', body })
   assert.equal((await remove()).status, 400)
   for (const expected_updated_at of [undefined, null, '1', -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
-    assert.equal((await remove({ expected_updated_at })).status, 400)
+    assert.equal((await remove({ expected_post_id: 1, expected_updated_at })).status, 400)
+  }
+  for (const expected_post_id of [undefined, null, '1', 0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.equal((await remove({ expected_post_id, expected_updated_at: 1 })).status, 400)
   }
   assert.equal(sqlite.prepare('SELECT count(*) AS n FROM posts').get().n, 1)
 })
@@ -902,28 +942,26 @@ for (const resource of ['wishes', 'todos']) {
     }
   })
 
-  test(`${resource} toggles keep the legacy empty-object request contract`, async (t) => {
+  test(`${resource} toggles reject missing expected state without changing the item`, async (t) => {
     const table = `couple_${resource}`
-    const { request, sqlite } = fixture(t)
+    const { request, sqlite, env } = fixture(t)
     sqlite.exec(`INSERT INTO ${table} (content, author, created_at) VALUES ('Item', 'tangwz', 1)`)
-    const response = await request(`/api/couple/${resource}/1`, {
-      method: 'PUT', token: 'test-tangwz', body: {},
-    })
-    assert.equal(response.status, 200)
-    assert.deepEqual(await response.json(), { ok: true })
-    assert.equal(sqlite.prepare(`SELECT done FROM ${table} WHERE id = 1`).get().done, 1)
+    for (const body of [undefined, {}]) {
+      const response = await request(`/api/couple/${resource}/1`, { method: 'PUT', token: env.TANGWZ_TOKEN, body })
+      assert.equal(response.status, 400)
+      assert.equal(sqlite.prepare(`SELECT done FROM ${table} WHERE id = 1`).get().done, 0)
+    }
   })
 
-  test(`two concurrent ${resource} toggles are both applied`, async (t) => {
+  test(`${resource} toggles still enforce ownership with an expected state`, async (t) => {
     const table = `couple_${resource}`
-    const { request, sqlite } = fixture(t, new RegExp(`SELECT done, author FROM ${table}`))
+    const { request, sqlite, env } = fixture(t)
     sqlite.exec(`INSERT INTO ${table} (content, author, created_at) VALUES ('Item', 'tangwz', 1)`)
-    const responses = await Promise.all([1, 2].map(() =>
-      request(`/api/couple/${resource}/1`, { method: 'PUT', token: 'test-tangwz' }),
-    ))
-    assert.deepEqual(responses.map((r) => r.status), [200, 200])
+    const response = await request(`/api/couple/${resource}/1`, {
+      method: 'PUT', token: env.LIXQ_TOKEN, body: { expected_done: false },
+    })
+    assert.equal(response.status, 403)
     assert.equal(sqlite.prepare(`SELECT done FROM ${table} WHERE id = 1`).get().done, 0)
-    assert.equal((await request(`/api/couple/${resource}/1`, { method: 'PUT', token: 'test-lixq' })).status, 403)
   })
 }
 
@@ -968,7 +1006,7 @@ test('todo deletion rejects malformed states and preserves the legacy bodyless r
 
 for (const [resource, method, body] of [
   ['moments', 'DELETE'], ['dates', 'DELETE'], ['wishes', 'DELETE'],
-  ['todos', 'DELETE'], ['wishes', 'PUT'], ['todos', 'PUT'],
+  ['todos', 'DELETE'],
   ['wishes', 'PUT', { expected_done: false }], ['todos', 'PUT', { expected_done: false }],
   ['todos', 'DELETE', { expected_done: false }],
 ]) {

@@ -7,6 +7,7 @@ import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
 import * as vue from 'vue'
 import * as authStorage from '../src/lib/couple-auth-storage.ts'
+import * as travelStory from '../src/lib/travel-story.ts'
 import { registerCoupleAuthCases } from './helpers/couple-auth-cases.mjs'
 
 const require = createRequire(import.meta.url)
@@ -52,7 +53,7 @@ function fixture(api = {}, { confirm = () => true, query = {}, getElementById = 
     '@/lib/couple-auth-storage': authStorage,
     '@/composables/useCoupleProfile': { useCoupleProfile: () => vue.ref(null) },
     '@/lib/couple-travel': travel,
-    '@/lib/travel-story': { buildTravelStorySlides: () => [] },
+    '@/lib/travel-story': travelStory,
     '@/utils': {
       HttpError, imageFilesFrom: () => [], fileToPhotoDataUrl: async () => '',
       safeStorage: { get: key => storage.get(key) ?? null, set: (key, value) => (storage.set(key, value), true), remove: key => storage.delete(key) },
@@ -939,6 +940,35 @@ test('a failed second deletion does not show the previous deletion success', asy
   assert.match(state.error.value, /Second delete failed/)
   assert.equal(state.selectedTrip.value.id, 2)
   assert.equal(state.notice.value, '')
+})
+
+test('opening a photo or poster while the travel story loads cancels the pending player', async () => {
+  const { state, document } = fixture()
+  await state.login('test-token-travel')
+  state.tab.value = 'places'
+  state.selectedPlace.value = { ...place(1), photos: [{ id: 'test-photo', dataUrl: 'test.png' }] }
+  const trigger = focusable(document, 'story-trigger')
+  const open = () => renderControl(state, node => node.children === '故事模式').props.onClick({ currentTarget: trigger })
+  open()
+  const player = () => renderControl(state, node => node.type === state.TravelStoryPlayer)
+  assert.equal(player().props.opener, trigger)
+  renderControl(state, node => node.props?.['aria-label'] === '查看足迹照片 1').props.onClick()
+  await vue.nextTick()
+  assert.ok(state.lightbox.value)
+  assert.equal(player(), undefined)
+  state.lightbox.value = null
+  await vue.nextTick()
+  assert.equal(player(), undefined, 'closing the photo does not resurrect the story')
+  open()
+  await state.openPoster()
+  assert.equal(player(), undefined)
+  state.closePoster()
+  open()
+  state.unlockInput.value = focusable(document, 'unlock-input')
+  state.handleError(new HttpError(401))
+  await vue.nextTick()
+  assert.equal(document.activeElement?.name, 'unlock-input')
+  assert.equal(player(), undefined)
 })
 
 test('travel dialogs focus their close control and return focus when closed', async () => {
