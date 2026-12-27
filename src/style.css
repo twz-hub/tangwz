@@ -520,6 +520,11 @@ html {
   outline: none;
 }
 
+[tabindex='-1']:focus-visible {
+  outline: 2px solid rgba(129, 140, 248, 0.65);
+  outline-offset: 2px;
+}
+
 @media (max-width: 680px) {
   :root {
     --radius: 20px;
