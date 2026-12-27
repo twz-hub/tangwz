@@ -16,6 +16,7 @@ import {
 } from '@/lib/nest-journal'
 import { groupJournalEntriesByMonth } from '@/lib/nest-journal-index'
 import { fileToPhotoDataUrl, HttpError, imageFilesFrom, safeStorage } from '@/utils'
+import { createCoupleAuthStorage } from '@/lib/couple-auth-storage'
 import { useCoupleProfile } from '@/composables/useCoupleProfile'
 
 const props = defineProps<{ initialBook?: JournalBook }>()
@@ -53,7 +54,8 @@ const closeButton = ref<HTMLButtonElement>()
 const upload = ref<HTMLInputElement>()
 const contentsLeaf = ref<HTMLElement>()
 const contentsHeight = ref(Math.max(200, window.innerHeight - 160))
-const token = ref(safeStorage.get('tangwz:couple-token') ?? '')
+const authStorage = createCoupleAuthStorage(safeStorage)
+const token = ref('')
 const tokenInput = ref('')
 const author = ref<CoupleAuthor | null>(null)
 const authenticating = ref(false)
@@ -217,8 +219,7 @@ function checkSession(errorValue: unknown): boolean {
   answerConfirm.value = false
   clearMemoryIndex()
   token.value = ''
-  safeStorage.remove('tangwz:couple-token')
-  safeStorage.remove('tangwz:couple-author')
+  authStorage.clear()
   authError.value = '口令已失效，请重新解锁。刚才编辑的内容仍保留在这里。'
   return true
 }
@@ -227,13 +228,22 @@ async function login(saved?: string): Promise<void> {
   if (authenticating.value) return
   const candidate = (saved ?? tokenInput.value).trim()
   if (!candidate) { authError.value = '请输入情侣口令'; return }
+  const attempt = authStorage.begin(candidate, saved !== undefined)
   const current = ++session
   authenticating.value = true
   authError.value = ''
   try {
     const who = await coupleCheckAuth(candidate)
     if (!alive || session !== current) return
-    if (!who) { authError.value = '口令不对，再想想'; return }
+    if (!who) {
+      attempt.reject()
+      authError.value = '口令不对，再想想'
+      return
+    }
+    if (attempt.stale()) {
+      authError.value = '共享登录状态已变化，请重新输入情侣口令。'
+      return
+    }
     const resuming = authExpired.value && author.value === who
     if (authExpired.value && author.value !== who && !persistDraft()) {
       authError.value = '本机草稿空间不足，请使用刚才的身份解锁并保存内容。'
@@ -243,8 +253,7 @@ async function login(saved?: string): Promise<void> {
     author.value = who
     authExpired.value = false
     tokenInput.value = ''
-    safeStorage.set('tangwz:couple-token', candidate)
-    safeStorage.set('tangwz:couple-author', who)
+    attempt.remember(who)
     if (!resuming) { savedAnswers.value = []; resetEditor() }
     if (resuming) isOpen.value = true
     await refresh()
@@ -640,8 +649,7 @@ function lock(): void {
   author.value = null
   savedAnswers.value = []
   authExpired.value = false
-  safeStorage.remove('tangwz:couple-token')
-  safeStorage.remove('tangwz:couple-author')
+  authStorage.clear()
   entries.value = []
   resetEditor()
   isOpen.value = false
@@ -694,7 +702,8 @@ onMounted(() => {
   window.addEventListener('keydown', keydown)
   window.addEventListener('beforeunload', beforeUnload)
   closeButton.value?.focus({ preventScroll: true })
-  if (token.value) void login(token.value)
+  const saved = authStorage.savedToken()
+  if (saved) void login(saved)
 })
 onBeforeUnmount(() => {
   persistDraft()

@@ -28,7 +28,7 @@ const TOKEN_KEY = 'tangwz:admin-token'
 const LEGACY_TOKEN_KEY = 'tangz-admin-token'
 
 try { window.sessionStorage.removeItem(TOKEN_KEY) } catch {}
-const token = ref(safeStorage.get(TOKEN_KEY) ?? safeStorage.get(LEGACY_TOKEN_KEY) ?? '')
+const token = ref('')
 const tokenInput = ref('')
 const authError = ref('')
 const loggedIn = ref(false)
@@ -56,7 +56,6 @@ const contentRef = ref<HTMLTextAreaElement>()
 const imageInputRef = ref<HTMLInputElement>()
 const imageBusy = ref(false)
 const editorBusy = computed(() => saving.value || imageBusy.value || deleting.value)
-const avatarRequests = { tangwz: 0, lixq: 0 }
 
 function insertAtCursor(snippet: string): void {
   const ta = contentRef.value
@@ -173,8 +172,14 @@ const settingsForm = ref<SiteSettings>({
   notice: '',
   now_text: '',
 })
-const settingsMessage = ref('')
+const settingsResult = ref('')
+const settingsNotice = ref('')
+const settingsMessage = computed(() => [
+  settingsResult.value, settingsNotice.value,
+  settingsResult.value && hasPendingSettingsEdits() && '还有未保存的修改',
+].filter(Boolean).join('；'))
 const settingsSaving = ref(false)
+const avatarRequests = ref(new Map<'tangwz' | 'lixq', symbol>())
 let settingsBaseline = ''
 let settingsBaselineFields: SiteSettings = { ...settingsForm.value }
 let settingsServerBaseline: Partial<SiteSettings> = {}
@@ -210,19 +215,24 @@ async function prepareSettings(): Promise<void> {
   await loadSiteSettings()
   if (disposed) return
   settingsLoading.value = false
-  if (!settingsReady.value) settingsMessage.value = '系统设置加载失败，请重试后再保存'
+  if (!settingsReady.value) settingsNotice.value = '系统设置加载失败，请重试后再保存'
   else {
     if (JSON.stringify(settingsForm.value) === settingsBaseline) loadSettingsForm()
-    settingsMessage.value = ''
+    settingsNotice.value = ''
   }
 }
 
+function hasPendingSettingsEdits(): boolean {
+  return avatarRequests.value.size > 0 || (settingsBaseline !== '' && JSON.stringify(settingsForm.value) !== settingsBaseline)
+}
+
 async function saveSettings(): Promise<void> {
-  if (!loggedIn.value || myAuthor.value === 'unknown' || settingsSaving.value || !settingsReady.value) return
+  if (!loggedIn.value || myAuthor.value === 'unknown' || settingsSaving.value || !settingsReady.value || avatarRequests.value.size) return
   const currentSession = sessionId
   const formAtSave = { ...settingsForm.value }
   settingsSaving.value = true
-  settingsMessage.value = ''
+  settingsNotice.value = ''
+  settingsResult.value = ''
   try {
     // 按登录身份提交：头像/城市各自只能改自己的，公告/此刻全站共用。
     // 头像只在用户真的改过时才提交——预填兜底值（config 相对路径/历史值）原样提交既会意外覆盖镜像，也会被服务端白名单拒掉
@@ -234,7 +244,7 @@ async function saveSettings(): Promise<void> {
       if (formAtSave[field] !== settingsBaselineFields[field]) payload[field] = formAtSave[field].trim()
     }
     if (Object.keys(payload).length === 0) {
-      settingsMessage.value = '系统设置没有改动'
+      settingsNotice.value = '系统设置没有改动'
       return
     }
     const expected: Partial<SiteSettings> = {}
@@ -257,11 +267,11 @@ async function saveSettings(): Promise<void> {
       }
     }
     settingsBaseline = JSON.stringify(settingsBaselineFields)
-    settingsMessage.value = profileSynced
-      ? '系统设置已保存，全站即时生效'
+    settingsResult.value = profileSynced
+      ? '本次提交的系统设置已保存'
       : '头像已保存，但公开头像状态刷新失败；其他设置已生效，请稍后重试'
   } catch (error) {
-    if (currentSession === sessionId) settingsMessage.value = error instanceof Error ? error.message : '保存失败'
+    if (currentSession === sessionId) settingsNotice.value = error instanceof Error ? error.message : '保存失败'
   } finally {
     if (currentSession === sessionId) settingsSaving.value = false
   }
@@ -273,14 +283,20 @@ async function onAvatarPick(slot: 'tangwz' | 'lixq', event: Event): Promise<void
   input.value = ''
   if (!loggedIn.value || myAuthor.value === 'unknown' || !file) return
   const currentSession = sessionId
-  const requestId = ++avatarRequests[slot]
+  const requestId = Symbol()
+  avatarRequests.value.set(slot, requestId)
+  const current = () => currentSession === sessionId && avatarRequests.value.get(slot) === requestId
+  settingsNotice.value = ''
+  settingsResult.value = ''
   try {
     const dataUrl = await fileToSquircleDataUrl(file)
-    if (currentSession !== sessionId || requestId !== avatarRequests[slot]) return
+    if (!current()) return
     if (slot === 'tangwz') settingsForm.value.tangwz_avatar = dataUrl
     else settingsForm.value.lixq_avatar = dataUrl
   } catch {
-    if (currentSession === sessionId && requestId === avatarRequests[slot]) settingsMessage.value = '图片读取失败'
+    if (current()) settingsNotice.value = '图片读取失败'
+  } finally {
+    if (current()) avatarRequests.value.delete(slot)
   }
 }
 
@@ -293,6 +309,8 @@ async function login(preset?: string): Promise<void> {
   }
   authenticating.value = true
   const currentSession = ++sessionId
+  const storedTokenAtStart = safeStorage.get(TOKEN_KEY)
+  const legacyTokenAtStart = safeStorage.get(LEGACY_TOKEN_KEY)
   authError.value = ''
   try {
     // 列表仍由服务端鉴权；身份探测失败不能恢复其他身份留在本机的草稿。
@@ -313,6 +331,10 @@ async function login(preset?: string): Promise<void> {
       probeIdentity(),
     ])
     if (currentSession !== sessionId) return
+    if (safeStorage.get(TOKEN_KEY) !== storedTokenAtStart || safeStorage.get(LEGACY_TOKEN_KEY) !== legacyTokenAtStart) {
+      authError.value = '其他标签页已更新登录状态，请刷新后重试'
+      return
+    }
     posts.value = nextPosts
     // 解析登录身份：情侣口令只管理自己的文章，管理令牌看全部
     myAuthor.value = who ?? 'all'
@@ -331,8 +353,10 @@ async function login(preset?: string): Promise<void> {
       token.value = ''
       myAuthor.value = 'unknown'
       posts.value = []
-      safeStorage.remove(TOKEN_KEY)
-      safeStorage.remove(LEGACY_TOKEN_KEY)
+      if (safeStorage.get(TOKEN_KEY) === storedTokenAtStart && safeStorage.get(LEGACY_TOKEN_KEY) === legacyTokenAtStart) {
+        if (storedTokenAtStart === candidate) safeStorage.remove(TOKEN_KEY)
+        if (legacyTokenAtStart === candidate) safeStorage.remove(LEGACY_TOKEN_KEY)
+      }
       authError.value = error.message
     } else {
       authError.value = error instanceof Error ? error.message : '登录失败'
@@ -347,9 +371,12 @@ function logout(): void {
   sessionId++
   editorRequestId++
   window.clearTimeout(draftTimer)
+  const logoutToken = token.value
+  if (safeStorage.get(TOKEN_KEY) === logoutToken) safeStorage.remove(TOKEN_KEY)
+  if (safeStorage.get(LEGACY_TOKEN_KEY) === logoutToken) {
+    safeStorage.remove(LEGACY_TOKEN_KEY)
+  }
   token.value = ''
-  safeStorage.remove(TOKEN_KEY)
-  safeStorage.remove(LEGACY_TOKEN_KEY)
   loggedIn.value = false
   authenticating.value = false
   saving.value = false
@@ -357,6 +384,7 @@ function logout(): void {
   imageBusy.value = false
   editorLoading.value = false
   settingsSaving.value = false
+  avatarRequests.value.clear()
   posts.value = []
   myAuthor.value = 'unknown'
   draftSnapshot = null
@@ -366,7 +394,8 @@ function logout(): void {
   savedEditorSnapshot.value = editorSnapshot()
   message.value = ''
   authError.value = ''
-  settingsMessage.value = ''
+  settingsNotice.value = ''
+  settingsResult.value = ''
   loadSettingsForm()
 }
 
@@ -450,7 +479,7 @@ function canLeaveEditor(): boolean {
 }
 
 function hasUnsavedSettings(): boolean {
-  return loggedIn.value && (settingsSaving.value || (settingsBaseline !== '' && JSON.stringify(settingsForm.value) !== settingsBaseline))
+  return loggedIn.value && (settingsSaving.value || hasPendingSettingsEdits())
 }
 
 function confirmUnsavedSettings(): boolean {
@@ -527,9 +556,10 @@ onMounted(() => {
   window.addEventListener('beforeunload', beforeUnload)
   loadSettingsForm()
   void prepareSettings()
-  if (token.value) {
+  const saved = safeStorage.get(TOKEN_KEY) ?? safeStorage.get(LEGACY_TOKEN_KEY)
+  if (saved) {
     // 自动登录成功后由 login() 尾部恢复草稿；此处仅预填系统设置
-    void login(token.value)
+    void login(saved)
   }
 })
 
@@ -754,13 +784,13 @@ function formatDate(ts: number): string {
             </div>
           </div>
           <div class="settings-actions">
-            <button class="btn primary" type="button" :disabled="settingsSaving || !settingsReady" @click="saveSettings">
-              保存系统设置
+            <button class="btn primary" type="button" :disabled="settingsSaving || !settingsReady || avatarRequests.size > 0" @click="saveSettings">
+              {{ avatarRequests.size ? '处理头像中…' : '保存系统设置' }}
             </button>
             <button v-if="!settingsReady" class="btn ghost" type="button" :disabled="settingsLoading" @click="prepareSettings">
               {{ settingsLoading ? '加载中…' : '重试加载' }}
             </button>
-            <span v-if="settingsMessage" class="settings-message">{{ settingsMessage }}</span>
+            <span v-if="settingsMessage" class="settings-message" role="status">{{ settingsMessage }}</span>
           </div>
         </section>
 

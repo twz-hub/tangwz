@@ -6,6 +6,8 @@ import vm from 'node:vm'
 import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
 import * as vue from 'vue'
+import * as authStorage from '../src/lib/couple-auth-storage.ts'
+import { registerCoupleAuthCases } from './helpers/couple-auth-cases.mjs'
 
 const require = createRequire(import.meta.url)
 const { descriptor } = parse(readFileSync(new URL('../src/views/TravelView.vue', import.meta.url), 'utf8'))
@@ -23,8 +25,7 @@ class HttpError extends Error {
   constructor(status) { super('Synthetic request failed'); this.status = status }
 }
 
-function fixture(api = {}, { confirm = () => true, query = {}, getElementById = () => null, clipboard = { writeText: async () => {} } } = {}) {
-  const storage = new Map()
+function fixture(api = {}, { confirm = () => true, query = {}, getElementById = () => null, clipboard = { writeText: async () => {} }, storage = new Map() } = {}) {
   const module = { exports: {} }
   const document = { activeElement: null, getElementById }
   const travel = {
@@ -37,13 +38,14 @@ function fixture(api = {}, { confirm = () => true, query = {}, getElementById = 
   const mocks = {
     vue: { ...vue, onMounted() {}, onBeforeUnmount() {} },
     'vue-router': { onBeforeRouteLeave() {}, useRoute: () => ({ query }) },
-    '@/lib/api': { coupleCheckAuth: async (token) => token === 'lixq' ? 'lixq' : 'tangwz' },
+    '@/lib/api': { coupleCheckAuth: api.coupleCheckAuth ?? (async token => token === 'lixq' ? 'lixq' : 'tangwz') },
+    '@/lib/couple-auth-storage': authStorage,
     '@/composables/useCoupleProfile': { useCoupleProfile: () => vue.ref(null) },
     '@/lib/couple-travel': travel,
     '@/lib/travel-story': { buildTravelStorySlides: () => [] },
     '@/utils': {
       HttpError, imageFilesFrom: () => [], fileToPhotoDataUrl: async () => '',
-      safeStorage: { get: (key) => storage.get(key), set: (key, value) => storage.set(key, value), remove: (key) => storage.delete(key) },
+      safeStorage: { get: key => storage.get(key) ?? null, set: (key, value) => (storage.set(key, value), true), remove: key => storage.delete(key) },
     },
     '@/utils/travelOfflinePack': { downloadTravelOfflinePack() {} },
   }
@@ -56,6 +58,8 @@ function fixture(api = {}, { confirm = () => true, query = {}, getElementById = 
   const state = module.exports.default.setup({}, { expose() {} })
   return { state, storage, document }
 }
+
+registerCoupleAuthCases('travel', (_, storage, coupleCheckAuth) => fixture({ coupleCheckAuth }, { storage }).state)
 
 function focusable(document, name, attributes = {}) {
   return Object.freeze({

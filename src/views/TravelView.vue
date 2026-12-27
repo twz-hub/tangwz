@@ -26,7 +26,9 @@ import {
 } from '@/lib/couple-travel'
 import { buildTravelStorySlides, type TravelStorySlide } from '@/lib/travel-story'
 import { fileToPhotoDataUrl, HttpError, imageFilesFrom, safeStorage } from '@/utils'
+import { createCoupleAuthStorage } from '@/lib/couple-auth-storage'
 
+const authStorage = createCoupleAuthStorage(safeStorage)
 const route = useRoute()
 const profile = useCoupleProfile()
 const author = ref<CoupleAuthor | null>(null)
@@ -260,7 +262,7 @@ function lock(): void {
   if (busy.value || imageBusy.value || !canDiscard()) return
   const closePreview = posterOpen.value || shareCardOpen.value
   clearPrivate(); author.value = null; token.value = ''; candidate.value = ''; error.value = ''; notice.value = ''
-  safeStorage.remove('tangwz:couple-token'); safeStorage.remove('tangwz:couple-author')
+  authStorage.clear()
   if (closePreview) focusUnlockInput()
 }
 function handleError(cause: unknown): void {
@@ -273,7 +275,7 @@ function handleError(cause: unknown): void {
     stopRequests(); author.value = null; token.value = ''; candidate.value = ''; authenticating.value = false; authError.value = '口令已失效，请重新解锁。尚未保存的内容仍在本页。'; error.value = ''; notice.value = ''
     trips.value = archiveSource ? [archiveSource] : []; places.value = []; selectedPlace.value = null; lightbox.value = null; tripsLoaded.value = false; placesLoaded.value = false; tripsMore.value = false; placesMore.value = false
     tripsOffset = 0; placesOffset = 0
-    safeStorage.remove('tangwz:couple-token'); safeStorage.remove('tangwz:couple-author')
+    authStorage.clear()
     if (closePreview) focusUnlockInput()
   } else error.value = cause instanceof Error ? cause.message : '暂时未能完成，请重试'
 }
@@ -281,18 +283,27 @@ async function login(saved?: string): Promise<void> {
   if (authenticating.value) return
   const value = (saved ?? candidate.value).trim()
   if (!value) { authError.value = '请输入情侣口令'; return }
+  const attempt = authStorage.begin(value, saved !== undefined)
   const current = ++generation
   authenticating.value = true; authError.value = ''
   try {
     const who = await coupleCheckAuth(value)
     if (!alive || current !== generation) return
-    if (!who) { authError.value = '口令不对，再想想'; return }
+    if (!who) {
+      attempt.reject()
+      authError.value = '口令不对，再想想'
+      return
+    }
+    if (attempt.stale()) {
+      authError.value = '共享登录状态已变化，请重新输入情侣口令。'
+      return
+    }
     const previousAuthor = draftOwner
     if (previousAuthor && previousAuthor !== who && (tripDirty.value || placeDirty.value || archiveDirty.value)) {
       authError.value = '请用刚才的身份解锁，再保存尚未完成的记录。'; return
     }
     token.value = value; author.value = who; candidate.value = ''; draftOwner = who
-    safeStorage.set('tangwz:couple-token', value); safeStorage.set('tangwz:couple-author', who)
+    attempt.remember(who)
     if (tab.value === 'plans') await loadTripList()
     else await loadPlaceList()
   } catch (cause) { if (alive && current === generation) authError.value = cause instanceof Error ? cause.message : '暂时无法解锁' }
@@ -832,7 +843,12 @@ watch([linkagePlace, linkageDate, linkageHighlight], () => {
 }, { immediate: true })
 onBeforeRouteLeave(() => !working.value && canDiscard())
 const beforeUnload = (event: BeforeUnloadEvent): void => { if (tripDirty.value || placeDirty.value || archiveDirty.value || working.value) { event.preventDefault(); event.returnValue = '' } }
-onMounted(() => { window.addEventListener('beforeunload', beforeUnload); document.addEventListener('keydown', trapDialogTab, true); const saved = safeStorage.get('tangwz:couple-token'); if (saved) void login(saved) })
+onMounted(() => {
+  window.addEventListener('beforeunload', beforeUnload)
+  document.addEventListener('keydown', trapDialogTab, true)
+  const saved = authStorage.savedToken()
+  if (saved) void login(saved)
+})
 onBeforeUnmount(() => { alive = false; clearPrivate(); window.removeEventListener('beforeunload', beforeUnload); document.removeEventListener('keydown', trapDialogTab, true) })
 </script>
 

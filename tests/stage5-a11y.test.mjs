@@ -75,7 +75,7 @@ test('B-lane text tiers pass 4.5:1 on the specified dark/composited surfaces; ro
   assert.equal(tokens('.home-page')['--home-ink-muted'], tokens('.blog-page')['--blog-ink-muted'])
 })
 
-test('stronger shared focus is route-scoped, while the skip link is always visible on focus', () => {
+test('negative-tabindex focus restores a keyboard ring without changing pointer focus', () => {
   const global = declarations(rules(style, ':focus-visible')[0])
   assert.equal(global.outline, '2px solid rgba(129, 140, 248, 0.65)')
   for (const selector of ['.home-page :focus-visible', '.blog-page :focus-visible', '.post-page :focus-visible', '.skip-link:focus', '.skip-link:focus-visible']) {
@@ -84,7 +84,15 @@ test('stronger shared focus is route-scoped, while the skip link is always visib
     assert.equal(values['outline-offset'], '2px')
   }
   assert.equal(declarations(rules(style, '.skip-link:focus')[0]).transform, 'none')
-  assert.equal(declarations(rules(style, "[tabindex='-1']:focus")[0]).outline, 'none')
+  const pointerResets = rules(style, "[tabindex='-1']:focus")
+  assert.equal(pointerResets.length, 1, 'only the reset should match focus without keyboard modality')
+  const [pointerReset] = pointerResets
+  assert.equal(declarations(pointerReset).outline, 'none')
+  const [keyboardRing] = rules(style, "[tabindex='-1']:focus-visible")
+  assert.ok(keyboardRing, 'unscoped negative-tabindex targets must keep a keyboard ring')
+  assert.equal(declarations(keyboardRing).outline, '2px solid rgba(129, 140, 248, 0.65)')
+  assert.equal(declarations(keyboardRing)['outline-offset'], '2px')
+  assert.ok(style.nodes.indexOf(keyboardRing) > style.nodes.indexOf(pointerReset), 'the equally specific keyboard ring must come after the reset')
   for (const scope of ['.home-page', '.blog-page', '.post-page']) {
     assert.equal(rules(style, `${scope} [tabindex='-1']:focus`).length, 0)
     assert.equal(declarations(rules(style, `${scope} [tabindex='-1']:focus-visible`)[0]).outline, '2px solid var(--accent-soft)')
