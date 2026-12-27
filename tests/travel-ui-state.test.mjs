@@ -27,7 +27,17 @@ class HttpError extends Error {
 
 function fixture(api = {}, { confirm = () => true, query = {}, getElementById = () => null, clipboard = { writeText: async () => {} }, storage = new Map() } = {}) {
   const module = { exports: {} }
-  const document = { activeElement: null, getElementById }
+  const focusListeners = new Set()
+  const document = {
+    activeElement: null, body: {}, getElementById, hasFocus: () => true,
+    addEventListener(type, handler) { if (type === 'focusin') focusListeners.add(handler) },
+    removeEventListener(type, handler) { if (type === 'focusin') focusListeners.delete(handler) },
+  }
+  const visitFocus = target => {
+    document.activeElement = target
+    for (const listener of focusListeners) listener({ target })
+  }
+  let unmount
   const travel = {
     listTrips: async () => ({ trips: [], hasMore: false }),
     listPlaces: async () => ({ places: [], hasMore: false }),
@@ -36,7 +46,7 @@ function fixture(api = {}, { confirm = () => true, query = {}, getElementById = 
     ...api,
   }
   const mocks = {
-    vue: { ...vue, onMounted() {}, onBeforeUnmount() {} },
+    vue: { ...vue, onMounted() {}, onBeforeUnmount(hook) { unmount = hook } },
     'vue-router': { onBeforeRouteLeave() {}, useRoute: () => ({ query }) },
     '@/lib/api': { coupleCheckAuth: api.coupleCheckAuth ?? (async token => token === 'lixq' ? 'lixq' : 'tangwz') },
     '@/lib/couple-auth-storage': authStorage,
@@ -56,7 +66,7 @@ function fixture(api = {}, { confirm = () => true, query = {}, getElementById = 
     document, navigator: { clipboard }, AbortController, crypto, console, Error,
   })
   const state = module.exports.default.setup({}, { expose() {} })
-  return { state, storage, document }
+  return { state, storage, document, visitFocus, unmount }
 }
 
 registerCoupleAuthCases('travel', (_, storage, coupleCheckAuth) => fixture({ coupleCheckAuth }, { storage }).state)
@@ -326,7 +336,8 @@ test('locking or expiring the session clears transient travel previews and share
     state.shareIncludeItinerary.value = false
     state.shareIncludeChecklist.value = true
     state.shareNote.value = 'Transient note'
-    state.deleteTarget.value = 'place'
+    state.beginDelete('trip')
+    assert.equal(state.deleteTarget.value?.target, 'trip')
     state.dragTarget.value = 'place'
     state.candidate.value = 'test-token-pending'
     state.tripsMore.value = true
@@ -388,7 +399,7 @@ test('a successful delete followed by an expired refresh cannot restore the stal
     deleteTrip: async () => {},
   })
   await state.login('test-token')
-  state.deleteTarget.value = 'trip'
+  state.beginDelete('trip')
   state.dragTarget.value = 'archive'
 
   await state.removeSelected()
@@ -464,7 +475,7 @@ for (const kind of ['Trips', 'Places']) {
     if (kind === 'Places') state.tab.value = 'places'
     await state.login('tangwz')
     if (kind === 'Places') state.selectedPlace.value = source
-    state.deleteTarget.value = target
+    state.beginDelete(target)
     const removing = state.removeSelected()
     assert.equal(state.busy.value, true)
     const paginating = state[`load${target[0].toUpperCase() + target.slice(1)}List`](true)
@@ -488,12 +499,13 @@ test('deleting a trip with an archive draft can be cancelled without losing the 
   state.archiveOpen.value = true
   state.archiveContent.value = 'A memory belonging to trip 1'
   state.archivePhotos.value = [{ id: 'photo-1', dataUrl: 'synthetic-photo', caption: 'Keep this caption' }]
-  state.deleteTarget.value = 'trip'
+  state.beginDelete('trip')
 
   await state.removeSelected()
 
   assert.equal(confirmations, 1)
   assert.equal(deletions, 0)
+  assert.equal(state.deleteTarget.value, null)
   assert.equal(state.selectedTrip.value.id, 1)
   assert.equal(state.archiveContent.value, 'A memory belonging to trip 1')
   assert.equal(state.archivePhotos.value[0].caption, 'Keep this caption')
@@ -542,7 +554,7 @@ test('a successful trip deletion clears its archive draft before another trip be
   state.archiveOpen.value = true
   state.archiveContent.value = 'A memory belonging only to trip 1'
   state.archivePhotos.value = [{ id: 'photo-1', dataUrl: 'synthetic-photo', caption: 'Trip 1 photo' }]
-  state.deleteTarget.value = 'trip'
+  state.beginDelete('trip')
 
   await state.removeSelected()
 
@@ -558,15 +570,16 @@ test('a successful trip deletion clears its archive draft before another trip be
 })
 
 test('a failed trip deletion leaves its archive draft attached to the original trip', async () => {
+  let deleteCalls = 0
   const { state } = fixture({
     listTrips: async () => ({ trips: [trip(1), trip(2)], hasMore: false }),
-    deleteTrip: async () => { throw new Error('Synthetic deletion failed') },
+    deleteTrip: async () => { deleteCalls++; throw new Error('Synthetic deletion failed') },
   })
   await state.login('tangwz')
   state.archiveOpen.value = true
   state.archiveContent.value = 'Retain this draft after a failed deletion'
   state.archivePhotos.value = [{ id: 'photo-1', dataUrl: 'synthetic-photo', caption: 'Keep this photo' }]
-  state.deleteTarget.value = 'trip'
+  state.beginDelete('trip')
 
   await state.removeSelected()
 
@@ -576,6 +589,9 @@ test('a failed trip deletion leaves its archive draft attached to the original t
   assert.equal(state.archivePhotos.value[0].caption, 'Keep this photo')
   assert.match(state.error.value, /Synthetic deletion failed/)
   assert.equal(state.busy.value, false)
+  assert.equal(state.deleteTarget.value, null)
+  await state.removeSelected()
+  assert.equal(deleteCalls, 1)
 })
 
 test('a failed place edit keeps the new draft without claiming it was saved', async () => {
@@ -630,6 +646,105 @@ test('a pending trip deletion cannot delete a newly saved trip', async () => {
   assert.equal(staleConfirmation, undefined)
 })
 
+test('canceling a deletion returns keyboard focus to its trigger', async () => {
+  const { state, document } = fixture({ listTrips: async () => ({ trips: [trip(1)], hasMore: false }) })
+  await state.login('test-token-xxx')
+  const trigger = focusable(document, 'delete-trigger')
+  state.beginDelete('trip', { currentTarget: trigger })
+  const confirmButton = focusable(document, 'confirm-delete')
+  state.deletePanel.value = { contains: element => element === confirmButton }
+  document.activeElement = confirmButton
+  state.cancelDelete()
+  await new Promise(resolve => setImmediate(resolve))
+
+  assert.equal(state.deleteTarget.value, null)
+  assert.equal(document.activeElement, trigger)
+})
+
+test('closing a deletion whose trigger disappeared returns focus to its travel tab', async () => {
+  let fallbackFocuses = 0
+  const { state, document } = fixture({ listTrips: async () => ({ trips: [trip(1)], hasMore: false }) }, {
+    getElementById: id => id === 'trip-tab' ? { focus: () => { fallbackFocuses++ } } : null,
+  })
+  await state.login('test-token-xxx')
+  const trigger = { ...focusable(document, 'delete-trigger') }
+  state.beginDelete('trip', { currentTarget: trigger })
+  const confirmButton = focusable(document, 'confirm-delete')
+  state.deletePanel.value = { contains: element => element === confirmButton }
+  document.activeElement = confirmButton
+  trigger.isConnected = false
+  state.cancelDelete()
+  await new Promise(resolve => setImmediate(resolve))
+
+  assert.equal(state.deleteTarget.value, null)
+  assert.equal(fallbackFocuses, 1)
+})
+
+for (const [outcome, expectedFocus] of [
+  ['success', 'trip-tab'], ['failure', 'delete-trigger'], ['moved', undefined], ['unmounted', undefined],
+]) {
+  test(`travel deletion handles focus after a delayed ${outcome}`, async () => {
+    let finishDelete, finishList, listCalls = 0
+    const deletion = new Promise(resolve => { finishDelete = resolve })
+    const refreshed = new Promise(resolve => { finishList = resolve })
+    const { state, document, visitFocus, unmount } = fixture({
+      listTrips: async () => ++listCalls === 1 ? { trips: [trip(1), trip(2)], hasMore: false } : refreshed,
+      deleteTrip: async () => {
+        await deletion
+        if (outcome === 'failure') throw new Error('Synthetic deletion failed')
+      },
+    }, { getElementById: id => id === 'trip-tab' ? focusable(document, id) : null })
+    await state.login('test-token-xxx')
+    const trigger = { ...focusable(document, 'delete-trigger') }
+    findDeleteButton(state, '删除行程').props.onClick({ currentTarget: trigger })
+    const confirmButton = focusable(document, 'confirm-delete')
+    state.deletePanel.value = { contains: element => element === confirmButton }
+    visitFocus(confirmButton)
+    const removing = findDeleteConfirmation(state).props.onClick()
+    await vue.nextTick()
+    assert.equal(findDeleteConfirmation(state).props.disabled, true)
+    visitFocus(document.body)
+    if (outcome === 'moved') {
+      visitFocus(focusable(document, 'unrelated'))
+      visitFocus(document.body)
+    } else if (outcome === 'unmounted') unmount()
+    finishDelete()
+    await new Promise(resolve => setImmediate(resolve))
+    if (outcome === 'success') {
+      assert.equal(listCalls, 2)
+      assert.equal(state.working.value, true)
+      assert.equal(document.activeElement, document.body)
+    }
+    finishList({ trips: [trip(2)], hasMore: false })
+    await removing
+    assert.equal(findDeleteConfirmation(state), undefined)
+    assert.equal(document.activeElement.name, expectedFocus)
+  })
+}
+
+test('opening another place cancels the old delete confirmation even when the detail read fails', async () => {
+  const places = [place(1), place(2)]
+  const deletions = []
+  const { state } = fixture({
+    listPlaces: async () => ({ places, hasMore: false }),
+    getPlace: async (_token, id) => {
+      if (id === 2) throw new Error('Synthetic place read failed')
+      return places[0]
+    },
+    deletePlace: async (_token, id) => { deletions.push(id) },
+  }, { query: { view: 'places' } })
+  await state.login('test-token-xxx')
+  await state.openPlace(places[0])
+  findDeleteButton(state, '删除足迹').props.onClick()
+  const oldConfirmation = findDeleteConfirmation(state)
+  const nextPlace = renderControl(state, node => node.type === 'a' && node.props?.href === '#place-2')
+  await nextPlace.props.onClick({ preventDefault() {} })
+  assert.match(state.error.value, /Synthetic place read failed/)
+  await oldConfirmation.props.onClick()
+  assert.deepEqual(deletions, [])
+  assert.equal(findDeleteConfirmation(state), undefined)
+})
+
 test('a pending place deletion cannot delete a newly saved place', async () => {
   const places = [place(1)]
   const deletions = []
@@ -677,6 +792,106 @@ test('a trip revision change requires a new delete confirmation', async () => {
   assert.deepEqual(deletions, [[1, 2]])
 })
 
+test('a checklist update invalidates an older trip delete confirmation', async () => {
+  const source = { ...trip(1), checklist: [{ id: 'bag-1', content: 'Pack a bag', done: false }] }
+  const deletions = []
+  const { state } = fixture({
+    listTrips: async () => ({ trips: [source], hasMore: false }),
+    updateTrip: async (_token, id, input, version) => ({ ...source, ...input, id, version: version + 1 }),
+    deleteTrip: async (_token, id, version) => { deletions.push([id, version]) },
+  })
+  await state.login('test-token-xxx')
+  findDeleteButton(state, '删除行程').props.onClick()
+  const oldConfirmation = findDeleteConfirmation(state)
+  assert.ok(oldConfirmation)
+
+  const checkbox = renderControl(state, node => node.type === 'input' && node.props?.type === 'checkbox')
+  checkbox.props.onClick({ preventDefault() {} })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(state.selectedTrip.value.version, 2)
+  assert.equal(state.selectedTrip.value.checklist[0].done, true)
+  assert.equal(findDeleteConfirmation(state), undefined)
+
+  await oldConfirmation.props.onClick()
+  assert.deepEqual(deletions, [])
+  assert.equal(findDeleteConfirmation(state), undefined)
+
+  findDeleteButton(state, '删除行程').props.onClick()
+  await findDeleteConfirmation(state).props.onClick()
+  assert.deepEqual(deletions, [[1, 2]])
+})
+
+test('a first-page refresh does not transfer a missing trip confirmation to its replacement', async () => {
+  let trips = [trip(1), trip(2)]
+  const deletions = []
+  const { state } = fixture({
+    listTrips: async () => ({ trips, hasMore: false }),
+    deleteTrip: async (_token, id, version) => { deletions.push([id, version]) },
+  })
+  await state.login('test-token-travel')
+  findDeleteButton(state, '删除行程').props.onClick()
+  const oldConfirmation = findDeleteConfirmation(state)
+  assert.ok(oldConfirmation)
+
+  trips = [trip(2)]
+  assert.equal(await state.loadTripList(), true)
+  assert.equal(state.selectedTrip.value.id, 2)
+  await oldConfirmation.props.onClick()
+  assert.deepEqual(deletions, [])
+  assert.equal(findDeleteConfirmation(state), undefined)
+})
+
+test('a place revision read from the list invalidates the older detail confirmation', async () => {
+  let current = place(1)
+  const deletions = []
+  const { state } = fixture({
+    listPlaces: async () => ({ places: [current], hasMore: false }),
+    getPlace: async () => current,
+    deletePlace: async (_token, id, version) => { deletions.push([id, version]) },
+  }, { query: { view: 'places' } })
+  await state.login('test-token-travel')
+  await state.openPlace(current)
+  findDeleteButton(state, '删除足迹').props.onClick()
+  const oldConfirmation = findDeleteConfirmation(state)
+  assert.ok(oldConfirmation)
+
+  current = { ...current, version: 2 }
+  assert.equal(await state.loadPlaceList(), true)
+  await oldConfirmation.props.onClick()
+  assert.deepEqual(deletions, [])
+  assert.equal(findDeleteConfirmation(state), undefined)
+  assert.equal(findDeleteButton(state, '删除足迹'), undefined)
+
+  await state.openPlace(current)
+  findDeleteButton(state, '删除足迹').props.onClick()
+  await findDeleteConfirmation(state).props.onClick()
+  assert.deepEqual(deletions, [[1, 2]])
+})
+
+test('a trip deletion conflict clears its confirmation without discarding its archive draft', async () => {
+  const deletions = []
+  const { state } = fixture({
+    listTrips: async () => ({ trips: [trip(1)], hasMore: false }),
+    deleteTrip: async (_token, id, version) => { deletions.push([id, version]); throw new HttpError(409) },
+  })
+  await state.login('test-token-travel')
+  state.archiveOpen.value = true
+  state.archiveContent.value = 'Unsaved travel notes'
+  findDeleteButton(state, '删除行程').props.onClick()
+  const oldConfirmation = findDeleteConfirmation(state)
+  assert.ok(oldConfirmation)
+
+  await oldConfirmation.props.onClick()
+  assert.deepEqual(deletions, [[1, 1]])
+  assert.match(state.error.value, /Synthetic request failed/)
+  assert.equal(state.notice.value, '')
+  assert.equal(state.archiveContent.value, 'Unsaved travel notes')
+  assert.equal(state.archiveOpen.value, true)
+  assert.equal(findDeleteConfirmation(state), undefined)
+  await oldConfirmation.props.onClick()
+  assert.deepEqual(deletions, [[1, 1]])
+})
+
 test('a saved trip does not claim the list refreshed when the follow-up read fails', async () => {
   let reads = 0
   const saved = trip(1)
@@ -698,7 +913,7 @@ test('a deleted trip does not claim success when its follow-up read fails', asyn
     deleteTrip: async () => {},
   })
   await state.login('test-token-delete-refresh')
-  state.deleteTarget.value = 'trip'
+  state.beginDelete('trip')
   await state.removeSelected()
   assert.match(state.error.value, /Delete refresh failed/)
   assert.equal(state.notice.value, '')
@@ -714,12 +929,12 @@ test('a failed second deletion does not show the previous deletion success', asy
     },
   })
   await state.login('test-token-delete')
-  state.deleteTarget.value = 'trip'
+  state.beginDelete('trip')
   await state.removeSelected()
   assert.equal(state.notice.value, '记录已删除')
   assert.equal(state.selectedTrip.value.id, 2)
 
-  state.deleteTarget.value = 'trip'
+  state.beginDelete('trip')
   await state.removeSelected()
   assert.match(state.error.value, /Second delete failed/)
   assert.equal(state.selectedTrip.value.id, 2)

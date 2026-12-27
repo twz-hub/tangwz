@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute } from 'vue-router'
 import PageNav from '@/components/PageNav.vue'
 import DatePicker from '@/components/DatePicker.vue'
@@ -149,20 +149,9 @@ const emptyPlace = (): PlaceInput => ({ name: '', city: '', visited_on: today(),
 const tripForm = ref<TripInput>(emptyTrip())
 const placeForm = ref<PlaceInput>(emptyPlace())
 const selectedTrip = computed(() => trips.value.find((trip) => trip.id === selectedTripId.value) ?? null)
-const deleteTargetState = ref<'trip' | 'place' | null>(null)
-const deleteSnapshot = ref<{ target: 'trip' | 'place'; id: number; version: number } | null>(null)
-const deleteTarget = computed<'trip' | 'place' | null>({
-  get: () => deleteTargetState.value,
-  set: (target) => {
-    deleteTargetState.value = target
-    const record = target === 'trip' ? selectedTrip.value : target === 'place' ? selectedPlace.value : null
-    if (!target || !record) {
-      deleteSnapshot.value = null
-      return
-    }
-    deleteSnapshot.value = { target, id: record.id, version: record.version }
-  },
-})
+type PendingDelete = { target: 'trip' | 'place'; id: number; version: number; trigger: HTMLElement | null }
+const deleteTarget = shallowRef<PendingDelete | null>(null)
+const deletePanel = ref<HTMLElement | null>(null)
 const planningTrip = computed(() => trips.value.find((trip) => trip.status === 'planning'))
 const working = computed(() => busy.value || imageBusy.value || loading.value)
 const tripDirty = computed(() => tripEditor.value && JSON.stringify(tripForm.value) !== tripBaseline.value)
@@ -219,6 +208,28 @@ function activeFocusableElement(): HTMLElement | null {
 
 function restoreFocus(target: HTMLElement | null): void {
   if (target && target.isConnected !== false) target.focus({ preventScroll: true })
+}
+function beginDelete(target: 'trip' | 'place', event?: Event): void {
+  const record = target === 'trip' ? selectedTrip.value : selectedPlace.value
+  if (working.value || !record || record.author !== author.value) return
+  const trigger = event?.currentTarget as HTMLElement | null | undefined
+  deleteTarget.value = { target, id: record.id, version: record.version, trigger: trigger ?? activeFocusableElement() }
+}
+function restoreDeleteFocus(pending: PendingDelete): void {
+  if (!alive || !author.value || working.value || deleteTarget.value || !document.hasFocus()) return
+  const record = pending.target === 'trip' ? selectedTrip.value : selectedPlace.value
+  if (record?.id === pending.id && pending.trigger?.isConnected) restoreFocus(pending.trigger)
+  else document.getElementById(pending.target === 'trip' ? 'trip-tab' : 'place-tab')?.focus({ preventScroll: true })
+}
+function cancelDelete(): void {
+  const pending = deleteTarget.value
+  if (!pending || working.value) return
+  const current = generation
+  const active = document.activeElement
+  deleteTarget.value = null
+  if (deletePanel.value?.contains(active)) void nextTick(() => {
+    if (current === generation && (document.activeElement === active || document.activeElement === document.body)) restoreDeleteFocus(pending)
+  })
 }
 function trapDialogTab(event: KeyboardEvent): void {
   if (event.key !== 'Tab' || event.defaultPrevented) return
@@ -323,6 +334,12 @@ async function login(saved?: string): Promise<void> {
   finally { if (current === generation) authenticating.value = false }
 }
 
+function invalidateRefreshedDelete(target: 'trip' | 'place', records: readonly { id: number; version: number }[], more: boolean): void {
+  const pending = deleteTarget.value
+  if (pending?.target !== target) return
+  const refreshed = records.find((record) => record.id === pending.id)
+  if (refreshed ? refreshed.version !== pending.version : !more) deleteTarget.value = null
+}
 async function loadTripList(more = false): Promise<boolean> {
   if (!author.value || loading.value || more && (busy.value || imageBusy.value)) return false
   const current = generation
@@ -332,11 +349,7 @@ async function loadTripList(more = false): Promise<boolean> {
   try {
     const result = await listTrips(token.value, start, listController.signal)
     if (!alive || current !== generation) return false
-    const pendingDelete = deleteSnapshot.value
-    if (pendingDelete?.target === 'trip') {
-      const refreshed = result.trips.find((trip) => trip.id === pendingDelete.id)
-      if (refreshed && refreshed.version !== pendingDelete.version) deleteTarget.value = null
-    }
+    invalidateRefreshedDelete('trip', result.trips, more)
     const known = new Set(trips.value.map((trip) => trip.id))
     trips.value = more ? [...trips.value, ...result.trips.filter((trip) => !known.has(trip.id))] : [...result.trips]
     // A retained archive draft must stay attached to its trip across a first-page refresh.
@@ -359,6 +372,12 @@ async function loadPlaceList(more = false): Promise<boolean> {
   try {
     const result = await listPlaces(token.value, start, listController.signal)
     if (!alive || current !== generation) return false
+    invalidateRefreshedDelete('place', result.places, more)
+    const selected = selectedPlace.value
+    if (selected) {
+      const latest = result.places.find(place => place.id === selected.id)
+      if (latest ? latest.version !== selected.version : !more && !result.hasMore) selectedPlace.value = null
+    }
     const known = new Set(places.value.map((place) => place.id))
     places.value = more ? [...places.value, ...result.places.filter((place) => !known.has(place.id))] : result.places
     placesOffset = start + result.places.length
@@ -415,6 +434,8 @@ function fillItineraryDays(): void {
   tripForm.value.itinerary.sort((a, b) => a.date.localeCompare(b.date))
 }
 function replaceTrip(trip: Trip): void {
+  const pending = deleteTarget.value
+  if (pending?.target === 'trip' && (pending.id !== trip.id || pending.version !== trip.version)) deleteTarget.value = null
   const index = trips.value.findIndex((old) => old.id === trip.id)
   if (index === -1) trips.value.unshift(trip)
   else trips.value.splice(index, 1, trip)
@@ -481,11 +502,12 @@ function startPlace(): void {
 }
 async function openPlace(item: PlaceSummary): Promise<void> {
   if (working.value || !canDiscard()) return
+  deleteTarget.value = null
   const current = generation; const operation = ++actionId; detailController?.abort(); detailController = new AbortController(); busy.value = true; error.value = ''
   try {
     const result = await getPlace(token.value, item.id, detailController.signal)
     if (!alive || current !== generation || operation !== actionId) return
-    selectedPlace.value = result; placeEditor.value = false; deleteTarget.value = null
+    selectedPlace.value = result; placeEditor.value = false
   } catch (cause) { if (alive && current === generation) handleError(cause) }
   finally { if (operation === actionId) busy.value = false }
 }
@@ -514,27 +536,42 @@ async function savePlace(): Promise<void> {
   finally { if (operation === actionId) busy.value = false }
 }
 async function removeSelected(): Promise<void> {
-  const trip = selectedTrip.value; const place = selectedPlace.value; const target = deleteTarget.value
-  if (working.value || !target || target === 'trip' && !trip || target === 'place' && !place) return
-  if (target === 'trip' && !canDiscard()) return
+  const pending = deleteTarget.value
+  if (working.value || !pending) return
+  const { target, id, version } = pending
+  const record = target === 'trip' ? selectedTrip.value : selectedPlace.value
+  if (record?.id !== id || record.version !== version) { deleteTarget.value = null; return }
+  if (target === 'trip' && !canDiscard()) { cancelDelete(); return }
+  const active = document.activeElement
+  let restore = deletePanel.value?.contains(active)
+  const trackFocus = (event: FocusEvent): void => {
+    if (event.target !== active && event.target !== document.body && event.target !== document.documentElement) restore = false
+  }
+  if (restore) document.addEventListener('focusin', trackFocus, true)
   const current = generation; const operation = ++actionId; busy.value = true; error.value = ''; notice.value = ''
   try {
-    if (target === 'trip' && trip) {
-      await deleteTrip(token.value, trip.id, trip.version)
-      if (!alive || current !== generation) return
-      archiveOpen.value = false; archiveContent.value = ''; archivePhotos.value = []
-      trips.value = trips.value.filter((old) => old.id !== trip.id); selectedTripId.value = planningTrip.value?.id ?? trips.value[0]?.id ?? null
-      if (!await loadTripList()) { deleteTarget.value = null; return }
-    } else if (place) {
-      await deletePlace(token.value, place.id, place.version)
-      if (!alive || current !== generation) return
-      places.value = places.value.filter((old) => old.id !== place.id); selectedPlace.value = null
-      if (!await loadPlaceList()) { deleteTarget.value = null; return }
-    }
+    await (target === 'trip' ? deleteTrip : deletePlace)(token.value, id, version)
     if (!alive || current !== generation) return
-    deleteTarget.value = null; notice.value = '记录已删除'
-  } catch (cause) { if (alive && current === generation) handleError(cause) }
-  finally { if (operation === actionId) busy.value = false }
+    deleteTarget.value = null
+    if (target === 'trip') {
+      archiveOpen.value = false; archiveContent.value = ''; archivePhotos.value = []
+      trips.value = trips.value.filter((old) => old.id !== id); selectedTripId.value = planningTrip.value?.id ?? trips.value[0]?.id ?? null
+      if (!await loadTripList()) return
+    } else {
+      places.value = places.value.filter((old) => old.id !== id); selectedPlace.value = null
+      if (!await loadPlaceList()) return
+    }
+    if (alive && current === generation) notice.value = '记录已删除'
+  } catch (cause) {
+    if (!alive || current !== generation) return
+    deleteTarget.value = null
+    handleError(cause)
+  } finally {
+    if (operation === actionId) busy.value = false
+    await nextTick()
+    document.removeEventListener('focusin', trackFocus, true)
+    if (restore && current === generation && operation === actionId) restoreDeleteFocus(pending)
+  }
 }
 async function appendPhotoFiles(files: File[], target: 'place' | 'archive'): Promise<void> {
   if (!files.length || working.value) return
@@ -932,7 +969,7 @@ onBeforeUnmount(() => { alive = false; clearPrivate(); window.removeEventListene
               <button v-if="tripsMore" class="travel-link" type="button" :disabled="working" @click="loadTripList(true)">更早的行程</button>
             </aside>
             <article v-if="selectedTrip" class="travel-detail">
-              <header class="travel-detail-heading"><div><span class="travel-status" :class="selectedTrip.status === 'planning' ? 'is-planning' : 'is-done'">{{ selectedTrip.status === 'planning' ? '计划中' : '已完成' }}</span><h3>{{ selectedTrip.title }}</h3><p>{{ selectedTrip.destination }}<span> · </span>{{ selectedTrip.start_date }} — {{ selectedTrip.end_date }}</p></div><div class="travel-detail-tools"><button class="travel-link" type="button" :disabled="working" @click="openShareCard">分享卡</button><button class="travel-link" type="button" :disabled="working" @click="downloadTravelOfflinePack({ trip: selectedTrip })">离线包</button><button class="travel-icon" type="button" aria-label="编辑行程" title="编辑行程" :disabled="working" @click="editTrip(selectedTrip)"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.edit" /></svg></button><button v-if="selectedTrip.author === author" class="travel-icon" type="button" aria-label="删除行程" title="删除行程" :disabled="working" @click="deleteTarget = 'trip'"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.trash" /></svg></button></div></header>
+              <header class="travel-detail-heading"><div><span class="travel-status" :class="selectedTrip.status === 'planning' ? 'is-planning' : 'is-done'">{{ selectedTrip.status === 'planning' ? '计划中' : '已完成' }}</span><h3>{{ selectedTrip.title }}</h3><p>{{ selectedTrip.destination }}<span> · </span>{{ selectedTrip.start_date }} — {{ selectedTrip.end_date }}</p></div><div class="travel-detail-tools"><button class="travel-link" type="button" :disabled="working" @click="openShareCard">分享卡</button><button class="travel-link" type="button" :disabled="working" @click="downloadTravelOfflinePack({ trip: selectedTrip })">离线包</button><button class="travel-icon" type="button" aria-label="编辑行程" title="编辑行程" :disabled="working" @click="editTrip(selectedTrip)"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.edit" /></svg></button><button v-if="selectedTrip.author === author" class="travel-icon" type="button" aria-label="删除行程" title="删除行程" :disabled="working" @click="beginDelete('trip', $event)"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.trash" /></svg></button></div></header>
               <div class="travel-overview">
                 <span v-if="tripDays(selectedTrip)" class="travel-chip">共 {{ tripDays(selectedTrip) }} 天</span>
                 <span class="travel-chip">{{ sortedItinerary.length }} 站安排</span>
@@ -967,11 +1004,11 @@ onBeforeUnmount(() => { alive = false; clearPrivate(); window.removeEventListene
           <form v-if="placeEditor" class="travel-editor" @submit.prevent="savePlace" @paste="handlePhotoPaste($event, 'place')"><h3>{{ editingPlace ? '编辑这一站' : '记下一站' }}</h3><fieldset :disabled="working"><div class="travel-fields"><label>地点名称<input v-model="placeForm.name" maxlength="120" placeholder="那家小店、海边或一座山" required /></label><label>城市<input v-model="placeForm.city" maxlength="120" required /></label><DatePicker v-model="placeForm.visited_on" label="到访日期" class="field" /></div><label>关于那一天<textarea v-model="placeForm.note" maxlength="12000" rows="6" /></label><div class="travel-photo-editor"><figure v-for="(photo,index) in placeForm.photos" :key="photo.id"><img :src="photo.dataUrl" :alt="photo.caption || `足迹照片 ${index+1}`" /><input v-model="photo.caption" :aria-label="`足迹照片 ${index+1} 注释`" maxlength="240" placeholder="关于这一刻" /><button class="travel-icon" type="button" :aria-label="`移除足迹照片 ${index+1}`" @click="placeForm.photos.splice(index,1)"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.close" /></svg></button></figure></div><label class="travel-upload" :class="{ 'is-drag': dragTarget === 'place' }" @dragover.prevent="dragTarget = 'place'" @dragleave="dragTarget = null" @drop.prevent="handlePhotoDrop($event, 'place')"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.photo" /></svg>夹入照片 {{ placeForm.photos.length }}/4 · 可粘贴或拖拽<input type="file" accept="image/jpeg,image/png,image/webp,image/avif,image/gif" multiple :disabled="working || placeForm.photos.length >= 4" @change="addPhotos($event,'place')" /></label><footer class="travel-form-actions"><button class="travel-link" type="button" @click="cancelEditing">取消编辑</button><button class="travel-primary" type="submit">{{ busy ? '保存中…' : '保存这一站' }}</button></footer></fieldset></form>
           <div v-else class="travel-workspace">
             <aside class="travel-index" aria-label="旅行足迹"><a v-for="place in filteredPlaces" :key="place.id" :href="`#place-${place.id}`" class="travel-index-item" :class="{ 'is-disabled': working, 'is-linkage-highlight': isPlaceLinkageMatch(place) }" :aria-current="place.id === selectedPlace?.id ? 'true' : undefined" :aria-disabled="working ? 'true' : undefined" @click.prevent="!working && openPlace(place)"><span>{{ place.name }}</span><small>{{ place.city }} · {{ place.photo_count }} 张照片</small><time>{{ place.visited_on }}</time></a><p v-if="!filteredPlaces.length && !loading" class="travel-state">{{ hasActivePlaceFilter ? '当前筛选下还没有足迹。' : '这一页还没有足迹。' }}<button v-if="hasActivePlaceFilter" class="travel-link" type="button" @click="resetPlaceFilters">查看全部</button></p><button v-if="placesMore" class="travel-link" type="button" :disabled="working" @click="loadPlaceList(true)">更早的足迹</button></aside>
-            <article v-if="selectedPlace" class="travel-detail" :class="{ 'is-linkage-highlight': isPlaceLinkageMatch(selectedPlace) }"><header class="travel-detail-heading"><div><span class="travel-status is-done">{{ selectedPlace.city }}</span><h3>{{ selectedPlace.name }}</h3><p>{{ selectedPlace.visited_on }} · {{ authorName(selectedPlace.author) }}</p></div><div class="travel-detail-tools"><RouterLink class="travel-link travel-cross-link" :to="{ path: '/memories', query: { place: selectedPlace.city || selectedPlace.name, date: selectedPlace.visited_on } }">查看同地/同日年鉴</RouterLink><RouterLink class="travel-link travel-cross-link" :to="{ path: '/guestbook', query: { place: selectedPlace.city || selectedPlace.name, date: selectedPlace.visited_on } }">查看同地留言</RouterLink><button v-if="selectedPlace.photos.length" class="travel-link" type="button" :disabled="working" @click="openStoryMode(selectedPlace)">故事模式</button><template v-if="selectedPlace.author === author"><button class="travel-icon" type="button" aria-label="编辑足迹" title="编辑足迹" :disabled="working" @click="editPlace"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.edit" /></svg></button><button class="travel-icon" type="button" aria-label="删除足迹" title="删除足迹" :disabled="working" @click="deleteTarget = 'place'"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.trash" /></svg></button></template></div></header><p class="travel-place-note">{{ selectedPlace.note }}</p><div class="travel-photo-gallery"><figure v-for="(photo,index) in selectedPlace.photos" :key="photo.id"><button type="button" :aria-label="`查看足迹照片 ${index+1}`" @click="lightbox = { images: selectedPlace.photos.map(item => item.dataUrl), index }"><img :src="photo.dataUrl" :alt="photo.caption || `足迹照片 ${index+1}`" /></button><figcaption v-if="photo.caption">{{ photo.caption }}</figcaption></figure></div></article>
+            <article v-if="selectedPlace" class="travel-detail" :class="{ 'is-linkage-highlight': isPlaceLinkageMatch(selectedPlace) }"><header class="travel-detail-heading"><div><span class="travel-status is-done">{{ selectedPlace.city }}</span><h3>{{ selectedPlace.name }}</h3><p>{{ selectedPlace.visited_on }} · {{ authorName(selectedPlace.author) }}</p></div><div class="travel-detail-tools"><RouterLink class="travel-link travel-cross-link" :to="{ path: '/memories', query: { place: selectedPlace.city || selectedPlace.name, date: selectedPlace.visited_on } }">查看同地/同日年鉴</RouterLink><RouterLink class="travel-link travel-cross-link" :to="{ path: '/guestbook', query: { place: selectedPlace.city || selectedPlace.name, date: selectedPlace.visited_on } }">查看同地留言</RouterLink><button v-if="selectedPlace.photos.length" class="travel-link" type="button" :disabled="working" @click="openStoryMode(selectedPlace)">故事模式</button><template v-if="selectedPlace.author === author"><button class="travel-icon" type="button" aria-label="编辑足迹" title="编辑足迹" :disabled="working" @click="editPlace"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.edit" /></svg></button><button class="travel-icon" type="button" aria-label="删除足迹" title="删除足迹" :disabled="working" @click="beginDelete('place', $event)"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.trash" /></svg></button></template></div></header><p class="travel-place-note">{{ selectedPlace.note }}</p><div class="travel-photo-gallery"><figure v-for="(photo,index) in selectedPlace.photos" :key="photo.id"><button type="button" :aria-label="`查看足迹照片 ${index+1}`" @click="lightbox = { images: selectedPlace.photos.map(item => item.dataUrl), index }"><img :src="photo.dataUrl" :alt="photo.caption || `足迹照片 ${index+1}`" /></button><figcaption v-if="photo.caption">{{ photo.caption }}</figcaption></figure></div></article>
             <div v-else class="travel-empty"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.map" /></svg><h3>把走过的路留在这里</h3><button class="travel-link" type="button" @click="startPlace">记下一个地方</button></div>
           </div>
         </section>
-        <div v-if="deleteTarget" class="travel-delete" role="alert"><span>{{ deleteTarget === 'trip' ? '删除这个行程？已导入的待办和书架回忆会保留。' : '删除这一站及其照片？' }}</span><button class="travel-link" type="button" :disabled="working" @click="deleteTarget = null">保留</button><button class="travel-danger" type="button" :disabled="working" @click="removeSelected">确认删除</button></div>
+        <div v-if="deleteTarget" ref="deletePanel" class="travel-delete" role="alert"><span>{{ deleteTarget.target === 'trip' ? '删除这个行程？已导入的待办和书架回忆会保留。' : '删除这一站及其照片？' }}</span><button class="travel-link" type="button" :disabled="working" @click="cancelDelete">保留</button><button class="travel-danger" type="button" :disabled="working" @click="removeSelected">确认删除</button></div>
       </template>
     </main>
     <Lightbox v-if="lightbox" :images="lightbox.images" :index="lightbox.index" @close="lightbox = null" />

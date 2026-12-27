@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, type Ref } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, type Ref } from 'vue'
 import { safeStorage } from '@/utils'
 import { createCoupleAuthStorage } from '@/lib/couple-auth-storage'
 import {
@@ -619,6 +619,7 @@ async function batchCompleteTodos(): Promise<void> {
   try {
     for (const id of targets) {
       if (currentSession !== sessionId || !loggedIn.value) return
+      if (!selectedTodoIds.value.includes(id)) continue
       const todo = todos.value.find((item) => item.id === id && !item.done && isMine(item))
       if (!todo) { selectedTodoIds.value = selectedTodoIds.value.filter((selected) => selected !== id); continue }
       const succeeded = await toggle(id, true)
@@ -650,6 +651,7 @@ async function batchDeleteTodos(): Promise<void> {
   try {
     for (const id of targets) {
       if (currentSession !== sessionId || !loggedIn.value) return
+      if (!selectedTodoIds.value.includes(id)) continue
       const todo = todos.value.find((item) => item.id === id && isMine(item) && !item.done)
       if (!todo) { selectedTodoIds.value = selectedTodoIds.value.filter((selected) => selected !== id); continue }
       const deleted = await remove(id, false)
@@ -1429,6 +1431,49 @@ async function toggle(id: number, preserveSelectionOnFailure = false): Promise<b
 
 /** 删除中的条目：防连点导致第二条 DELETE 404 误报"删除失败" */
 const removing = ref<Set<number>>(new Set())
+const todoComposerInput = ref<HTMLInputElement | null>(null)
+
+async function removeFromList(id: number, event: MouseEvent): Promise<boolean> {
+  const trigger = event.currentTarget as HTMLButtonElement | null
+  const ownerDocument = trigger?.ownerDocument
+  if (!trigger || !ownerDocument || ownerDocument.activeElement !== trigger) return remove(id)
+  const currentSession = sessionId
+  const row = trigger.closest('li')
+  const list = row?.parentElement
+  const rows = list ? Array.from(list.children) : []
+  const index = row ? rows.indexOf(row) : -1
+  const neighbors = [...rows.slice(index + 1), ...rows.slice(0, index).reverse()]
+  let focusMoved = false
+  const trackFocus = (focusEvent: FocusEvent): void => {
+    if (focusEvent.target !== trigger && focusEvent.target !== ownerDocument.body && focusEvent.target !== ownerDocument.documentElement) focusMoved = true
+  }
+  ownerDocument.addEventListener('focusin', trackFocus, true)
+  try {
+    const deleted = await remove(id)
+    await nextTick()
+    const active = ownerDocument.activeElement
+    if (currentSession !== sessionId || viewMode.value !== 'list' || focusMoved || !ownerDocument.hasFocus()
+      || (active !== trigger && active !== ownerDocument.body && active !== ownerDocument.documentElement)) return deleted
+    if (!deleted) {
+      if (active !== trigger && trigger.isConnected && !trigger.disabled) trigger.focus({ preventScroll: true })
+      return false
+    }
+    for (const neighbor of neighbors) {
+      if (!neighbor.isConnected) continue
+      const control = neighbor.querySelector<HTMLElement>(
+        'button.check:not(:disabled), button[aria-expanded]:not(:disabled), input.batch-checkbox:not(:disabled)',
+      )
+      if (control) {
+        control.focus()
+        return true
+      }
+    }
+    todoComposerInput.value?.focus()
+    return true
+  } finally {
+    ownerDocument.removeEventListener('focusin', trackFocus, true)
+  }
+}
 
 async function remove(id: number, confirmDelete = true): Promise<boolean> {
   const todo = todos.value.find((item) => item.id === id)
@@ -1438,7 +1483,7 @@ async function remove(id: number, confirmDelete = true): Promise<boolean> {
   removing.value.add(id)
   actionError.value = ''
   try {
-    await coupleDeleteTodo(token.value, id)
+    await coupleDeleteTodo(token.value, id, todo.done)
     if (currentSession !== sessionId) return false
     ++listRevision
     todos.value = todos.value.filter((todo) => todo.id !== id)
@@ -1827,6 +1872,7 @@ function authorName(key: string): string {
         <section class="composer glass enter" style="--d: 0.16s">
           <div class="form-row">
             <input
+              ref="todoComposerInput"
               v-model="content"
               class="field"
               aria-label="想做的事"
@@ -1859,6 +1905,7 @@ function authorName(key: string): string {
                 class="mini"
                 :class="{ 'is-active': batchMode }"
                 :aria-pressed="batchMode"
+                :disabled="batchBusy"
                 @click="toggleBatchMode"
               >
                 {{ batchMode ? '退出批量' : '批量操作' }}
@@ -1968,6 +2015,7 @@ function authorName(key: string): string {
                   v-if="batchMode && isMine(todo)"
                   type="checkbox"
                   class="batch-checkbox"
+                  :disabled="batchBusy"
                   :checked="selectedTodoIds.includes(todo.id)"
                   :aria-label="`选择待办：${todo.content}`"
                   @change="toggleSelectTodo(todo.id)"
@@ -2085,7 +2133,7 @@ function authorName(key: string): string {
                   <option value="weekly">每周</option>
                   <option value="monthly">每月</option>
                 </select>
-                <button v-if="isMine(todo)" class="mini danger" type="button" :aria-label="`删除待办：${todo.content}`" :disabled="removing.has(todo.id) || toggling.has(todo.id)" @click="remove(todo.id)">
+                <button v-if="isMine(todo)" class="mini danger" type="button" :aria-label="`删除待办：${todo.content}`" :disabled="removing.has(todo.id) || toggling.has(todo.id)" @click="removeFromList(todo.id, $event)">
                   删除
                 </button>
               </div>
@@ -2211,7 +2259,7 @@ function authorName(key: string): string {
               </span>
               <span class="todo-content">{{ todo.content }}</span>
               <span class="todo-author" :data-author="todo.author">{{ authorName(todo.author) }}</span>
-              <button v-if="isMine(todo)" class="mini danger" type="button" :aria-label="`删除待办：${todo.content}`" :disabled="removing.has(todo.id) || toggling.has(todo.id)" @click="remove(todo.id)">
+              <button v-if="isMine(todo)" class="mini danger" type="button" :aria-label="`删除待办：${todo.content}`" :disabled="removing.has(todo.id) || toggling.has(todo.id)" @click="removeFromList(todo.id, $event)">
                 删除
               </button>
             </li>

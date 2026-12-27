@@ -927,10 +927,50 @@ for (const resource of ['wishes', 'todos']) {
   })
 }
 
+test('todo deletion checks the expected state at write time, not just at the ownership read', async (context) => {
+  const { request, sqlite, env } = fixture(context)
+  env.TANGWZ_TOKEN = 'test-token-xxx'
+  sqlite.exec("INSERT INTO couple_todos (content, author, created_at) VALUES ('Item', 'tangwz', 1)")
+  const remove = expected_done => request('/api/couple/todos/1', {
+    method: 'DELETE', token: env.TANGWZ_TOKEN, body: { expected_done },
+  })
+  const prepare = env.DB.prepare.bind(env.DB)
+  let completed = false
+  context.mock.method(env.DB, 'prepare', sql => {
+    if (!completed && sql.startsWith('DELETE FROM couple_todos')) {
+      sqlite.exec('UPDATE couple_todos SET done = 1 WHERE id = 1')
+      completed = true
+    }
+    return prepare(sql)
+  })
+  const stale = await remove(false)
+  assert.equal(completed, true)
+  assert.equal(stale.status, 409)
+  assert.match((await stale.json()).error, /刷新/)
+  assert.equal(sqlite.prepare('SELECT done FROM couple_todos WHERE id = 1').get().done, 1)
+  assert.equal((await remove(true)).status, 200)
+  assert.equal(sqlite.prepare('SELECT count(*) AS total FROM couple_todos').get().total, 0)
+})
+
+test('todo deletion rejects malformed states and preserves the legacy bodyless request', async (context) => {
+  const { request, sqlite, env } = fixture(context)
+  env.TANGWZ_TOKEN = 'test-token-xxx'
+  sqlite.exec("INSERT INTO couple_todos (content, author, created_at) VALUES ('Item', 'tangwz', 1)")
+  const remove = body => request('/api/couple/todos/1', { method: 'DELETE', token: env.TANGWZ_TOKEN, body })
+  for (const expected_done of [null, 0, 1, 'false', [], {}]) {
+    assert.equal((await remove({ expected_done })).status, 400)
+  }
+  assert.equal((await remove({ expected_done: true })).status, 409)
+  assert.equal(sqlite.prepare('SELECT done FROM couple_todos WHERE id = 1').get().done, 0)
+  assert.equal((await remove()).status, 200)
+  assert.equal(sqlite.prepare('SELECT count(*) AS total FROM couple_todos').get().total, 0)
+})
+
 for (const [resource, method, body] of [
   ['moments', 'DELETE'], ['dates', 'DELETE'], ['wishes', 'DELETE'],
   ['todos', 'DELETE'], ['wishes', 'PUT'], ['todos', 'PUT'],
   ['wishes', 'PUT', { expected_done: false }], ['todos', 'PUT', { expected_done: false }],
+  ['todos', 'DELETE', { expected_done: false }],
 ]) {
   test(`${body ? 'expected-state ' : ''}${resource} ${method} reports a competing deletion instead of a successful zero-row write`, async (t) => {
     const { request, sqlite, env } = fixture(t)
