@@ -52,6 +52,8 @@ const composerImages = ref<string[]>([])
 const imageInput = ref<HTMLInputElement>()
 const composerError = ref('')
 const posting = ref(false)
+const postLeaveBlocked = ref(false)
+const composerFeedback = computed(() => postLeaveBlocked.value ? '动态正在发布，无法取消，请等待发布完成后再离开。' : composerError.value)
 const imageBusy = ref(false)
 const message = ref('')
 const removingMoments = ref<Set<number>>(new Set())
@@ -106,6 +108,11 @@ async function addImages(files: File[]): Promise<void> {
 function onImagePick(event: Event): void {
   void addImages(imageFilesFrom((event.target as HTMLInputElement).files))
   ;(event.target as HTMLInputElement).value = ''
+}
+
+function removeComposerImage(index: number): void {
+  if (posting.value) return
+  composerImages.value.splice(index, 1)
 }
 
 /** 直接粘贴截图 */
@@ -471,6 +478,10 @@ function hasPendingProfileChanges(): boolean {
 }
 
 function confirmLeave(): boolean {
+  if (posting.value) {
+    postLeaveBlocked.value = true
+    return false
+  }
   return !hasUnsavedChanges() || window.confirm('有未保存的内容，确定放弃并离开吗？')
 }
 
@@ -632,7 +643,10 @@ async function post(): Promise<void> {
   } catch (error) {
     if (currentSession === sessionId) composerError.value = error instanceof Error ? error.message : '发布失败'
   } finally {
-    if (currentSession === sessionId) posting.value = false
+    if (currentSession === sessionId) {
+      posting.value = false
+      postLeaveBlocked.value = false
+    }
   }
 }
 
@@ -846,7 +860,8 @@ function timeAgo(ts: number): string {
                 class="thumb-remove"
                 type="button"
                 aria-label="移除"
-                @click="composerImages.splice(i, 1)"
+                :disabled="posting"
+                @click="removeComposerImage(i)"
               >
                 ×
               </button>
@@ -868,7 +883,7 @@ function timeAgo(ts: number): string {
             hidden
             @change="onImagePick"
           />
-          <p v-if="composerError" class="error" role="alert">{{ composerError }}</p>
+          <p v-if="composerFeedback" class="error" role="alert">{{ composerFeedback }}</p>
         </section>
 
         <!-- 全量列表（只显示自己发布的） -->

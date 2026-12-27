@@ -652,6 +652,81 @@ test('late settings acknowledgement preserves newer edits and the next save incl
   assert.doesNotMatch(state.settingsMessage.value, /未保存/)
 })
 
+test('a read-only draft restore cannot overwrite another editor’s newer revision', async () => {
+  const key = 'tangwz:post-draft:tangwz'
+  const { state, storage } = fixture({ adminSavePost: async () => ({ slug: 'published', updated_at: 2 }) })
+  await state.login('test-token-xxx')
+  state.editing.value.title = 'First draft'
+  state.editing.value.content_md = 'Written in the first tab'
+  assert.equal(state.persistDraft(), true)
+  const original = storage.get(key)
+  const reader = fixture({}, { safeStorage: {
+    get: name => storage.get(name) ?? null,
+    set: (name, value) => { storage.set(name, value); return true },
+    remove: name => storage.delete(name),
+  } })
+  await reader.state.login('test-token-xxx')
+  assert.equal(reader.state.editing.value.title, 'First draft')
+  assert.equal(reader.state.persistDraft(), true)
+  assert.equal(storage.get(key), original)
+
+  state.editing.value.title = 'Next revision'
+  assert.equal(state.persistDraft(), true)
+  const newer = storage.get(key)
+  assert.equal(reader.leave(), true)
+  reader.unmount()
+  assert.equal(storage.get(key), newer)
+  assert.equal(JSON.parse(newer).title, 'Next revision')
+  await state.save('published')
+  assert.equal(state.savedSlug.value, 'published')
+  assert.equal(storage.has(key), false)
+})
+
+test('a read-only draft restore can log out after another tab publishes and clears it', async () => {
+  const key = 'tangwz:post-draft:tangwz'
+  const acknowledgement = deferred()
+  const { state, storage } = fixture({ adminSavePost: () => acknowledgement.promise })
+  await state.login('test-token-xxx')
+  state.editing.value = post('shared')
+  assert.equal(state.persistDraft(), true)
+  const reader = fixture({}, { safeStorage: {
+    get: name => storage.get(name) ?? null,
+    set: (name, value) => { storage.set(name, value); return true },
+    remove: name => storage.delete(name),
+  } })
+  await reader.state.login('test-token-xxx')
+  assert.equal(reader.state.editing.value.title, 'shared')
+  const pending = state.save('published')
+  assert.equal(storage.has(key), true)
+  acknowledgement.resolve({ slug: 'shared', updated_at: 2 })
+  await pending
+  assert.equal(storage.has(key), false)
+
+  assert.equal(reader.leave(), true)
+  reader.state.logout()
+  assert.equal(reader.state.loggedIn.value, false)
+  reader.unmount()
+  assert.equal(storage.has(key), false)
+})
+
+test('an editor with its own backed-up changes cannot leave after another tab clears the backup', async () => {
+  const key = 'tangwz:post-draft:tangwz'
+  const { state, storage, leave } = fixture()
+  storage.set(key, JSON.stringify(post('original')))
+  await state.login('test-token-xxx')
+  state.editing.value.title = 'Locally edited'
+  assert.equal(state.persistDraft(), true)
+  assert.equal(JSON.parse(storage.get(key)).title, 'Locally edited')
+  storage.delete(key)
+
+  assert.equal(leave(), false)
+  assert.match(state.message.value, /其他标签页/)
+  state.logout()
+  assert.equal(state.loggedIn.value, true)
+  assert.equal(state.editing.value.title, 'Locally edited')
+  assert.equal(storage.has(key), false)
+})
+
 test('an old empty editor cannot erase another tab’s draft or block loading a server post', async () => {
   const key = 'tangwz:post-draft:tangwz'
   const newerRaw = JSON.stringify(post('new-tab'))

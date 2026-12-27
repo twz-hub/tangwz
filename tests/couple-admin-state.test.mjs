@@ -59,7 +59,7 @@ test('a stale wish toggle cannot reverse another tab’s acknowledged completion
   assert.deepEqual(requests, [[1, false], [1, false], [1, true]])
 })
 
-test('wish and todo toggle requests transmit false and true expected states without changing legacy calls', async () => {
+test('wish and todo writes transmit false and true expected states without changing legacy calls', async () => {
   const module = { exports: {} }
   const requests = []
   const apiSource = readFileSync(new URL('../src/lib/api.ts', import.meta.url), 'utf8').replaceAll('import.meta.env.VITE_API_BASE', "''")
@@ -73,12 +73,14 @@ test('wish and todo toggle requests transmit false and true expected states with
       return { ok: true }
     } }),
   })
-  for (const [action, collection] of [['coupleToggleWish', 'wishes'], ['coupleToggleTodo', 'todos']]) {
+  for (const [action, collection, method] of [
+    ['coupleToggleWish', 'wishes', 'PUT'], ['coupleToggleTodo', 'todos', 'PUT'], ['coupleDeleteTodo', 'todos', 'DELETE'],
+  ]) {
     for (const expected of [false, true, undefined]) {
       await module.exports[action]('test-token-xxx', 1, expected)
       const request = requests.at(-1)
       assert.equal(request.path, `/api/couple/${collection}/1`)
-      assert.equal(request.method, 'PUT')
+      assert.equal(request.method, method)
       assert.equal(request.body, expected === undefined ? undefined : JSON.stringify({ expected_done: expected }))
     }
   }
@@ -236,6 +238,51 @@ test('unfinished dates and wishes block accidental exits, not retained date opti
   assert.equal(state.loggedIn.value, false)
 })
 
+test('route leave is refused while a moment post is in flight until the server acknowledges it', async () => {
+  const acknowledgement = deferred()
+  const state = setup({
+    fetchCoupleProfile: async () => profile, coupleListAllMoments: async () => [],
+    coupleCreateMoment: async () => acknowledgement.promise,
+  })
+  let prompts = 0
+  state.lifecycle.window.confirm = () => { prompts++; return true }
+  await state.login('test-token-xxx')
+  state.composerContent.value = 'Pending publication'
+  const posting = state.post()
+  assert.equal(state.posting.value, true)
+  assert.equal(state.lifecycle.leave(), false)
+  assert.equal(prompts, 0)
+  const alert = () => renderControl(state, node => node.props?.role === 'alert')
+  assert.match(alert().children, /正在发布.*无法取消/)
+  acknowledgement.resolve({ id: 9 })
+  await posting
+  assert.equal(state.posting.value, false)
+  assert.equal(alert(), undefined)
+  assert.equal(state.lifecycle.leave(), true)
+  assert.equal(prompts, 0)
+})
+
+test('a failed post replaces the leave warning with the error and restores the draft guard', async () => {
+  const acknowledgement = deferred()
+  const state = setup({
+    fetchCoupleProfile: async () => profile, coupleListAllMoments: async () => [],
+    coupleCreateMoment: () => acknowledgement.promise,
+  })
+  let prompts = 0
+  state.lifecycle.window.confirm = () => { prompts++; return false }
+  await state.login('test-token-xxx')
+  state.composerImages.value = ['/local.webp']
+  const posting = state.post()
+  assert.equal(state.lifecycle.leave(), false)
+  assert.equal(prompts, 0)
+  acknowledgement.reject(new Error('offline'))
+  await posting
+  assert.equal(renderControl(state, node => node.props?.role === 'alert').children, 'offline')
+  assert.deepEqual([...state.composerImages.value], ['/local.webp'])
+  assert.equal(state.lifecycle.leave(), false)
+  assert.equal(prompts, 1)
+})
+
 test('moment shortcut ignores IME confirmation, repeat and plain Enter, then publishes trimmed text once', async () => {
   const writes = []
   const state = setup({
@@ -297,6 +344,61 @@ test('empty and overlong submissions retain inputs and explain why; photo-only m
   assert.deepEqual(writes, [['', ['photo']]])
   assert.equal(state.composerError.value, '')
   assert.equal(state.composerContent.value, '')
+})
+
+test('moment photos cannot be removed or submitted twice while a post is pending', async () => {
+  const pending = deferred()
+  const writes = []
+  const state = setup({
+    fetchCoupleProfile: async () => profile, coupleListAllMoments: async () => [],
+    coupleCreateMoment: async (_token, text, images) => {
+      writes.push([text, [...images]])
+      return pending.promise
+    },
+  })
+  await state.login('test-token-xxx')
+  state.composerContent.value = 'First'
+  state.composerImages.value = ['A', 'B']
+  const publishing = state.post()
+  const remove = renderControl(state, node => node.props?.class === 'thumb-remove')
+  const publish = renderControl(state, node => node.type === 'button' && node.children?.trim?.() === '发布')
+  const composer = renderControl(state, node => node.type === 'textarea' && node.props?.onKeydown)
+  remove.props.onClick()
+  const duringPost = [...state.composerImages.value]
+  state.composerContent.value = 'Next'
+  const duplicate = publish.props.onClick()
+  composer.props.onKeydown({ key: 'Enter', ctrlKey: true, preventDefault() {} })
+  pending.resolve({ id: 1 })
+  await Promise.all([publishing, duplicate])
+  assert.deepEqual([...state.composerImages.value], [])
+  assert.deepEqual(duringPost, ['A', 'B'])
+  assert.equal(remove.props.disabled, true)
+  assert.equal(publish.props.disabled, true)
+  assert.equal(state.composerContent.value, 'Next')
+  assert.deepEqual([...state.myMoments.value[0].images], ['A', 'B'])
+  state.composerContent.value = ''
+  await state.post()
+  assert.deepEqual(writes, [['First', ['A', 'B']]])
+})
+
+test('moment photos stay intact on post failure and can be removed again', async () => {
+  const pending = deferred()
+  const state = setup({
+    fetchCoupleProfile: async () => profile, coupleListAllMoments: async () => [],
+    coupleCreateMoment: () => pending.promise,
+  })
+  await state.login('test-token-xxx')
+  state.composerImages.value = ['A', 'B']
+  const remove = () => renderControl(state, node => node.props?.class === 'thumb-remove')
+  const publishing = state.post()
+  remove().props.onClick()
+  pending.reject(new Error('offline'))
+  await publishing
+  assert.equal(state.composerError.value, 'offline')
+  assert.deepEqual([...state.composerImages.value], ['A', 'B'])
+  assert.equal(remove().props.disabled, false)
+  remove().props.onClick()
+  assert.deepEqual([...state.composerImages.value], ['B'])
 })
 
 test('a late initial moment snapshot cannot remove a successfully published moment', async () => {

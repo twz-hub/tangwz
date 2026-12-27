@@ -376,8 +376,11 @@ export async function coupleToggleTodo(token: string, id: number, expectedDone?:
   })
 }
 
-export async function coupleDeleteTodo(token: string, id: number): Promise<void> {
-  await requestJson(`/api/couple/todos/${id}`, { method: 'DELETE', token })
+export async function coupleDeleteTodo(token: string, id: number, expectedDone?: boolean): Promise<void> {
+  await requestJson(`/api/couple/todos/${id}`, {
+    method: 'DELETE', token,
+    body: expectedDone === undefined ? undefined : { expected_done: expectedDone },
+  })
 }
 
 // ---------- 系统设置：读公开，写需管理权限 ----------

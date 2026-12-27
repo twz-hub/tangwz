@@ -388,6 +388,7 @@ function logout(): void {
   posts.value = []
   myAuthor.value = 'unknown'
   draftSnapshot = null
+  restoredDraftSnapshot = null
   tokenInput.value = ''
   editing.value = { title: '', summary: '', tags: '', content_md: '', status: 'draft' }
   savedSlug.value = ''
@@ -405,6 +406,7 @@ function clearEditor(leavingExisting: boolean): void {
   savedSlug.value = ''
   editing.value = { title: '', summary: '', tags: '', content_md: '', status: 'draft' }
   savedEditorSnapshot.value = editorSnapshot()
+  restoredDraftSnapshot = null
   message.value = ''
   window.clearTimeout(draftTimer)
   if (leavingExisting || !storeDraft(null)) restoreDraft()
@@ -421,12 +423,17 @@ const DRAFT_KEY = 'tangwz:post-draft'
 const draftKey = computed(() => `${DRAFT_KEY}:${myAuthor.value}`)
 let draftTimer: number | undefined
 let draftSnapshot: string | null = null
+let restoredDraftSnapshot: string | null = null
 
 function storeDraft(raw: string | null): boolean {
   if (myAuthor.value === 'unknown') return false
   const key = draftKey.value
-  if (safeStorage.get(key) !== draftSnapshot) return false
-  if (raw === draftSnapshot) return true
+  const stored = safeStorage.get(key)
+  if (stored !== draftSnapshot) {
+    if (!draftSemanticallyEqual(stored, draftSnapshot)) return false
+    draftSnapshot = stored
+  }
+  if (raw === draftSnapshot || draftSemanticallyEqual(raw, draftSnapshot)) return true
   if (raw === null) safeStorage.remove(key)
   else if (!safeStorage.set(key, raw)) return false
   draftSnapshot = raw
@@ -438,12 +445,25 @@ function hasDraftText(fields: Record<string, unknown>): boolean {
     .some(value => typeof value === 'string' && value.trim().length > 0)
 }
 
+function draftSemanticallyEqual(left: string | null, right: string | null): boolean {
+  if (!left || !right) return false
+  try {
+    const leftFields = JSON.parse(left) as Record<string, unknown>
+    const rightFields = JSON.parse(right) as Record<string, unknown>
+    return ['slug', 'title', 'summary', 'tags', 'content_md', 'status']
+      .every(field => (leftFields[field] ?? (field === 'status' ? 'draft' : '')) === (rightFields[field] ?? (field === 'status' ? 'draft' : '')))
+  } catch {
+    return false
+  }
+}
+
 function persistDraft(): boolean {
   window.clearTimeout(draftTimer)
   const value = editing.value
   if (!loggedIn.value || editingExisting.value) return true
+  if (restoredDraftSnapshot !== null && editorSnapshot(value) === restoredDraftSnapshot) return true
   if (!hasDraftText(value)) {
-    storeDraft(null)
+    if (storeDraft(null)) restoredDraftSnapshot = null
     return true
   }
   if (!storeDraft(JSON.stringify(value))) {
@@ -452,6 +472,7 @@ function persistDraft(): boolean {
       : '无法暂存当前新稿，请先保存到服务器再切换文章'
     return false
   }
+  restoredDraftSnapshot = null
   return true
 }
 
@@ -508,6 +529,7 @@ watch(
 
 /** 进页面时若上次有没发出去的草稿，静默恢复 */
 function restoreDraft(): void {
+  restoredDraftSnapshot = null
   if (myAuthor.value === 'unknown') return
   draftSnapshot = safeStorage.get(draftKey.value)
   const raw = draftSnapshot ?? (myAuthor.value === 'all' ? safeStorage.get(DRAFT_KEY) : null)
@@ -526,6 +548,7 @@ function restoreDraft(): void {
         status: 'draft',
       }
       savedSlug.value = ''
+      restoredDraftSnapshot = editorSnapshot()
       message.value = '已恢复上次未发布的草稿'
       if (draftSnapshot === null && storeDraft(JSON.stringify(editing.value)) && safeStorage.get(DRAFT_KEY) === raw) {
         safeStorage.remove(DRAFT_KEY)
