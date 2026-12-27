@@ -71,7 +71,7 @@ test('editable local metadata is replaced for owned todos while other-author val
 test('TodosView gates server writes by author and clears selection on lock or session change', () => {
   const source = readFileSync(new URL('../src/views/TodosView.vue', import.meta.url), 'utf8')
   assert.match(source, /if \(!todo \|\| !isMine\(todo\)\) return false/)
-  assert.match(source, /if \(!loggedIn\.value \|\| !todo \|\| !isMine\(todo\) \|\| removing\.value\.has\(id\)\) return false/)
+  assert.match(source, /if \(!loggedIn\.value \|\| !todo \|\| !isMine\(todo\) \|\| removing\.value\.has\(id\) \|\| toggling\.value\.has\(id\)\) return false/)
   assert.match(source, /if \(currentSession !== sessionId \|\| !loggedIn\.value\) return/)
   assert.match(source, /batchMode\.value = false\s+batchBusy\.value = false\s+selectedTodoIds\.value = \[\]/)
   assert.match(source, /仅可批量处理服务端 author 与当前登录身份一致/)

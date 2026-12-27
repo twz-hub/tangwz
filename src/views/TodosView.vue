@@ -548,7 +548,7 @@ const selectedVisibleMineCount = computed(() => visibleMinePendingIds.value.filt
 const selectionSummary = computed(() => `${selectedTodoIds.value.length} 项已选；当前筛选可批量管理 ${visibleMinePendingIds.value.length} 项，已选中其中 ${selectedVisibleMineCount.value} 项`)
 const canRunSelectedBatch = computed(() => loggedIn.value && !batchBusy.value && selectedTodoIds.value.some((id) => {
   const todo = todos.value.find((item) => item.id === id)
-  return Boolean(todo && isMine(todo) && !todo.done)
+  return Boolean(todo && isMine(todo) && !todo.done && !toggling.value.has(id) && !removing.value.has(id))
 }))
 const selectableVisibleCount = computed(() => filteredTodos.value.filter((todo) => isMine(todo) && !todo.done).length)
 const showRulePanel = ref(false)
@@ -1383,7 +1383,7 @@ function isMine(todo: CoupleTodo): boolean {
 }
 
 async function toggle(id: number, preserveSelectionOnFailure = false): Promise<boolean> {
-  if (!loggedIn.value || toggling.value.has(id)) return false
+  if (!loggedIn.value || toggling.value.has(id) || removing.value.has(id)) return false
   const currentSession = sessionId
   const todo = todos.value.find((item) => item.id === id)
   if (!todo || !isMine(todo)) return false
@@ -1432,7 +1432,7 @@ const removing = ref<Set<number>>(new Set())
 
 async function remove(id: number, confirmDelete = true): Promise<boolean> {
   const todo = todos.value.find((item) => item.id === id)
-  if (!loggedIn.value || !todo || !isMine(todo) || removing.value.has(id)) return false
+  if (!loggedIn.value || !todo || !isMine(todo) || removing.value.has(id) || toggling.value.has(id)) return false
   if (confirmDelete && !window.confirm('删掉这一条？')) return false
   const currentSession = sessionId
   removing.value.add(id)
@@ -1976,7 +1976,7 @@ function authorName(key: string): string {
                   v-if="isMine(todo)"
                   class="check"
                   type="button"
-                  :disabled="toggling.has(todo.id)"
+                  :disabled="toggling.has(todo.id) || removing.has(todo.id)"
                   :aria-label="'标记完成：' + todo.content"
                   @click="toggle(todo.id)"
                 >
@@ -2085,7 +2085,7 @@ function authorName(key: string): string {
                   <option value="weekly">每周</option>
                   <option value="monthly">每月</option>
                 </select>
-                <button v-if="isMine(todo)" class="mini danger" type="button" :aria-label="`删除待办：${todo.content}`" :disabled="removing.has(todo.id)" @click="remove(todo.id)">
+                <button v-if="isMine(todo)" class="mini danger" type="button" :aria-label="`删除待办：${todo.content}`" :disabled="removing.has(todo.id) || toggling.has(todo.id)" @click="remove(todo.id)">
                   删除
                 </button>
               </div>
@@ -2200,7 +2200,7 @@ function authorName(key: string): string {
                 v-if="isMine(todo)"
                 class="check checked"
                 type="button"
-                :disabled="toggling.has(todo.id)"
+                :disabled="toggling.has(todo.id) || removing.has(todo.id)"
                 aria-label="恢复未完成"
                 @click="toggle(todo.id)"
               >
@@ -2211,7 +2211,7 @@ function authorName(key: string): string {
               </span>
               <span class="todo-content">{{ todo.content }}</span>
               <span class="todo-author" :data-author="todo.author">{{ authorName(todo.author) }}</span>
-              <button v-if="isMine(todo)" class="mini danger" type="button" :aria-label="`删除待办：${todo.content}`" :disabled="removing.has(todo.id)" @click="remove(todo.id)">
+              <button v-if="isMine(todo)" class="mini danger" type="button" :aria-label="`删除待办：${todo.content}`" :disabled="removing.has(todo.id) || toggling.has(todo.id)" @click="remove(todo.id)">
                 删除
               </button>
             </li>
@@ -2328,7 +2328,7 @@ function authorName(key: string): string {
                     class="check"
                     :class="{ checked: todo.done }"
                     type="button"
-                    :disabled="toggling.has(todo.id)"
+                    :disabled="toggling.has(todo.id) || removing.has(todo.id)"
                     :aria-label="(todo.done ? '恢复未完成：' : '标记完成：') + todo.content"
                     @click="toggle(todo.id)"
                   >

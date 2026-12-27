@@ -648,6 +648,78 @@ for (const [action, api, busy] of [['toggle', 'coupleToggleTodo', 'toggling'], [
   })
 }
 
+for (const [action, api, otherAction, otherApi, batchAction, batchFailure] of [
+  ['toggle', 'coupleToggleTodo', 'remove', 'coupleDeleteTodo', 'batchDeleteTodos', '删除失败'],
+  ['remove', 'coupleDeleteTodo', 'toggle', 'coupleToggleTodo', 'batchCompleteTodos', '完成失败'],
+]) {
+  for (const succeeds of [true, false]) {
+    test(`an in-flight todo ${action} blocks ${otherAction} only for that item (${succeeds ? 'success' : 'failure'})`, async () => {
+      const pending = deferred()
+      const writes = []
+      const state = setup({
+        fetchCoupleTodos: async () => [todo, { ...todo, id: 2 }],
+        [api]: async (_token, id) => {
+          writes.push([action, id])
+          await pending.promise
+          if (!succeeds) throw new Error('Synthetic write failure')
+        },
+        [otherApi]: async (_token, id) => { writes.push([otherAction, id]) },
+      })
+      await state.login('test-token-pending-todo')
+
+      const writing = state[action](1)
+      const blocked = await state[otherAction](1)
+      const independent = await state[otherAction](2)
+      pending.resolve()
+
+      assert.equal(await writing, succeeds)
+      assert.equal(blocked, false)
+      assert.equal(independent, true)
+      assert.deepEqual(writes, [[action, 1], [otherAction, 2]])
+      const canRetry = action === 'toggle' || !succeeds
+      assert.equal(await state[otherAction](1), canRetry)
+      assert.deepEqual(writes, [[action, 1], [otherAction, 2], ...(canRetry ? [[otherAction, 1]] : [])])
+    })
+  }
+
+  test(`a batch reports a todo with pending ${action} as failed and keeps it selected`, async () => {
+    const pending = deferred()
+    const writes = []
+    const state = setup({
+      fetchCoupleTodos: async () => [todo, { ...todo, id: 2 }],
+      [api]: async (_token, id) => {
+        writes.push([action, id])
+        await pending.promise
+        throw new Error('Synthetic write failure')
+      },
+      [otherApi]: async (_token, id) => { writes.push([otherAction, id]) },
+    })
+    await state.login('test-token-batch-todo')
+    const writing = state[action](1)
+    state.toggleBatchMode()
+    state.toggleSelectTodo(1)
+    const onlyBusySelection = state.canRunSelectedBatch.value
+    state.toggleSelectTodo(2)
+    assert.equal(state.canRunSelectedBatch.value, true)
+
+    await state[batchAction]()
+    const batchError = state.actionError.value
+    const batchSelection = [...state.selectedTodoIds.value]
+    pending.resolve()
+
+    assert.equal(await writing, false)
+    assert.deepEqual(writes, [[action, 1], [otherAction, 2]])
+    assert.equal(onlyBusySelection, false)
+    assert.deepEqual(batchSelection, [1])
+    assert.match(batchError, new RegExp(`1 项${batchFailure}，失败项保留选择：条目正在处理中`))
+    assert.equal(state.canRunSelectedBatch.value, true)
+    await state[batchAction]()
+    assert.deepEqual(writes, [[action, 1], [otherAction, 2], [otherAction, 1]])
+    assert.equal(state.selectedTodoIds.value.length, 0)
+    assert.equal(state.actionError.value, '')
+  })
+}
+
 test('batch actions use the real filtered selection and keep the other author’s items unchanged', async () => {
   for (const action of ['batchCompleteTodos', 'batchDeleteTodos']) {
     const written = []

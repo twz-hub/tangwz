@@ -121,7 +121,6 @@ function locateTripOnMap(trip: Trip) {
   }
 }
 const dragTarget = ref<'place' | 'archive' | null>(null)
-const deleteTarget = ref<'trip' | 'place' | null>(null)
 const tripBaseline = ref('')
 const placeBaseline = ref('')
 let alive = true
@@ -150,6 +149,20 @@ const emptyPlace = (): PlaceInput => ({ name: '', city: '', visited_on: today(),
 const tripForm = ref<TripInput>(emptyTrip())
 const placeForm = ref<PlaceInput>(emptyPlace())
 const selectedTrip = computed(() => trips.value.find((trip) => trip.id === selectedTripId.value) ?? null)
+const deleteTargetState = ref<'trip' | 'place' | null>(null)
+const deleteSnapshot = ref<{ target: 'trip' | 'place'; id: number; version: number } | null>(null)
+const deleteTarget = computed<'trip' | 'place' | null>({
+  get: () => deleteTargetState.value,
+  set: (target) => {
+    deleteTargetState.value = target
+    const record = target === 'trip' ? selectedTrip.value : target === 'place' ? selectedPlace.value : null
+    if (!target || !record) {
+      deleteSnapshot.value = null
+      return
+    }
+    deleteSnapshot.value = { target, id: record.id, version: record.version }
+  },
+})
 const planningTrip = computed(() => trips.value.find((trip) => trip.status === 'planning'))
 const working = computed(() => busy.value || imageBusy.value || loading.value)
 const tripDirty = computed(() => tripEditor.value && JSON.stringify(tripForm.value) !== tripBaseline.value)
@@ -319,6 +332,11 @@ async function loadTripList(more = false): Promise<boolean> {
   try {
     const result = await listTrips(token.value, start, listController.signal)
     if (!alive || current !== generation) return false
+    const pendingDelete = deleteSnapshot.value
+    if (pendingDelete?.target === 'trip') {
+      const refreshed = result.trips.find((trip) => trip.id === pendingDelete.id)
+      if (refreshed && refreshed.version !== pendingDelete.version) deleteTarget.value = null
+    }
     const known = new Set(trips.value.map((trip) => trip.id))
     trips.value = more ? [...trips.value, ...result.trips.filter((trip) => !known.has(trip.id))] : [...result.trips]
     // A retained archive draft must stay attached to its trip across a first-page refresh.
@@ -367,6 +385,7 @@ function chooseTrip(trip: Trip): void {
 }
 function editTrip(trip: Trip | null): void {
   if (working.value || !canDiscard()) return
+  deleteTarget.value = null
   editingTrip.value = trip
   tripForm.value = trip ? clone({ title: trip.title, destination: trip.destination, start_date: trip.start_date, end_date: trip.end_date, status: trip.status, itinerary: trip.itinerary, checklist: trip.checklist.map(({ id, content, done }) => ({ id, content, done })) }) : emptyTrip()
   tripBaseline.value = JSON.stringify(tripForm.value); tripEditor.value = true; archiveOpen.value = false; archiveContent.value = ''; archivePhotos.value = []; error.value = ''; notice.value = ''
@@ -456,6 +475,7 @@ async function archiveTrip(): Promise<void> {
 }
 function startPlace(): void {
   if (working.value || !canDiscard()) return
+  deleteTarget.value = null
   editingPlace.value = null; placeForm.value = emptyPlace(); placeBaseline.value = JSON.stringify(placeForm.value)
   placeEditor.value = true; selectedPlace.value = null; error.value = ''; notice.value = ''
 }
@@ -471,7 +491,8 @@ async function openPlace(item: PlaceSummary): Promise<void> {
 }
 function editPlace(): void {
   const place = selectedPlace.value
-  if (!place || working.value) return
+  if (!place || working.value || !canDiscard()) return
+  deleteTarget.value = null
   editingPlace.value = place; placeForm.value = clone({ name: place.name, city: place.city, visited_on: place.visited_on, note: place.note, photos: place.photos })
   placeBaseline.value = JSON.stringify(placeForm.value); placeEditor.value = true; error.value = ''; notice.value = ''
 }

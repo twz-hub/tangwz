@@ -108,6 +108,11 @@ function onImagePick(event: Event): void {
   ;(event.target as HTMLInputElement).value = ''
 }
 
+function removeComposerImage(index: number): void {
+  if (posting.value) return
+  composerImages.value.splice(index, 1)
+}
+
 /** 直接粘贴截图 */
 function onComposerPaste(event: ClipboardEvent): void {
   const files = imageFilesFrom(event.clipboardData?.files)
@@ -846,7 +851,8 @@ function timeAgo(ts: number): string {
                 class="thumb-remove"
                 type="button"
                 aria-label="移除"
-                @click="composerImages.splice(i, 1)"
+                :disabled="posting"
+                @click="removeComposerImage(i)"
               >
                 ×
               </button>

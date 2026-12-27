@@ -299,6 +299,56 @@ test('empty and overlong submissions retain inputs and explain why; photo-only m
   assert.equal(state.composerContent.value, '')
 })
 
+test('moment photos cannot be removed mid-post and sent again after success', async () => {
+  const pending = deferred()
+  const writes = []
+  const state = setup({
+    fetchCoupleProfile: async () => profile, coupleListAllMoments: async () => [],
+    coupleCreateMoment: async (_token, text, images) => {
+      writes.push([text, [...images]])
+      return pending.promise
+    },
+  })
+  await state.login('test-token-xxx')
+  state.composerContent.value = 'First'
+  state.composerImages.value = ['A', 'B']
+  const publishing = state.post()
+  const remove = renderControl(state, node => node.props?.class === 'thumb-remove')
+  remove.props.onClick()
+  const duringPost = [...state.composerImages.value]
+  state.composerContent.value = 'Next'
+  pending.resolve({ id: 1 })
+  await publishing
+  assert.deepEqual([...state.composerImages.value], [])
+  assert.deepEqual(duringPost, ['A', 'B'])
+  assert.equal(remove.props.disabled, true)
+  assert.equal(state.composerContent.value, 'Next')
+  assert.deepEqual([...state.myMoments.value[0].images], ['A', 'B'])
+  state.composerContent.value = ''
+  await state.post()
+  assert.deepEqual(writes, [['First', ['A', 'B']]])
+})
+
+test('moment photos stay intact on post failure and can be removed again', async () => {
+  const pending = deferred()
+  const state = setup({
+    fetchCoupleProfile: async () => profile, coupleListAllMoments: async () => [],
+    coupleCreateMoment: () => pending.promise,
+  })
+  await state.login('test-token-xxx')
+  state.composerImages.value = ['A', 'B']
+  const remove = () => renderControl(state, node => node.props?.class === 'thumb-remove')
+  const publishing = state.post()
+  remove().props.onClick()
+  pending.reject(new Error('offline'))
+  await publishing
+  assert.equal(state.composerError.value, 'offline')
+  assert.deepEqual([...state.composerImages.value], ['A', 'B'])
+  assert.equal(remove().props.disabled, false)
+  remove().props.onClick()
+  assert.deepEqual([...state.composerImages.value], ['B'])
+})
+
 test('a late initial moment snapshot cannot remove a successfully published moment', async () => {
   const initial = deferred()
   const created = { id: 3, author: 'tangwz', content: 'New moment', images: [], created_at: 3 }

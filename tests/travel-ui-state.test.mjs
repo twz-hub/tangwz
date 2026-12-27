@@ -74,6 +74,11 @@ const trip = (id) => ({
   id, title: `Trip ${id}`, destination: 'Synthetic city', start_date: '2026-11-21', end_date: '2026-11-22',
   status: 'completed', itinerary: [], checklist: [], author: 'tangwz', journal_id: null, version: 1,
 })
+const place = (id) => ({
+  id, name: `Place ${id}`, city: 'Synthetic city', visited_on: '2026-11-21', note: '', photos: [],
+  photo_count: 0, author: 'tangwz', version: 1,
+})
+
 function renderControl(state, matches) {
   const module = { exports: {} }
   vm.runInNewContext(template, {
@@ -593,6 +598,83 @@ test('a failed place edit keeps the new draft without claiming it was saved', as
   assert.equal(state.placeEditor.value, true)
   assert.equal(state.placeForm.value.note, 'New details')
   assert.equal(state.notice.value, '')
+})
+
+function findDeleteButton(state, label) {
+  return renderControl(state, node => node.type === 'button' && node.props?.['aria-label'] === label)
+}
+
+function findDeleteConfirmation(state) {
+  return renderControl(state, node => node.type === 'button' && node.children === '确认删除')
+}
+
+test('a pending trip deletion cannot delete a newly saved trip', async () => {
+  const trips = [trip(1)]
+  const deletions = []
+  const { state } = fixture({
+    listTrips: async () => ({ trips: [...trips], hasMore: false }),
+    createTrip: async () => { const created = trip(2); trips.unshift(created); return created },
+    deleteTrip: async (_token, id) => { deletions.push(id) },
+  })
+  await state.login('test-token-xxx')
+  findDeleteButton(state, '删除行程').props.onClick()
+  assert.ok(findDeleteConfirmation(state))
+
+  state.editTrip(null)
+  await state.saveTrip()
+  assert.equal(state.selectedTrip.value.id, 2)
+  const staleConfirmation = findDeleteConfirmation(state)
+  await staleConfirmation?.props.onClick()
+
+  assert.deepEqual(deletions, [])
+  assert.equal(staleConfirmation, undefined)
+})
+
+test('a pending place deletion cannot delete a newly saved place', async () => {
+  const places = [place(1)]
+  const deletions = []
+  const { state } = fixture({
+    listPlaces: async () => ({ places: [...places], hasMore: false }),
+    getPlace: async () => places[0],
+    createPlace: async () => { const created = place(2); places.unshift(created); return created },
+    deletePlace: async (_token, id) => { deletions.push(id) },
+  }, { query: { view: 'places' } })
+  await state.login('test-token-xxx')
+  await state.openPlace(places[0])
+  findDeleteButton(state, '删除足迹').props.onClick()
+  assert.ok(findDeleteConfirmation(state))
+
+  state.startPlace()
+  await state.savePlace()
+  assert.equal(state.selectedPlace.value.id, 2)
+  const staleConfirmation = findDeleteConfirmation(state)
+  await staleConfirmation?.props.onClick()
+
+  assert.deepEqual(deletions, [])
+  assert.equal(staleConfirmation, undefined)
+})
+
+test('a trip revision change requires a new delete confirmation', async () => {
+  let current = trip(1)
+  const deletions = []
+  const { state } = fixture({
+    listTrips: async () => ({ trips: current ? [current] : [], hasMore: false }),
+    deleteTrip: async (_token, id, version) => { deletions.push([id, version]); current = null },
+  })
+  await state.login('test-token-xxx')
+  findDeleteButton(state, '删除行程').props.onClick()
+  const originalConfirmation = findDeleteConfirmation(state)
+  assert.ok(originalConfirmation)
+
+  current = { ...current, version: 2 }
+  await state.loadTripList()
+  await originalConfirmation.props.onClick()
+  assert.deepEqual(deletions, [])
+  assert.equal(findDeleteConfirmation(state), undefined)
+
+  findDeleteButton(state, '删除行程').props.onClick()
+  await findDeleteConfirmation(state).props.onClick()
+  assert.deepEqual(deletions, [[1, 2]])
 })
 
 test('a saved trip does not claim the list refreshed when the follow-up read fails', async () => {
