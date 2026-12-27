@@ -4,6 +4,14 @@ Status checked: 2026-12-25 (Asia/Shanghai)
 
 Shared project backlog. Agents should update this file when an item is completed or its scope changes. Production writes, migrations, and deployments require explicit authorization.
 
+## 第 16 轮审计（本地，基于 ebfca09）
+
+- [x] 修复共同主页相伴天数在打开页跨本地午夜后不更新：使用按日历日更新的 composable，并在页面隐藏期间暂停、恢复时立即校准。未改首页内容、布局或 CSS；模拟时钟回归覆盖午夜、隐藏恢复与卸载清理。
+- [x] 修正未登录写入测试的盲点：旧测试只比对行数，模拟改写文章标题 1 行后仍然误绿。现在对每条无效／匿名请求追踪所有非限频业务表 INSERT／UPDATE／DELETE；同一变异回归按预期失败。
+- [x] 阅读门控与留言板旧表降级复核通过：草稿／私人内容继续隔离，未认证与错凭据写入口返回拒绝且无业务写，留言公开读取和 0008 前回复拒写路径有内存库断言。访客入口静态核对符合基线；未发现已验证的 XSS、开放重定向、死按钮、死链或公开面异常。
+- [x] 聚焦回归 99/99、门户与日历回归 13/13 通过。最终串行 `npm run check` 退出 0：Node 3093 总／3087 通过／6 个既有 build-gated skip／0 失败／0 取消／0 todo；Worker／Functions 与前端类型检查、构建、站点资源和性能预算通过。Playwright Chromium 受本机 WebGL 域策略阻止，下载也返回 403；本轮未做实屏浏览器验收。
+- [x] 仅改共同主页日历计算、门控回归测试、本轮回归测试及本记录；未改布局／容器尺度、公开入口、管理入口、CSS 或数据库／生产配置，无迁移、部署、push 或合并。
+
 ## 第 10 轮审计（本地，基于 b662082）
 
 - [x] 复现并修复心愿／待办跨标签页陈旧状态盲翻转：旧标签第二次点击会反向撤销已确认状态，待办还会错误推进本地活动和重复提醒。后台传递读到的 `expected_done`；Worker 在同一 SQL UPDATE 内 CAS，冲突 409、删除竞态 404、越权仍 403。旧无 body 和 `{}` 客户端保留原翻转行为；冲突保留界面和待办副作用并显示错误。
