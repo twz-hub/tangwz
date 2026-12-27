@@ -59,7 +59,7 @@ test('a stale wish toggle cannot reverse another tab’s acknowledged completion
   assert.deepEqual(requests, [[1, false], [1, false], [1, true]])
 })
 
-test('wish and todo writes transmit false and true expected states without changing legacy calls', async () => {
+test('wish and todo writes transmit expected states and only deletion permits a legacy empty body', async () => {
   const module = { exports: {} }
   const requests = []
   const apiSource = readFileSync(new URL('../src/lib/api.ts', import.meta.url), 'utf8').replaceAll('import.meta.env.VITE_API_BASE', "''")
@@ -76,7 +76,7 @@ test('wish and todo writes transmit false and true expected states without chang
   for (const [action, collection, method] of [
     ['coupleToggleWish', 'wishes', 'PUT'], ['coupleToggleTodo', 'todos', 'PUT'], ['coupleDeleteTodo', 'todos', 'DELETE'],
   ]) {
-    for (const expected of [false, true, undefined]) {
+    for (const expected of method === 'DELETE' ? [false, true, undefined] : [false, true]) {
       await module.exports[action]('test-token-xxx', 1, expected)
       const request = requests.at(-1)
       assert.equal(request.path, `/api/couple/${collection}/1`)

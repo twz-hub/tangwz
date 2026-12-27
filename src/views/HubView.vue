@@ -14,8 +14,9 @@ const coupleProfile = useCoupleProfile()
 const today = useCalendarToday()
 
 const daysTogether = computed(() => {
-  const raw = coupleProfile.value?.anniversary || coupleConfig.anniversary
-  return Math.max(1, calendarDay(today.value) - calendarDay(calendarDateToLocalDate(raw)) + 1)
+  const anniversary = calendarDateToLocalDate(coupleProfile.value?.anniversary ?? '')
+    ?? calendarDateToLocalDate(coupleConfig.anniversary)!
+  return Math.max(1, calendarDay(today.value) - calendarDay(anniversary) + 1)
 })
 const profiles = computed(() => [
   {

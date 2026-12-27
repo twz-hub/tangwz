@@ -102,9 +102,9 @@ test('a failed article can be retried once in place; a missing article cannot', 
   assert.deepEqual(metadata, [503, 200, 404])
 })
 
-function listState({ initial, fetchPosts, profile = vue.ref(null), bookmarks = emptyBookmarks(), restored = true }) {
+function listState({ initial, fetchPosts, profile = vue.ref(null), bookmarks = emptyBookmarks(), restored = true, path = '/blog' }) {
   const router = createRouter({ history: createMemoryHistory(), routes: [{ name: 'blog', path: '/blog', component: {} }] })
-  const route = router.resolve('/blog')
+  const route = router.resolve(path)
   return setup('BlogListView', {
     'vue-router': { useRouter: () => router, useRoute: () => route, onBeforeRouteLeave: noop },
     '@/composables/useSiteSettings': { useSiteSettings: () => vue.ref(null) },
@@ -137,6 +137,14 @@ function coupleState({ coupleListMomentsPaged = async () => [], coupleConfig = {
     ...globals,
   })
 }
+
+test('repeated blog filters are ignored instead of arbitrarily applying their first value', () => {
+  const state = listState({ initial: [], path: '/blog?q=one&q=two&saved=1&saved=0&sort=oldest&sort=oldest&tag=Notes' })
+  assert.equal(state.search.value, '')
+  assert.equal(state.savedOnly.value, false)
+  assert.equal(state.searchOrder.value, 'loaded')
+  assert.equal(state.activeTag.value, 'Notes')
+})
 
 test('blog search covers later pages, keeps tags exact and follows the saved author profile', async () => {
   const profile = vue.ref({ name1: '第一位', name2: '第二位' })
@@ -250,6 +258,27 @@ test('bookmark cleanup cannot run before the first catalog load or after its fai
   await state.clearUnavailableBookmarks()
   assert.deepEqual(removed, ['gone'])
   assert.deepEqual([...savedSlugs.value], ['published'])
+})
+
+test('hub and couple countdowns use the configured date when the saved anniversary is impossible', () => {
+  const today = new Date(2027, 0, 1, 0, 0, 1)
+  const coupleConfig = { names: ['A', 'B'], anniversary: '2026-12-31', quotes: [] }
+  const profile = vue.ref({ anniversary: '2026-02-30' })
+  const hub = setup('HubView', {
+    '@/config': { coupleConfig, tangwzConfig: {}, lixqConfig: {} },
+    '@/composables/useSiteSettings': { useSiteSettings: () => vue.ref(null) },
+    '@/composables/useCoupleProfile': { useCoupleProfile: () => profile },
+    '@/composables/useCalendarToday': { useCalendarToday: () => vue.ref(today) },
+    '@/lib/coupleCountdown': coupleCountdown,
+  })
+  const couple = coupleState({ coupleConfig })
+  couple.now.value = today
+  couple.profile.value = profile.value
+  assert.equal(hub.daysTogether.value, 2)
+  assert.equal(couple.daysTogether.value, 2)
+  profile.value.anniversary = '2026-12-30'
+  assert.equal(hub.daysTogether.value, 3)
+  assert.equal(couple.daysTogether.value, 3)
 })
 
 test('couple counts and quotes follow local calendar days through DST and skip animation under reduced motion', () => {

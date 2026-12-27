@@ -116,12 +116,16 @@ export async function fetchPost(slug: string, signal?: AbortSignal): Promise<{
 // ---------- 后台接口（Bearer 管理令牌） ----------
 
 export interface AdminPostSummary extends PostSummary {
+  id: number
   status: string
   author: string
 }
 
+export type AdminPostRevision = Pick<AdminPostSummary, 'id' | 'updated_at'>
+
 export interface PostInput {
   intent: 'create' | 'update'
+  expected_post_id?: number
   expected_updated_at?: number
   slug?: string
   title: string
@@ -136,21 +140,21 @@ export async function adminListPosts(token: string): Promise<AdminPostSummary[]>
   return data.posts
 }
 
-export async function adminGetPost(token: string, slug: string): Promise<PostFull> {
-  const data = await requestJson<{ post: PostFull }>(
+export async function adminGetPost(token: string, slug: string): Promise<PostFull & AdminPostRevision> {
+  const data = await requestJson<{ post: PostFull & AdminPostRevision }>(
     `/api/admin/posts/${encodeURIComponent(slug)}`,
     { token },
   )
   return data.post
 }
 
-export async function adminSavePost(token: string, post: PostInput): Promise<{ slug: string; updated_at: number }> {
-  return requestJson<{ slug: string; updated_at: number }>('/api/admin/posts', { method: 'POST', token, body: post })
+export async function adminSavePost(token: string, post: PostInput): Promise<AdminPostRevision & { slug: string }> {
+  return requestJson<AdminPostRevision & { slug: string }>('/api/admin/posts', { method: 'POST', token, body: post })
 }
 
-export async function adminDeletePost(token: string, slug: string, expectedUpdatedAt: number): Promise<void> {
+export async function adminDeletePost(token: string, slug: string, expected: AdminPostRevision): Promise<void> {
   await requestJson(`/api/admin/posts/${encodeURIComponent(slug)}`, {
-    method: 'DELETE', token, body: { expected_updated_at: expectedUpdatedAt },
+    method: 'DELETE', token, body: { expected_post_id: expected.id, expected_updated_at: expected.updated_at },
   })
 }
 
@@ -340,10 +344,10 @@ export async function coupleCreateWish(token: string, content: string): Promise<
   await requestJson('/api/couple/wishes', { method: 'POST', token, body: { content } })
 }
 
-export async function coupleToggleWish(token: string, id: number, expectedDone?: boolean): Promise<void> {
+export async function coupleToggleWish(token: string, id: number, expectedDone: boolean): Promise<void> {
   await requestJson(`/api/couple/wishes/${id}`, {
     method: 'PUT', token,
-    body: expectedDone === undefined ? undefined : { expected_done: expectedDone },
+    body: { expected_done: expectedDone },
   })
 }
 
@@ -369,10 +373,10 @@ export async function coupleCreateTodo(token: string, content: string): Promise<
   return typeof result.id === 'number' && Number.isInteger(result.id) ? result.id : undefined
 }
 
-export async function coupleToggleTodo(token: string, id: number, expectedDone?: boolean): Promise<void> {
+export async function coupleToggleTodo(token: string, id: number, expectedDone: boolean): Promise<void> {
   await requestJson(`/api/couple/todos/${id}`, {
     method: 'PUT', token,
-    body: expectedDone === undefined ? undefined : { expected_done: expectedDone },
+    body: { expected_done: expectedDone },
   })
 }
 

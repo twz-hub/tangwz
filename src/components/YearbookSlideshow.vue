@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useButtonDialogFocus } from '@/composables/useButtonDialogFocus'
 import {
   computeSlideshowProgress,
   extractSlideshowMonth,
@@ -33,6 +34,7 @@ const emit = defineEmits<{
 }>()
 
 const shellRef = ref<HTMLElement | null>(null)
+useButtonDialogFocus(shellRef)
 const onlyWithPhotos = ref(false)
 const activeMonth = ref<string>('all')
 const speed = ref<SlideshowSpeed>('normal')
@@ -237,7 +239,9 @@ function onFullscreenChange(): void {
 watch([playing, speed], startTimer)
 
 function onKeydown(event: KeyboardEvent): void {
+  if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.altKey || event.ctrlKey || event.metaKey) return
   if (event.key === 'Escape') {
+    event.preventDefault()
     emit('close')
   } else if (event.key === 'ArrowLeft') {
     prev()
@@ -253,7 +257,7 @@ function onKeydown(event: KeyboardEvent): void {
       event.preventDefault()
       nextPhoto()
     }
-  } else if (event.key === ' ') {
+  } else if (event.key === ' ' && event.target === shellRef.value) {
     event.preventDefault()
     togglePlay()
   } else if (event.key === 'f' || event.key === 'F') {
@@ -286,6 +290,7 @@ onUnmounted(() => {
     role="dialog"
     aria-modal="true"
     aria-label="年鉴幻灯片"
+    tabindex="-1"
     @click.self="emit('close')"
   >
     <div class="yb-slide-shell">
