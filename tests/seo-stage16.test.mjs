@@ -147,6 +147,25 @@ test('metadata resolution ignores query and fragment before fetching the canonic
   }
 })
 
+test('metadata matches case-insensitive route paths without folding article slugs or extra slashes', async () => {
+  const { resolveMetadata } = await import('../src/lib/resolve-metadata.ts')
+  assert.equal(pageMetadata('/BLOG').status, 200)
+  assert.equal(pageMetadata('/BLOG').path, '/blog')
+  assert.equal(pageMetadata('/lOvE/').status, 200)
+  assert.equal(pageMetadata('/lOvE/').path, '/love')
+  assert.equal(pageMetadata('/blog//').status, 404)
+  assert.equal(pageMetadata('/blog///').status, 404)
+
+  const calls = []
+  const meta = await resolveMetadata('/BlOg/CaseSensitive', 'https://api.test', async (url) => {
+    calls.push(url)
+    return Response.json({ post: { status: 'published', title: 'Case-sensitive slug', summary: 'Summary' } })
+  })
+  assert.deepEqual(calls, ['https://api.test/api/posts/CaseSensitive'])
+  assert.equal(meta.status, 200)
+  assert.equal(meta.path, '/blog/CaseSensitive')
+})
+
 test('initial article sharing retains validated author dates and keywords from the public response', async () => {
   const { resolveMetadata } = await import('../src/lib/resolve-metadata.ts')
   const post = { status: 'published', title: 'Public article', summary: 'Summary', author: 'lixq',

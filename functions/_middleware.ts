@@ -90,7 +90,7 @@ export const onRequest: PagesFunction<{ LOCAL_API_ORIGIN?: string }> = async (co
     return request.method === 'HEAD' ? new Response(null, response) : response
   }
   const meta = await resolveMetadata(path, apiOrigin)
-  const article = /^\/blog\/([^/]+)$/.exec(path)
+  const article = /^\/blog\/([^/]+)$/i.exec(path)
   const fields = metadataFields(meta)
   const rewriter = new HTMLRewriter()
     .on('title', { element(element) { element.setInnerContent(meta.title) } })
