@@ -47,6 +47,7 @@ import { coupleCheckAuth, type CoupleAuthor, type CoupleMoment } from '@/lib/api
 import { getJournalEntry, listJournalEntries, type JournalBook, type JournalSummary } from '@/lib/nest-journal'
 import { useCoupleProfile } from '@/composables/useCoupleProfile'
 import { fetchJson, HttpError, safeStorage } from '@/utils'
+import { createCoupleAuthStorage } from '@/lib/couple-auth-storage'
 import {
   buildYearbookCsvExport, buildYearbookExportSummary, buildYearbookHtml, buildYearbookJsonExport, countYearbookUtf8Bytes,
   measureYearbookCsvExportBytes,
@@ -76,8 +77,7 @@ interface Candidate {
 }
 
 const API_BASE = (import.meta.env.VITE_API_BASE ?? '').replace(/\/+$/, '')
-const TOKEN_KEY = 'tangwz:couple-token'
-const AUTHOR_KEY = 'tangwz:couple-author'
+const authStorage = createCoupleAuthStorage(safeStorage)
 const books: JournalBook[] = ['diary', 'daily', 'album']
 const profile = useCoupleProfile()
 const names = computed(() => [profile.value?.name1 || 'Tangwz', profile.value?.name2 || 'Lixq'])
@@ -100,7 +100,7 @@ const momentsLoading = ref(false)
 const momentsHasMore = ref(false)
 const momentsError = ref('')
 const momentsRetryMore = ref(false)
-const token = ref(safeStorage.get(TOKEN_KEY) ?? '')
+const token = ref('')
 const tokenInput = ref('')
 const author = ref<CoupleAuthor | null>(null)
 const authenticating = ref(false)
@@ -530,8 +530,7 @@ function lock(message = ''): void {
   tokenInput.value = ''
   author.value = null
   authError.value = message
-  safeStorage.remove(TOKEN_KEY)
-  safeStorage.remove(AUTHOR_KEY)
+  authStorage.clear()
 }
 
 function handleFailure(cause: unknown): boolean {
@@ -544,18 +543,26 @@ async function login(saved?: string): Promise<void> {
   if (authenticating.value) return
   const candidate = (saved ?? tokenInput.value).trim()
   if (!candidate) { authError.value = '请输入情侣口令'; return }
+  const attempt = authStorage.begin(candidate, saved !== undefined)
   const current = ++session
   authenticating.value = true
   authError.value = ''
   try {
     const who = await coupleCheckAuth(candidate)
     if (!alive || current !== session) return
-    if (!who) { lock('口令不对，再想想'); return }
+    if (!who) {
+      attempt.reject()
+      authError.value = '口令不对，再想想'
+      return
+    }
+    if (attempt.stale()) {
+      authError.value = '共享登录状态已变化，请重新输入情侣口令。'
+      return
+    }
     token.value = candidate
     tokenInput.value = ''
     author.value = who
-    safeStorage.set(TOKEN_KEY, candidate)
-    safeStorage.set(AUTHOR_KEY, who)
+    attempt.remember(who)
   } catch (cause) {
     if (alive && current === session) authError.value = cause instanceof Error ? cause.message : '暂时无法解锁，请稍后重试'
   } finally {
@@ -955,7 +962,10 @@ watch([exportFormat, exportIncludePhotos, exportByteLimit], () => {
   exportCompleted.value = false
   error.value = ''
 }, { flush: 'sync' })
-onMounted(() => { if (token.value) void login(token.value) })
+onMounted(() => {
+  const saved = authStorage.savedToken()
+  if (saved) void login(saved)
+})
 onBeforeUnmount(() => {
   alive = false
   session++

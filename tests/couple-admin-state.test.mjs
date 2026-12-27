@@ -5,6 +5,8 @@ import vm from 'node:vm'
 import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
 import * as vue from 'vue'
+import * as authStorage from '../src/lib/couple-auth-storage.ts'
+import { registerCoupleAuthCases } from './helpers/couple-auth-cases.mjs'
 
 const source = readFileSync(new URL('../src/views/CoupleAdminView.vue', import.meta.url), 'utf8')
 const descriptor = parse(source).descriptor
@@ -21,6 +23,10 @@ const template = ts.transpileModule(compileTemplate({
 const noop = () => {}
 const turn = () => new Promise(resolve => setImmediate(resolve))
 const profile = { name1: 'Cloud name', name2: 'Partner', avatar1: '/avatar.webp', avatar2: '', anniversary: '2024-01-01', quotes: 'Cloud quote' }
+
+registerCoupleAuthCases('couple admin', (_, storage, coupleCheckAuth) => setup({
+  coupleCheckAuth, fetchCoupleProfile: async () => profile, coupleListAllMoments: async () => [],
+}, { storage }))
 
 test('a stale wish toggle cannot reverse another tab’s acknowledged completion', async () => {
   const savedWish = { id: 1, content: 'Shared wish', author: 'tangwz', done: false, created_at: 1 }
@@ -84,7 +90,7 @@ function deferred() {
   return { promise, resolve, reject }
 }
 
-function setup(api, utilities = {}, settings = vue.ref(null), refreshCoupleProfile = async () => true, loadSiteSettings = async () => true) {
+function setup(api, { storage = new Map(), ...utilities } = {}, settings = vue.ref(null), refreshCoupleProfile = async () => true, loadSiteSettings = async () => true) {
   const module = { exports: {} }
   const events = new Map()
   const window = {
@@ -96,13 +102,21 @@ function setup(api, utilities = {}, settings = vue.ref(null), refreshCoupleProfi
   const imports = {
     'vue-router': { onBeforeRouteLeave: callback => { leave = callback } },
     '@/lib/api': { coupleCheckAuth: async () => 'tangwz', fetchCoupleDates: async () => [], fetchCoupleWishes: async () => [], ...api },
+    '@/lib/couple-auth-storage': authStorage,
     '@/config': { coupleConfig: { names: ['Default', 'Partner'], avatars: ['', ''], anniversary: '2024-01-01', quotes: ['Default quote'] } },
     '@/composables/useSiteSettings': {
       useSiteSettings: () => settings, loadSiteSettings,
       applySiteSettings: patch => { settings.value = { ...settings.value, ...patch } },
     },
     '@/composables/useCoupleProfile': { refreshCoupleProfile },
-    '@/utils': { safeStorage: { get: () => null, set: noop, remove: noop }, ...utilities },
+    '@/utils': {
+      safeStorage: {
+        get: key => storage.get(key) ?? null,
+        set: (key, value) => { storage.set(key, value); return true },
+        remove: key => storage.delete(key),
+      },
+      ...utilities,
+    },
   }
   vm.runInNewContext(script, {
     module, exports: module.exports, Date, Error, console, window,
@@ -389,8 +403,10 @@ test('profile route leave prompts while an update is in flight even after fields
   assert.equal(state.lifecycle.leave(), false)
   acknowledgement.resolve()
   await saving
+  assert.match(state.profileMessage.value, /已保存.*未保存/)
   state.profileForm.value.quotes = 'Pending quote'
   assert.equal(state.lifecycle.leave(), true)
+  assert.doesNotMatch(state.profileMessage.value, /未保存/)
 })
 
 test('profile checks compare raw server values rather than defaults, then only advance acknowledged fields', async () => {
@@ -665,6 +681,7 @@ test('an acknowledged profile avatar replaces the cached site mirror, not a newe
     await saving
     assert.deepEqual({ ...settings.value }, { ...previous, [`${author}_avatar`]: '/saved.webp' })
     assert.equal(state.profileForm.value[field], '/later.webp')
+    assert.match(state.profileMessage.value, /已保存.*未保存/)
   }
 })
 
@@ -725,6 +742,85 @@ test('a previous sessions image conversion cannot upload with a new sessions tok
   await adding
   assert.deepEqual(uploaded, [])
   assert.equal(state.composerImages.value.length, 0)
+})
+
+test('profile avatar processing guards saving and leaving and only the latest request can unlock it', async () => {
+  const first = deferred(), second = deferred(), next = deferred()
+  const writes = []
+  const state = setup({
+    fetchCoupleProfile: async () => profile, coupleListAllMoments: async () => [],
+    adminSaveCoupleProfile: async (_token, payload) => writes.push({ ...payload }),
+  }, { fileToSquircleDataUrl: file => file.promise })
+  const { window, mount, leave, events } = state.lifecycle
+  window.confirm = () => false
+  await mount()
+  await state.login('test-token-xxx')
+  const button = () => renderControl(state, node => node.type === 'button' && node.props.onClick === state.saveProfile)
+  const pick = file => state.onAvatarPick(1, { target: { files: [file] } })
+  const previous = pick(first)
+  const current = pick(second)
+  first.resolve('/superseded.webp')
+  await previous
+  assert.equal(button().props.disabled, true)
+  assert.equal(leave(), false)
+  const event = { preventDefault() { this.prevented = true } }
+  events.get('beforeunload')(event)
+  assert.equal(event.prevented, true)
+  state.logout()
+  assert.equal(state.loggedIn.value, true)
+  state.profileForm.value.quotes = 'New quote'
+  await state.saveProfile()
+  assert.equal(writes.length, 0)
+  window.confirm = () => true
+  state.logout()
+  await state.login('test-token-yyy')
+  assert.equal(button().props.disabled, false)
+  const latest = pick(next)
+  second.resolve('/previous-session.webp')
+  await current
+  assert.equal(button().props.disabled, true)
+  next.reject(new Error('read failed'))
+  await latest
+  assert.match(state.profileMessage.value, /读取失败/)
+  assert.equal(state.profileForm.value.avatar1, profile.avatar1)
+  assert.equal(button().props.disabled, false)
+})
+
+test('a profile save acknowledgement does not erase an intervening image read failure', async () => {
+  const acknowledgement = deferred()
+  const state = setup({
+    fetchCoupleProfile: async () => profile, coupleListAllMoments: async () => [],
+    adminSaveCoupleProfile: () => acknowledgement.promise,
+  }, { fileToSquircleDataUrl: async () => { throw new Error('read failed') } })
+  await state.login('test-token-xxx')
+  state.profileForm.value.name1 = 'Submitted'
+  const saving = state.saveProfile()
+  await state.onAvatarPick(1, { target: { files: [{}] } })
+  acknowledgement.resolve()
+  await saving
+  assert.match(state.profileMessage.value, /已保存.*读取失败/)
+  assert.doesNotMatch(state.profileMessage.value, /未保存/)
+})
+
+test('a profile save acknowledgement does not claim an in-progress avatar was included', async () => {
+  const acknowledgement = deferred(), avatar = deferred()
+  const writes = []
+  const state = setup({
+    fetchCoupleProfile: async () => profile, coupleListAllMoments: async () => [],
+    adminSaveCoupleProfile: async (_token, payload) => { writes.push({ ...payload }); await acknowledgement.promise },
+  }, { fileToSquircleDataUrl: () => avatar.promise })
+  await state.login('test-token-xxx')
+  state.profileForm.value.name1 = 'New name'
+  const save = state.saveProfile()
+  const pick = state.onAvatarPick(1, { target: { files: [{}] } })
+  acknowledgement.resolve()
+  await save
+  assert.match(state.profileMessage.value, /已保存.*未保存/)
+  avatar.resolve('/later.webp')
+  await pick
+  await state.saveProfile()
+  assert.deepEqual(writes, [{ name1: 'New name' }, { avatar1: '/later.webp' }])
+  assert.doesNotMatch(state.profileMessage.value, /未保存/)
 })
 
 for (const outcome of ['success', 'failure']) {

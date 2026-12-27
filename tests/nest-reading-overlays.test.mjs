@@ -5,6 +5,7 @@ import vm from 'node:vm'
 import { compileScript, parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
 import * as vue from 'vue'
+import * as authStorage from '../src/lib/couple-auth-storage.ts'
 
 const scripts = new Map(['NestReadingSettings', 'NestJournal'].map(name => {
   const { descriptor } = parse(readFileSync(new URL(`../src/components/${name}.vue`, import.meta.url), 'utf8'))
@@ -27,6 +28,7 @@ function component(t, name, initialProps = {}, onEmit, storageWritable = true) {
     '@/lib/api': {},
     '@/lib/nest-journal': {},
     '@/lib/nest-journal-index': {},
+    '@/lib/couple-auth-storage': authStorage,
     '@/utils': {
       safeStorage: { get: () => null, set: (...values) => { storageWrites.push(values); return storageWritable }, remove() {} },
     },

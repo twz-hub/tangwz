@@ -620,6 +620,11 @@ function timeAgo(ts: number): string {
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid rgba(255, 255, 255, 0.08);
 }
+.moment[tabindex='-1']:focus-visible,
+.moment-images button:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 1px;
+}
 .moment-head,
 .date-main {
   display: flex;

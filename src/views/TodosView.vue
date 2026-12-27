@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, type Ref } from 'vue'
 import { safeStorage } from '@/utils'
+import { createCoupleAuthStorage } from '@/lib/couple-auth-storage'
 import {
   filterTodoManagementQueue,
   replaceOwnedTodoMetadata,
@@ -53,8 +54,7 @@ import {
   type CoupleTodo,
 } from '@/lib/api'
 
-const TOKEN_KEY = 'tangwz:couple-token'
-const AUTHOR_KEY = 'tangwz:couple-author'
+const authStorage = createCoupleAuthStorage(safeStorage)
 const ORDER_KEY = 'tangwz:todos-order'
 const REMINDERS_KEY = 'tangwz:todo-reminders'
 const QUIET_HOURS_STORAGE_KEY = 'tangwz:todo-quiet-hours'
@@ -358,10 +358,8 @@ const customOrder = ref<number[]>(loadOrder())
 const draggingId = ref<number | null>(null)
 const dragOverId = ref<number | null>(null)
 
-const token = ref(safeStorage.get(TOKEN_KEY) ?? '')
-const author = ref<CoupleAuthor | null>(
-  safeStorage.get(AUTHOR_KEY) as CoupleAuthor | null,
-)
+const token = ref('')
+const author = ref<CoupleAuthor | null>(null)
 const tokenInput = ref('')
 const authError = ref('')
 const loggedIn = ref(false)
@@ -1164,7 +1162,8 @@ onMounted(async () => {
   reminderTimer = window.setInterval(() => {
     checkDueNotifications()
   }, 30_000)
-  if (token.value) await login(token.value)
+  const saved = authStorage.savedToken()
+  if (saved) await login(saved)
 })
 onUnmounted(() => {
   window.removeEventListener('storage', refreshTodoStorage)
@@ -1225,6 +1224,7 @@ async function login(preset?: string): Promise<void> {
     authError.value = '请输入口令'
     return
   }
+  const attempt = authStorage.begin(candidate, preset !== undefined)
   authenticating.value = true
   const currentSession = ++sessionId
   authError.value = ''
@@ -1232,19 +1232,25 @@ async function login(preset?: string): Promise<void> {
     const who = await coupleCheckAuth(candidate)
     if (currentSession !== sessionId) return
     if (!who) {
-      safeStorage.remove(TOKEN_KEY)
-      safeStorage.remove(AUTHOR_KEY)
+      attempt.reject()
       token.value = ''
       author.value = null
       authError.value = '口令不对，再想想'
       return
     }
-    token.value = candidate
-    author.value = who
-    safeStorage.set(TOKEN_KEY, candidate)
-    safeStorage.set(AUTHOR_KEY, who)
+    if (attempt.stale()) {
+      authError.value = '共享登录状态已变化，请重新输入情侣口令。'
+      return
+    }
     const nextTodos = await fetchCoupleTodos(candidate)
     if (currentSession !== sessionId) return
+    if (attempt.stale()) {
+      authError.value = '共享登录状态已变化，请重新输入情侣口令。'
+      return
+    }
+    token.value = candidate
+    author.value = who
+    attempt.remember(who)
     todos.value = nextTodos
     loggedIn.value = true
     selectedTodoIds.value = []
@@ -1281,8 +1287,7 @@ function lock(): void {
   removing.value.clear()
   token.value = ''
   author.value = null
-  safeStorage.remove(TOKEN_KEY)
-  safeStorage.remove(AUTHOR_KEY)
+  authStorage.clear()
   loggedIn.value = false
   todos.value = []
   editingReminderId.value = null

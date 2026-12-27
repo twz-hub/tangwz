@@ -298,6 +298,31 @@ test('couple empty states distinguish author filters, photo filters, and unloade
   assert.equal(state.momentEmptyText.value, '已加载的动态里还没有A发布的照片动态。')
 })
 
+test('only keyboard pagination focuses the first newly loaded ordinary moment row', async () => {
+  for (const detail of [0, 1]) {
+    const trigger = {}
+    const document = { activeElement: trigger }
+    const older = [2, 1].map(id => ({ id, author: 'lixq', content: '较早动态', images: [] }))
+    const state = coupleState({ coupleListMomentsPaged: async () => older, document })
+    state.moments.value = [{ id: 3, author: 'lixq', content: '已有动态', images: [] }]
+    state.hasMore.value = true
+    const row = { focus() { document.activeElement = row } }
+    state.momentList.value = { querySelector: selector => selector === '[data-moment-id="2"]' ? row : null }
+
+    await state.loadMoreMoments({ currentTarget: trigger, detail })
+
+    assert.equal(state.momentPageError.value, false)
+    assert.equal(document.activeElement, detail === 0 ? row : trigger)
+  }
+})
+
+test('moment row focus outranks the global negative-tabindex reset and photo rings sit outside images', () => {
+  const source = readFileSync(new URL('../src/views/CoupleView.vue', import.meta.url), 'utf8')
+  const { template, styles } = parse(source).descriptor
+  assert.match(template.content, /<li\b[^>]*:data-moment-id="moment.id"[^>]*tabindex="-1"[^>]*class="moment\b/)
+  assert.match(styles[0].content, /\.moment\[tabindex='-1'\]:focus-visible,\s*\.moment-images button:focus-visible\s*\{\s*outline:\s*2px solid #fff;\s*outline-offset:\s*1px;/)
+})
+
 test('keyboard pagination focuses the first newly loaded row matching both active couple filters', async () => {
   const document = { activeElement: null }
   const older = [

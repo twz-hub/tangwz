@@ -31,17 +31,14 @@ import DatePicker from '@/components/DatePicker.vue'
 import Lightbox from '@/components/Lightbox.vue'
 import { uploadImage } from '@/lib/api'
 import { fileToPhotoBlob, fileToPhotoDataUrl, fileToSquircleDataUrl, imageFilesFrom, safeStorage } from '@/utils'
+import { createCoupleAuthStorage } from '@/lib/couple-auth-storage'
 import PageNav from '@/components/PageNav.vue'
 
 // 口令与 /love 展示页共用同一个 localStorage key，一边解锁两边生效
-const TOKEN_KEY = 'tangwz:couple-token'
-const AUTHOR_KEY = 'tangwz:couple-author'
-
+const authStorage = createCoupleAuthStorage(safeStorage)
 const siteSettings = useSiteSettings()
-const token = ref(safeStorage.get(TOKEN_KEY) ?? '')
-const author = ref<CoupleAuthor | null>(
-  safeStorage.get(AUTHOR_KEY) as CoupleAuthor | null,
-)
+const token = ref('')
+const author = ref<CoupleAuthor | null>(null)
 const tokenInput = ref('')
 const authError = ref('')
 const loggedIn = ref(false)
@@ -146,14 +143,19 @@ const profileForm = ref<CoupleProfile>({
   anniversary: '',
   quotes: '',
 })
-const profileMessage = ref('')
+const profileResult = ref('')
+const profileNotice = ref('')
+const profileMessage = computed(() => [
+  profileResult.value, profileNotice.value,
+  profileResult.value && hasPendingProfileChanges() && '还有未保存的修改',
+].filter(Boolean).join('；'))
 const profileSaving = ref(false)
 const profileReady = ref(false)
 const profileLoading = ref(false)
 const profileLoadError = ref(false)
 let profileLoadId = 0
 let profileLoadBaseline: CoupleProfile | null = null
-const avatarRequestIds = { 1: 0, 2: 0 }
+const avatarRequests = ref(new Map<1 | 2, symbol>())
 /** 预填基线：头像没被用户改过就不提交，防预填兜底值意外覆盖镜像/被服务端白名单拒绝 */
 let profileBaselineFields: CoupleProfile = { ...profileForm.value }
 let displayedProfile = profileBaselineFields
@@ -204,16 +206,18 @@ async function retryProfile(): Promise<void> {
 }
 
 async function saveProfile(): Promise<void> {
-  if (!profileReady.value || profileLoading.value || profileSaving.value) return
+  if (!loggedIn.value || !author.value || !profileReady.value || profileLoading.value || profileSaving.value || avatarRequests.value.size) return
   const currentSession = sessionId
   const isTangwz = author.value === 'tangwz'
+  profileResult.value = ''
+  profileNotice.value = ''
   const myName = isTangwz ? profileForm.value.name1 : profileForm.value.name2
   if (!myName.trim()) {
-    profileMessage.value = '自己的名字要填'
+    profileNotice.value = '自己的名字要填'
     return
   }
   if (!/^\d{4}-\d{2}-\d{2}$/.test(profileForm.value.anniversary)) {
-    profileMessage.value = '纪念日格式应为 YYYY-MM-DD'
+    profileNotice.value = '纪念日格式应为 YYYY-MM-DD'
     return
   }
   // 按登录身份提交：名字/头像只能改自己的，纪念日/情话共同维护。
@@ -227,7 +231,7 @@ async function saveProfile(): Promise<void> {
     expected[field] = serverProfile[field] ?? ''
   }
   if (Object.keys(payload).length === 0) {
-    profileMessage.value = '空间设置没有改动'
+    profileNotice.value = '空间设置没有改动'
     return
   }
   profileSaving.value = true
@@ -251,11 +255,11 @@ async function saveProfile(): Promise<void> {
     }
     const profileSynced = await refreshCoupleProfile()
     if (currentSession !== sessionId) return
-    profileMessage.value = profileSynced && settingsSynced
-      ? '空间设置已保存，/love 页面即时生效'
+    profileResult.value = profileSynced && settingsSynced
+      ? '本次提交的空间设置已保存'
       : '空间设置已保存，但公开档案或头像刷新失败；请稍后重试'
   } catch (error) {
-    if (currentSession === sessionId) profileMessage.value = error instanceof Error ? error.message : '保存失败'
+    if (currentSession === sessionId) profileNotice.value = error instanceof Error ? error.message : '保存失败'
   } finally {
     if (currentSession === sessionId) profileSaving.value = false
   }
@@ -266,16 +270,22 @@ async function onAvatarPick(slot: 1 | 2, event: Event): Promise<void> {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
   input.value = ''
-  if (!file) return
+  if (!loggedIn.value || !author.value || !file) return
   const currentSession = sessionId
-  const requestId = ++avatarRequestIds[slot]
+  const requestId = Symbol()
+  avatarRequests.value.set(slot, requestId)
+  const current = () => currentSession === sessionId && avatarRequests.value.get(slot) === requestId
+  profileNotice.value = ''
+  profileResult.value = ''
   try {
     const dataUrl = await fileToSquircleDataUrl(file)
-    if (currentSession !== sessionId || requestId !== avatarRequestIds[slot]) return
+    if (!current()) return
     if (slot === 1) profileForm.value.avatar1 = dataUrl
     else profileForm.value.avatar2 = dataUrl
   } catch {
-    if (currentSession === sessionId && requestId === avatarRequestIds[slot]) profileMessage.value = '图片读取失败'
+    if (current()) profileNotice.value = '图片读取失败'
+  } finally {
+    if (current()) avatarRequests.value.delete(slot)
   }
 }
 
@@ -452,7 +462,12 @@ function hasUnsavedChanges(): boolean {
     || composerImages.value.length > 0 || !!composerContent.value.trim()
     || !!wishForm.value.trim() || !!title.trim()
     || (!!date && date !== savedDateOptions.date) || repeat !== savedDateOptions.repeat
-    || (Object.keys(displayedProfile) as Array<keyof CoupleProfile>).some(field => profileForm.value[field] !== displayedProfile[field])
+    || hasPendingProfileChanges()
+}
+
+function hasPendingProfileChanges(): boolean {
+  return avatarRequests.value.size > 0 || (Object.keys(displayedProfile) as Array<keyof CoupleProfile>)
+    .some(field => profileForm.value[field] !== displayedProfile[field])
 }
 
 function confirmLeave(): boolean {
@@ -468,9 +483,8 @@ function beforeUnload(event: BeforeUnloadEvent): void {
 onBeforeRouteLeave(confirmLeave)
 onMounted(async () => {
   window.addEventListener('beforeunload', beforeUnload)
-  if (token.value) {
-    await login(token.value)
-  }
+  const saved = authStorage.savedToken()
+  if (saved) await login(saved)
 })
 onUnmounted(() => {
   sessionId++
@@ -484,6 +498,7 @@ async function login(preset?: string): Promise<void> {
     authError.value = '请输入口令'
     return
   }
+  const attempt = authStorage.begin(candidate, preset !== undefined)
   authenticating.value = true
   const currentSession = ++sessionId
   profileLoadId++
@@ -500,17 +515,19 @@ async function login(preset?: string): Promise<void> {
     const who = await coupleCheckAuth(candidate)
     if (currentSession !== sessionId) return
     if (!who) {
-      safeStorage.remove(TOKEN_KEY)
-      safeStorage.remove(AUTHOR_KEY)
+      attempt.reject()
       token.value = ''
       author.value = null
       authError.value = '口令不对，再想想'
       return
     }
+    if (attempt.stale()) {
+      authError.value = '共享登录状态已变化，请重新输入情侣口令。'
+      return
+    }
     token.value = candidate
     author.value = who
-    safeStorage.set(TOKEN_KEY, candidate)
-    safeStorage.set(AUTHOR_KEY, who)
+    attempt.remember(who)
     // 鉴权已通过，先放行登录态；三份数据并行拉取，任一网络失败只提示对应区块，不把人挡在门外
     loggedIn.value = true
     tokenInput.value = ''
@@ -541,6 +558,7 @@ function logout(): void {
   posting.value = false
   imageBusy.value = false
   profileSaving.value = false
+  avatarRequests.value.clear()
   dateAdding.value = false
   wishAdding.value = false
   togglingWishes.value.clear()
@@ -555,8 +573,7 @@ function logout(): void {
   profileLoadBaseline = null
   token.value = ''
   author.value = null
-  safeStorage.remove(TOKEN_KEY)
-  safeStorage.remove(AUTHOR_KEY)
+  authStorage.clear()
   loggedIn.value = false
   moments.value = []
   dates.value = []
@@ -573,7 +590,8 @@ function logout(): void {
   message.value = ''
   freshMomentId.value = null
   lightbox.value = null
-  profileMessage.value = ''
+  profileNotice.value = ''
+  profileResult.value = ''
   profileForm.value = { name1: '', name2: '', avatar1: '', avatar2: '', anniversary: '', quotes: '' }
   profileBaselineFields = { ...profileForm.value }
   displayedProfile = profileBaselineFields
@@ -742,10 +760,10 @@ function timeAgo(ts: number): string {
           </label>
 
           <div class="settings-actions">
-            <button class="btn primary" type="button" :disabled="!profileReady || profileLoading || profileSaving" @click="saveProfile">
-              {{ profileSaving ? '保存中…' : '保存设置' }}
+            <button class="btn primary" type="button" :disabled="!profileReady || profileLoading || profileSaving || avatarRequests.size > 0" @click="saveProfile">
+              {{ avatarRequests.size ? '处理头像中…' : profileSaving ? '保存中…' : '保存设置' }}
             </button>
-            <span v-if="profileMessage" class="profile-message">{{ profileMessage }}</span>
+            <span v-if="profileMessage" class="profile-message" role="status">{{ profileMessage }}</span>
           </div>
           <div v-if="profileLoading" class="profile-load" role="status">空间设置加载中…</div>
           <div v-else-if="profileLoadError" class="profile-load profile-load-error" role="alert">

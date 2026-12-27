@@ -75,9 +75,9 @@ function fixture(api = {}, utils = {}, refreshCoupleProfile = async () => true, 
   })
   const state = module.exports.default.setup({}, { expose: noop })
   state.loadSettingsForm()
-  function panel() {
+  function renderControl(matches) {
     const visit = node => {
-      if (node?.type === moderationPanel) return Object.fromEntries(Object.entries(node.props).map(([key, value]) => [vue.camelize(key), value]))
+      if (matches(node)) return node
       if (Array.isArray(node?.children)) {
         for (const child of node.children) {
           const found = visit(child)
@@ -87,12 +87,61 @@ function fixture(api = {}, utils = {}, refreshCoupleProfile = async () => true, 
     }
     return visit(module.exports.render({}, [], {}, vue.proxyRefs(state)))
   }
+  function panel() {
+    const entry = renderControl(node => node?.type === moderationPanel)
+    if (entry) return Object.fromEntries(Object.entries(entry.props).map(([key, value]) => [vue.camelize(key), value]))
+  }
   return {
-    state, storage, session, route, panel, settings,
+    state, storage, session, route, panel, settings, renderControl,
     mount: () => mount(), unmount: () => unmount(), leave: () => routeLeave(), windowEvents,
     confirmations: () => confirmations,
   }
 }
+
+for (const change of ['replacement', 'logout']) {
+  test(`admin automatic login does not undo a shared ${change}`, async () => {
+    const listing = deferred()
+    const { state, storage, mount } = fixture({ adminListPosts: () => listing.promise })
+    storage.set('tangwz:admin-token', 'test-token-old')
+    mount()
+    assert.equal(state.authenticating.value, true)
+    if (change === 'logout') storage.delete('tangwz:admin-token')
+    else storage.set('tangwz:admin-token', 'test-token-new')
+    listing.resolve([])
+    await turn()
+    assert.equal(state.authenticating.value, false)
+    assert.equal(state.loggedIn.value, false)
+    assert.match(state.authError.value, /其他标签页/)
+    assert.equal(storage.get('tangwz:admin-token'), change === 'logout' ? undefined : 'test-token-new')
+  })
+}
+
+test('an older admin 401 clears only an unchanged saved login', async () => {
+  for (const replaced of [false, true]) {
+    const listing = deferred()
+    const { state, storage } = fixture({ adminListPosts: () => listing.promise })
+    storage.set('tangwz:admin-token', 'test-token-old')
+    const pending = state.login('test-token-old')
+    if (replaced) storage.set('tangwz:admin-token', 'test-token-new')
+    listing.reject(new ApiError(401))
+    await pending
+    assert.equal(state.loggedIn.value, false)
+    assert.equal(storage.get('tangwz:admin-token'), replaced ? 'test-token-new' : undefined)
+  }
+})
+
+test('admin logout clears this session but never a newer shared login', async () => {
+  for (const replaced of [false, true]) {
+    const { state, storage } = fixture()
+    await state.login('test-token-old')
+    assert.equal(state.loggedIn.value, true)
+    assert.equal(storage.get('tangwz:admin-token'), 'test-token-old')
+    if (replaced) storage.set('tangwz:admin-token', 'test-token-new')
+    state.logout()
+    assert.equal(state.loggedIn.value, false)
+    assert.equal(storage.get('tangwz:admin-token'), replaced ? 'test-token-new' : undefined)
+  }
+})
 
 test('moderation requires the explicit admin query and a verified admin session, never a stored token', async () => {
   const writes = []
@@ -258,6 +307,60 @@ test('loading an article blocks saving and image insertion into the previous dra
   await pending
 })
 
+test('settings protect pending avatar selections until the latest file in each slot is ready', async () => {
+  const old = deferred(), latest = deferred(), partner = deferred()
+  const writes = []
+  const { state, renderControl, mount, leave, windowEvents } = fixture({
+    coupleCheckAuth: async () => null,
+    saveSiteSettings: async (_token, payload) => writes.push({ ...payload }),
+  }, { fileToSquircleDataUrl: file => file.promise }, undefined, () => false)
+  mount()
+  await state.login('test-token-xxx')
+  const button = () => renderControl(node => node?.type === 'button' && node.props.onClick === state.saveSettings)
+  const pick = (slot, file) => state.onAvatarPick(slot, { target: { files: [file] } })
+  const previous = pick('tangwz', old)
+  const current = pick('tangwz', latest)
+  old.resolve('/old-selection.webp')
+  await previous
+  assert.equal(button().props.disabled, true)
+  assert.equal(leave(), false)
+  state.logout()
+  assert.equal(state.loggedIn.value, true)
+  const event = { preventDefault() { this.prevented = true } }
+  windowEvents.get('beforeunload')(event)
+  assert.equal(event.prevented, true)
+  state.settingsForm.value.notice = 'New notice'
+  await state.saveSettings()
+  assert.equal(writes.length, 0)
+  const other = pick('lixq', partner)
+  latest.resolve('/latest.webp')
+  await current
+  assert.equal(button().props.disabled, true)
+  await state.saveSettings()
+  assert.equal(writes.length, 0)
+  partner.resolve('/partner.webp')
+  await other
+  assert.equal(button().props.disabled, false)
+  await state.saveSettings()
+  assert.deepEqual(writes, [{ notice: 'New notice', tangwz_avatar: '/latest.webp', lixq_avatar: '/partner.webp' }])
+  assert.equal(leave(), true)
+})
+
+test('a system save acknowledgement does not erase an intervening image read failure', async () => {
+  const acknowledgement = deferred()
+  const { state } = fixture({ saveSiteSettings: () => acknowledgement.promise }, {
+    fileToSquircleDataUrl: async () => { throw new Error('read failed') },
+  })
+  await state.login('test-token-xxx')
+  state.settingsForm.value.notice = 'Submitted'
+  const saving = state.saveSettings()
+  await state.onAvatarPick('tangwz', { target: { files: [{}] } })
+  acknowledgement.resolve()
+  await saving
+  assert.match(state.settingsMessage.value, /已保存.*读取失败/)
+  assert.doesNotMatch(state.settingsMessage.value, /未保存/)
+})
+
 test('only the most recent avatar selection for each slot can update the form', async () => {
   const old = deferred(), current = deferred()
   const { state } = fixture({}, { fileToSquircleDataUrl: file => file.name === 'old' ? old.promise : current.promise })
@@ -279,6 +382,7 @@ test('an avatar selected before logout cannot alter the next account or its mess
   const pending = state.onAvatarPick('tangwz', { target: input })
   state.logout()
   await state.login('second')
+  assert.equal(state.hasUnsavedSettings(), false)
   avatar.resolve('data:image/png;base64,previous-account')
   await pending
   assert.equal(state.settingsForm.value.tangwz_avatar, '/old.webp')
@@ -537,9 +641,15 @@ test('late settings acknowledgement preserves newer edits and the next save incl
   await vue.nextTick()
   assert.equal(state.settingsForm.value.notice, 'Newer unsaved notice')
   assert.equal(state.settingsForm.value.tangwz_avatar, '/old.webp')
+  assert.match(state.settingsMessage.value, /已保存.*未保存/)
   await state.saveSettings()
+  assert.doesNotMatch(state.settingsMessage.value, /未保存/)
   assert.equal(writes[1].tangwz_avatar, '/old.webp')
   assert.equal(writes[1].notice, 'Newer unsaved notice')
+  state.settingsForm.value.notice = 'Another change'
+  assert.match(state.settingsMessage.value, /未保存/)
+  state.settingsForm.value.notice = 'Newer unsaved notice'
+  assert.doesNotMatch(state.settingsMessage.value, /未保存/)
 })
 
 test('an old empty editor cannot erase another tab’s draft or block loading a server post', async () => {

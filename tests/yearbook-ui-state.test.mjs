@@ -5,6 +5,8 @@ import vm from 'node:vm'
 import { compileScript, parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
 import * as vue from 'vue'
+import * as authStorage from '../src/lib/couple-auth-storage.ts'
+import { registerCoupleAuthCases } from './helpers/couple-auth-cases.mjs'
 import * as yearbook from '../src/lib/yearbook.ts'
 
 const source = readFileSync(new URL('../src/views/YearbookView.vue', import.meta.url), 'utf8')
@@ -22,14 +24,14 @@ function deferred() {
 class HttpError extends Error {
   constructor(status) { super(`Synthetic status ${status}`); this.status = status }
 }
-function fixture(api = {}) {
-  const storage = new Map()
+function fixture(api = {}, { storage = new Map() } = {}) {
   const downloadTextLimits = []
   const module = { exports: {} }
   const unmounts = []
   const imports = {
     vue: { ...vue, useId: () => 'test-instance', onMounted: noop, onBeforeUnmount: fn => unmounts.push(fn) },
     '@/lib/api': { coupleCheckAuth: api.coupleCheckAuth ?? (async () => 'tangwz') },
+    '@/lib/couple-auth-storage': authStorage,
     '@/composables/useCoupleProfile': { useCoupleProfile: () => vue.ref(null) },
     '@/lib/yearbook': yearbook,
     '@/lib/nest-journal': {
@@ -40,7 +42,7 @@ function fixture(api = {}) {
     '@/utils': {
       fetchJson: api.fetchJson ?? (async () => ({ moments: [] })), HttpError,
       safeStorage: {
-        get: key => storage.get(key), set: (key, value) => storage.set(key, value),
+        get: key => storage.get(key) ?? null, set: (key, value) => (storage.set(key, value), true),
         remove: key => storage.delete(key),
       },
     },
@@ -120,6 +122,8 @@ test('a cancelled old yearbook login cannot unlock or reset a later login', asyn
   assert.equal(storage.get('tangwz:couple-token'), 'new-token')
   assert.equal(state.authenticating.value, false)
 })
+
+registerCoupleAuthCases('yearbook', (_, storage, coupleCheckAuth) => fixture({ coupleCheckAuth }, { storage }).state)
 
 test('locked yearbook directories ignore old responses and old authentication failures after a fresh unlock', async () => {
   const reads = new Map()

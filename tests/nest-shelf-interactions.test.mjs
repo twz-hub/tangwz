@@ -5,6 +5,8 @@ import vm from 'node:vm'
 import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
 import * as vue from 'vue'
+import * as authStorage from '../src/lib/couple-auth-storage.ts'
+import { registerCoupleAuthCases } from './helpers/couple-auth-cases.mjs'
 import * as catalogue from '../src/nest/bookshelf-catalog.ts'
 import * as library from '../src/lib/nest-reading-library.ts'
 
@@ -30,6 +32,7 @@ function component(t, name, initialProps = {}, options = {}) {
     'vue-router': { onBeforeRouteLeave() {} },
     '@/nest/bookshelf-catalog': catalogue,
     '@/lib/nest-reading-library': library,
+    '@/lib/couple-auth-storage': authStorage,
     '@/composables/useNestReadingPreferences': { useNestReadingPreferences: () => vue.ref({ fontSize: 'standard', lineHeight: 'comfortable', paper: 'light' }) },
     '@/composables/useCoupleProfile': { useCoupleProfile: () => vue.ref({}) },
     '@/lib/api': options.api ?? {}, '@/lib/nest-journal': options.journal ?? {}, '@/lib/nest-journal-index': {},
@@ -62,6 +65,13 @@ function component(t, name, initialProps = {}, options = {}) {
 function escape(overrides = {}) {
   return { key: 'Escape', isComposing: false, keyCode: 27, preventDefault() {}, stopPropagation() {}, ...overrides }
 }
+
+registerCoupleAuthCases('journal', (context, storage, coupleCheckAuth) =>
+  component(context, 'NestJournal', { initialBook: 'diary' }, {
+    storage,
+    api: { coupleCheckAuth },
+    journal: { listJournalEntries: async () => ({ entries: [], hasMore: false }) },
+  }).state)
 
 function answerFixture(t, book = 'diary') {
   const creates = []

@@ -5,6 +5,8 @@ import vm from 'node:vm'
 import { compileScript, parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
 import * as vue from 'vue'
+import * as authStorage from '../src/lib/couple-auth-storage.ts'
+import { registerCoupleAuthCases } from './helpers/couple-auth-cases.mjs'
 import * as reminderTools from '../src/lib/todoReminders.ts'
 import * as collaborationTools from '../src/lib/todosCollaboration.ts'
 import * as managementQueue from '../src/lib/todo-management-queue.ts'
@@ -67,6 +69,7 @@ function setup(api = {}, { Notification, storage = new Map(), storageEvents, nav
   } : storage
   const imports = {
     '@/lib/api': { coupleCheckAuth: async () => 'tangwz', fetchCoupleTodos: async () => [{ ...todo }], ...api },
+    '@/lib/couple-auth-storage': authStorage,
     '@/lib/todoReminders': reminderTools,
     '@/lib/todo-date': todoDateTools,
     '@/lib/todoQuadrants': {
@@ -111,13 +114,16 @@ function setup(api = {}, { Notification, storage = new Map(), storageEvents, nav
   return module.exports.default.setup({}, { expose: noop })
 }
 
-async function openTwoTodoTabs(api = {}) {
+async function openTwoTodoTabs(api = {}, storage = new Map()) {
   const secondTodo = { ...todo, id: 2, content: 'Another plan' }
-  const storage = new Map()
   const sharedApi = { fetchCoupleTodos: async () => [todo, secondTodo], ...api }
   const first = setup(sharedApi, { storage })
   const second = setup(sharedApi, { storage })
-  await Promise.all([first.login('test-token-first'), second.login('test-token-second')])
+  first.tokenInput.value = 'test-token-first'
+  second.tokenInput.value = 'test-token-second'
+  await Promise.all([first.login(), second.login()])
+  assert.equal(first.loggedIn.value, true)
+  assert.equal(second.loggedIn.value, true)
   return { first, second, storage, secondTodo }
 }
 
@@ -258,10 +264,7 @@ test('stale collaboration edits to separate fields retain both tab changes', asy
   const storage = new Map([
     ['tangwz:todo-collab-v2', JSON.stringify({ 1: { note: 'Original note' } })],
   ])
-  const sharedApi = { fetchCoupleTodos: async () => [{ ...todo }] }
-  const first = setup(sharedApi, { storage })
-  const second = setup(sharedApi, { storage })
-  await Promise.all([first.login('test-token-first'), second.login('test-token-second')])
+  const { first, second } = await openTwoTodoTabs({ fetchCoupleTodos: async () => [{ ...todo }] }, storage)
   first.updateCollabMap({ 1: { note: 'Saved in the first tab' } })
   second.updateCollabMap({ 1: { note: 'Original note', handoff: 'needs-review' } })
 
@@ -336,6 +339,25 @@ test('locking a pending todo unlock permits a new unlock without an old completi
   await current
   assert.equal(state.author.value, 'lixq')
   assert.equal(state.authenticating.value, false)
+})
+
+registerCoupleAuthCases('todos', (_, storage, coupleCheckAuth) => setup({ coupleCheckAuth }, { storage }))
+
+test('a shared logout during the first todo fetch cannot be undone by the delayed response', async () => {
+  const storage = new Map([['tangwz:couple-token', 'test-token-old'], ['tangwz:couple-author', 'tangwz']])
+  const listing = deferred()
+  const started = deferred()
+  const state = setup({ fetchCoupleTodos: token => { started.resolve(token); return listing.promise } }, { storage })
+  const pending = state.login('test-token-old')
+  assert.equal(await started.promise, 'test-token-old')
+  storage.clear()
+  listing.resolve([todo])
+  await pending
+  assert.equal(state.author.value, null)
+  assert.equal(state.loggedIn.value, false)
+  assert.equal(state.todos.value.length, 0)
+  assert.match(state.authError.value, /共享登录状态已变化/)
+  assert.equal(storage.has('tangwz:couple-token'), false)
 })
 
 test('locking clears every queue filter before unlocking as a different author', async () => {
