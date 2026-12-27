@@ -110,6 +110,20 @@ test('journal input validates dates, bounded text, photo data and empty pages be
   assert.equal(sqlite.prepare('SELECT COUNT(*) AS count FROM nest_journal').get().count, 0)
 })
 
+test('journal list rejects repeated book and offset only after authentication', async (context) => {
+  const { request } = fixture(context)
+  assert.equal((await request('?book=daily&book=diary', { token: '' })).status, 401)
+  for (const query of ['book=daily&book=diary', 'book=daily&book=daily', 'offset=0&offset=20', 'offset=0&offset=0']) {
+    const response = await request(`?${query}`)
+    assert.equal(response.status, 400, query)
+    assert.equal(response.headers.get('Cache-Control'), 'no-store')
+    assert.match((await response.json()).error, /重复/)
+  }
+  const page = await request('?book=daily&offset=0&tag=a&tag=b')
+  assert.equal(page.status, 200)
+  assert.deepEqual((await page.json()).entries, [])
+})
+
 test('journal pagination has deterministic ordering and never includes photo bytes', async (t) => {
   const { sqlite, request } = fixture(t)
   const statement = sqlite.prepare('INSERT INTO nest_journal(book,title,entry_date,mood,content,photos,photo_count,author,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)')

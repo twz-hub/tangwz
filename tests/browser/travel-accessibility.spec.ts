@@ -74,6 +74,43 @@ async function expectAccessible(page: Page) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true)
 }
 
+test('travel previews loop Tab in both directions and restore the opener on Escape or backdrop click', async ({ page }) => {
+  const api = await fixtures(page)
+  await page.goto('/trips')
+  await page.getByLabel('情侣口令', { exact: true }).fill(TOKEN)
+  await page.getByRole('button', { name: '解锁', exact: true }).click()
+
+  for (const [trigger, name, first, last] of [
+    ['足迹海报', '旅行足迹海报', '关闭海报', '下载 PNG'],
+    ['分享卡', '旅行分享卡', '关闭分享卡', '复制分享文案'],
+  ] as const) {
+    const opener = page.getByRole('button', { name: trigger, exact: true })
+    const dialog = page.getByRole('dialog', { name })
+    const close = dialog.getByRole('button', { name: first })
+    await opener.press('Enter')
+    await expect(close).toBeFocused()
+    await page.keyboard.press('Shift+Tab')
+    await expect(dialog.getByRole('button', { name: last })).toBeFocused()
+    await page.keyboard.press('Tab')
+    await expect(close).toBeFocused()
+    await page.keyboard.press('Tab')
+    await expect(dialog.getByRole('button').nth(1)).toBeFocused()
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+    await page.keyboard.press('Shift+Tab')
+    await expect(dialog.getByRole('button', { name: last })).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(dialog).toBeHidden()
+    await expect(opener).toBeFocused()
+
+    await opener.click()
+    await expect(close).toBeFocused()
+    await dialog.click({ position: { x: 4, y: 4 } })
+    await expect(dialog).toBeHidden()
+    await expect(opener).toBeFocused()
+  }
+  expect(api.writes).toEqual([])
+})
+
 test('travel locked and unlocked states stay accessible and keyboard-operable without writes', async ({ page }) => {
   const api = await fixtures(page)
   const errors: string[] = []

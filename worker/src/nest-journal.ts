@@ -145,6 +145,8 @@ export async function receiveNestJournal(
   if (id !== null && (!Number.isSafeInteger(id) || id < 1)) return reply({ error: '找不到这一页' }, 404)
   try {
     if (!id && request.method === 'GET') {
+      const repeated = ['book', 'offset'].find(key => url.searchParams.getAll(key).length > 1)
+      if (repeated) throw new JournalError(`手账目录参数 ${repeated} 重复`)
       const book = url.searchParams.get('book') ?? 'diary'
       if (!books.has(book)) throw new JournalError('请选择一本手账')
       const rawOffset = Number(url.searchParams.get('offset') ?? '0')

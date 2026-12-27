@@ -103,6 +103,23 @@ test('a trip is shared and versioned while deletion stays with its creator', asy
   assert.equal((await request(`/trips/${trip.id}`)).status, 404)
 })
 
+test('trip and place lists reject repeated offsets only after authentication', async (context) => {
+  const { request } = fixture(context)
+  for (const list of ['trips', 'places']) {
+    const path = `/${list}?offset=0&offset=20`
+    assert.equal((await request(path, { author: null })).status, 401)
+    for (const query of ['offset=0&offset=20', 'offset=1&offset=1']) {
+      const response = await request(`/${list}?${query}`)
+      assert.equal(response.status, 400, `${list}: ${query}`)
+      assert.equal(response.headers.get('Cache-Control'), 'no-store')
+      assert.match((await response.json()).error, /重复/)
+    }
+    const page = await request(`/${list}?offset=0&tag=a&tag=b`)
+    assert.equal(page.status, 200)
+    assert.deepEqual((await page.json())[list], [])
+  }
+})
+
 test('trip pages batch-load checklist links in one additional query', async (t) => {
   const { request, sqlite, queryCount, resetQueryCount } = fixture(t)
   const tripIds = []
