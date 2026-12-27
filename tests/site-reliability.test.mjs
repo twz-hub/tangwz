@@ -60,10 +60,16 @@ test('telemetry validates origin, bounded body and rate limiter before logging',
   assert.equal((await receiveTelemetry(make('x'.repeat(2100)), 'https://site.test')).status, 413)
   assert.equal((await receiveTelemetry(make('{}'), 'https://site.test', { limit: async () => ({ success: false }) })).status, 429)
   assert.equal((await receiveTelemetry(make('{}'), 'https://site.test')).status, 400)
+  const wrongType = make('{}')
+  wrongType.headers.set('Content-Type', 'application/jsonp')
+  assert.equal((await receiveTelemetry(wrongType, 'https://site.test')).status, 415)
   const old = console.info
   const logs = []
   console.info = (value) => logs.push(value)
   try {
+    const duplicate = make('{"kind":"api","code":"network","code":"timeout","route":"/","release":"test"}')
+    assert.equal((await receiveTelemetry(duplicate, 'https://site.test')).status, 400)
+    assert.equal(logs.length, 0)
     const response = await receiveTelemetry(make(JSON.stringify({ kind: 'api', code: 'http-503', route: '/blog?secret=x', release: 'abc', secret: 'hidden' })), 'https://site.test')
     assert.equal(response.status, 204)
     assert.equal(response.headers.get('Cache-Control'), 'no-store')

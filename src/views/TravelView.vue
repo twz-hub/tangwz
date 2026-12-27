@@ -60,11 +60,12 @@ const archiveBook = ref<'diary' | 'album'>('diary')
 const archiveContent = ref('')
 const archivePhotos = ref<PlaceInput['photos']>([])
 const lightbox = ref<{ images: string[]; index: number } | null>(null)
-const storyState = ref<{ title: string; slides: TravelStorySlide[] } | null>(null)
+const storyState = shallowRef<{ title: string; slides: TravelStorySlide[]; opener: HTMLElement } | null>(null)
 const posterOpen = ref(false)
 const posterCanvas = ref<HTMLCanvasElement | null>(null)
 const posterCloseButton = ref<HTMLButtonElement | null>(null)
 const shareCardOpen = ref(false)
+const previewOpen = computed(() => Boolean(storyState.value || lightbox.value || posterOpen.value || shareCardOpen.value))
 const shareCloseButton = ref<HTMLButtonElement | null>(null)
 const shareTemplate = ref<TravelShareTemplate>('summary')
 const shareIncludeItinerary = ref(true)
@@ -284,14 +285,14 @@ function focusUnlockInput(): void {
 }
 function lock(): void {
   if (busy.value || imageBusy.value || !canDiscard()) return
-  const closePreview = posterOpen.value || shareCardOpen.value
+  const closePreview = previewOpen.value
   clearPrivate(); author.value = null; token.value = ''; candidate.value = ''; error.value = ''; notice.value = ''
   authStorage.clear()
   if (closePreview) focusUnlockInput()
 }
 function handleError(cause: unknown): void {
   if (cause instanceof HttpError && cause.status === 401) {
-    const closePreview = posterOpen.value || shareCardOpen.value
+    const closePreview = previewOpen.value
     // Keep the editor in memory so the same author can resume after authentication.
     const archiveSource = archiveDirty.value ? selectedTrip.value : null
     draftOwner = author.value
@@ -607,10 +608,14 @@ function handlePhotoDrop(event: DragEvent, target: 'place' | 'archive'): void {
   void appendPhotoFiles(files, target)
 }
 function resetPlaceFilters(): void { placesYear.value = 'all'; placesCity.value = 'all' }
-function openStoryMode(place: Place): void {
+watch([lightbox, posterOpen, shareCardOpen, tab, selectedPlace, placeEditor], () => {
+  storyState.value = null
+}, { flush: 'sync' })
+function openStoryMode(place: Place, event: Event): void {
+  if (previewOpen.value || !event.currentTarget) return
   const slides = buildTravelStorySlides([place])
   if (!slides.length) return
-  storyState.value = { title: place.name, slides }
+  storyState.value = { title: place.name, slides, opener: event.currentTarget as HTMLElement }
 }
 function truncateText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string {
   if (ctx.measureText(text).width <= maxWidth) return text
@@ -1004,7 +1009,7 @@ onBeforeUnmount(() => { alive = false; clearPrivate(); window.removeEventListene
           <form v-if="placeEditor" class="travel-editor" @submit.prevent="savePlace" @paste="handlePhotoPaste($event, 'place')"><h3>{{ editingPlace ? '编辑这一站' : '记下一站' }}</h3><fieldset :disabled="working"><div class="travel-fields"><label>地点名称<input v-model="placeForm.name" maxlength="120" placeholder="那家小店、海边或一座山" required /></label><label>城市<input v-model="placeForm.city" maxlength="120" required /></label><DatePicker v-model="placeForm.visited_on" label="到访日期" class="field" /></div><label>关于那一天<textarea v-model="placeForm.note" maxlength="12000" rows="6" /></label><div class="travel-photo-editor"><figure v-for="(photo,index) in placeForm.photos" :key="photo.id"><img :src="photo.dataUrl" :alt="photo.caption || `足迹照片 ${index+1}`" /><input v-model="photo.caption" :aria-label="`足迹照片 ${index+1} 注释`" maxlength="240" placeholder="关于这一刻" /><button class="travel-icon" type="button" :aria-label="`移除足迹照片 ${index+1}`" @click="placeForm.photos.splice(index,1)"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.close" /></svg></button></figure></div><label class="travel-upload" :class="{ 'is-drag': dragTarget === 'place' }" @dragover.prevent="dragTarget = 'place'" @dragleave="dragTarget = null" @drop.prevent="handlePhotoDrop($event, 'place')"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.photo" /></svg>夹入照片 {{ placeForm.photos.length }}/4 · 可粘贴或拖拽<input type="file" accept="image/jpeg,image/png,image/webp,image/avif,image/gif" multiple :disabled="working || placeForm.photos.length >= 4" @change="addPhotos($event,'place')" /></label><footer class="travel-form-actions"><button class="travel-link" type="button" @click="cancelEditing">取消编辑</button><button class="travel-primary" type="submit">{{ busy ? '保存中…' : '保存这一站' }}</button></footer></fieldset></form>
           <div v-else class="travel-workspace">
             <aside class="travel-index" aria-label="旅行足迹"><a v-for="place in filteredPlaces" :key="place.id" :href="`#place-${place.id}`" class="travel-index-item" :class="{ 'is-disabled': working, 'is-linkage-highlight': isPlaceLinkageMatch(place) }" :aria-current="place.id === selectedPlace?.id ? 'true' : undefined" :aria-disabled="working ? 'true' : undefined" @click.prevent="!working && openPlace(place)"><span>{{ place.name }}</span><small>{{ place.city }} · {{ place.photo_count }} 张照片</small><time>{{ place.visited_on }}</time></a><p v-if="!filteredPlaces.length && !loading" class="travel-state">{{ hasActivePlaceFilter ? '当前筛选下还没有足迹。' : '这一页还没有足迹。' }}<button v-if="hasActivePlaceFilter" class="travel-link" type="button" @click="resetPlaceFilters">查看全部</button></p><button v-if="placesMore" class="travel-link" type="button" :disabled="working" @click="loadPlaceList(true)">更早的足迹</button></aside>
-            <article v-if="selectedPlace" class="travel-detail" :class="{ 'is-linkage-highlight': isPlaceLinkageMatch(selectedPlace) }"><header class="travel-detail-heading"><div><span class="travel-status is-done">{{ selectedPlace.city }}</span><h3>{{ selectedPlace.name }}</h3><p>{{ selectedPlace.visited_on }} · {{ authorName(selectedPlace.author) }}</p></div><div class="travel-detail-tools"><RouterLink class="travel-link travel-cross-link" :to="{ path: '/memories', query: { place: selectedPlace.city || selectedPlace.name, date: selectedPlace.visited_on } }">查看同地/同日年鉴</RouterLink><RouterLink class="travel-link travel-cross-link" :to="{ path: '/guestbook', query: { place: selectedPlace.city || selectedPlace.name, date: selectedPlace.visited_on } }">查看同地留言</RouterLink><button v-if="selectedPlace.photos.length" class="travel-link" type="button" :disabled="working" @click="openStoryMode(selectedPlace)">故事模式</button><template v-if="selectedPlace.author === author"><button class="travel-icon" type="button" aria-label="编辑足迹" title="编辑足迹" :disabled="working" @click="editPlace"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.edit" /></svg></button><button class="travel-icon" type="button" aria-label="删除足迹" title="删除足迹" :disabled="working" @click="beginDelete('place', $event)"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.trash" /></svg></button></template></div></header><p class="travel-place-note">{{ selectedPlace.note }}</p><div class="travel-photo-gallery"><figure v-for="(photo,index) in selectedPlace.photos" :key="photo.id"><button type="button" :aria-label="`查看足迹照片 ${index+1}`" @click="lightbox = { images: selectedPlace.photos.map(item => item.dataUrl), index }"><img :src="photo.dataUrl" :alt="photo.caption || `足迹照片 ${index+1}`" /></button><figcaption v-if="photo.caption">{{ photo.caption }}</figcaption></figure></div></article>
+            <article v-if="selectedPlace" class="travel-detail" :class="{ 'is-linkage-highlight': isPlaceLinkageMatch(selectedPlace) }"><header class="travel-detail-heading"><div><span class="travel-status is-done">{{ selectedPlace.city }}</span><h3>{{ selectedPlace.name }}</h3><p>{{ selectedPlace.visited_on }} · {{ authorName(selectedPlace.author) }}</p></div><div class="travel-detail-tools"><RouterLink class="travel-link travel-cross-link" :to="{ path: '/memories', query: { place: selectedPlace.city || selectedPlace.name, date: selectedPlace.visited_on } }">查看同地/同日年鉴</RouterLink><RouterLink class="travel-link travel-cross-link" :to="{ path: '/guestbook', query: { place: selectedPlace.city || selectedPlace.name, date: selectedPlace.visited_on } }">查看同地留言</RouterLink><button v-if="selectedPlace.photos.length" class="travel-link" type="button" :disabled="working" @click="openStoryMode(selectedPlace, $event)">故事模式</button><template v-if="selectedPlace.author === author"><button class="travel-icon" type="button" aria-label="编辑足迹" title="编辑足迹" :disabled="working" @click="editPlace"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.edit" /></svg></button><button class="travel-icon" type="button" aria-label="删除足迹" title="删除足迹" :disabled="working" @click="beginDelete('place', $event)"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.trash" /></svg></button></template></div></header><p class="travel-place-note">{{ selectedPlace.note }}</p><div class="travel-photo-gallery"><figure v-for="(photo,index) in selectedPlace.photos" :key="photo.id"><button type="button" :aria-label="`查看足迹照片 ${index+1}`" @click="lightbox = { images: selectedPlace.photos.map(item => item.dataUrl), index }"><img :src="photo.dataUrl" :alt="photo.caption || `足迹照片 ${index+1}`" /></button><figcaption v-if="photo.caption">{{ photo.caption }}</figcaption></figure></div></article>
             <div v-else class="travel-empty"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths.map" /></svg><h3>把走过的路留在这里</h3><button class="travel-link" type="button" @click="startPlace">记下一个地方</button></div>
           </div>
         </section>
@@ -1012,7 +1017,7 @@ onBeforeUnmount(() => { alive = false; clearPrivate(); window.removeEventListene
       </template>
     </main>
     <Lightbox v-if="lightbox" :images="lightbox.images" :index="lightbox.index" @close="lightbox = null" />
-    <TravelStoryPlayer v-if="storyState" :slides="storyState.slides" :title="storyState.title" @close="storyState = null" />
+    <TravelStoryPlayer v-if="storyState" :slides="storyState.slides" :title="storyState.title" :opener="storyState.opener" @close="storyState = null" />
     <div v-if="posterOpen" class="travel-poster-backdrop" role="dialog" data-travel-focus-dialog aria-modal="true" aria-label="旅行足迹海报" @click.self="closePoster" @keydown.esc="closePoster" @keydown="trapDialogTab">
       <div class="travel-poster-modal">
         <header class="travel-poster-head">

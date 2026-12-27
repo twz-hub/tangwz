@@ -59,6 +59,48 @@ function fixture(api = {}, storage = new Map(), { full = false } = {}) {
   return module.exports.default.setup({}, { expose() {}, emit() {} })
 }
 
+test('one journal tab can autosave, restore, edit and save without a spurious draft conflict', async () => {
+  const storage = new Map()
+  const journal = fixture({
+    updateJournalEntry: async (_credential, _id, input, version) => ({ ...entry, ...input, version: version + 1 }),
+  }, storage)
+  await journal.login('test-token-journal')
+  await journal.openEntry(entry)
+  journal.edit()
+  for (const content of ['First change', 'Second change']) {
+    journal.form.value.content = content
+    assert.equal(journal.persistDraft(), true)
+    assert.equal(JSON.parse(storage.get(entryKey)).input.content, content)
+  }
+  journal.showContents()
+  await journal.openEntry(entry)
+  journal.restoreDraft()
+  assert.equal(journal.form.value.content, 'Second change')
+  journal.form.value.content = 'Final change'
+  assert.equal(journal.persistDraft(), true)
+  assert.equal(journal.storageWarning.value, '')
+  await journal.save()
+  assert.equal(journal.selected.value.content, 'Final change')
+  assert.equal(journal.storageWarning.value, '')
+  assert.equal(storage.has(entryKey), false)
+})
+
+test('reverting a saved local edit does not resurrect it on the next new page', async () => {
+  const storage = new Map()
+  const journal = fixture({}, storage)
+  await journal.login('test-token-journal')
+  journal.newPage()
+  journal.form.value.content = 'Temporary text'
+  assert.equal(journal.persistDraft(), true)
+  assert.equal(JSON.parse(storage.get(newKey)).input.content, 'Temporary text')
+  journal.form.value.content = ''
+  journal.showContents()
+  journal.newPage()
+  assert.equal(journal.form.value.content, '')
+  assert.equal(storage.has(newKey), false)
+  assert.equal(journal.storageWarning.value, '')
+})
+
 test('a stale journal tab cannot auto-save over another tab’s draft', async () => {
   const storage = new Map()
   const first = fixture({}, storage)

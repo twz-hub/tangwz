@@ -164,8 +164,19 @@ function removeDraftIfCurrent(key: string, snapshot: string | null): boolean {
 
 function persistDraft(): boolean {
   clearTimeout(draftTimer)
-  if (!author.value || !dirty.value) return true
+  if (!author.value) return true
   const key = draftKey.value
+  if (!dirty.value) {
+    if (!draftAvailable.value && draftSnapshot !== null) {
+      if (!removeDraftIfCurrent(key, draftSnapshot)) {
+        storageWarning.value = '本机草稿已变化，撤回编辑未能清理旧副本。'
+        return false
+      }
+      draftSnapshot = null
+      storageWarning.value = ''
+    }
+    return true
+  }
   if (safeStorage.get(key) !== draftSnapshot) {
     storageWarning.value = '其他标签页已更改本机草稿。本页编辑仍保留，请先保存到书架。'
     return false

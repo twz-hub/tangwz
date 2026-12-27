@@ -66,9 +66,10 @@ function mount(path, props) {
   const descriptor = parse(read(path)).descriptor
   const Dialog = evaluate(compileScript(descriptor, { id: 'playback-dialog', inlineTemplate: true }).content).default
   const open = vue.ref(false)
+  let trigger
   const app = renderer.createApp({ setup: () => () => vue.h('div', [
-    vue.h('button', { onClick: () => { open.value = true } }, 'Open'),
-    open.value ? vue.h(Dialog, { ...props, onClose: () => { open.value = false } }) : null,
+    vue.h('button', { onClick: event => { trigger = event?.currentTarget; open.value = true } }, 'Open'),
+    open.value ? vue.h(Dialog, { ...props, opener: trigger, onClose: () => { open.value = false } }) : null,
     vue.h('button', {}, 'After'),
   ]) })
   app.mount(document.body)
@@ -117,5 +118,28 @@ for (const [label, path, props] of [
     assert.ok(document.activeElement === opener, 'restore focus to the opener')
     assert.equal(press('Escape', opener), false, 'unmount removes shortcuts')
     assert.equal(press('Tab', opener), false, 'unmount removes the Tab trap')
+  })
+
+  test(`${label} preserves the original trigger through delayed mount and rapid reopen`, async () => {
+    const { document, container, opener, press, dispose } = mount(path, props)
+    const after = container.children.at(-1)
+    opener.props.onClick({ currentTarget: opener })
+    after.focus()
+    await vue.nextTick()
+    assert.equal(document.activeElement.props.role, 'dialog')
+    assert.equal(press('Escape', document.activeElement), true)
+    await vue.nextTick()
+    assert.ok(document.activeElement === opener, 'restore the clicked button, not focus at lazy mount')
+    opener.props.onClick({ currentTarget: opener })
+    await vue.nextTick()
+    assert.equal(press('Escape', document.activeElement), true)
+    after.focus()
+    await vue.nextTick()
+    assert.ok(document.activeElement === after, 'do not steal focus from a newer target')
+    opener.props.onClick({ currentTarget: opener })
+    await vue.nextTick()
+    dispose()
+    assert.equal(press('Tab', document.body), false)
+    assert.equal(press('Escape', document.body), false)
   })
 }

@@ -5,6 +5,7 @@ import type { TravelStorySlide } from '@/lib/travel-story'
 
 const props = withDefaults(defineProps<{
   slides: TravelStorySlide[]
+  opener?: HTMLElement
   title?: string
   initialIndex?: number
   intervalMs?: number
@@ -17,7 +18,7 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{ (e: 'close'): void }>()
 
 const shell = ref<HTMLElement | null>(null)
-useButtonDialogFocus(shell)
+useButtonDialogFocus(shell, props.opener)
 const current = ref(0)
 const playing = ref(false)
 const progress = ref(0)

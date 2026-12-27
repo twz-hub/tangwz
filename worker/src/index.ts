@@ -58,6 +58,7 @@ import { receiveTelemetry } from './telemetry.ts'
 import { receiveNestJournal } from './nest-journal.ts'
 import { receiveCoupleTravel } from './couple-travel.ts'
 import { receiveBlogFeed } from './feed.ts'
+import { parseJson } from './json.ts'
 
 export /** R2 图床桶的最小接口（零依赖，避免引 workers-types） */
 interface R2Like {
@@ -241,9 +242,12 @@ async function readJsonBody<T extends string>(
   stringFields: readonly T[],
   maxBytes = 4_500_000,
 ): Promise<Partial<Record<T, string>> & Record<string, unknown>> {
+  if (!/^application\/json(?:\s*;|$)/i.test(request.headers.get('Content-Type') ?? '')) {
+    throw new RequestError('请求内容必须使用 application/json', 415)
+  }
   const bytes = await readBodyBytes(request, maxBytes, '请求体过大', '请求内容必须是 JSON 对象')
   let body: unknown
-  try { body = JSON.parse(new TextDecoder().decode(bytes)) } catch { throw new RequestError('请求内容必须是 JSON 对象') }
+  try { body = parseJson(new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(bytes)) } catch { throw new RequestError('请求内容必须是 JSON 对象') }
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     throw new RequestError('请求内容必须是 JSON 对象')
   }

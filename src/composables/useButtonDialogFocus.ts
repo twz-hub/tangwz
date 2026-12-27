@@ -1,12 +1,12 @@
 import { onMounted, onUnmounted, type Ref } from 'vue'
 
-export function useButtonDialogFocus(shell: Ref<HTMLElement | null>): void {
+export function useButtonDialogFocus(shell: Ref<HTMLElement | null>, trigger?: HTMLElement): void {
   let release: (() => void) | undefined
   onMounted(() => {
     const dialog = shell.value
     if (!dialog) return
     const doc = dialog.ownerDocument
-    const opener = doc.activeElement
+    const opener = trigger?.isConnected ? trigger : doc.activeElement
 
     const trapTab = (event: KeyboardEvent): void => {
       if (event.key !== 'Tab' || event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.altKey || event.ctrlKey || event.metaKey) return

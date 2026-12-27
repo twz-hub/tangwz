@@ -79,6 +79,46 @@ test('anonymous guestbook rejects browser-simple media types without writing a m
   assert.equal(sqlite.prepare('SELECT count(*) AS n FROM guestbook').get().n, 1)
 })
 
+test('JSON writes reject ambiguous keys without losing quoted text or sibling fields', async (context) => {
+  const { request, sqlite, env } = fixture(context)
+  env.TANGWZ_TOKEN = 'test-token-json'
+  const post = body => request('/api/couple/todos', {
+    method: 'POST', headers: { Authorization: `Bearer ${env.TANGWZ_TOKEN}`, 'Content-Type': 'application/json' }, body,
+  })
+  for (const body of [
+    '{"content":"one","content":"two"}',
+    '{"content":"one","cont\\u0065nt":"two"}',
+    '{"content":"one","extra":[{"done":true,"done":false}]}',
+    'null', 'true', '[]', '"text"',
+  ]) {
+    const response = await post(body)
+    assert.equal(response.status, 400)
+    assert.equal(response.headers.get('Cache-Control'), 'no-store')
+  }
+  assert.equal(sqlite.prepare('SELECT count(*) AS n FROM couple_todos').get().n, 0)
+  const content = '正文: \\ "content": {"done":true} 🐾'
+  const response = await post(JSON.stringify({ content, extra: [{ done: true }, { done: false }] }))
+  assert.equal(response.status, 200)
+  assert.equal(response.headers.get('Cache-Control'), 'no-store')
+  assert.equal(sqlite.prepare('SELECT content FROM couple_todos').get().content, content)
+})
+
+test('JSON writers require the exact JSON media type and reject malformed UTF-8 before writing', async (context) => {
+  const { request, sqlite, env } = fixture(context)
+  env.TANGWZ_TOKEN = 'test-token-media'
+  const post = (type, body = Buffer.from('{"content":"Test message"}')) => request('/api/couple/todos', {
+    method: 'POST', headers: { Authorization: `Bearer ${env.TANGWZ_TOKEN}`, 'Content-Type': type }, body,
+  })
+  for (const type of ['text/plain', 'application/jsonp', 'application/json-seq']) {
+    assert.equal((await post(type)).status, 415)
+  }
+  const invalid = Buffer.concat([Buffer.from('{"content":"'), Buffer.of(0xff), Buffer.from('"}')])
+  assert.equal((await post('application/json', invalid)).status, 400)
+  assert.equal(sqlite.prepare('SELECT count(*) AS n FROM couple_todos').get().n, 0)
+  const valid = await post('Application/JSON; charset=UTF-8')
+  assert.equal(valid.status, 200)
+})
+
 test('status caches public device data once across preview origins and arbitrary query strings', async (t) => {
   const { request, queries, cache } = fixture(t)
   for (const [index, origin] of [

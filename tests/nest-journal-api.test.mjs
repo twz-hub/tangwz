@@ -106,6 +106,8 @@ test('journal input validates dates, bounded text, photo data and empty pages be
   assert.equal((await request('', { method: 'POST', body: input(), headers: { 'Content-Length': '1800001' } })).status, 413)
   assert.equal((await request('', { method: 'POST', rawBody: '{' })).status, 400)
   assert.equal((await request('', { method: 'POST', rawBody: '[]' })).status, 400)
+  const repeatedTitle = JSON.stringify(input()).replace('{', '{"title":"Earlier title",')
+  assert.equal((await request('', { method: 'POST', rawBody: repeatedTitle, headers: { 'Content-Type': 'application/json' } })).status, 400)
   assert.equal((await request('', { method: 'POST', body: input(), headers: { 'Content-Type': 'text/plain' } })).status, 415)
   assert.equal(sqlite.prepare('SELECT COUNT(*) AS count FROM nest_journal').get().count, 0)
 })

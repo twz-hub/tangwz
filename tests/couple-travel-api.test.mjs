@@ -191,6 +191,8 @@ test('trip input validates identifiers, dates, boolean states and bounds before 
   assert.equal((await request('/trips', { method: 'POST', body: tripInput(), headers: { 'Content-Type': 'text/plain' } })).status, 415)
   assert.equal((await request('/trips', { method: 'POST', rawBody: '[' })).status, 400)
   assert.equal((await request('/trips', { method: 'POST', rawBody: '[]' })).status, 400)
+  const repeatedDone = JSON.stringify(tripInput()).replace('"done":false', '"done":true,"done":false')
+  assert.equal((await request('/trips', { method: 'POST', rawBody: repeatedDone, headers: { 'Content-Type': 'application/json' } })).status, 400)
   assert.equal(sqlite.prepare('SELECT count(*) n FROM couple_trips').get().n, 0)
   for (const path of ['/trips?offset=-1', '/places?offset=10020', '/trips?offset=1.2']) assert.equal((await request(path)).status, 400)
   for (const path of ['/trips/0', '/trips/9007199254740992', '/trips/1/junk', '/places/1/todos']) assert.equal((await request(path)).status, 404)

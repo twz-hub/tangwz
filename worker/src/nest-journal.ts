@@ -1,3 +1,5 @@
+import { parseJson } from './json.ts'
+
 type JournalAuthor = 'tangwz' | 'lixq'
 type JournalBook = 'diary' | 'daily' | 'album'
 type JournalMood = '' | 'calm' | 'happy' | 'miss' | 'tired' | 'grateful'
@@ -59,7 +61,7 @@ async function readBody(request: Request): Promise<Record<string, unknown>> {
     throw new JournalError('手账内容无法读取')
   } finally { reader.releaseLock() }
   let value: unknown
-  try { value = JSON.parse(text) } catch { throw new JournalError('手账内容必须是有效 JSON') }
+  try { value = parseJson(text) } catch { throw new JournalError('手账内容必须是有效 JSON') }
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new JournalError('手账内容必须是 JSON 对象')
   return value as Record<string, unknown>
 }

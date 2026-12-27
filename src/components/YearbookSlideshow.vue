@@ -26,6 +26,7 @@ export type {
 
 const props = defineProps<{
   entries: SlideshowEntry[]
+  opener?: HTMLElement
   initialIndex?: number
 }>()
 
@@ -34,7 +35,7 @@ const emit = defineEmits<{
 }>()
 
 const shellRef = ref<HTMLElement | null>(null)
-useButtonDialogFocus(shellRef)
+useButtonDialogFocus(shellRef, props.opener)
 const onlyWithPhotos = ref(false)
 const activeMonth = ref<string>('all')
 const speed = ref<SlideshowSpeed>('normal')
