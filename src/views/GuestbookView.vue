@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 
 import BackTop from '@/components/BackTop.vue'
 import EmptyState from '@/components/EmptyState.vue'
@@ -33,11 +33,19 @@ const content = ref('')
 const remainingCharacters = computed(() => MESSAGE_LIMIT - content.value.length)
 const posting = ref(false)
 const composerInput = ref<HTMLTextAreaElement | null>(null)
-const composerError = ref('')
+const composerIssue = ref<{ field?: 'content' | 'nickname'; message: string }>()
+const composerError = computed(() => composerIssue.value?.message ?? '')
 const composerSuccess = ref('')
 const replyTarget = ref<GuestbookMessage | null>(null)
 let disposed = false
 let loadId = 0
+
+watch(content, () => {
+  if (composerIssue.value?.field === 'content') composerIssue.value = undefined
+}, { flush: 'sync' })
+watch(nickname, () => {
+  if (composerIssue.value?.field === 'nickname') composerIssue.value = undefined
+}, { flush: 'sync' })
 
 const moderationMap = parseModerationMap(safeStorage.get(MODERATION_STATE_STORAGE_KEY))
 const hideFlaggedOnWall = safeStorage.get(MODERATION_HIDE_WALL_STORAGE_KEY) !== '0'
@@ -110,20 +118,20 @@ async function submit(): Promise<void> {
   if (posting.value) return
   composerSuccess.value = ''
   if (!content.value.trim()) {
-    composerError.value = '写点什么再发布吧'
+    composerIssue.value = { field: 'content', message: '写点什么再发布吧' }
     return
   }
   const submittedNickname = nickname.value.trim()
   if (submittedNickname.length > 20) {
-    composerError.value = '昵称不能超过 20 字符'
+    composerIssue.value = { field: 'nickname', message: '昵称不能超过 20 字符' }
     return
   }
   if (content.value.trim().length > MESSAGE_LIMIT) {
-    composerError.value = `留言不能超过 ${MESSAGE_LIMIT} 字符`
+    composerIssue.value = { field: 'content', message: `留言不能超过 ${MESSAGE_LIMIT} 字符` }
     return
   }
   posting.value = true
-  composerError.value = ''
+  composerIssue.value = undefined
   const submittedContent = content.value
   const submittedTarget = replyTarget.value
   const submittedParentId = submittedTarget?.id ?? null
@@ -141,7 +149,7 @@ async function submit(): Promise<void> {
       composerSuccess.value = `${publishedLabel}已发布，列表暂未刷新。`
     }
   } catch (error) {
-    if (!disposed) composerError.value = error instanceof Error ? error.message : '发布失败'
+    if (!disposed) composerIssue.value = { message: error instanceof Error ? error.message : '发布失败' }
   } finally {
     if (!disposed) posting.value = false
   }
@@ -178,7 +186,8 @@ function formatDate(timestamp: number): string {
           class="field"
           rows="4"
           placeholder="写点什么…"
-          aria-describedby="guestbook-count"
+          :aria-invalid="composerIssue?.field === 'content' || undefined"
+          :aria-describedby="composerIssue?.field === 'content' ? 'guestbook-count guestbook-error' : 'guestbook-count'"
           @keydown="onComposerKeydown"
         ></textarea>
         <div class="sticker-picker" role="group" aria-label="插入表情包">
@@ -206,12 +215,14 @@ function formatDate(timestamp: number): string {
             autocomplete="nickname"
             placeholder="昵称（可匿名）"
             aria-label="昵称"
+            :aria-invalid="composerIssue?.field === 'nickname' || undefined"
+            :aria-describedby="composerIssue?.field === 'nickname' ? 'guestbook-error' : undefined"
           />
           <button class="publish-btn" type="button" :disabled="posting" @click="submit">
             {{ posting ? '发布中…' : '发布留言' }}
           </button>
         </div>
-        <p v-if="composerError" class="error" role="alert">{{ composerError }}</p>
+        <p v-if="composerError" id="guestbook-error" class="error" role="alert">{{ composerError }}</p>
         <p v-if="composerSuccess" class="success" role="status">{{ composerSuccess }}</p>
       </section>
 

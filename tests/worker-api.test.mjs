@@ -133,6 +133,27 @@ test('post pagination normalizes fractional and non-finite parameters', async (t
   assert.equal((await infinite.json()).posts.length, 3)
 })
 
+test('HEAD for public API post reads mirrors GET status and headers without a body', async (t) => {
+  const { request, sqlite } = fixture(t)
+  seedPost(sqlite, 'head-check')
+  seedPost(sqlite, 'head-draft', 'tangwz', 'draft')
+  for (const [path, status] of [
+    ['/api/posts', 200],
+    ['/api/posts/head-check', 200],
+    ['/api/posts/missing', 404],
+    ['/api/posts/head-draft', 404],
+    ['/api/posts?offset=10001', 400],
+  ]) {
+    const get = await request(path)
+    const head = await request(path, { method: 'HEAD' })
+    assert.equal(get.status, status, `GET ${path}`)
+    assert.equal(head.status, get.status, `HEAD ${path}`)
+    assert.ok(get.headers.has('Access-Control-Allow-Origin'), `GET ${path} origin`)
+    assert.deepEqual([...head.headers], [...get.headers], `HEAD ${path} headers`)
+    assert.equal(head.body, null, `HEAD ${path} body`)
+  }
+})
+
 test('post pagination rejects repeated limit or offset but ignores unrelated query keys', async (t) => {
   const { request, sqlite } = fixture(t)
   seedPost(sqlite, 'first', 'tangwz', 'published', 1)

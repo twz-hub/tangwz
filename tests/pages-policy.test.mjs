@@ -160,6 +160,20 @@ test('static asset HEAD preserves GET metadata without returning its body', asyn
   assert.equal(result.body, null)
 })
 
+test('static 304 responses preserve validators without HTML rewriting', async () => {
+  const headers = { 'Content-Type': 'text/css', ETag: '"asset-validator"', 'Cache-Control': 'public, max-age=300' }
+  const result = await module.exports.onRequest({
+    request: new Request('https://static.test/assets/site.css', { headers: { 'If-None-Match': '"asset-validator"' } }),
+    env: {},
+    next: async request => request.headers.get('If-None-Match') === headers.ETag
+      ? new Response(null, { status: 304, headers })
+      : new Response('body {}', { headers }),
+  })
+  assert.equal(result.status, 304)
+  for (const [name, value] of Object.entries(headers)) assert.equal(result.headers.get(name), value)
+  assert.equal(result.body, null)
+})
+
 test('sitemap upstream failures and timeouts return retryable 502 responses', async () => {
   const originalFetch = upstreamFetch
   try {
