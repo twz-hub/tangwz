@@ -60,7 +60,23 @@ const composerFeedback = computed(() => [
   imageError.value,
 ].filter(Boolean).join('；'))
 const imageBusy = ref(false)
-const message = ref('')
+type ListLoadSource = 'initial' | 'date' | 'wish'
+const listFailure = ref<ListLoadSource | null>(null)
+const momentsLoadFailed = ref(false)
+const actionMessage = ref('')
+const message = computed(() => {
+  const failures: string[] = []
+  if (momentsLoadFailed.value) failures.push('动态列表')
+  if (listFailure.value === 'initial') failures.push('纪念日/心愿')
+  const notices: string[] = []
+  if (failures.length) notices.push(`${failures.join('、')}加载失败，其他功能不受影响，可刷新重试`)
+  if (listFailure.value === 'date' || listFailure.value === 'wish') {
+    const added = listFailure.value === 'date' ? '纪念日' : '心愿'
+    notices.push(`${added}已添加，列表刷新失败，请稍后重新进入管理`)
+  }
+  if (actionMessage.value) notices.push(actionMessage.value)
+  return notices.join('；')
+})
 const removingMoments = ref<Set<number>>(new Set())
 
 async function loadMoments(currentSession: number): Promise<void> {
@@ -322,16 +338,25 @@ const wishError = ref('')
 let listRequestId = 0
 let listRevision = 0
 
-async function loadDatesWishes(currentSession = sessionId): Promise<void> {
+async function loadDatesWishes(currentSession = sessionId, source: ListLoadSource = 'initial'): Promise<void> {
   const requestId = ++listRequestId
   while (currentSession === sessionId && requestId === listRequestId) {
     const revision = listRevision
-    const [dateList, wishList] = await Promise.all([fetchCoupleDates(), fetchCoupleWishes()])
+    let dateList: CoupleDate[]
+    let wishList: CoupleWish[]
+    try {
+      [dateList, wishList] = await Promise.all([fetchCoupleDates(), fetchCoupleWishes()])
+    } catch {
+      if (currentSession !== sessionId || requestId !== listRequestId) return
+      listFailure.value = source
+      return
+    }
     if (currentSession !== sessionId || requestId !== listRequestId) return
     // 读取期间完成了写入时重新读取，不能用旧快照撤销已经确认的操作。
     if (revision !== listRevision) continue
     dates.value = dateList
     wishes.value = wishList
+    listFailure.value = null
     return
   }
 }
@@ -382,11 +407,7 @@ async function addDate(): Promise<void> {
     if (currentSession !== sessionId) return
     savedDateOptions = { date: submitted.date, repeat: submitted.repeat }
     if (dateForm.value.title === submitted.title) dateForm.value.title = ''
-    try {
-      await loadDatesWishes(currentSession)
-    } catch {
-      if (currentSession === sessionId) message.value = '纪念日已添加，列表刷新失败，请稍后重新进入管理'
-    }
+    await loadDatesWishes(currentSession, 'date')
   } catch (error) {
     if (currentSession === sessionId) dateError.value = error instanceof Error ? error.message : '添加失败'
   } finally {
@@ -398,14 +419,14 @@ async function removeDate(id: number): Promise<void> {
   if (removingDates.value.has(id)) return
   const currentSession = sessionId
   removingDates.value.add(id)
-  message.value = ''
+  actionMessage.value = ''
   try {
     await coupleDeleteDate(token.value, id)
     if (currentSession !== sessionId) return
     ++listRevision
     dates.value = dates.value.filter((date) => date.id !== id)
   } catch (error) {
-    if (currentSession === sessionId) message.value = error instanceof Error ? error.message : '删除失败'
+    if (currentSession === sessionId) actionMessage.value = error instanceof Error ? error.message : '删除失败'
   } finally {
     if (currentSession === sessionId) removingDates.value.delete(id)
   }
@@ -429,11 +450,7 @@ async function addWish(): Promise<void> {
     await coupleCreateWish(token.value, submitted)
     if (currentSession !== sessionId) return
     if (wishForm.value === submitted) wishForm.value = ''
-    try {
-      await loadDatesWishes(currentSession)
-    } catch {
-      if (currentSession === sessionId) message.value = '心愿已添加，列表刷新失败，请稍后重新进入管理'
-    }
+    await loadDatesWishes(currentSession, 'wish')
   } catch (error) {
     if (currentSession === sessionId) wishError.value = error instanceof Error ? error.message : '添加失败'
   } finally {
@@ -447,14 +464,14 @@ async function toggleWish(id: number): Promise<void> {
   const wish = wishes.value.find((item) => item.id === id)
   if (!wish) return
   togglingWishes.value.add(id)
-  message.value = ''
+  actionMessage.value = ''
   try {
     await coupleToggleWish(token.value, id, wish.done)
     if (currentSession !== sessionId) return
     ++listRevision
     wishes.value = wishes.value.map((item) => item.id === id ? { ...item, done: !wish.done } : item)
   } catch (error) {
-    if (currentSession === sessionId) message.value = error instanceof Error ? error.message : '操作失败'
+    if (currentSession === sessionId) actionMessage.value = error instanceof Error ? error.message : '操作失败'
   } finally {
     if (currentSession === sessionId) togglingWishes.value.delete(id)
   }
@@ -464,14 +481,14 @@ async function removeWish(id: number): Promise<void> {
   if (removingWishes.value.has(id)) return
   const currentSession = sessionId
   removingWishes.value.add(id)
-  message.value = ''
+  actionMessage.value = ''
   try {
     await coupleDeleteWish(token.value, id)
     if (currentSession !== sessionId) return
     ++listRevision
     wishes.value = wishes.value.filter((wish) => wish.id !== id)
   } catch (error) {
-    if (currentSession === sessionId) message.value = error instanceof Error ? error.message : '删除失败'
+    if (currentSession === sessionId) actionMessage.value = error instanceof Error ? error.message : '删除失败'
   } finally {
     if (currentSession === sessionId) removingWishes.value.delete(id)
   }
@@ -558,18 +575,13 @@ async function login(preset?: string): Promise<void> {
     loggedIn.value = true
     tokenInput.value = ''
     authError.value = ''
-    const [momentsResult, , listsResult] = await Promise.allSettled([
+    const [momentsResult] = await Promise.allSettled([
       loadMoments(currentSession),
       loadProfileForm(currentSession),
       loadDatesWishes(currentSession),
     ])
     if (currentSession !== sessionId) return
-    const failures: string[] = []
-    if (momentsResult.status === 'rejected') failures.push('动态列表')
-    if (listsResult.status === 'rejected') failures.push('纪念日/心愿')
-    if (failures.length > 0) {
-      message.value = `${failures.join('、')}加载失败，其他功能不受影响，可刷新重试`
-    }
+    momentsLoadFailed.value = momentsResult.status === 'rejected'
   } catch {
     if (currentSession === sessionId) authError.value = '服务暂时不可用，稍后再试'
   } finally {
@@ -614,7 +626,9 @@ function logout(): void {
   imageError.value = ''
   dateError.value = ''
   wishError.value = ''
-  message.value = ''
+  actionMessage.value = ''
+  listFailure.value = null
+  momentsLoadFailed.value = false
   freshMomentId.value = null
   lightbox.value = null
   profileNotice.value = ''
@@ -682,14 +696,14 @@ async function remove(id: number): Promise<void> {
   if (!window.confirm('删掉这条动态？')) return
   const currentSession = sessionId
   removingMoments.value.add(id)
-  message.value = ''
+  actionMessage.value = ''
   try {
     await coupleDeleteMoment(token.value, id)
     if (currentSession !== sessionId) return
     ++momentsRevision
     moments.value = moments.value.filter((moment) => moment.id !== id)
   } catch (error) {
-    if (currentSession === sessionId) message.value = error instanceof Error ? error.message : '删除失败'
+    if (currentSession === sessionId) actionMessage.value = error instanceof Error ? error.message : '删除失败'
   } finally {
     if (currentSession === sessionId) removingMoments.value.delete(id)
   }

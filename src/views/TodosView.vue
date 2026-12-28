@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, type Ref } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch, type Ref } from 'vue'
 import { safeStorage } from '@/utils'
 import { createCoupleAuthStorage } from '@/lib/couple-auth-storage'
 import {
@@ -373,6 +373,8 @@ const adding = ref(false)
 /** 正在翻转的待办 id：防连点翻转两次 */
 const toggling = ref<Set<number>>(new Set())
 const actionError = ref('')
+const weeklyCopyError = ref('')
+const actionFeedback = computed(() => [actionError.value, weeklyCopyError.value].filter(Boolean).join('；'))
 const filterAuthor = ref<'all' | 'tangwz' | 'lixq' | 'shared'>('all')
 const onlyOverdue = ref(false)
 const managementQuery = ref('')
@@ -723,18 +725,45 @@ const weeklyTitle = computed(() => {
   return '周报'
 })
 
+const weeklyReportKey = computed(() => {
+  const report = weeklyReport.value
+  return `${report.label}\u0000${formatWeeklyReportMarkdown(report, authorName)}`
+})
+
+let weeklyCopyRequestId = 0
+
+function clearWeeklyCopyFeedback(): void {
+  weeklyCopyRequestId++
+  if (weeklyCopyTimer) clearTimeout(weeklyCopyTimer)
+  weeklyCopyTimer = null
+  weeklyCopied.value = false
+  weeklyCopyError.value = ''
+}
+
 async function copyWeeklyMarkdown(): Promise<void> {
+  if (!loggedIn.value) return
+  const requestId = ++weeklyCopyRequestId
+  const currentSession = sessionId
+  const reportKey = weeklyReportKey.value
   const md = formatWeeklyReportMarkdown(weeklyReport.value, authorName)
+  if (weeklyCopyTimer) clearTimeout(weeklyCopyTimer)
+  weeklyCopyTimer = null
+  weeklyCopied.value = false
+  weeklyCopyError.value = ''
   try {
     await navigator.clipboard.writeText(md)
+    if (currentSession !== sessionId || requestId !== weeklyCopyRequestId || !loggedIn.value || reportKey !== weeklyReportKey.value) return
     weeklyCopied.value = true
-    if (weeklyCopyTimer) clearTimeout(weeklyCopyTimer)
     weeklyCopyTimer = setTimeout(() => {
-      weeklyCopied.value = false
+      if (requestId === weeklyCopyRequestId) {
+        weeklyCopied.value = false
+        weeklyCopyTimer = null
+      }
     }, 2000)
   } catch {
+    if (currentSession !== sessionId || requestId !== weeklyCopyRequestId || !loggedIn.value || reportKey !== weeklyReportKey.value) return
     weeklyCopied.value = false
-    actionError.value = '周报复制失败，请检查剪贴板权限'
+    weeklyCopyError.value = '周报复制失败，请检查剪贴板权限'
   }
 }
 
@@ -992,6 +1021,7 @@ const editingReminderId = ref<number | null>(null)
 const draftDueAt = ref('')
 const draftPriority = ref<TodoPriority>('normal')
 const nowMs = ref(Date.now())
+watch(weeklyReportKey, clearWeeklyCopyFeedback, { flush: 'sync' })
 const notificationSupported = typeof window !== 'undefined' && 'Notification' in window
 const notificationPermission = ref<NotificationPermission>(
   notificationSupported ? Notification.permission : 'denied',
@@ -1169,6 +1199,7 @@ onMounted(async () => {
 })
 onUnmounted(() => {
   window.removeEventListener('storage', refreshTodoStorage)
+  clearWeeklyCopyFeedback()
   sessionId++
   refreshId++
   batchBusy.value = false
@@ -1280,8 +1311,7 @@ function lock(): void {
   managementDue.value = 'all'
   onlyOverdue.value = false
   filterAuthor.value = 'all'
-  if (weeklyCopyTimer) { clearTimeout(weeklyCopyTimer); weeklyCopyTimer = null }
-  weeklyCopied.value = false
+  clearWeeklyCopyFeedback()
   showRulePanel.value = false
   authenticating.value = false
   adding.value = false
@@ -1894,7 +1924,7 @@ function authorName(key: string): string {
         </section>
         <p v-if="recurrenceNotice" class="recurrence-notice" role="status">{{ recurrenceNotice }}</p>
         <p v-if="composerError" class="error enter" role="alert">{{ composerError }}</p>
-        <p v-if="actionError" class="error enter" role="alert">{{ actionError }}</p>
+        <p v-if="actionFeedback" class="error enter" role="alert">{{ actionFeedback }}</p>
 
         <template v-if="viewMode === 'list'">
           <!-- 批量操作与规则快捷栏 -->
