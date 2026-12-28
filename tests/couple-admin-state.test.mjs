@@ -238,6 +238,41 @@ test('unfinished dates and wishes block accidental exits, not retained date opti
   assert.equal(state.loggedIn.value, false)
 })
 
+test('a failed superseded date refresh does not overwrite newer successful wish feedback', async () => {
+  const staleDates = deferred()
+  let dateReads = 0
+  let wishReads = 0
+  const state = setup({
+    fetchCoupleProfile: async () => profile, coupleListAllMoments: async () => [],
+    fetchCoupleDates: async () => {
+      dateReads++
+      if (dateReads === 2) return staleDates.promise
+      if (dateReads === 3) return [{ id: 1, title: 'Latest date', date: '2026-12-15', repeat: false, author: 'tangwz', created_at: 1 }]
+      return []
+    },
+    fetchCoupleWishes: async () => {
+      wishReads++
+      return wishReads === 3 ? [{ id: 2, content: 'Latest wish', author: 'tangwz', done: false, created_at: 1 }] : []
+    },
+    coupleCreateDate: async () => {}, coupleCreateWish: async () => {},
+  })
+  await state.login('test-token-xxx')
+  state.dateForm.value.title = 'Birthday'
+  state.dateForm.value.date = '2026-12-15'
+  const addingDate = state.addDate()
+  await turn()
+  assert.equal(dateReads, 2)
+
+  state.wishForm.value = 'Picnic'
+  await state.addWish()
+  assert.equal(state.dates.value[0].title, 'Latest date')
+  assert.equal(state.wishes.value[0].content, 'Latest wish')
+
+  staleDates.reject(new Error('obsolete request failed'))
+  await addingDate
+  assert.equal(state.message.value, '')
+})
+
 test('route leave is refused while a moment post is in flight until the server acknowledges it', async () => {
   const acknowledgement = deferred()
   const state = setup({

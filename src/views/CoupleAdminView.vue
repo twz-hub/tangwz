@@ -326,7 +326,14 @@ async function loadDatesWishes(currentSession = sessionId): Promise<void> {
   const requestId = ++listRequestId
   while (currentSession === sessionId && requestId === listRequestId) {
     const revision = listRevision
-    const [dateList, wishList] = await Promise.all([fetchCoupleDates(), fetchCoupleWishes()])
+    let dateList: CoupleDate[]
+    let wishList: CoupleWish[]
+    try {
+      [dateList, wishList] = await Promise.all([fetchCoupleDates(), fetchCoupleWishes()])
+    } catch (error) {
+      if (currentSession !== sessionId || requestId !== listRequestId) return
+      throw error
+    }
     if (currentSession !== sessionId || requestId !== listRequestId) return
     // 读取期间完成了写入时重新读取，不能用旧快照撤销已经确认的操作。
     if (revision !== listRevision) continue
