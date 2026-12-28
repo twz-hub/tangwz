@@ -252,8 +252,8 @@ test('corrupt/oversized JSON and throwing localStorage preserve new session acti
   }
 })
 
-test('feedback storage resumes persistence after a temporary read or quota failure', () => {
-  for (const mode of ['read', 'write']) {
+for (const mode of ['read', 'write']) {
+  test(`feedback storage resumes persistence after temporary ${mode} failure`, () => {
     withHarness(mode === 'read' ? { readThrows: true } : { writeThrows: true }, h => {
       h.state.addNote('第一次记在会话里')
       assert.equal(h.state.sessionOnly.value, true)
@@ -273,8 +273,8 @@ test('feedback storage resumes persistence after a temporary read or quota failu
       assert.deepEqual(stored.essay.notes.map(note => note.text), expected)
       if (mode === 'read') assert.equal(stored.another.reactions.insight, true)
     })
-  }
-})
+  })
+}
 
 test('feedback quota failures remain session-only until a write succeeds', () => {
   withHarness({ writeThrows: true }, h => {

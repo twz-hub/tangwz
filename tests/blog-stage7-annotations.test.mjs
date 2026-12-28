@@ -184,8 +184,8 @@ test('corrupt, oversized, blocked and quota-failed storage preserve session note
   assert.equal(h.helpers.readParagraphNotes('essay').notes.length, 1)
 })
 
-test('paragraph note storage resumes persistence after a temporary read or quota failure', () => {
-  for (const mode of ['read', 'write']) {
+for (const mode of ['read', 'write']) {
+  test(`paragraph note storage resumes persistence after temporary ${mode} failure`, () => {
     const h = storageHarness(mode === 'read' ? { readThrows: true } : { writeThrows: true }), api = h.helpers
     assert.equal(api.saveParagraphNote('essay', quote, '第一次记在会话里'), true)
     assert.equal(api.readParagraphNotes('essay').sessionOnly, true)
@@ -202,8 +202,8 @@ test('paragraph note storage resumes persistence after a temporary read or quota
       : ['第一次记在会话里', '恢复后应落盘']
     assert.deepEqual(stored.find(([slug]) => slug === 'essay')[1].map(note => note.note), expected)
     if (mode === 'read') assert.equal(stored.find(([slug]) => slug === 'other')[1][0].note, '恢复后找到的原摘录')
-  }
-})
+  })
+}
 
 test('paragraph note quota failures remain session-only until a write succeeds', () => {
   const h = storageHarness({ writeThrows: true }), api = h.helpers
