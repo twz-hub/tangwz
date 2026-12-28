@@ -68,6 +68,7 @@ function loadView({ fetches = [], post = async () => {}, query = {}, storage = n
   vm.runInNewContext(compiled, {
     module,
     exports: module.exports,
+    Error,
     console,
     require(id) {
       assert.ok(Object.hasOwn(imports, id), `Unexpected dependency ${id}`)
@@ -123,6 +124,45 @@ test('setup keeps the composer essentials, six stickers, anonymous validation, a
   assert.deepEqual(view.calls.posts[0], { nickname: '昵称', content: '你好', parentId: 1 })
   assert.equal(state.content.value, '')
   assert.equal(state.replyTarget.value, null)
+  await view.unmount()
+})
+
+test('composer validation describes only the invalid field and keeps transport failures separate', async () => {
+  const view = loadView({ post: async () => { throw new Error('留言暂时无法发布') } })
+  await view.mount()
+  const { state } = view
+  async function checkFields(invalid, error) {
+    const html = await view.render()
+    const message = html.match(/<textarea\b[^>]*id="guestbook-message"[^>]*>/)?.[0]
+    const nickname = html.match(/<input\b[^>]*id="guestbook-nickname"[^>]*>/)?.[0]
+    assert.ok(message && nickname)
+    assert.match(html, /id="guestbook-count"/)
+    assert.match(message, /aria-describedby="guestbook-count(?: guestbook-error)?"/)
+    for (const [field, input] of [['content', message], ['nickname', nickname]]) {
+      assert.equal(input.includes('aria-invalid="true"'), field === invalid, field)
+      assert.equal(/aria-describedby="[^"]*\bguestbook-error\b/.test(input), field === invalid, field)
+    }
+    assert.equal(html.match(/id="guestbook-error"/g)?.length ?? 0, error ? 1 : 0)
+    if (error) assert.equal(html.match(/<p\b(?=[^>]*id="guestbook-error")(?=[^>]*role="alert")[^>]*>([^<]+)<\/p>/)?.[1], error)
+  }
+  await checkFields()
+  await state.submit()
+  await checkFields('content', '写点什么再发布吧')
+  state.nickname.value = '名'.repeat(21)
+  await checkFields('content', '写点什么再发布吧')
+  state.content.value = '留言'
+  await checkFields()
+  await state.submit()
+  await checkFields('nickname', '昵称不能超过 20 字符')
+  state.nickname.value = ''
+  await checkFields()
+  state.content.value = '字'.repeat(501)
+  await state.submit()
+  await checkFields('content', '留言不能超过 500 字符')
+  state.content.value = '你好'
+  await state.submit()
+  await checkFields(undefined, '留言暂时无法发布')
+  assert.equal(view.calls.posts.length, 1)
   await view.unmount()
 })
 

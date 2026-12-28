@@ -107,6 +107,18 @@ test('encoded dot-segment articles fail closed without a mismatched origin or me
   }
 })
 
+test('double-encoded dot segments stay data after one metadata decode', async () => {
+  const { resolveMetadata } = await import('../src/lib/resolve-metadata.ts')
+  const calls = []
+  const meta = await resolveMetadata('/blog/%252e%252e', 'https://api.test', async url => {
+    calls.push(url)
+    return Response.json({ error: 'not found' }, { status: 404 })
+  })
+  assert.deepEqual(calls, ['https://api.test/api/posts/%252e%252e'])
+  assert.equal(meta.status, 404)
+  assert.equal(meta.noindex, true)
+})
+
 test('unencodable article paths return noindex 404 without throwing or fetching', async () => {
   const { resolveMetadata } = await import('../src/lib/resolve-metadata.ts')
   for (const slug of ['bad\ud800', '\udfff', '%ED%A0%80']) {

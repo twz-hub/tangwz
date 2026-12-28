@@ -32,15 +32,28 @@ test('AboutView retains accessible profile navigation with 44px touch targets an
   assert.doesNotMatch(src, /aria-label="站内漫游"|\.dir-item/)
 })
 
-test('GuestbookView announces loading, empty, and error states with status and alert roles', () => {
-  const src = readView('GuestbookView.vue')
-  assert.match(src, /role="status"[^>]*aria-label="留言加载中"/)
-  assert.match(src, /role="alert"/)
+test('shared empty states announce the loaded empty result', () => {
+  const src = readFileSync(new URL('../src/components/EmptyState.vue', import.meta.url), 'utf8')
+  const root = src.match(/<div\b[^>]*class="empty-state"[^>]*>/)?.[0] ?? ''
+  assert.match(root, /role="status"/)
+  assert.match(root, /aria-live="polite"/)
 })
 
-test('CoupleView announces loading, empty, error, and filter group states accessibly', () => {
+test('GuestbookView announces loading, empty results and failed refreshes with a retry action', () => {
+  const src = readView('GuestbookView.vue')
+  assert.match(src, /v-if="loading"[^>]*role="status"[^>]*aria-label="留言加载中"/)
+  assert.match(src, /<EmptyState\s+v-if="!loading && !loadFailed && [^"]+"[^>]*text="[^"]+"/)
+  const failure = src.match(/<div v-if="!loading && loadFailed"[^>]*role="alert"[^>]*>([\s\S]*?)<\/div>/)
+  assert.ok(failure, 'missing guestbook refresh alert')
+  assert.match(failure[1], /<button\b[^>]*@click="loadMessages"[^>]*>重试<\/button>/)
+})
+
+test('CoupleView announces empty, loading and retry states alongside named filter controls', () => {
   const src = readView('CoupleView.vue')
-  assert.match(src, /role="status"/)
-  assert.match(src, /role="alert"/)
+  const failure = src.match(/<p v-if="loadFailed"[^>]*role="alert"[^>]*>([\s\S]*?)<\/p>/)
+  assert.ok(failure, 'missing moments load alert')
+  assert.match(failure[1], /<button\b[^>]*@click="loadMoments"[^>]*>重试<\/button>/)
+  assert.match(src, /v-else-if="momentsLoading"[^>]*role="status"/)
+  assert.match(src, /<EmptyState\s+v-else-if="moments\.length === 0"[^>]*text="[^"]+"/)
   assert.match(src, /role="group"[^>]*aria-label="动态筛选"/)
 })

@@ -4,7 +4,7 @@ defineProps<{ text: string }>()
 </script>
 
 <template>
-  <div class="empty-state">
+  <div class="empty-state" role="status" aria-live="polite">
     <svg
       class="empty-icon"
       viewBox="0 0 24 24"

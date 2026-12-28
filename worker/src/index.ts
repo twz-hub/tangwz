@@ -512,10 +512,14 @@ function slugify(title: string): string {
   return base || `post-${Date.now().toString(36)}`
 }
 
-export default {
-  async fetch(request, env, ctx): Promise<Response> {
+async function handleRequest(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url)
     const path = url.pathname
+    if (request.method === 'HEAD' && (path === '/api/posts' || /^\/api\/posts\/[^/]+$/.test(path))) {
+      const getRequest = new Request(request, { method: 'GET' })
+      const getResponse = await handleRequest(getRequest, env, ctx)
+      return new Response(null, getResponse)
+    }
 
     try {
     // 认证限频：带 Authorization 的 /api 请求按 IP 按分钟计数（上限 30）。情侣口令是
@@ -1476,5 +1480,6 @@ export default {
       console.error('Unhandled API error', error instanceof Error ? error.name : typeof error)
       return json({ error: '服务暂时不可用' }, env, request, 500)
     }
-  },
-} satisfies ExportedHandler<Env>
+}
+
+export default { fetch: handleRequest } satisfies ExportedHandler<Env>
