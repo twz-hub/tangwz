@@ -11,6 +11,7 @@ import * as reminderTools from '../src/lib/todoReminders.ts'
 import * as collaborationTools from '../src/lib/todosCollaboration.ts'
 import * as managementQueue from '../src/lib/todo-management-queue.ts'
 import * as todoDateTools from '../src/lib/todo-date.ts'
+import * as weeklyTools from '../src/lib/todosWeeklyReport.ts'
 
 const source = readFileSync(new URL('../src/views/TodosView.vue', import.meta.url), 'utf8')
 const descriptor = parse(source).descriptor
@@ -63,12 +64,12 @@ test('a stale todo toggle keeps another tab’s completion and cannot advance lo
 })
 
 function deferred() {
-  let resolve
-  const promise = new Promise(done => { resolve = done })
-  return { promise, resolve }
+  let resolve, reject
+  const promise = new Promise((done, fail) => { resolve = done; reject = fail })
+  return { promise, resolve, reject }
 }
 
-function setup(api = {}, { Notification, storage = new Map(), storageEvents, navigator: browserNavigator } = {}) {
+function setup(api = {}, { Notification, storage = new Map(), storageEvents, navigator: browserNavigator, timers = new Map() } = {}) {
   const module = { exports: {} }
   const storageAdapter = storage instanceof Map ? {
     get: key => storage.get(key) ?? null,
@@ -87,16 +88,15 @@ function setup(api = {}, { Notification, storage = new Map(), storageEvents, nav
       isTodoQuadrantKey: (v) => v === 'q1' || v === 'q2' || v === 'q3' || v === 'q4',
     },
     '@/lib/todo-management-queue': managementQueue,
-    '@/lib/todosWeeklyReport': {
-      buildWeeklyReport: () => ({ weekLabel: '', addedCount: 0, completedCount: 0, completionRate: 0, byAuthor: {}, byTag: [], highlights: [] }),
-      formatWeeklyReportMarkdown: () => '',
-    },
+    '@/lib/todosWeeklyReport': weeklyTools,
     '@/lib/todosCollaboration': collaborationTools,
     '@/utils': { safeStorage: storageAdapter },
   }
   vm.runInNewContext(script, {
     module, exports: module.exports, console, Notification,
     navigator: browserNavigator ?? { clipboard: { writeText: async () => {} } },
+    setTimeout: (callback, delay) => { timers.set(callback, delay); return callback },
+    clearTimeout: callback => timers.delete(callback),
     window: {
       confirm: () => true,
       localStorage: storage,
@@ -619,14 +619,133 @@ test('local storage failure is reported for reminders, repeat rules and quiet ho
   assert.match(state.actionError.value, /免打扰设置未能保存/)
 })
 
-test('weekly report clipboard failures are surfaced instead of failing silently', async () => {
-  const state = setup({}, {
-    navigator: { clipboard: { writeText: async () => { throw new Error('clipboard blocked') } } },
-  })
-  await state.login('token')
+function todoAlert(state) {
+  return renderControl(state, node => node.props?.role === 'alert')?.children ?? ''
+}
+
+async function openWeeklyReport(writeText, options = {}) {
+  const state = setup({}, { ...options, navigator: { clipboard: { writeText } } })
+  await state.login('test-token-xxx')
+  state.showWeeklyReport.value = true
+  return state
+}
+
+test('weekly copy failure is visible and a successful retry clears only the clipboard warning', async () => {
+  const timers = new Map()
+  const writes = []
+  const state = await openWeeklyReport(async markdown => {
+    writes.push(markdown)
+    if (writes.length === 1) throw new Error('clipboard blocked')
+  }, { timers })
   await state.copyWeeklyMarkdown()
-  assert.match(state.actionError.value, /周报复制失败.*剪贴板权限/)
+  assert.match(todoAlert(state), /周报复制失败.*剪贴板权限/)
   assert.equal(state.weeklyCopied.value, false)
+  await state.copyWeeklyMarkdown()
+  assert.equal(writes.length, 2)
+  assert.ok(writes.every(text => text.includes(`待办周报 (${state.weeklyReport.value.label})`)))
+  assert.equal(state.weeklyCopied.value, true)
+  assert.equal(todoAlert(state), '')
+  const [[expire, delay]] = timers
+  assert.equal(delay, 2000)
+  expire()
+  assert.equal(state.weeklyCopied.value, false)
+})
+
+for (const outcome of ['resolve', 'reject']) {
+  test(`a weekly clipboard ${outcome} after relogin cannot change the next session`, async () => {
+    const pending = deferred()
+    const timers = new Map()
+    const state = await openWeeklyReport(() => pending.promise, { timers })
+    const copying = state.copyWeeklyMarkdown()
+    state.lock()
+    await state.login('test-token-second')
+    assert.equal(state.loggedIn.value, true)
+    state.showWeeklyReport.value = true
+    state.actionError.value = 'Current todo failed'
+    if (outcome === 'resolve') pending.resolve()
+    else pending.reject(new Error('old clipboard result'))
+    await copying
+    assert.equal(state.weeklyCopied.value, false)
+    assert.equal(timers.size, 0)
+    assert.equal(todoAlert(state), 'Current todo failed')
+  })
+}
+
+test('a late clipboard failure cannot replace a newer week’s copy success', async () => {
+  const previous = deferred()
+  const writes = []
+  const timers = new Map()
+  const state = await openWeeklyReport(async markdown => {
+    writes.push(markdown)
+    if (writes.length === 1) return previous.promise
+  }, { timers })
+  const copying = state.copyWeeklyMarkdown()
+  state.weeklyOffset.value--
+  await state.copyWeeklyMarkdown()
+  assert.notEqual(writes[0], writes[1])
+  assert.equal(state.weeklyCopied.value, true)
+  previous.reject(new Error('old permission denied'))
+  await copying
+  assert.equal(state.weeklyCopied.value, true)
+  assert.equal(todoAlert(state), '')
+  state.weeklyOffset.value++
+  assert.equal(state.weeklyCopied.value, false)
+  assert.equal(timers.size, 0)
+})
+
+test('returning to the original week does not revive a pending weekly copy', async () => {
+  const pending = deferred()
+  const state = await openWeeklyReport(() => pending.promise)
+  const copying = state.copyWeeklyMarkdown()
+  state.weeklyOffset.value--
+  state.weeklyOffset.value++
+  pending.resolve()
+  await copying
+  assert.equal(state.weeklyCopied.value, false)
+  assert.equal(todoAlert(state), '')
+})
+
+test('weekly copy failures and retries preserve todo errors', async () => {
+  let attempts = 0
+  const state = await openWeeklyReport(async () => {
+    if (++attempts === 1) throw new Error('permission denied')
+  })
+  state.actionError.value = 'Todo update failed'
+  await state.copyWeeklyMarkdown()
+  assert.match(todoAlert(state), /周报复制失败/)
+  assert.match(todoAlert(state), /Todo update failed/)
+  await state.copyWeeklyMarkdown()
+  assert.equal(todoAlert(state), 'Todo update failed')
+})
+
+test('a changed weekly report and unmount both release the copy feedback timer', async () => {
+  const timers = new Map(), storageEvents = new Map()
+  const state = await openWeeklyReport(async () => {}, { timers, storageEvents })
+  await state.copyWeeklyMarkdown()
+  assert.equal(timers.size, 1)
+  state.todos.value.push({ ...todo, id: 2, created_at: state.nowMs.value })
+  assert.equal(state.weeklyReport.value.addedCount, 1)
+  assert.equal(state.weeklyCopied.value, false)
+  assert.equal(timers.size, 0)
+  await state.copyWeeklyMarkdown()
+  assert.equal(timers.size, 1)
+  storageEvents.get('unmount')()
+  assert.equal(timers.size, 0)
+})
+
+test('an unmounted report cannot retain the success timer or start one from a late result', async () => {
+  for (const late of [false, true]) {
+    const timers = new Map(), storageEvents = new Map()
+    const pending = deferred()
+    const state = await openWeeklyReport(() => pending.promise, { timers, storageEvents })
+    const copying = state.copyWeeklyMarkdown()
+    if (late) storageEvents.get('unmount')()
+    pending.resolve()
+    await copying
+    if (!late) storageEvents.get('unmount')()
+    assert.equal(timers.size, 0)
+    assert.equal(state.weeklyCopied.value, false)
+  }
 })
 
 test('locking during todo creation releases the next session and ignores the previous completion', async () => {

@@ -271,6 +271,129 @@ test('a failed superseded date refresh does not overwrite newer successful wish 
   staleDates.reject(new Error('obsolete request failed'))
   await addingDate
   assert.equal(state.message.value, '')
+  assert.equal(state.dateAdding.value, false)
+  assert.equal(state.wishAdding.value, false)
+})
+
+test('login does not replay a recovered list failure when the slower moments request finishes', async () => {
+  const moments = deferred()
+  let reads = 0
+  const state = setup({
+    fetchCoupleProfile: async () => profile, coupleListAllMoments: () => moments.promise,
+    fetchCoupleWishes: async () => {
+      if (++reads === 1) throw new Error('initial list failed')
+      return [{ id: 1, content: 'Picnic', author: 'tangwz', done: false, created_at: 1 }]
+    },
+    coupleCreateWish: async () => {},
+  })
+  const login = state.login('test-token-xxx')
+  await turn()
+  assert.equal(state.loggedIn.value, true)
+  assert.equal(reads, 1)
+  state.wishForm.value = 'Picnic'
+  await state.addWish()
+  assert.equal(state.wishes.value[0].content, 'Picnic')
+  assert.equal(state.authenticating.value, true)
+  moments.reject(new Error('moments failed'))
+  await login
+  assert.equal(state.authenticating.value, false)
+  assert.match(state.message.value, /动态列表.*加载失败/)
+  assert.doesNotMatch(state.message.value, /纪念日|心愿/)
+})
+
+test('list recovery removes only its own warning, not a moments or delete failure', async () => {
+  let reads = 0
+  const state = setup({
+    fetchCoupleProfile: async () => profile,
+    coupleListAllMoments: async () => { throw new Error('moments failed') },
+    fetchCoupleDates: async () => {
+      if (++reads === 1) throw new Error('initial dates failed')
+      return []
+    },
+    fetchCoupleWishes: async () => [{ id: 1, content: 'Picnic', author: 'tangwz', done: false, created_at: 1 }],
+    coupleCreateWish: async () => {},
+    coupleDeleteWish: async () => { throw new Error('delete failed') },
+  })
+  await state.login('test-token-xxx')
+  assert.match(state.message.value, /动态列表、纪念日\/心愿加载失败/)
+  state.wishForm.value = 'Picnic'
+  await state.addWish()
+  assert.match(state.message.value, /动态列表加载失败/)
+  assert.doesNotMatch(state.message.value, /纪念日|心愿/)
+  await state.removeWish(1)
+  await state.loadDatesWishes()
+  assert.match(state.message.value, /动态列表加载失败/)
+  assert.match(state.message.value, /delete failed/)
+  state.logout()
+  assert.equal(state.message.value, '')
+})
+
+test('a current refresh failure survives an older success and clears only once both lists recover', async () => {
+  const stale = deferred()
+  let reads = 0
+  const state = setup({
+    fetchCoupleProfile: async () => profile, coupleListAllMoments: async () => [],
+    fetchCoupleDates: async () => {
+      if (++reads === 1) return []
+      if (reads === 2) return stale.promise
+      if (reads === 3) throw new Error('current refresh failed')
+      return [{ id: 1, title: 'Birthday', author: 'tangwz' }]
+    },
+    coupleCreateDate: async () => {}, coupleCreateWish: async () => {},
+  })
+  await state.login('test-token-xxx')
+  state.dateForm.value = { title: 'Birthday', date: '2026-12-15', repeat: false }
+  const addingDate = state.addDate()
+  await turn()
+  state.wishForm.value = 'Picnic'
+  await state.addWish()
+  assert.equal(state.wishAdding.value, false)
+  assert.equal(state.dateAdding.value, true)
+  assert.match(state.message.value, /心愿已添加，列表刷新失败/)
+  stale.resolve([{ id: 99, title: 'Stale' }])
+  await addingDate
+  assert.equal(state.dateAdding.value, false)
+  assert.equal(state.dates.value.length, 0)
+  assert.match(state.message.value, /心愿已添加，列表刷新失败/)
+  state.wishForm.value = 'Walk'
+  await state.addWish()
+  assert.equal(state.dates.value[0].title, 'Birthday')
+  assert.equal(state.message.value, '')
+})
+
+test('a failed refresh from a logged-out session cannot unlock or mask the new refresh failure', async () => {
+  const first = deferred(), second = deferred()
+  let reads = 0
+  const state = setup({
+    fetchCoupleProfile: async () => profile, coupleListAllMoments: async () => [],
+    fetchCoupleWishes: async () => {
+      if (++reads === 2) return first.promise
+      if (reads === 4) return second.promise
+      return []
+    },
+    coupleCreateDate: async () => {},
+  })
+  const addDate = () => {
+    state.dateForm.value = { title: 'Birthday', date: '2026-12-15', repeat: false }
+    return state.addDate()
+  }
+  await state.login('test-token-first')
+  const oldWrite = addDate()
+  await turn()
+  state.logout()
+  assert.equal(state.dateAdding.value, false)
+  await state.login('test-token-second')
+  const currentWrite = addDate()
+  await turn()
+  assert.equal(reads, 4)
+  first.reject(new Error('previous session failed'))
+  await oldWrite
+  assert.equal(state.message.value, '')
+  assert.equal(state.dateAdding.value, true)
+  second.reject(new Error('current session failed'))
+  await currentWrite
+  assert.equal(state.dateAdding.value, false)
+  assert.match(state.message.value, /纪念日已添加，列表刷新失败/)
 })
 
 test('route leave is refused while a moment post is in flight until the server acknowledges it', async () => {
