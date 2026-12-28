@@ -856,7 +856,10 @@ test('a successful moment image retry clears the previous upload error', async (
       if (++attempts === 1) throw new Error('test upload unavailable')
       return 'https://images.test/photo.jpg'
     },
-  }, { fileToPhotoBlob: async selected => selected })
+  }, {
+    fileToPhotoBlob: async selected => selected,
+    imageFilesFrom: files => [...(files ?? [])],
+  })
   await state.login('test-token-xxx')
 
   await state.addImages([file])
@@ -867,6 +870,107 @@ test('a successful moment image retry clears the previous upload error', async (
   assert.equal(attempts, 2)
   assert.deepEqual([...state.composerImages.value], ['https://images.test/photo.jpg'])
   assert.equal(state.composerFeedback.value, '')
+})
+
+test('moment image feedback stays independent from publication validation and a valid photo can clear empty draft validation', async () => {
+  const file = new File(['test photo'], 'photo.jpg', { type: 'image/jpeg' })
+  const writes = []
+  const state = setup({
+    fetchCoupleProfile: async () => profile, coupleListAllMoments: async () => [],
+    coupleCreateMoment: async (_token, text, images) => { writes.push([text, [...images]]); return { id: 2 } },
+    uploadImage: async (_token, image) => `https://images.test/${image.name}`,
+  }, {
+    fileToPhotoBlob: async selected => selected,
+    imageFilesFrom: files => [...(files ?? [])],
+  })
+  await state.login('test-token-xxx')
+
+  await state.post()
+  assert.equal(state.composerError.value, '写点动态或添加照片后再发布')
+  await state.addImages([file])
+  assert.equal(state.composerError.value, '')
+  assert.equal(state.composerFeedback.value, '')
+  assert.deepEqual([...state.composerImages.value], ['https://images.test/photo.jpg'])
+  await state.post()
+  assert.deepEqual(writes, [['', ['https://images.test/photo.jpg']]])
+  assert.deepEqual([...state.composerImages.value], [])
+
+  const writeCount = writes.length
+  state.composerContent.value = 'x'.repeat(501)
+  await state.post()
+  assert.equal(state.composerError.value, '动态文字不能超过 500 字符')
+  await state.addImages([file])
+  assert.equal(state.composerError.value, '动态文字不能超过 500 字符')
+  assert.equal(state.composerFeedback.value, '动态文字不能超过 500 字符')
+  assert.equal(writes.length, writeCount)
+})
+
+for (const kind of ['paste', 'drop']) {
+  test(`a ${kind} during image upload cannot silently lose the new selection`, async () => {
+    const pending = deferred()
+    let attempts = 0
+    const state = setup({
+      fetchCoupleProfile: async () => profile, coupleListAllMoments: async () => [],
+      coupleCreateMoment: async () => ({ id: 3 }),
+      uploadImage: async (_token, blob) => {
+        if (++attempts === 1) return pending.promise
+        return `https://images.test/${blob.name}`
+      },
+    }, {
+      fileToPhotoBlob: async file => file,
+      imageFilesFrom: files => [...(files ?? [])],
+    })
+    await state.login('test-token-xxx')
+    state.composerContent.value = 'x'.repeat(501)
+    await state.post()
+    const first = new File(['first'], 'first.jpg', { type: 'image/jpeg' })
+    const second = new File(['second'], 'second.jpg', { type: 'image/jpeg' })
+    const adding = state.addImages([first])
+    await turn()
+    const event = {
+      prevented: false,
+      preventDefault() { this.prevented = true },
+      [kind === 'paste' ? 'clipboardData' : 'dataTransfer']: { files: [second] },
+    }
+    const composer = renderControl(state, node => node.type === 'section' && node.props.class.includes('composer '))
+    if (kind === 'paste') composer.children.find(node => node.type === 'textarea').props.onPaste(event)
+    else composer.props.onDrop(event)
+    assert.equal(event.prevented, true)
+    assert.equal(state.composerFeedback.value, '动态文字不能超过 500 字符；图片处理中，请完成后再添加')
+    assert.equal(attempts, 1)
+
+    pending.resolve('https://images.test/first.jpg')
+    await adding
+    assert.equal(attempts, 1)
+    assert.deepEqual([...state.composerImages.value], ['https://images.test/first.jpg'])
+    assert.equal(state.composerFeedback.value, '动态文字不能超过 500 字符；图片处理中，请完成后再添加')
+
+    await state.post()
+    assert.equal(state.composerFeedback.value, '动态文字不能超过 500 字符；图片处理中，请完成后再添加')
+  })
+}
+
+test('a rejected image while publishing remains announced after successful publication', async () => {
+  const published = deferred()
+  const state = setup({
+    fetchCoupleProfile: async () => profile, coupleListAllMoments: async () => [],
+    coupleCreateMoment: () => published.promise,
+  }, { imageFilesFrom: files => [...(files ?? [])] })
+  await state.login('test-token-xxx')
+  state.composerContent.value = 'Published text'
+  const pendingPost = state.post()
+  let prevented = false
+  state.onComposerPaste({
+    preventDefault() { prevented = true },
+    clipboardData: { files: [new File(['not added'], 'rejected.jpg', { type: 'image/jpeg' })] },
+  })
+  assert.equal(prevented, true)
+  assert.equal(state.composerFeedback.value, '图片处理中，请完成后再添加')
+
+  published.resolve({ id: 4 })
+  await pendingPost
+  assert.equal(state.composerContent.value, '')
+  assert.equal(state.composerFeedback.value, '图片处理中，请完成后再添加')
 })
 
 test('profile avatar processing guards saving and leaving and only the latest request can unlock it', async () => {
