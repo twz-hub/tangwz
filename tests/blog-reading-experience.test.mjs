@@ -517,6 +517,22 @@ test('image captions escape markup while preserving image dimensions and keyboar
   } finally { h.unmount() }
 })
 
+test('formatted image captions and buttons use the same plain text as the alt attribute', async () => {
+  const h = articleHarness({ fetchPost: async slug => ({
+    post: { ...full(slug, ''), content_md: '![**Rock** &amp; "Roll"](https://example.invalid/photo.jpg)\n\n![](https://example.invalid/decorative.jpg)' },
+    previous: null, next: null,
+  }) })
+  try {
+    await h.navigate('photos')
+    const html = h.state.renderedArticle.value.html
+    assert.match(html, /alt="Rock &amp; &quot;Roll&quot;"/)
+    assert.match(html, /aria-label="查看图片：Rock &amp; &quot;Roll&quot;"/)
+    assert.match(html, /class="image-caption" aria-hidden="true">Rock &amp; &quot;Roll&quot;<\/span>/)
+    assert.match(html, /alt=""[^>]+aria-label="查看图片：文章图片"/)
+    assert.equal((html.match(/class="image-caption"/g) ?? []).length, 1)
+  } finally { h.unmount() }
+})
+
 test('unmount aborts article fetches and ignores late completion without scheduling work', async () => {
   const pending = deferred()
   let signal

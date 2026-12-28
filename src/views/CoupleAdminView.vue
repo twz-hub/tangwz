@@ -88,6 +88,7 @@ async function addImages(files: File[]): Promise<void> {
   if (files.length === 0 || imageBusy.value || posting.value) return
   const currentSession = sessionId
   imageBusy.value = true
+  composerError.value = ''
   try {
     for (const file of files) {
       if (composerImages.value.length >= 4) {

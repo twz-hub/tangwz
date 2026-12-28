@@ -846,6 +846,29 @@ test('a previous sessions image conversion cannot upload with a new sessions tok
   assert.equal(state.composerImages.value.length, 0)
 })
 
+test('a successful moment image retry clears the previous upload error', async () => {
+  const file = new File(['test photo'], 'photo.jpg', { type: 'image/jpeg' })
+  let attempts = 0
+  const state = setup({
+    ApiError: Error,
+    fetchCoupleProfile: async () => profile, coupleListAllMoments: async () => [],
+    uploadImage: async () => {
+      if (++attempts === 1) throw new Error('test upload unavailable')
+      return 'https://images.test/photo.jpg'
+    },
+  }, { fileToPhotoBlob: async selected => selected })
+  await state.login('test-token-xxx')
+
+  await state.addImages([file])
+  assert.equal(state.composerFeedback.value, 'test upload unavailable')
+  assert.equal(state.composerImages.value.length, 0)
+
+  await state.addImages([file])
+  assert.equal(attempts, 2)
+  assert.deepEqual([...state.composerImages.value], ['https://images.test/photo.jpg'])
+  assert.equal(state.composerFeedback.value, '')
+})
+
 test('profile avatar processing guards saving and leaving and only the latest request can unlock it', async () => {
   const first = deferred(), second = deferred(), next = deferred()
   const writes = []
