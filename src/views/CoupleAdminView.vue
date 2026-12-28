@@ -51,9 +51,14 @@ const composerContent = ref('')
 const composerImages = ref<string[]>([])
 const imageInput = ref<HTMLInputElement>()
 const composerError = ref('')
+const imageError = ref('')
 const posting = ref(false)
 const postLeaveBlocked = ref(false)
-const composerFeedback = computed(() => postLeaveBlocked.value ? '动态正在发布，无法取消，请等待发布完成后再离开。' : composerError.value)
+const composerFeedback = computed(() => [
+  postLeaveBlocked.value ? '动态正在发布，无法取消，请等待发布完成后再离开。' : '',
+  composerError.value,
+  imageError.value,
+].filter(Boolean).join('；'))
 const imageBusy = ref(false)
 const message = ref('')
 const removingMoments = ref<Set<number>>(new Set())
@@ -88,18 +93,20 @@ async function addImages(files: File[]): Promise<void> {
   if (files.length === 0 || imageBusy.value || posting.value) return
   const currentSession = sessionId
   imageBusy.value = true
+  imageError.value = ''
   try {
     for (const file of files) {
       if (composerImages.value.length >= 4) {
-        composerError.value = '一条动态最多带 4 张图'
+        imageError.value = '一条动态最多带 4 张图'
         break
       }
       const image = await toStorableImage(file, currentSession)
       if (currentSession !== sessionId) return
       composerImages.value.push(image)
+      if (!composerContent.value.trim() && composerError.value === '写点动态或添加照片后再发布') composerError.value = ''
     }
   } catch (error) {
-    if (currentSession === sessionId) composerError.value = error instanceof Error ? error.message : '图片读取失败'
+    if (currentSession === sessionId) imageError.value = error instanceof Error ? error.message : '图片读取失败'
   } finally {
     if (currentSession === sessionId) imageBusy.value = false
   }
@@ -120,6 +127,10 @@ function onComposerPaste(event: ClipboardEvent): void {
   const files = imageFilesFrom(event.clipboardData?.files)
   if (files.length > 0) {
     event.preventDefault()
+    if (imageBusy.value || posting.value) {
+      imageError.value = '图片处理中，请完成后再添加'
+      return
+    }
     void addImages(files)
   }
 }
@@ -129,6 +140,10 @@ function onComposerDrop(event: DragEvent): void {
   const files = imageFilesFrom(event.dataTransfer?.files)
   if (files.length > 0) {
     event.preventDefault()
+    if (imageBusy.value || posting.value) {
+      imageError.value = '图片处理中，请完成后再添加'
+      return
+    }
     void addImages(files)
     return
   }
@@ -596,6 +611,7 @@ function logout(): void {
   composerContent.value = ''
   composerImages.value = []
   composerError.value = ''
+  imageError.value = ''
   dateError.value = ''
   wishError.value = ''
   message.value = ''
@@ -625,6 +641,7 @@ async function post(): Promise<void> {
   const submittedImages = [...composerImages.value]
   posting.value = true
   composerError.value = ''
+  imageError.value = ''
   try {
     const created = await coupleCreateMoment(token.value, submittedContent, submittedImages)
     if (currentSession !== sessionId) return

@@ -267,12 +267,12 @@ md.renderer.rules.image = (tokens, idx, options, env, self) => {
   token.attrSet('decoding', 'async')
   token.attrSet('tabindex', '0')
   token.attrSet('role', 'button')
-  token.attrSet('aria-label', `查看图片：${token.content || '文章图片'}`)
+  const caption = self.renderInlineAsText(token.children ?? [], options, env).trim()
+  token.attrSet('aria-label', `查看图片：${caption || '文章图片'}`)
   const image = defaultImageRender
     ? defaultImageRender(tokens, idx, options, env, self)
     : self.renderToken(tokens, idx, options)
   // Alt text is also a visual reading aid; escape it rather than accepting raw HTML.
-  const caption = (token.content || '').trim()
   return `<span class="article-image">${image}${caption ? `<span class="image-caption" aria-hidden="true">${md.utils.escapeHtml(caption)}</span>` : ''}</span>`
 }
   return md

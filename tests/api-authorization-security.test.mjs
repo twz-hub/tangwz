@@ -56,9 +56,9 @@ function fixture(t) {
       headers: {
         Origin: 'https://site.test', 'CF-Connecting-IP': `198.51.100.${++sequence}`,
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+        ...(body !== undefined ? { 'Content-Type': body instanceof Blob ? body.type : 'application/json' } : {}),
       },
-      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      body: body instanceof Blob ? body : JSON.stringify(body),
     }), env, { waitUntil: (promise) => pending.push(promise) })
     await Promise.all(pending)
     return response
@@ -79,11 +79,11 @@ function fixture(t) {
     sqlite.prepare('INSERT INTO couple_places(id,name,city,visited_on,note,author,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)')
       .run(id, 'A place', 'A city', '2026-12-04', 'Place confidential note', author, id, id)
   }
-  return { sqlite, request }
+  return { sqlite, request, env }
 }
 
 test('anonymous and invalid credentials cannot read private collections or perform any protected write', async (t) => {
-  const { sqlite, request } = fixture(t)
+  const { sqlite, request, env } = fixture(t)
   sqlite.exec("INSERT INTO guestbook(id,nickname,content,created_at) VALUES(1,'Guest','Kept message',1)")
   const businessTables = sqlite.prepare(`SELECT name FROM sqlite_schema
     WHERE type = 'table' AND name NOT GLOB 'sqlite_*' AND name != 'rate_limit'`).all()
@@ -95,6 +95,12 @@ test('anonymous and invalid credentials cannot read private collections or perfo
     }
   }
   const writes = sqlite.prepare('SELECT * FROM business_writes')
+  const changes = sqlite.prepare('SELECT total_changes() AS count')
+  env.PUBLIC_IMG_BASE = 'https://images.test/gallery'
+  env.IMAGES = {
+    async head() { return null },
+    async put() { sqlite.exec("INSERT INTO business_writes VALUES ('images', 'PUT')") },
+  }
   const routes = [
     ['/api/admin/posts', 'GET'], ['/api/admin/posts/tangwz-draft', 'GET'], ['/api/admin/posts', 'POST'], ['/api/admin/posts/tangwz-draft', 'DELETE'],
     ['/api/couple/check', 'GET'], ['/api/couple/profile', 'PUT'], ['/api/site/settings', 'PUT'],
@@ -110,9 +116,14 @@ test('anonymous and invalid credentials cannot read private collections or perfo
   ]
   for (const token of [undefined, 'test-invalid']) {
     for (const [path, method] of routes) {
-      const response = await request(path, { token, method, ...(['POST', 'PUT', 'DELETE'].includes(method) ? { body: {} } : {}) })
+      const before = changes.get().count
+      const body = path === '/api/upload' ? new Blob(['test image'], { type: 'image/png' }) : method === 'GET' ? undefined : {}
+      const response = await request(path, { token, method, body })
       assert.equal(response.status, 401, `${method} ${path}`)
       assert.equal(response.headers.get('Cache-Control'), 'no-store', path)
+      const privateCollection = /^\/api\/(?:nest\/journal|couple\/(?:trips|places))/.test(path)
+      assert.deepEqual(await response.json(), { error: privateCollection ? '请先输入两个人的空间口令' : 'unauthorized' }, `${method} ${path}`)
+      if (!token) assert.equal(changes.get().count, before, `anonymous ${method} ${path} must not write any rows`)
       assert.deepEqual(writes.all(), [], `${method} ${path} must not write business data`)
     }
   }
