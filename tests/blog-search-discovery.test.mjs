@@ -270,6 +270,41 @@ test('fresh filtered entry loads one page, ordinary continuation loads one, expl
   } finally { h.unmount() }
 })
 
+for (const query of [{ tag: 'Notes' }, { collection: '系列:旅行' }, { saved: '1' }]) {
+  test(`restoring ${Object.keys(query)[0]} from history only filters loaded summaries until explicit discovery`, async () => {
+    const catalog = harness({ initial: [row('trip', 'Notes,系列:旅行'), row('other', 'Diary')] })
+    try {
+      catalog.mount()
+      catalog.savedSlugs.value = new Set(['trip', 'not-loaded'])
+      await settle()
+      catalog.route.query = { ...query, source: 'keep' }
+      await settle()
+      assert.deepEqual(catalog.calls.map(call => call.offset), [])
+      assert.deepEqual(Array.from(catalog.state.filteredPosts.value, post => post.slug), ['trip'])
+      assert.equal(catalog.route.query.source, 'keep')
+      assert.equal(catalog.route.hash, '#keep')
+      await catalog.state.loadMore()
+      assert.deepEqual(catalog.calls.map(call => call.offset), [2, 52, 102])
+    } finally { catalog.unmount() }
+  })
+}
+
+for (const [filter, value] of [['tag', 'Notes'], ['collection', '系列:旅行'], ['saved', true]]) {
+  test(`actively selecting ${filter} still starts bounded discovery`, async () => {
+    const catalog = harness({ initial: [row('trip', 'Notes,系列:旅行'), row('other', 'Diary')] })
+    try {
+      catalog.mount()
+      catalog.savedSlugs.value = new Set(['not-loaded'])
+      await settle()
+      if (filter === 'tag') catalog.state.activeTag.value = value
+      else if (filter === 'collection') catalog.state.selectedCollection.value = value
+      else catalog.state.savedOnly.value = value
+      await settle()
+      assert.deepEqual(catalog.calls.map(call => call.offset), [2, 52, 102])
+    } finally { catalog.unmount() }
+  })
+}
+
 test('tag counts use loaded unique-per-article tags and reset never requests despite missing bookmarks', async () => {
   const h = harness({ initial: [row('one', ' Notes, Notes ,Travel'), row('two', 'Notes'), row('three', '')] })
   try {

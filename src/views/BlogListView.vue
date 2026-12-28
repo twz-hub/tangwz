@@ -296,17 +296,20 @@ async function loadMore(): Promise<void> {
 
 // 输入、历史恢复与清空只筛选已加载内容；Enter 或继续按钮才发起搜索批次。
 watch([search, searchMode, searchScope, searchOrder, searchClauses], scheduleQuery, { deep: true })
-watch(activeTag, () => {
+watch(activeTag, tag => {
+  if (tag === queryText(route.query.tag)) return
   scheduleQuery()
-  if (activeTag.value) void loadMore()
+  if (tag) void loadMore()
 })
-watch(selectedCollection, () => {
+watch(selectedCollection, collection => {
+  if (collection === queryText(route.query.collection).trim()) return
   scheduleQuery()
-  if (selectedCollection.value) void loadMore()
+  if (collection) void loadMore()
 })
-watch(savedOnly, () => {
+watch(savedOnly, saved => {
+  if (saved === (queryText(route.query.saved) === '1')) return
   void syncQuery()
-  if (savedOnly.value && missingSavedSlugs.value.length > 0) void loadMore()
+  if (saved && missingSavedSlugs.value.length > 0) void loadMore()
 })
 watch(savedSlugs, () => {
   if (savedOnly.value && missingSavedSlugs.value.length > 0) void loadMore()

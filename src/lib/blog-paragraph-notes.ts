@@ -29,6 +29,8 @@ let sessionOnly = false
 let sequence = 0
 let revision = 0
 let lastStorageRaw: string | null = null
+let retryPersistence: 'read' | 'write' | null = null
+let sessionBase: Map<string, ParagraphNote[]> | null = null
 function cloneNote(item: ParagraphNote): ParagraphNote {
   return { id: item.id, paragraph: item.paragraph, quote: item.quote, start: item.start, note: item.note, createdAt: item.createdAt }
 }
@@ -69,26 +71,64 @@ function replaceRecords(next: Map<string, ParagraphNote[]>): void {
   for (const [slug, notes] of next) records.set(slug, notes.map(cloneNote))
   revision++
 }
+function markReadFailure(): void {
+  if (!sessionOnly) sessionBase = new Map([...records].map(([slug, notes]) => [slug, notes.map(cloneNote)]))
+  sessionOnly = true
+  retryPersistence = 'read'
+}
+function mergeRecoveredRecords(durable: Map<string, ParagraphNote[]>): Map<string, ParagraphNote[]> {
+  const baseline = sessionBase ?? new Map<string, ParagraphNote[]>()
+  for (const slug of new Set([...baseline.keys(), ...records.keys()])) {
+    const before = new Map((baseline.get(slug) ?? []).map(note => [note.id, note]))
+    const current = new Map((records.get(slug) ?? []).map(note => [note.id, note]))
+    const changed = JSON.stringify(baseline.get(slug) ?? []) !== JSON.stringify(records.get(slug) ?? [])
+    if (!changed) continue
+    const merged = new Map((durable.get(slug) ?? []).map(note => [note.id, cloneNote(note)]))
+    for (const id of before.keys()) if (!current.has(id)) merged.delete(id)
+    for (const [id, note] of current) {
+      if (!before.has(id) || JSON.stringify(note) !== JSON.stringify(before.get(id))) merged.set(id, cloneNote(note))
+    }
+    durable.delete(slug)
+    if (merged.size) durable.set(slug, [...merged.values()])
+  }
+  return durable
+}
 function load(): void {
   if (loaded) return
   loaded = true
+  let raw: string | null
   try {
-    const raw = window.localStorage.getItem(PARAGRAPH_NOTES_KEY)
+    raw = window.localStorage.getItem(PARAGRAPH_NOTES_KEY)
+  } catch { markReadFailure(); return }
+  try {
     replaceRecords(decodeStored(raw))
     lastStorageRaw = raw
-  } catch { sessionOnly = true }
+  } catch { sessionOnly = true; retryPersistence = null; sessionBase = null }
 }
 /** Re-read before edits/transfer so ordinary cross-tab changes are not overwritten.
  * localStorage has no multi-tab transaction; the import check and write stay synchronous. */
 function synchronize(): void {
   load()
-  if (sessionOnly) return
+  if (sessionOnly) {
+    if (retryPersistence !== 'read') return
+    let raw: string | null
+    try { raw = window.localStorage.getItem(PARAGRAPH_NOTES_KEY) }
+    catch { return }
+    let durable: Map<string, ParagraphNote[]>
+    try { durable = decodeStored(raw) }
+    catch { retryPersistence = null; sessionBase = null; return }
+    replaceRecords(mergeRecoveredRecords(durable))
+    lastStorageRaw = raw
+    retryPersistence = 'write'
+    sessionBase = null
+    return
+  }
   try {
     const raw = window.localStorage.getItem(PARAGRAPH_NOTES_KEY)
     if (raw === lastStorageRaw) return
     replaceRecords(decodeStored(raw))
     lastStorageRaw = raw
-  } catch { sessionOnly = true; revision++ }
+  } catch { markReadFailure(); revision++ }
 }
 export function readParagraphNotes(slug: string): { notes: ParagraphNote[]; sessionOnly: boolean } {
   synchronize()
@@ -97,8 +137,13 @@ export function readParagraphNotes(slug: string): { notes: ParagraphNote[]; sess
 function persist(): void {
   const raw = boundedRaw()
   revision++
-  if (!sessionOnly) {
-    try { window.localStorage.setItem(PARAGRAPH_NOTES_KEY, raw); lastStorageRaw = raw } catch { sessionOnly = true }
+  if (!sessionOnly || retryPersistence === 'write') {
+    try {
+      window.localStorage.setItem(PARAGRAPH_NOTES_KEY, raw)
+      lastStorageRaw = raw
+      sessionOnly = false
+      retryPersistence = null
+    } catch { sessionOnly = true; retryPersistence = 'write' }
   }
 }
 export function saveParagraphNote(slug: string, quote: QuoteSelection, note: string): boolean {
@@ -272,11 +317,11 @@ export function commitParagraphNotesImport(preview: ParagraphImportPreview): { o
       const raw = window.localStorage.getItem(PARAGRAPH_NOTES_KEY)
       if (raw !== plan.storageRaw) {
         if (raw !== lastStorageRaw) {
-          try { replaceRecords(decodeStored(raw)); lastStorageRaw = raw } catch { sessionOnly = true }
+          try { replaceRecords(decodeStored(raw)); lastStorageRaw = raw } catch { sessionOnly = true; retryPersistence = null; sessionBase = null }
         }
         return { ok: false, reason: 'stale' }
       }
-    } catch { sessionOnly = true; revision++; return { ok: false, reason: 'unavailable' } }
+    } catch { markReadFailure(); revision++; return { ok: false, reason: 'unavailable' } }
   }
   synchronize()
   if (revision !== plan.revision || sessionOnly !== plan.sessionOnly || lastStorageRaw !== plan.storageRaw || JSON.stringify([...records]) !== plan.memoryRaw) return { ok: false, reason: 'stale' }
@@ -523,11 +568,11 @@ function validateRepairSnapshot(snapshot: ParagraphRepairSnapshot, body: HTMLEle
       const raw = window.localStorage.getItem(PARAGRAPH_NOTES_KEY)
       if (raw !== snapshot.storageRaw) {
         if (raw !== lastStorageRaw) {
-          try { replaceRecords(decodeStored(raw)); lastStorageRaw = raw } catch { sessionOnly = true; revision++ }
+          try { replaceRecords(decodeStored(raw)); lastStorageRaw = raw } catch { sessionOnly = true; retryPersistence = null; sessionBase = null; revision++ }
         }
         return sessionOnly ? 'unavailable' : 'stale'
       }
-    } catch { sessionOnly = true; revision++; return 'unavailable' }
+    } catch { markReadFailure(); revision++; return 'unavailable' }
   }
   synchronize()
   if (revision !== snapshot.revision || sessionOnly !== snapshot.sessionOnly || lastStorageRaw !== snapshot.storageRaw || JSON.stringify([...records]) !== snapshot.memoryRaw) return 'stale'

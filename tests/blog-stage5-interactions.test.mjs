@@ -43,7 +43,8 @@ function harness({ raw = null, readThrows = false, writeThrows = false, sharedSt
     const compiled = compileScript(parse(componentSource).descriptor, { id: 'stage5-interactions', inlineTemplate })
     return evaluate(compiled.content, { vue: { ...vue, ...(inlineTemplate ? {} : { useId: () => 'test-note' }) }, '@/composables/useBlogInteractions': helpers }).default
   }
-  return { state, slug, storage, helpers, calls, scope, component }
+  return { state, slug, storage, helpers, calls, scope, component,
+    setReadThrows(value) { readThrows = value }, setWriteThrows(value) { writeThrows = value } }
 }
 
 function withHarness(options, run) {
@@ -249,6 +250,61 @@ test('corrupt/oversized JSON and throwing localStorage preserve new session acti
       assert.deepEqual(h.calls, [])
     })
   }
+})
+
+for (const mode of ['read', 'write']) {
+  test(`feedback storage resumes persistence after temporary ${mode} failure`, () => {
+    withHarness(mode === 'read' ? { readThrows: true } : { writeThrows: true }, h => {
+      h.state.addNote('第一次记在会话里')
+      assert.equal(h.state.sessionOnly.value, true)
+      if (mode === 'read') {
+        h.storage.set(key, JSON.stringify({
+          essay: { reactions: { like: true }, notes: [{ id: 'durable', text: '恢复后找到的原笔记', createdAt: 1 }], updatedAt: 1 },
+          another: { reactions: { like: false, insight: true, revisit: false }, notes: [], updatedAt: 1 },
+        }))
+        h.setReadThrows(false)
+      } else h.setWriteThrows(false)
+      h.state.addNote('恢复后应落盘')
+      assert.equal(h.state.sessionOnly.value, false)
+      const stored = JSON.parse(h.storage.get(key))
+      const expected = mode === 'read'
+        ? ['恢复后找到的原笔记', '第一次记在会话里', '恢复后应落盘']
+        : ['第一次记在会话里', '恢复后应落盘']
+      assert.deepEqual(stored.essay.notes.map(note => note.text), expected)
+      if (mode === 'read') assert.equal(stored.another.reactions.insight, true)
+    })
+  })
+}
+
+test('feedback quota failures remain session-only until a write succeeds', () => {
+  withHarness({ writeThrows: true }, h => {
+    h.state.addNote('首条')
+    h.state.addNote('配额仍满')
+    assert.equal(h.state.sessionOnly.value, true)
+    assert.equal(h.storage.has(key), false)
+    h.setWriteThrows(false)
+    h.state.addNote('配额恢复')
+    assert.equal(h.state.sessionOnly.value, false)
+    assert.deepEqual(JSON.parse(h.storage.get(key)).essay.notes.map(note => note.text), ['首条', '配额仍满', '配额恢复'])
+  })
+})
+
+test('feedback recovery reapplies local deletion without discarding newer stored articles', () => {
+  withHarness({}, h => {
+    h.state.addNote('应删除的本机旧笔记')
+    const oldId = h.state.notes.value[0].id
+    h.setReadThrows(true)
+    assert.equal(h.state.removeNote(oldId), true)
+    const raw = JSON.parse(h.storage.get(key))
+    raw.essay.notes.push({ id: 'remote-note', text: '恢复期间的另一处笔记', createdAt: 2 })
+    raw.remote = { reactions: { like: false, insight: true, revisit: false }, notes: [], updatedAt: 2 }
+    h.storage.set(key, JSON.stringify(raw))
+    h.setReadThrows(false)
+    h.state.addNote('重新恢复后的笔记')
+    const stored = JSON.parse(h.storage.get(key))
+    assert.deepEqual(stored.essay.notes.map(note => note.text), ['恢复期间的另一处笔记', '重新恢复后的笔记'])
+    assert.equal(stored.remote.reactions.insight, true)
+  })
 })
 
 test('storage validation sanitizes invalid records, reaction types, note types, controls, lengths, duplicate IDs and timestamps', () => {

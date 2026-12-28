@@ -184,6 +184,56 @@ test('corrupt, oversized, blocked and quota-failed storage preserve session note
   assert.equal(h.helpers.readParagraphNotes('essay').notes.length, 1)
 })
 
+for (const mode of ['read', 'write']) {
+  test(`paragraph note storage resumes persistence after temporary ${mode} failure`, () => {
+    const h = storageHarness(mode === 'read' ? { readThrows: true } : { writeThrows: true }), api = h.helpers
+    assert.equal(api.saveParagraphNote('essay', quote, '第一次记在会话里'), true)
+    assert.equal(api.readParagraphNotes('essay').sessionOnly, true)
+    if (mode === 'read') {
+      const durable = { ...quote, paragraph: 'p-old', id: 'durable', note: '恢复后找到的原摘录', createdAt: 1 }
+      h.store.set(storageKey, JSON.stringify([['essay', [durable]], ['other', [{ ...durable, id: 'other-note' }]]]))
+      h.setReadThrows(false)
+    } else h.setWriteThrows(false)
+    assert.equal(api.saveParagraphNote('essay', { ...quote, paragraph: 'p-next' }, '恢复后应落盘'), true)
+    assert.equal(api.readParagraphNotes('essay').sessionOnly, false)
+    const stored = JSON.parse(h.store.get(storageKey))
+    const expected = mode === 'read'
+      ? ['恢复后找到的原摘录', '第一次记在会话里', '恢复后应落盘']
+      : ['第一次记在会话里', '恢复后应落盘']
+    assert.deepEqual(stored.find(([slug]) => slug === 'essay')[1].map(note => note.note), expected)
+    if (mode === 'read') assert.equal(stored.find(([slug]) => slug === 'other')[1][0].note, '恢复后找到的原摘录')
+  })
+}
+
+test('paragraph note quota failures remain session-only until a write succeeds', () => {
+  const h = storageHarness({ writeThrows: true }), api = h.helpers
+  api.saveParagraphNote('essay', quote, '首条')
+  api.saveParagraphNote('essay', { ...quote, paragraph: 'p-next' }, '配额仍满')
+  assert.equal(api.readParagraphNotes('essay').sessionOnly, true)
+  assert.equal(h.store.has(storageKey), false)
+  h.setWriteThrows(false)
+  api.saveParagraphNote('essay', { ...quote, paragraph: 'p-last' }, '配额恢复')
+  assert.equal(api.readParagraphNotes('essay').sessionOnly, false)
+  assert.deepEqual(JSON.parse(h.store.get(storageKey)).find(([slug]) => slug === 'essay')[1].map(note => note.note), ['首条', '配额仍满', '配额恢复'])
+})
+
+test('paragraph note recovery reapplies local deletion without discarding newer stored articles', () => {
+  const h = storageHarness(), api = h.helpers
+  api.saveParagraphNote('essay', quote, '应删除的本机旧摘录')
+  const old = api.readParagraphNotes('essay').notes[0]
+  h.setReadThrows(true)
+  assert.equal(api.deleteParagraphNote('essay', old.id), true)
+  h.store.set(storageKey, JSON.stringify([
+    ['essay', [old, { ...old, id: 'remote-note', note: '恢复期间的另一条摘录' }]],
+    ['other', [{ ...old, id: 'other-note', note: '其他文章保留' }]],
+  ]))
+  h.setReadThrows(false)
+  assert.equal(api.saveParagraphNote('essay', { ...quote, paragraph: 'p-next' }, '重新恢复后的摘录'), true)
+  const stored = JSON.parse(h.store.get(storageKey))
+  assert.deepEqual(stored.find(([slug]) => slug === 'essay')[1].map(note => note.note), ['恢复期间的另一条摘录', '重新恢复后的摘录'])
+  assert.equal(stored.find(([slug]) => slug === 'other')[1][0].note, '其他文章保留')
+})
+
 test('versioned annotation export is bounded, portable plaintext and excludes unselected article identities', () => {
   const h = storageHarness(), api = h.helpers
   assert.equal(api.prepareParagraphNotesExport(), null)
