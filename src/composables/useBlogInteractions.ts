@@ -15,6 +15,8 @@ const records = shallowRef(new Map<string, ArticleInteractions>())
 const sessionOnly = ref(false)
 let lastPayload: string | null = null
 let noteSequence = 0
+let retryPersistence: 'read' | 'write' | null = null
+let sessionBase: Map<string, ArticleInteractions> | null = null
 const emptyReactions = (): Reactions => ({ like: false, insight: false, revisit: false })
 const emptyRecord = (): ArticleInteractions => ({ reactions: emptyReactions(), notes: [], updatedAt: 0 })
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -31,7 +33,7 @@ function boundMap(map: Map<string, ArticleInteractions>): string {
   return payload
 }
 
-function readRecords(raw: string | null): Map<string, ArticleInteractions> {
+function readRecords(raw: string | null, preserveLocalUpdatedAt = true): Map<string, ArticleInteractions> {
   if (raw === null) return new Map()
   if (raw.length > MAX_PAYLOAD_LENGTH) throw new Error('Oversized local data')
   const parsed: unknown = JSON.parse(raw)
@@ -49,7 +51,7 @@ function readRecords(raw: string | null): Map<string, ArticleInteractions> {
       ids.add(note.id)
       if (notes.length === MAX_NOTES_PER_POST) break
     }
-    const updatedAt = Math.max(value.updatedAt, records.value.get(slug)?.updatedAt ?? 0)
+    const updatedAt = preserveLocalUpdatedAt ? Math.max(value.updatedAt, records.value.get(slug)?.updatedAt ?? 0) : value.updatedAt
     entries.push([slug, { reactions, notes, updatedAt }])
   }
   const map = new Map(entries.sort((a, b) => a[1].updatedAt - b[1].updatedAt))
@@ -58,15 +60,56 @@ function readRecords(raw: string | null): Map<string, ArticleInteractions> {
 }
 
 function refreshRecords(): void {
-  if (sessionOnly.value) return
+  if (sessionOnly.value) {
+    if (retryPersistence !== 'read') return
+    let raw: string | null
+    try { raw = window.localStorage.getItem(STORAGE_KEY) }
+    catch { return }
+    let latest: Map<string, ArticleInteractions>
+    try { latest = readRecords(raw, false) }
+    catch { retryPersistence = null; sessionBase = null; return }
+    const baseline = sessionBase ?? new Map<string, ArticleInteractions>()
+    for (const [slug, current] of records.value) {
+      const before = baseline.get(slug)
+      const durable = latest.get(slug) ?? emptyRecord()
+      const reactions = { ...durable.reactions }
+      for (const key of ['like', 'insight', 'revisit'] as const) {
+        if (current.reactions[key] !== (before?.reactions[key] ?? false)) reactions[key] = current.reactions[key]
+      }
+      const notes = new Map(durable.notes.map(note => [note.id, note]))
+      const beforeNotes = new Map((before?.notes ?? []).map(note => [note.id, note]))
+      const currentNotes = new Map(current.notes.map(note => [note.id, note]))
+      for (const id of beforeNotes.keys()) if (!currentNotes.has(id)) notes.delete(id)
+      for (const [id, note] of currentNotes) {
+        if (!beforeNotes.has(id) || JSON.stringify(note) !== JSON.stringify(beforeNotes.get(id))) notes.set(id, note)
+      }
+      const changed = JSON.stringify(current) !== JSON.stringify(before ?? emptyRecord())
+      if (changed) latest.set(slug, { reactions, notes: [...notes.values()], updatedAt: Math.max(durable.updatedAt, current.updatedAt) })
+    }
+    records.value = latest
+    lastPayload = raw
+    retryPersistence = 'write'
+    sessionBase = null
+    return
+  }
+  let raw: string | null
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY)
-    if (raw === lastPayload) return
+    raw = window.localStorage.getItem(STORAGE_KEY)
+  } catch {
+    sessionBase = new Map(records.value)
+    sessionOnly.value = true
+    retryPersistence = 'read'
+    return
+  }
+  if (raw === lastPayload) return
+  try {
     records.value = readRecords(raw)
     lastPayload = raw
+    retryPersistence = null
   } catch {
-    // Never erase existing storage when parsing/reading fails; new actions remain in memory.
+    // Never erase or overwrite malformed storage; new actions remain in memory.
     sessionOnly.value = true
+    retryPersistence = null
   }
 }
 
@@ -80,12 +123,15 @@ function save(slug: string, record: ArticleInteractions): boolean {
   const payload = boundMap(map)
   const evicted = map.size < size
   records.value = map
-  if (!sessionOnly.value) {
+  if (!sessionOnly.value || retryPersistence === 'write') {
     try {
       window.localStorage.setItem(STORAGE_KEY, payload)
       lastPayload = payload
+      sessionOnly.value = false
+      retryPersistence = null
     } catch {
       sessionOnly.value = true
+      retryPersistence = 'write'
     }
   }
   return evicted
